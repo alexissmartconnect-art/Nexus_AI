@@ -37,6 +37,8 @@ import {
   RevisionSourceManifest,
 } from '../../lib/visualInspectorTypes';
 import { instrumentProjectFilesForPreview } from '../../lib/previewSourceInstrumenter';
+import { stripLocalAssetRefs } from './webStudioPreviewBuilder';
+import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
 
 interface GoogleStudioLivePreviewProps {
@@ -398,6 +400,10 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
 </script>`;
 
     let mergedHtml = htmlContent;
+
+    // Neutralise les références locales <link>/<script src> (404 dans un srcdoc) :
+    // le contenu CSS/JS du projet est injecté juste en dessous.
+    mergedHtml = stripLocalAssetRefs(mergedHtml, new Set(files.map((f) => normalizeProjectPath(f.path))));
 
     const baseResetStyle = `<style data-injected-reset="true">
 html, body {

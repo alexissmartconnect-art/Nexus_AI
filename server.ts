@@ -13,6 +13,7 @@ import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { simpleParser } from 'mailparser';
+import { enforceProductionSafety } from './server/middleware/auth';
 
 dotenv.config();
 
@@ -231,6 +232,9 @@ export async function fetchWithTimeout(
 
 const app = express();
 app.set('trust proxy', 1);
+
+// Contrôles de sécurité au démarrage (APP_API_KEY requis en prod, dev bypass neutralisé, etc.)
+enforceProductionSafety();
 
 process.on('unhandledRejection', (reason, promise) => { console.error('Unhandled Rejection:', reason); });
 process.on('uncaughtException', (error) => { console.error('Uncaught Exception:', error); });
