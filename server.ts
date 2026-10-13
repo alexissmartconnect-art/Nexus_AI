@@ -346,14 +346,19 @@ export function isServerAdminUser(req?: express.Request): boolean {
   }
 
   // 3. User email header/body inspection (matching admin emails)
-  const headerEmail = (req.headers['x-user-email'] as string)?.trim()?.toLowerCase();
-  if (headerEmail && ADMIN_EMAILS.includes(headerEmail)) return true;
+  // UNIQUEMENT si APP_API_KEY est absente (rétrocompatibilité locale) :
+  // ces en-têtes sont falsifiables par un client distant, ils ne doivent jamais
+  // accorder les droits administrateur sur une instance scellée par APP_API_KEY.
+  if (!APP_API_KEY) {
+    const headerEmail = (req.headers['x-user-email'] as string)?.trim()?.toLowerCase();
+    if (headerEmail && ADMIN_EMAILS.includes(headerEmail)) return true;
 
-  const bodyEmail = (req.body?.userEmail || req.body?.email || req.body?.currentUserEmail)?.trim()?.toLowerCase();
-  if (bodyEmail && ADMIN_EMAILS.includes(bodyEmail)) return true;
+    const bodyEmail = (req.body?.userEmail || req.body?.email || req.body?.currentUserEmail)?.trim()?.toLowerCase();
+    if (bodyEmail && ADMIN_EMAILS.includes(bodyEmail)) return true;
 
-  const queryEmail = (req.query?.userEmail as string)?.trim()?.toLowerCase();
-  if (queryEmail && ADMIN_EMAILS.includes(queryEmail)) return true;
+    const queryEmail = (req.query?.userEmail as string)?.trim()?.toLowerCase();
+    if (queryEmail && ADMIN_EMAILS.includes(queryEmail)) return true;
+  }
 
   // 4. Safe development fallback in development environment
   if (process.env.NODE_ENV !== 'production') {
@@ -8616,6 +8621,28 @@ print(json.dumps(res))
       }
     });
 
+    // Purge des rendus Python temporaires trop anciens (best-effort, jamais bloquant).
+    function purgeStaleRenders(rendersRoot: string, maxAgeMs = 2 * 60 * 60 * 1000): void {
+      try {
+        if (!fs.existsSync(rendersRoot)) return;
+        const now = Date.now();
+        for (const entry of fs.readdirSync(rendersRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const dirPath = path.join(rendersRoot, entry.name);
+          try {
+            const stat = fs.statSync(dirPath);
+            if (now - stat.mtimeMs > maxAgeMs) {
+              fs.rmSync(dirPath, { recursive: true, force: true });
+            }
+          } catch {
+            // Nettoyage best-effort uniquement
+          }
+        }
+      } catch {
+        // Nettoyage best-effort uniquement
+      }
+    }
+
     // 2. Real Python Video Rendering
     app.post('/api/python/render-video', async (req, res) => {
       const startTime = Date.now();
@@ -8632,6 +8659,18 @@ print(json.dumps(res))
           customScript,
         } = req.body;
 
+        // Zero Trust: seed/glow/fade sont réinjectés dans le code Python généré.
+        // Ils DOIVENT être coercés en littéraux numériques bornés (anti-injection).
+        const numSeed = Math.trunc(Number(seed));
+        const safeSeed = Number.isFinite(numSeed) ? Math.min(Math.max(0, numSeed), Number.MAX_SAFE_INTEGER) : 7;
+        const numGlow = Number(glow);
+        const safeGlow = Number.isFinite(numGlow) ? Math.min(Math.max(0.0, numGlow), 5.0) : 1.0;
+        const numFade = Number(fade);
+        const safeFade = Number.isFinite(numFade) ? Math.min(Math.max(0.0, numFade), 1.0) : 0.86;
+
+        // Purge best-effort des rendus de plus de 2h pour éviter le remplissage du disque.
+        purgeStaleRenders(path.join(os.tmpdir(), 'nexus_python_renders'));
+
         const renderId = crypto.randomUUID();
         const renderDir = path.join(os.tmpdir(), 'nexus_python_renders', renderId);
         fs.mkdirSync(renderDir, { recursive: true });
@@ -8641,8 +8680,8 @@ print(json.dumps(res))
 
         let finalPyCode = '';
         if (customScript && typeof customScript === 'string' && customScript.trim().length > 30) {
-          // Zero Trust validation: reject dangerous shell escapes
-          if (/os\.system|shutil\.rmtree\("\/"|subprocess\.Popen\(.*shell=True/i.test(customScript)) {
+          // Zero Trust validation: reject dangerous shell escapes & system calls
+          if (/os\.(system|popen|exec|spawn|fork)|shutil\.rmtree\("\/"|subprocess\.[A-Za-z]+\(.*shell\s*=\s*True|shell\s*=\s*True|pty\.spawn|commands\./i.test(customScript)) {
             return res.status(400).json({ success: false, error: 'Commandes système directes non autorisées par la politique Zero Trust.' });
           }
           finalPyCode = customScript.replace(/out:\s*str\s*=\s*"[^"]*"/, `out: str = "${outputPath}"`);
@@ -8663,9 +8702,9 @@ height = ${height}
 fps = ${clampedFps}
 duration = ${clampedDur}
 particles = ${clampedParticles}
-seed = ${seed}
-glow = ${glow}
-fade = ${fade}
+seed = ${safeSeed}
+glow = ${safeGlow}
+fade = ${safeFade}
 out_path = "${outputPath}"
 
 n_frames = int(round(duration * fps))
@@ -8840,8 +8879,15 @@ print(f"Rendu terminé : {n_frames} frames générées en {width}x{height} à {f
 
       if (range) {
         const parts = range.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+        const rawStart = parseInt(parts[0], 10);
+        const rawEnd = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+        // Requêtes Range malformées (NaN, bornes inversées, hors fichier) -> 416 propre.
+        if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawStart < 0 || rawStart >= fileSize || rawEnd < rawStart) {
+          res.setHeader('Content-Range', `bytes */${fileSize}`);
+          return res.status(416).send('Plage de bytes invalide');
+        }
+        const start = rawStart;
+        const end = Math.min(rawEnd, fileSize - 1);
         const chunksize = end - start + 1;
         const file = fs.createReadStream(videoPath, { start, end });
         const head = {
@@ -8877,10 +8923,21 @@ print(f"Rendu terminé : {n_frames} frames générées en {width}x{height} à {f
     });
 
 function timeoutPromise<T>(promise: Promise<T>, ms: number, timeoutMsg: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(timeoutMsg)), ms)),
-  ]);
+  return new Promise<T>((resolve, reject) => {
+    // Clear the timer once the promise settles to avoid leaking timers
+    // (and keeping the event loop alive) after every request.
+    const timer = setTimeout(() => reject(new Error(timeoutMsg)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 // 1. Test Proton Connection (IMAP & SMTP)
@@ -9016,7 +9073,8 @@ app.post('/api/proton/messages', async (req, res) => {
 
     try {
       const status = await imapClient.status(mailbox, { messages: true, unseen: true });
-      const totalMessages = status.messages || 0;
+      // imapClient.status() returns `false` when the mailbox does not exist.
+      const totalMessages = (status && status.messages) || 0;
 
       if (totalMessages > 0) {
         const startSeq = Math.max(1, totalMessages - fetchLimit + 1);
@@ -9529,4 +9587,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[Cockpit Server] Échec fatal du démarrage du serveur:', err);
+  process.exit(1);
+});
