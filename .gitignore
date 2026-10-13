@@ -1,0 +1,30 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+*.zip
+*.tar.gz
+
+# Security & Credentials
+cookies.txt
+*.cookie
+*.session
+
+# Local state & caches
+cockpit_state.json
+.venv/
+__pycache__/
+*.py[cod]
+tmp/
+
+# Build artifacts & binary previews
+server.cjs
+server.cjs.map
+*.mp4
+*.webm
+
+

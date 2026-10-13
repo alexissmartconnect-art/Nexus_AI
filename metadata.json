@@ -1,0 +1,6 @@
+{
+  "name": "OrbFlux Universal Coder",
+  "description": "Environnement universel de développement et création web connecté en temps réel à l'Orb et au Chat centralisé par un flux unique.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

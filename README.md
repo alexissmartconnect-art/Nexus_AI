@@ -1,11 +1,247 @@
-<div align="center">
+# 🌌 NEXUS / KAI OS — Multimodal Creative AI Operating System
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg?logo=typescript)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-19.0-61dafb.svg?logo=react)](https://react.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-v4.1-38b2ac.svg?logo=tailwind-css)](https://tailwindcss.com/)
+[![Node.js](https://img.shields.io/badge/Node.js-20+-green.svg?logo=node.js)](https://nodejs.org/)
+[![Vite](https://img.shields.io/badge/Vite-6.2-646CFF.svg?logo=vite)](https://vitejs.dev/)
+[![Python](https://img.shields.io/badge/Python-3.11%20%7C%20FFmpeg-yellow.svg?logo=python)](https://python.org/)
+[![License](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 
-  <h1>Built with AI Studio</h2>
+> **NEXUS** est un système d'exploitation créatif propulsé par l'IA. 
+> **L'Orb est l'interface. KAI est l'orchestrateur. Les modèles sont des moteurs d'intelligence interchangeables.**
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 📑 Sommaire
 
-</div>
+1. [Architecture & Principes Directeurs](#-architecture--principes-directeurs)
+2. [Fonctionnalités Clés](#-fonctionnalités-clés)
+3. [Matrice de Fiabilité & Statuts Réels](#-matrice-de-fiabilité--statuts-réels)
+4. [Structure du Dépôt](#-structure-du-dépôt)
+5. [Installation & Démarrage](#-installation--démarrage)
+6. [Variables d'Environnement](#-variables-denvironnement)
+7. [Moteur Vidéo & Animation Python](#-moteur-vidéo--animation-python)
+8. [Déploiement (Hostinger, Windows, Docker)](#-déploiement)
+9. [CI/CD & Workflows GitHub](#-cicd--workflows-github)
+10. [Sécurité & Zero Trust](#-sécurité--zero-trust)
+
+---
+
+## 🏛 Architecture & Principes Directeurs
+
+```
+┌────────────────────────────────────────────────────────┐
+│                   THE ORB (Interface)                  │
+│       3D WebGL (Three.js) + Web Audio VU-Meter         │
+└───────────────────────────┬────────────────────────────┘
+                            │
+┌───────────────────────────▼────────────────────────────┐
+│                  KAI ORCHESTRATOR                      │
+│       Intelligence Router, Cost Controller, Memory     │
+└─────┬─────────────────────┬──────────────────────┬─────┘
+      │                     │                      │
+┌─────▼──────────┐   ┌──────▼─────────┐   ┌────────▼──────────┐
+│  MULTI-MODELS  │   │ PYTHON MOTION  │   │ COCKPIT AUTOMATION│
+│ Gemini, Claude,│   │ NumPy, Pillow, │   │ Omnicanal Email,  │
+│ GPT-4o, DeepSeek│  │ FFmpeg H.264   │   │ WhatsApp, CRM     │
+└────────────────┘   └────────────────┘   └───────────────────┘
+```
+
+- **The Orb is the interface** : Point d'interaction central, réactif en audio temps réel et tactile.
+- **KAI is the orchestrator** : Analyse le prompt utilisateur, planifie, alloue le modèle optimal selon le budget/latence, et orchestre les outils.
+- **Zero-Mock Policy** : Pas de fausses vidéos statiques ni de latences simulées. Si une tâche échoue, elle renvoie une erreur réelle traçable.
+- **Provider-Independent** : Basculement transparent entre Google Gemini, Anthropic Claude, OpenAI, DeepSeek, Mistral, Groq, OpenRouter ou Qwen.
+
+---
+
+## ✨ Fonctionnalités Clés
+
+### 1. 🎙️ The Voice Orb & Audio Pipeline
+- Synthèse et analyse audio temps réel via l'API Web Audio native.
+- Détection des niveaux sonores et calcul VU-meter à 60 FPS sans latence.
+- Watchdog de silence avec reprise automatique.
+
+### 2. 🧠 Multi-Provider Intelligence Hub
+- Passerelle unifiée vers 9 fournisseurs d'intelligence : Gemini (2.5M context), Claude 3.7, GPT-4o, DeepSeek V3/R1, Mistral, Groq LPU, OpenRouter, Qwen, Agnes AI.
+- Stratégie d'allocation dynamique : **FREE → ECO → BALANCED → PREMIUM**.
+- Gestion stricte des quotas et protection du budget.
+
+### 3. 🎬 Nova Motion Video Engine (Python 3 & FFmpeg)
+- Moteur de rendu procédural vectoriel haute précision via NumPy et Pillow.
+- Pipeline d'encodage H.264 / MP4 réel orchestré par FFmpeg.
+- Extraction automatique des vignettes clés (keyframes strip) et métadonnées techniques (ffprobe).
+- Streaming HTTP chunké avec support du range-seeking (`206 Partial Content`).
+
+### 4. 💻 Studio Web & Inspecteur Visuel
+- Éditeur de code intégré avec coloration syntaxique PrismJS.
+- Prévisualisation live dans un bac à sable `<iframe>` isolé.
+- Inspecteur d'éléments visuels avec sélection ciblée et rétro-propagation dans le code source.
+
+### 5. 📬 Cockpit Agent Omnicanal
+- Automatisation autonome de réponses sur Email (SMTP/IMAP) et messageries.
+- Traitement de demandes clients avec approbation ou mode automatique.
+- Suivi d'état persistant et journalisation sécurisée.
+
+### 6. 📄 Export Professionnel Multi-Formats
+- Export de notes, chats et synthèses au format **PDF** haute fidélité (jsPDF).
+- Export en archive **ZIP** complète de code source.
+- Scripts de déploiement et d'exécution autonomes (Windows `.bat`/`.ps1`, Hostinger, Docker).
+
+---
+
+## 📊 Matrice de Fiabilité & Statuts Réels
+
+Conformément à la charte de transparence du projet :
+
+| Module / Capacité | Statut | Détails Techniques |
+|---|---|---|
+| **Audio Web & VU-Meter** | `REAL` | Web Audio API standard, calcul FFT réel, watchdog matériel |
+| **KAI Orchestration Router** | `REAL` | Routage contextuel, calcul de coût réel, proxy serveur sécurisé |
+| **Python Video Engine** | `REAL` | Exécution Python 3.11, Pillow, NumPy, encodage réel FFmpeg MP4 |
+| **Export PDF & ZIP** | `REAL` | Moteurs jsPDF & JSZip natifs côté client sans dépendance tierce |
+| **Visual Inspector** | `REAL` | Instrumentation d'attributs `data-nexus-source-id`, manifestes réels |
+| **CI/CD Hostinger & Workflows** | `REAL` | Pipeline GitHub Actions automatisé (build, test, rsync SSH / PM2) |
+| **Canaux Cockpit Externes** | `PARTIAL` | IMAP/SMTP réels ; passerelles WhatsApp/Meta soumises aux webhooks API |
+
+---
+
+## 📁 Structure du Dépôt
+
+```
+.
+├── .github/
+│   └── workflows/
+│       ├── deploy-hostinger.yml   # Workflow CI/CD automatique vers Hostinger (SSH/PM2)
+│       └── npm-publish.yml        # Workflow de publication de package
+├── server.ts                      # Serveur backend Express & Proxy IA sécurisé
+├── src/
+│   ├── components/                # Composants UI React 19 (Orb, Chat, Studio, Video)
+│   ├── lib/                       # Modules d'orchestration KAI, audio, catalogue d'outils
+│   ├── types/                     # Définitions TypeScript strictes
+│   └── main.tsx                   # Point d'entrée de l'application
+├── tests/                         # Suite de tests automatisés (node:test + tsx)
+├── public/                        # Actifs statiques, manifest PWA, robots, htaccess
+├── Dockerfile                     # Conteneurisation de production
+├── docker-compose.yml             # Orchestration multi-conteneurs
+├── ecosystem.config.cjs           # Configuration PM2 pour hébergement Node.js
+├── pack-hostinger.cjs             # Script d'empaquetage automatisé pour déploiement cPanel
+├── .env.example                   # Modèle de variables d'environnement (sans secrets)
+└── package.json                   # Dépendances et scripts de build
+```
+
+---
+
+## 🚀 Installation & Démarrage
+
+### Prérequis
+- **Node.js** >= 20.0.0
+- **npm** >= 10.0.0
+- **Python** 3.10+ avec `ffmpeg` (pour le module vidéo/motion)
+
+### 1. Cloner le projet
+```bash
+git clone https://github.com/votre-compte/nexus-kai-os.git
+cd nexus-kai-os
+```
+
+### 2. Installer les dépendances
+```bash
+npm install
+```
+
+### 3. Configurer l'environnement
+Copiez le fichier `.env.example` vers `.env` et renseignez au moins une clé API (Gemini recommandé) :
+```bash
+cp .env.example .env
+```
+
+### 4. Lancer le serveur de développement
+```bash
+npm run dev
+```
+L'application est disponible sur : **`http://localhost:3000`**
+
+### 5. Lancer la suite de tests
+```bash
+npm test
+```
+
+### 6. Compiler pour la production
+```bash
+npm run build
+```
+
+---
+
+## 🔐 Variables d'Environnement
+
+Configurez les clés nécessaires dans votre fichier `.env` côté serveur. **Aucune clé n'est exposée au navigateur.**
+
+| Variable | Description | Obligatoire |
+|---|---|---|
+| `GEMINI_API_KEY` | Clé Google AI Studio (recommandée) | Recommandé |
+| `OPENROUTER_API_KEY` | Passerelle OpenRouter (300+ modèles) | Optionnel |
+| `ANTHROPIC_API_KEY` | Clé Anthropic Claude (3.7 Sonnet / Haiku) | Optionnel |
+| `OPENAI_API_KEY` | Clé OpenAI (GPT-4o, o3-mini) | Optionnel |
+| `DEEPSEEK_API_KEY` | Clé DeepSeek (V3, R1) | Optionnel |
+| `MISTRAL_API_KEY` | Clé Mistral AI (Codestral, Large 2) | Optionnel |
+| `GROQ_API_KEY` | Clé Groq LPU (Llama 3.3 70B ultra-rapide) | Optionnel |
+
+---
+
+## 🐍 Moteur Vidéo & Animation Python
+
+Le module Nova Motion permet la génération programmatique d'animations vidéo exportables en MP4 :
+
+```bash
+# Vérifier la présence des prérequis système
+python3 --version
+ffmpeg -version
+
+# Installer les librairies graphiques requises
+python3 -m pip install numpy pillow imageio imageio-ffmpeg
+```
+
+Endpoints dédiés :
+- `GET /api/python/status` : Vérifie l'état d'intégrité de Python 3, FFmpeg, NumPy et Pillow.
+- `POST /api/python/render-video` : Exécute le script d'animation et génère la vidéo MP4 + métadonnées ffprobe.
+- `GET /api/python/video/:id` : Streaming de la vidéo avec support du Range-Seeking.
+- `GET /api/python/video/:id/download` : Téléchargement direct du fichier MP4.
+
+---
+
+## 🌐 Déploiement
+
+### Option 1 : Déploiement Hostinger (Automatisé ou Manuel)
+1. **Automatisé via GitHub Actions** :
+   - Renseignez les secrets dans les paramètres GitHub de votre dépôt (`HOSTINGER_SSH_HOST`, `HOSTINGER_SSH_USER`, `HOSTINGER_SSH_KEY`, etc.).
+   - Chaque push sur la branche `main` déclenche le build et le déploiement rsync + PM2 reload.
+2. **Manuel via script d'empaquetage** :
+   ```bash
+   node pack-hostinger.cjs
+   ```
+   Consultez le guide détaillé : [`GUIDE_HOSTINGER.md`](./GUIDE_HOSTINGER.md).
+
+### Option 2 : Exécution sous Windows
+- Double-cliquez sur `lancer-windows.bat` ou exécutez `lancer-windows.ps1`.
+- Consultez le guide complet : [`GUIDE_WINDOWS.md`](./GUIDE_WINDOWS.md).
+
+### Option 3 : Docker
+```bash
+docker compose up -d --build
+```
+
+---
+
+## 🛡️ Sécurité & Zero Trust
+
+1. **Aucun secret exposé** : Les clés API transitent exclusivement via des routes proxy serveur sécurisées (`/api/*`).
+2. **Fichiers sensibles exclus** : Le fichier `.gitignore` protège systématiquement les fichiers `.env*`, `cookies.txt`, sessions, bases de données et binaires locaux.
+3. **Protection contre le spoofing & injections** : Validation Zod des requêtes, headers Helmet, et limitation de débit IP stricte via `express-rate-limit`.
+
+---
+
+## 📄 Licence
+
+Ce projet est sous licence MIT. Consultez le fichier [LICENSE](LICENSE) pour plus d'informations.

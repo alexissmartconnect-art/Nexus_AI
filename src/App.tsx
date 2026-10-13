@@ -1,0 +1,1994 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { CommandPalette } from './components/CommandPalette';
+import { OrchestratorView } from './components/OrchestratorView';
+import { ArenaView } from './components/ArenaView';
+import { AutonomousAgentView } from './components/AutonomousAgentView';
+import { ManusBrowserOperatorView } from './components/ManusBrowserOperatorView';
+import { ProjectAuditorView } from './components/ProjectAuditorView';
+import { CreativeStudioView } from './components/CreativeStudioView';
+import { VideoViralAnalyzerView } from './components/VideoViralAnalyzerView';
+import { ApiVaultView } from './components/ApiVaultView';
+import { BudgetAnalyticsView } from './components/BudgetAnalyticsView';
+import { PromptLibraryView } from './components/PromptLibraryView';
+import { NotesView } from './components/NotesView';
+import { ProfileModal } from './components/ProfileModal';
+import { ChangelogBlogModal } from './components/ChangelogBlogModal';
+import { MemoryManagerModal } from './components/MemoryManagerModal';
+import { LandingPageView } from './components/LandingPageView';
+import { AuthModal } from './components/AuthModal';
+import { LegalTermsModal, LegalTabId } from './components/LegalTermsModal';
+import { AccountDeletionModal } from './components/AccountDeletionModal';
+import { SubscriptionPaywall } from './components/SubscriptionPaywall';
+import { AdminSubscriptionModal } from './components/AdminSubscriptionModal';
+import { SettingsModal } from './components/SettingsModal';
+import { PWAInstallBanner } from './components/PWAInstallBanner';
+import { RadialActionWheelModal } from './components/RadialActionWheelModal';
+import { UsageGuideChatModal } from './components/UsageGuideChatModal';
+import { NexusVoiceOrbScreen } from './components/NexusVoiceOrbScreen';
+import { AudioTranscriberModal } from './components/AudioTranscriberModal';
+import { EnterpriseKnowledgeModal } from './components/EnterpriseKnowledgeModal';
+import { OriginalToolsHubModal } from './components/OriginalToolsHubModal';
+import { SkillsAcademyView } from './components/SkillsAcademyView';
+import { TechnicalAuditView } from './components/TechnicalAuditView';
+import { LaptekStudioNavigationDrawer } from './components/studio/LaptekStudioNavigationDrawer';
+import { LaptekMobileBottomBar } from './components/studio/LaptekMobileBottomBar';
+import {
+  LaptekStudioParameterDrawer,
+  StudioParametersState,
+  DEFAULT_STUDIO_PARAMETERS,
+} from './components/studio/LaptekStudioParameterDrawer';
+import { GoogleStudioStructuredPromptView } from './components/studio/GoogleStudioStructuredPromptView';
+import { SunoAudioLtxStudioView } from './components/audioStudio/SunoAudioLtxStudioView';
+import { NexusTopBar } from './components/NexusTopBar';
+import { NexusOrbHomeView } from './components/NexusOrbHomeView';
+import { TokenEconomyView } from './components/TokenEconomyView';
+import { CloudSessionDiagnosticModal } from './components/CloudSessionDiagnosticModal';
+import { LaptekLogoIcon } from './components/LaptekLogoIcon';
+import { getOrchestratorLeadModel, getStoredApiKeysFromStorage } from './lib/pricing';
+import { useLaptekTheme } from './context/LaptekThemeContext';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  auth,
+  checkRedirectAuthResult,
+  saveUserDataToCloud,
+  saveUserApiKeysToCloud,
+  loadUserDataFromCloud,
+  loadUserApiKeysFromCloud,
+  saveConversationToCloud,
+  deleteConversationFromCloud,
+  loadConversationsFromCloud,
+  testCloudSessionConnection,
+  getUserSubscription,
+} from './lib/firebase';
+import { isUserAdmin, UserSubscriptionData } from './types/subscription';
+import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
+import {
+  Conversation,
+  ApiKeyRecord,
+  ExpenseRecord,
+  NoteItem,
+  PromptItem,
+  Profile,
+} from './types';
+import {
+  DEFAULT_PROFILES,
+  DEFAULT_PROMPTS,
+  INITIAL_API_KEYS,
+} from './data/defaultData';
+
+// Clef de stockage localStorage strictement isolée par UID utilisateur
+// Empêche strictement tout partage de clés API ou de session entre différents comptes
+import { getUserStorageKey, getUserApiKeyStorageKey } from './lib/userStorageKeys';
+export { getUserStorageKey, getUserApiKeyStorageKey };
+
+export default function App() {
+  const { isDark } = useLaptekTheme();
+  const [activeTab, setActiveTab] = useState<string>('home');
+  const [isStudioNavOpen, setIsStudioNavOpen] = useState<boolean>(false);
+  const [isStudioParamsOpen, setIsStudioParamsOpen] = useState<boolean>(false);
+  const [studioParams, setStudioParams] = useState<StudioParametersState>(() => {
+    try {
+      const saved = localStorage.getItem('laptek_studio_params');
+      return saved ? JSON.parse(saved) : DEFAULT_STUDIO_PARAMETERS;
+    } catch {
+      return DEFAULT_STUDIO_PARAMETERS;
+    }
+  });
+
+  const handleUpdateStudioParams = useCallback((updates: Partial<StudioParametersState>) => {
+    setStudioParams((prev) => {
+      const next = { ...prev, ...updates };
+      try {
+        localStorage.setItem('laptek_studio_params', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isRadialWheelOpen, setIsRadialWheelOpen] = useState(false);
+  const [isUsageGuideOpen, setIsUsageGuideOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isChangelogOpen, setIsChangelogOpen] = useState(false);
+  const [isMemoryOpen, setIsMemoryOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isLegalModalOpen, setIsLegalModalOpen] = useState(false);
+  const [isAccountDeletionOpen, setIsAccountDeletionOpen] = useState(false);
+  const [isKnowledgeModalOpen, setIsKnowledgeModalOpen] = useState(false);
+  const [isJarvisVoiceOpen, setIsJarvisVoiceOpen] = useState(false);
+  const [isTranscriberOpen, setIsTranscriberOpen] = useState(false);
+  const [isToolsHubOpen, setIsToolsHubOpen] = useState(false);
+  const [isCloudDiagnosticOpen, setIsCloudDiagnosticOpen] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTabId>('cgu');
+  const [isPasscodeVerified, setIsPasscodeVerified] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('laptek_passcode_verified') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isImmersiveMode, setIsImmersiveMode] = useState<boolean>(() => {
+    try {
+      return Boolean(document.fullscreenElement);
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const handleFullscreen = () => {
+      setIsImmersiveMode(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreen);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreen);
+  }, []);
+  const [isVaultLocked, setIsVaultLocked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cockpit_vault_locked') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleVaultLock = () => {
+    setIsVaultLocked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cockpit_vault_locked', String(next));
+      } catch {}
+      return next;
+    });
+  };
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const [userSubscription, setUserSubscription] = useState<UserSubscriptionData | null>(null);
+  const [isAdminSubModalOpen, setIsAdminSubModalOpen] = useState<boolean>(false);
+  const [isSubscriptionLoading, setIsSubscriptionLoading] = useState<boolean>(false);
+  const isCloudDataLoadedRef = useRef<boolean>(false);
+
+  // Load and refresh user subscription status
+  const refreshSubscription = useCallback(async (user: User) => {
+    if (!user) return;
+    setIsSubscriptionLoading(true);
+    try {
+      const sub = await getUserSubscription(user.uid, user.email);
+      if (sub) {
+        setUserSubscription(sub);
+      } else if (isUserAdmin(user.email)) {
+        setUserSubscription({
+          userId: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || 'Administrateur',
+          photoURL: user.photoURL || '',
+          status: 'active',
+          planName: 'Admin Illimité',
+          validUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+          createdAt: new Date().toISOString(),
+        });
+      } else {
+        setUserSubscription(null);
+      }
+    } catch (err) {
+      console.warn('Erreur chargement abonnement:', err);
+    } finally {
+      setIsSubscriptionLoading(false);
+    }
+  }, []);
+
+  // Centralized tab normalization & navigation handler
+  const handleNavigateTab = useCallback((rawTab: string) => {
+    if (!rawTab) return;
+    if (rawTab === 'live' || rawTab === 'preview') {
+      setActiveTab('orchestrator');
+      setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('cockpit_inject_prompt', {
+            detail: { openLivePreview: true },
+          })
+        );
+      }, 50);
+      return;
+    }
+    const tabMap: Record<string, string> = {
+      // Immersive Orb Home View
+      home: 'home',
+      accueil: 'home',
+      orb: 'home',
+      voice: 'home',
+
+      // Chat Studio & Orchestrator
+      chat: 'orchestrator',
+      orchestrator: 'orchestrator',
+
+      // Web Factory & Project Auditor
+      project_auditor: 'project_auditor',
+      web_factory: 'project_auditor',
+      web_builder: 'project_auditor',
+      web_clone: 'project_auditor',
+      clone: 'project_auditor',
+      cloner: 'project_auditor',
+      code_interpreter: 'project_auditor',
+      sandbox: 'project_auditor',
+
+      // Studio Visuel & Images
+      creative_studio: 'creative_studio',
+      image_studio: 'creative_studio',
+      document_studio: 'creative_studio',
+      studio_creatif: 'creative_studio',
+
+      // Audio Suno & LTX
+      suno_audio: 'suno_audio',
+      audio_studio: 'suno_audio',
+      suno: 'suno_audio',
+      music_studio: 'suno_audio',
+      ltx: 'suno_audio',
+
+      // Agent Smith Autonome
+      agent_autonomous: 'agent_autonomous',
+      autonomous_agent: 'agent_autonomous',
+      agent: 'agent_autonomous',
+
+      // Navigateur Autonome (Manus)
+      browser_operator: 'browser_operator',
+      manus: 'browser_operator',
+      web_operator: 'browser_operator',
+
+      // Analyseur Vidéo Viral
+      video_viral: 'video_viral',
+      viral_analyzer: 'video_viral',
+      video_studio: 'video_viral',
+
+      // Prompt Structuré Few-Shot
+      structured_prompt: 'structured_prompt',
+      prompt_studio: 'structured_prompt',
+      few_shot: 'structured_prompt',
+
+      // Académie des Compétences & Audit
+      skills_academy: 'skills_academy',
+      academy: 'skills_academy',
+      technical_audit: 'technical_audit',
+      audit: 'technical_audit',
+
+      // Arène Multi-IA
+      arena: 'arena',
+      team: 'arena',
+      arene: 'arena',
+
+      // Coffre API
+      keys: 'api_vault',
+      vault: 'api_vault',
+      api_vault: 'api_vault',
+
+      // Budget & Tokens
+      budget: 'budget',
+      tokens: 'budget',
+      token: 'budget',
+      analytics: 'budget',
+
+      // Bibliothèque de Prompts & Notes
+      prompts: 'prompts_notes',
+      notes: 'prompts_notes',
+      prompts_notes: 'prompts_notes',
+    };
+
+    // Sub-tab specific actions for Prompts & Notes
+    if (rawTab === 'notes') {
+      setPromptsNotesSubTab('notes');
+      setActiveTab('prompts_notes');
+      return;
+    }
+    if (rawTab === 'prompts') {
+      setPromptsNotesSubTab('prompts');
+      setActiveTab('prompts_notes');
+      return;
+    }
+
+    // Modal triggers & tools
+    if (rawTab === 'transcriber' || rawTab === 'transcribe_audio' || rawTab === 'audio_transcriber') {
+      setIsTranscriberOpen(true);
+      return;
+    }
+    if (rawTab === 'orb_voice' || rawTab === 'live_orb' || rawTab === 'jarvis' || rawTab === 'voice_orb') {
+      setIsJarvisVoiceOpen(true);
+      return;
+    }
+    if (rawTab === 'tools_hub' || rawTab === 'tools' || rawTab === 'hub') {
+      setIsToolsHubOpen(true);
+      return;
+    }
+    if (rawTab === 'settings') {
+      setIsSettingsOpen(true);
+      return;
+    }
+    if (rawTab === 'profile' || rawTab === 'compte') {
+      setIsProfileModalOpen(true);
+      return;
+    }
+    if (rawTab === 'memory') {
+      setIsMemoryOpen(true);
+      return;
+    }
+    if (rawTab === 'changelog') {
+      setIsChangelogOpen(true);
+      return;
+    }
+    if (rawTab === 'cloud_diagnostic' || rawTab === 'diagnostic') {
+      setIsCloudDiagnosticOpen(true);
+      return;
+    }
+    if (rawTab === 'usage_guide' || rawTab === 'guide' || rawTab === 'help') {
+      setIsUsageGuideOpen(true);
+      return;
+    }
+    if (rawTab === 'radial_wheel' || rawTab === 'radial') {
+      setIsRadialWheelOpen(true);
+      return;
+    }
+    if (rawTab === 'command_palette' || rawTab === 'palette') {
+      setIsCommandPaletteOpen(true);
+      return;
+    }
+    if (rawTab === 'auth' || rawTab === 'login') {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    if (rawTab === 'cgu' || rawTab === 'privacy' || rawTab === 'security' || rawTab === 'mentions') {
+      handleOpenLegal(rawTab as LegalTabId);
+      return;
+    }
+    if (rawTab === 'admin_subscriptions' || rawTab === 'admin') {
+      if (isUserAdmin(currentUser?.email)) {
+        setIsAdminSubModalOpen(true);
+      }
+      return;
+    }
+    if (rawTab === 'knowledge' || rawTab === 'enterprise' || rawTab === 'laptek') {
+      if (isUserAdmin(currentUser?.email)) {
+        setIsKnowledgeModalOpen(true);
+      }
+      return;
+    }
+
+    if (tabMap[rawTab]) {
+      setActiveTab(tabMap[rawTab]);
+      return;
+    }
+
+    const resolved = tabMap[rawTab] || 'home';
+    setActiveTab(resolved);
+  }, [currentUser]);
+
+  // Global Keyboard Shortcuts (Cmd+K / Ctrl+K for Command Palette, Alt+R for Radial Wheel, Alt+O for Tools Hub)
+  useEffect(() => {
+    const handleGlobalShortcuts = (e: KeyboardEvent) => {
+      const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
+      const target = e.target as HTMLElement | null;
+      const targetTag = target?.tagName || 'UNKNOWN';
+      const targetId = target?.id || target?.className?.toString().slice(0, 30) || 'none';
+
+      // Log detailed debugging information if any modifier is pressed
+      if (hasModifier || e.key === 'Escape') {
+        console.log(
+          `%c⌨️ [GlobalShortcuts Debug] Key: "${e.key}" | Code: "${e.code}" | Modifiers: [${[
+            e.ctrlKey ? 'Ctrl' : '',
+            e.metaKey ? 'Cmd/Meta' : '',
+            e.altKey ? 'Alt' : '',
+            e.shiftKey ? 'Shift' : '',
+          ].filter(Boolean).join('+') || 'None'}] | Target: <${targetTag}> (id/class: ${targetId})`,
+          'color: #38bdf8; font-weight: bold; background: #0f172a; padding: 2px 6px; border-radius: 4px;'
+        );
+      }
+
+      // 1. Cmd/Ctrl + K => Command Palette
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')) {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('%c✨ [GlobalShortcuts] Déclenchement: Cmd/Ctrl + K -> Bascule Command Palette', 'color: #10b981; font-weight: bold;');
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // 2. Alt + R => Radial Action Wheel
+      if (e.altKey && (e.key === 'r' || e.key === 'R' || e.code === 'KeyR')) {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('%c🎡 [GlobalShortcuts] Déclenchement: Alt + R -> Bascule Roue Radiale', 'color: #f59e0b; font-weight: bold;');
+        setIsRadialWheelOpen((prev) => !prev);
+        return;
+      }
+
+      // 3. Alt + O => Original Tools Hub
+      if (e.altKey && (e.key === 'o' || e.key === 'O' || e.code === 'KeyO')) {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('%c⚡ [GlobalShortcuts] Déclenchement: Alt + O -> Bascule Hub Outils Originaux', 'color: #8b5cf6; font-weight: bold;');
+        setIsToolsHubOpen((prev) => !prev);
+        return;
+      }
+
+      // 4. Escape => Close any global modal if open
+      if (e.key === 'Escape') {
+        setIsCommandPaletteOpen(false);
+        setIsRadialWheelOpen(false);
+        setIsToolsHubOpen(false);
+      }
+    };
+
+    const handleOpenCommandPaletteEvent = () => {
+      console.log('%c✨ [Event] cockpit_open_command_palette reçu', 'color: #10b981;');
+      setIsCommandPaletteOpen(true);
+    };
+
+    const handleOpenRadialWheelEvent = () => {
+      console.log('%c🎡 [Event] cockpit_open_radial_wheel reçu', 'color: #f59e0b;');
+      setIsRadialWheelOpen(true);
+    };
+
+    const handleOpenToolsHubEvent = () => {
+      console.log('%c⚡ [Event] cockpit_open_tools_hub reçu', 'color: #8b5cf6;');
+      setIsToolsHubOpen(true);
+    };
+
+    const handleNavigateTabEvent = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tab: string }>;
+      const targetTab = customEvent.detail?.tab;
+      if (targetTab) {
+        console.log('%c🚀 [Event] cockpit_navigate_tab reçu:', 'color: #06b6d4; font-weight: bold;', targetTab);
+        handleNavigateTab(targetTab);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalShortcuts, { capture: true });
+    window.addEventListener('cockpit_open_command_palette', handleOpenCommandPaletteEvent);
+    window.addEventListener('cockpit_open_radial_wheel', handleOpenRadialWheelEvent);
+    window.addEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
+    window.addEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
+
+    return () => {
+      window.removeEventListener('keydown', handleGlobalShortcuts, { capture: true });
+      window.removeEventListener('cockpit_open_command_palette', handleOpenCommandPaletteEvent);
+      window.removeEventListener('cockpit_open_radial_wheel', handleOpenRadialWheelEvent);
+      window.removeEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
+      window.removeEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
+    };
+  }, []);
+
+  // Profiles State
+  const [profiles, setProfiles] = useState<Profile[]>(() => {
+    try {
+      const saved = localStorage.getItem('cockpit_profiles');
+      return saved ? JSON.parse(saved) : DEFAULT_PROFILES;
+    } catch {
+      return DEFAULT_PROFILES;
+    }
+  });
+
+  const [currentProfile, setCurrentProfile] = useState<Profile>(
+    () => profiles[0] || DEFAULT_PROFILES[0]
+  );
+
+  // Key prefix for strict per-user and per-profile isolation
+  const getStorageKey = useCallback(
+    (key: string) => {
+      const uid = currentUser?.uid;
+      if (!uid) return `cockpit_session_unauth_${key}`;
+      return `cockpit_usr_${uid}_${currentProfile.id}_${key}`;
+    },
+    [currentUser?.uid, currentProfile.id]
+  );
+
+  // Conversations State
+  const [conversations, setConversations] = useState<Conversation[]>(() => {
+    try {
+      const saved = localStorage.getItem(getStorageKey('conversations'));
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'conv_default',
+        title: 'Session Principale',
+        messages: [],
+        model: 'gemini-3.8-flash',
+        created: new Date().toISOString(),
+        profileId: currentProfile.id,
+      },
+    ];
+  });
+  const [activeConvId, setActiveConvId] = useState<string>(
+    conversations[0]?.id || 'conv_default'
+  );
+
+  // API Keys State - Strictement persistant & conservé dans le navigateur jusqu'à suppression manuelle
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(() => {
+    try {
+      // 1. Chercher la clé de la session active de l'utilisateur
+      const lastActiveUid = localStorage.getItem('cockpit_last_active_uid');
+      const targetStorageKey = getUserApiKeyStorageKey(lastActiveUid);
+      const saved = localStorage.getItem(targetStorageKey);
+      let parsed: ApiKeyRecord[] = [];
+      if (saved) {
+        parsed = JSON.parse(saved);
+      }
+
+      // 2. Si aucune clé dans la partition active, chercher dans le stockage local unauth
+      if (!parsed || parsed.length === 0 || !parsed.some((k) => k.key && k.key.trim().length > 0)) {
+        const unauthSaved = localStorage.getItem('cockpit_api_keys_unauth');
+        if (unauthSaved) {
+          try {
+            parsed = JSON.parse(unauthSaved);
+          } catch {}
+        }
+      }
+
+      // 3. Scanner l'ensemble des partitions de clés enregistrées dans le navigateur
+      if (!parsed || parsed.length === 0 || !parsed.some((k) => k.key && k.key.trim().length > 0)) {
+        const stored = getStoredApiKeysFromStorage();
+        if (stored && stored.length > 0) {
+          const map = new Map<string, ApiKeyRecord>();
+          INITIAL_API_KEYS.forEach((k) => map.set(k.id, { ...k }));
+          stored.forEach((s) => {
+            if (s && s.id) {
+              const existing = map.get(s.id);
+              map.set(s.id, existing ? { ...existing, ...s } : s);
+            }
+          });
+          parsed = Array.from(map.values());
+        }
+      }
+
+      if (parsed && parsed.length > 0) {
+        parsed = parsed.map((k) => {
+          if (
+            (k.provider === 'gemini' || k.provider === 'google' || k.id === 'k_gemini_server') &&
+            (k.key === 'Intégré au serveur AI Studio' || (k.key && (k.key.includes('serveur') || k.key.includes('Intégré'))))
+          ) {
+            return { ...k, key: '' };
+          }
+          return k;
+        });
+        return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_API_KEYS;
+  });
+
+  // Expenses State
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(getStorageKey('expenses'));
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [monthlyBudget, setMonthlyBudget] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('cockpit_monthly_budget');
+      return saved ? parseFloat(saved) : 25.0;
+    } catch {
+      return 25.0;
+    }
+  });
+
+  // Prompts State
+  const [prompts, setPrompts] = useState<PromptItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('cockpit_prompts');
+      if (saved) {
+        const parsed: PromptItem[] = JSON.parse(saved);
+        const customPrompts = parsed.filter((p) => p.isCustom);
+        const defaultIds = new Set(DEFAULT_PROMPTS.map((dp) => dp.id));
+        const extraSaved = customPrompts.filter((p) => !defaultIds.has(p.id));
+        return [...DEFAULT_PROMPTS, ...extraSaved];
+      }
+      return DEFAULT_PROMPTS;
+    } catch {
+      return DEFAULT_PROMPTS;
+    }
+  });
+
+  // Dynamic Prompt & Model Injection to Orchestrator
+  const [injectedPrompt, setInjectedPrompt] = useState<string>('');
+  const [injectedModel, setInjectedModel] = useState<string | null>(null);
+
+  // Sub-tab state for Prompts & Notes to avoid visual overlaps
+  const [promptsNotesSubTab, setPromptsNotesSubTab] = useState<'prompts' | 'notes' | 'split'>('prompts');
+
+  // Notes State
+  const [notes, setNotes] = useState<NoteItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(getStorageKey('notes'));
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'n1',
+        title: 'Roadmap & Idées IA',
+        content:
+          '# Feuille de Route IA 2026\n\n- [x] Déployer Cockpit Multi-IA Pro\n- [x] Tester les pipelines d’agents multi-étapes (Analyste, Auditeur SecOps, Studio Omni-Canal, Startup)\n- [x] Grounding Web Google Search pour les pipelines\n- [x] Export des rapports complets en Markdown (.md)',
+        updated: Date.now(),
+      },
+    ];
+  });
+
+  // Auth State & Cloud Sync Listener (Multi-Device & Release Persistence)
+  useEffect(() => {
+    // Safety fallback: if Firebase Auth is slow or restricted in iframe, never freeze the app
+    const authSafetyTimer = setTimeout(() => {
+      setIsAuthChecking(false);
+    }, 1800);
+
+    // Check if returning from a redirect auth flow
+    checkRedirectAuthResult().catch((err) => {
+      console.warn('Vérification redirect auth terminée:', err);
+    });
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      clearTimeout(authSafetyTimer);
+      setCurrentUser(user);
+      setIsAuthChecking(false);
+      if (user) {
+        // Enregistre l'UID actif pour restauration instantanée lors des futurs rechargements (F5)
+        try {
+          localStorage.setItem('cockpit_last_active_uid', user.uid);
+        } catch {}
+
+        // Bloquer l'auto-sync montant jusqu'à ce que le Cloud soit intégralement chargé
+        isCloudDataLoadedRef.current = false;
+
+        // Fetch subscription state
+        refreshSubscription(user);
+
+        // Clés de stockage locales partitionnées
+        const userStorageKey = getUserApiKeyStorageKey(user.uid);
+
+        // Load cloud state from Firestore in parallel (Keys, Workspace Data, Individual Sessions)
+        try {
+          const [cloudKeysRaw, cloudData, cloudConvs] = await Promise.all([
+            loadUserApiKeysFromCloud(user.uid),
+            loadUserDataFromCloud(user.uid),
+            loadConversationsFromCloud(user.uid),
+          ]);
+
+          // 1. ISOLATION STRICTE DES SESSIONS / CONVERSATIONS PAR UTILISATEUR
+          // Priorité : Sous-collection Cloud dédiée > Conteneur Workspace > Cache local de cet UID > Session vierge
+          let userConversations: Conversation[] = [];
+          if (Array.isArray(cloudConvs) && cloudConvs.length > 0) {
+            userConversations = cloudConvs;
+          } else if (cloudData?.conversations && Array.isArray(cloudData.conversations) && cloudData.conversations.length > 0) {
+            userConversations = cloudData.conversations;
+          } else {
+            // Lecture du cache local strictement partitionné par cet UID et profil
+            try {
+              const userLocalKey = `cockpit_usr_${user.uid}_${currentProfile.id}_conversations`;
+              const localSaved = localStorage.getItem(userLocalKey);
+              if (localSaved) {
+                const parsed = JSON.parse(localSaved);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  userConversations = parsed;
+                }
+              }
+            } catch {}
+          }
+
+          if (userConversations.length > 0) {
+            setConversations(userConversations);
+            setActiveConvId(userConversations[0].id);
+          } else {
+            // Utilisateur sans session préalable : initialisation d'une session vierge propre et hermétique
+            const freshConv: Conversation = {
+              id: `conv_${Date.now()}`,
+              title: 'Session Principale',
+              messages: [],
+              model: 'gemini-3.8-flash',
+              created: new Date().toISOString(),
+              profileId: currentProfile.id,
+            };
+            setConversations([freshConv]);
+            setActiveConvId(freshConv.id);
+            // Sauvegarde Cloud immédiate pour ce compte
+            saveConversationToCloud(user.uid, freshConv).catch(() => {});
+          }
+
+          // 2. Autres données de travail (Notes, Prompts, Dépenses, Profils)
+          if (cloudData) {
+            if (cloudData.notes?.length) {
+              setNotes(cloudData.notes);
+            }
+            if (cloudData.prompts?.length) {
+              setPrompts(cloudData.prompts);
+            }
+            if (cloudData.expenses?.length) {
+              setExpenses(cloudData.expenses);
+            }
+            if (cloudData.profiles?.length) {
+              setProfiles(cloudData.profiles);
+            }
+          }
+
+          // 3. ISOLATION STRICTE DU COFFRE DE CLÉS API PAR UTILISATEUR
+          // AUCUN partage de clés invité ou inter-session. Uniquement les clés Cloud et locales de cet UID.
+          const cloudKeys: ApiKeyRecord[] = (cloudKeysRaw && cloudKeysRaw.length > 0)
+            ? cloudKeysRaw
+            : (cloudData?.apiKeys && Array.isArray(cloudData.apiKeys) ? cloudData.apiKeys : []);
+
+          let localUserKeys: ApiKeyRecord[] = [];
+          try {
+            const saved = localStorage.getItem(userStorageKey);
+            if (saved) localUserKeys = JSON.parse(saved);
+          } catch {}
+
+          const baseTemplate = [...INITIAL_API_KEYS];
+
+          const isValidSecret = (record?: ApiKeyRecord): boolean => {
+            if (!record || typeof record.key !== 'string') return false;
+            const k = record.key.trim();
+            if (!k) return false;
+            if (k.includes('serveur') || k.includes('Intégré')) return false;
+            return true;
+          };
+
+          const mergedMap = new Map<string, ApiKeyRecord>();
+          baseTemplate.forEach((item) => mergedMap.set(item.id, { ...item }));
+
+          const mergeCandidateList = (candidates: ApiKeyRecord[], isHighPriorityCloud = false) => {
+            if (!Array.isArray(candidates)) return;
+            for (const cand of candidates) {
+              if (!cand || !cand.id) continue;
+              const sanitized = { ...cand };
+              if (
+                (sanitized.provider === 'gemini' || sanitized.provider === 'google' || sanitized.id === 'k_gemini_server') &&
+                (!sanitized.key || sanitized.key.includes('serveur') || sanitized.key.includes('Intégré'))
+              ) {
+                sanitized.key = '';
+              }
+
+              const existing = mergedMap.get(sanitized.id);
+              if (!existing) {
+                mergedMap.set(sanitized.id, sanitized);
+              } else {
+                if (isHighPriorityCloud) {
+                  if (isValidSecret(sanitized) || !isValidSecret(existing)) {
+                    mergedMap.set(sanitized.id, { ...existing, ...sanitized });
+                  }
+                } else {
+                  if (!isValidSecret(existing) && isValidSecret(sanitized)) {
+                    mergedMap.set(sanitized.id, { ...existing, ...sanitized });
+                  }
+                }
+              }
+            }
+          };
+
+          // Fusionner UNIQUEMENT le cache local de cet UID et les clés Cloud de cet UID
+          mergeCandidateList(localUserKeys, false);
+          mergeCandidateList(cloudKeys, true);
+
+          const finalKeys = Array.from(mergedMap.values());
+
+          setApiKeys(finalKeys);
+          localStorage.setItem(userStorageKey, JSON.stringify(finalKeys));
+
+          const hasAnyValid = finalKeys.some((k) => isValidSecret(k));
+          if (hasAnyValid && (!cloudKeys || cloudKeys.length === 0 || finalKeys.length > cloudKeys.length)) {
+            saveUserApiKeysToCloud(user.uid, finalKeys).catch((e) =>
+              console.warn('Initial cloud sync clés API:', e)
+            );
+          }
+
+          // Débloquer l'auto-sync maintenant que les données sont consolidées
+          isCloudDataLoadedRef.current = true;
+        } catch (err) {
+          console.error('Erreur chargement cloud Firestore:', err);
+          isCloudDataLoadedRef.current = true;
+        }
+      } else {
+        isCloudDataLoadedRef.current = false;
+        setUserSubscription(null);
+        setIsPasscodeVerified(false);
+        try {
+          sessionStorage.removeItem('laptek_passcode_verified');
+          // NE JAMAIS PURGER LES CLÉS API LORS D'UN RAFRAÎCHISSEMENT OU D'UNE SESSION HORS-LIGNE
+          // Récupérer et préserver les clés locales enregistrées par l'utilisateur
+          const storedLocalKeys = getStoredApiKeysFromStorage();
+          if (storedLocalKeys && storedLocalKeys.length > 0) {
+            const baseMap = new Map<string, ApiKeyRecord>();
+            INITIAL_API_KEYS.forEach((k) => baseMap.set(k.id, { ...k }));
+            storedLocalKeys.forEach((k) => {
+              if (k && k.id) {
+                const existing = baseMap.get(k.id);
+                baseMap.set(k.id, existing ? { ...existing, ...k } : k);
+              }
+            });
+            const restored = Array.from(baseMap.values());
+            setApiKeys(restored);
+            localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
+          }
+          setConversations([]);
+          setActiveConvId('');
+          setNotes([]);
+          setExpenses([]);
+        } catch {}
+      }
+    });
+
+    return () => unsubscribe();
+  }, [refreshSubscription]);
+
+  const handleOpenLegal = (tab: LegalTabId = 'cgu') => {
+    setLegalModalTab(tab);
+    setIsLegalModalOpen(true);
+  };
+
+  // Auto-sync to Cloud Firestore when user is logged in (multi-device persistence)
+  // SÉCURITÉ : Ne synchronise QUE si le chargement initial Cloud a abouti pour ne jamais écraser avec du vide
+  useEffect(() => {
+    if (!currentUser || !isCloudDataLoadedRef.current) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      saveUserDataToCloud(currentUser.uid, {
+        conversations,
+        notes,
+        prompts,
+        expenses,
+        profiles,
+        apiKeys,
+      });
+      // Synchronisation redondante du coffre-fort de clés API
+      saveUserApiKeysToCloud(currentUser.uid, apiKeys).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [conversations, notes, prompts, expenses, profiles, apiKeys, currentUser]);
+
+  // Save changes to LocalStorage
+  useEffect(() => {
+    localStorage.setItem(getUserStorageKey(currentUser?.uid, 'profiles'), JSON.stringify(profiles));
+  }, [profiles, currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      getStorageKey('conversations'),
+      JSON.stringify(conversations)
+    );
+  }, [conversations, currentProfile.id, currentUser, getStorageKey]);
+
+  useEffect(() => {
+    const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
+    localStorage.setItem(storageKey, JSON.stringify(apiKeys));
+    // Persistance absolue : Sauvegarder également dans la clé hors-ligne universelle
+    localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(apiKeys));
+    if (currentUser?.uid) {
+      localStorage.setItem('cockpit_last_active_uid', currentUser.uid);
+    }
+    window.dispatchEvent(new CustomEvent('cockpit-apikeys-updated', { detail: apiKeys }));
+  }, [apiKeys, currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(getStorageKey('expenses'), JSON.stringify(expenses));
+  }, [expenses, currentProfile.id, currentUser, getStorageKey]);
+
+  useEffect(() => {
+    localStorage.setItem(getUserStorageKey(currentUser?.uid, 'monthly_budget'), monthlyBudget.toString());
+  }, [monthlyBudget, currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(getUserStorageKey(currentUser?.uid, 'prompts'), JSON.stringify(prompts));
+  }, [prompts, currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(getStorageKey('notes'), JSON.stringify(notes));
+  }, [notes, currentProfile.id, currentUser, getStorageKey]);
+
+  // Conversation Handlers avec synchronisation Cloud Firestore en temps réel
+  const handleNewConversation = () => {
+    const newConv: Conversation = {
+      id: `conv_${Date.now()}`,
+      title: 'Nouvelle conversation',
+      messages: [],
+      model: 'gemini-3.8-flash',
+      created: new Date().toISOString(),
+      profileId: currentProfile.id,
+    };
+    setConversations((prev) => [newConv, ...prev]);
+    setActiveConvId(newConv.id);
+    if (currentUser) {
+      saveConversationToCloud(currentUser.uid, newConv).catch(console.warn);
+    }
+  };
+
+  const handleDeleteConversation = (id: string) => {
+    const remaining = conversations.filter((c) => c.id !== id);
+    if (remaining.length === 0) {
+      handleNewConversation();
+    } else {
+      setConversations(remaining);
+      if (activeConvId === id) {
+        setActiveConvId(remaining[0].id);
+      }
+    }
+    if (currentUser) {
+      deleteConversationFromCloud(currentUser.uid, id).catch(console.warn);
+    }
+  };
+
+  const handleUpdateConversation = (updated: Conversation) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === updated.id ? updated : c))
+    );
+    if (currentUser) {
+      saveConversationToCloud(currentUser.uid, updated).catch(console.warn);
+    }
+  };
+
+  const handleImportConversations = (importedList: Conversation[]) => {
+    if (!importedList || importedList.length === 0) return;
+    setConversations((prev) => {
+      // Avoid duplicate IDs
+      const existingIds = new Set(prev.map((c) => c.id));
+      const filtered = importedList.filter((c) => !existingIds.has(c.id));
+      return [...filtered, ...prev];
+    });
+    if (importedList[0]?.id) {
+      setActiveConvId(importedList[0].id);
+    }
+    if (currentUser) {
+      importedList.forEach((c) => {
+        saveConversationToCloud(currentUser.uid, c).catch(console.warn);
+      });
+    }
+  };
+
+  const handleClearAllConversations = () => {
+    if (currentUser) {
+      conversations.forEach((c) => {
+        deleteConversationFromCloud(currentUser.uid, c.id).catch(console.warn);
+      });
+    }
+    const brandNew: Conversation = {
+      id: `conv_${Date.now()}`,
+      title: 'Session Principale',
+      messages: [],
+      model: 'gemini-3.8-flash',
+      created: new Date().toISOString(),
+      profileId: currentProfile.id,
+    };
+    setConversations([brandNew]);
+    setActiveConvId(brandNew.id);
+    if (currentUser) {
+      saveConversationToCloud(currentUser.uid, brandNew).catch(console.warn);
+    }
+  };
+
+  // Dedicated handler to inject prompts & pre-select models into the Orchestrator with Live Preview dispatch
+  const handleInjectToOrchestrator = (
+    text: string,
+    modelId?: string,
+    options?: { openLivePreview?: boolean; autoSend?: boolean }
+  ) => {
+    if (text && text.trim()) {
+      setInjectedPrompt(text);
+    }
+    if (modelId && modelId.trim()) {
+      setInjectedModel(modelId);
+    }
+    // If the active conversation already has messages, create a fresh one for this prompt
+    const currentConv = conversations.find((c) => c.id === activeConvId);
+    if (currentConv && currentConv.messages && currentConv.messages.length > 0) {
+      handleNewConversation();
+    }
+    setActiveTab('orchestrator');
+
+    // Dispatch custom event for real-time live preview & auto-execution
+    setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent('cockpit_inject_prompt', {
+          detail: {
+            prompt: text,
+            openLivePreview: options?.openLivePreview ?? false,
+            autoSend: options?.autoSend ?? false,
+            modelId,
+          },
+        })
+      );
+    }, 80);
+  };
+
+  // Expense Logger
+  const handleLogExpense = (
+    amount: number,
+    desc: string,
+    model: string,
+    tokens: number
+  ) => {
+    const newRecord: ExpenseRecord = {
+      id: Date.now(),
+      date: new Date().toLocaleDateString('fr-FR'),
+      amount,
+      desc,
+      model,
+      tokensIn: Math.round(tokens / 2),
+      tokensOut: Math.round(tokens / 2),
+      isAuto: true,
+    };
+    setExpenses((prev) => [newRecord, ...prev]);
+  };
+
+  const handleAddManualExpense = (amount: number, desc: string) => {
+    const newRecord: ExpenseRecord = {
+      id: Date.now(),
+      date: new Date().toLocaleDateString('fr-FR'),
+      amount,
+      desc,
+      isAuto: false,
+    };
+    setExpenses((prev) => [newRecord, ...prev]);
+  };
+
+  // API Keys Handlers with real-time multi-device cloud persistence (strict isolation per user)
+  const handleSaveKey = (keyRecord: ApiKeyRecord) => {
+    setApiKeys((prev) => {
+      const exists = prev.findIndex(
+        (k) =>
+          k.id === keyRecord.id ||
+          (k.provider === keyRecord.provider && keyRecord.provider !== 'other') ||
+          (keyRecord.provider === 'gemini' && k.provider === 'google')
+      );
+      let updated: ApiKeyRecord[];
+      if (exists > -1) {
+        const copy = [...prev];
+        copy[exists] = { ...copy[exists], ...keyRecord };
+        updated = copy;
+      } else {
+        updated = [keyRecord, ...prev];
+      }
+      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+      if (currentUser) {
+        saveUserApiKeysToCloud(currentUser.uid, updated).catch((err) =>
+          console.error('Erreur sync cloud API keys:', err)
+        );
+      }
+      return updated;
+    });
+  };
+
+  const handleDeleteKey = (id: string) => {
+    setApiKeys((prev) => {
+      const updated = prev.filter((k) => k.id !== id);
+      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+      if (currentUser) {
+        // SECURITY: isExplicitDelete=true permet de propager la suppression au Cloud même si le tableau devient vide
+        saveUserApiKeysToCloud(currentUser.uid, updated, true).catch((err) =>
+          console.error('Erreur sync cloud API keys:', err)
+        );
+      }
+      return updated;
+    });
+  };
+
+  const handleClearAllKeys = () => {
+    const emptyKeys = INITIAL_API_KEYS.map((k) => ({ ...k, key: '' }));
+    setApiKeys(emptyKeys);
+    const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
+    localStorage.setItem(storageKey, JSON.stringify(emptyKeys));
+    localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(emptyKeys));
+    localStorage.setItem('cockpit_synced_models_v1', JSON.stringify([]));
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith('cockpit_api_keys') || key === 'nexus_api_vault_keys' || key === 'laptek_api_keys')) {
+          localStorage.setItem(key, JSON.stringify(emptyKeys));
+        }
+      }
+    } catch {}
+    window.dispatchEvent(new CustomEvent('cockpit-models-updated', { detail: [] }));
+    window.dispatchEvent(new CustomEvent('cockpit-apikeys-updated', { detail: emptyKeys }));
+    if (currentUser) {
+      saveUserApiKeysToCloud(currentUser.uid, emptyKeys, true).catch((err) =>
+        console.error('Erreur sync cloud API keys clear all:', err)
+      );
+    }
+  };
+
+  const handleForceSyncApiKeys = async () => {
+    if (!currentUser) return;
+    await saveUserApiKeysToCloud(currentUser.uid, apiKeys);
+  };
+
+  const handleForceRestoreApiKeys = async () => {
+    if (!currentUser) return;
+    try {
+      const [cloudKeysRaw, cloudData] = await Promise.all([
+        loadUserApiKeysFromCloud(currentUser.uid),
+        loadUserDataFromCloud(currentUser.uid),
+      ]);
+      const cloudKeys: ApiKeyRecord[] = (cloudKeysRaw && cloudKeysRaw.length > 0)
+        ? cloudKeysRaw
+        : (cloudData?.apiKeys && Array.isArray(cloudData.apiKeys) ? cloudData.apiKeys : []);
+
+      if (cloudKeys && cloudKeys.length > 0) {
+        const baseTemplate = [...INITIAL_API_KEYS];
+
+        const map = new Map<string, ApiKeyRecord>();
+        baseTemplate.forEach((k) => map.set(k.id, { ...k }));
+
+        cloudKeys.forEach((cand) => {
+          if (!cand?.id) return;
+          const sanitized = { ...cand };
+          if (
+            (sanitized.provider === 'gemini' || sanitized.provider === 'google' || sanitized.id === 'k_gemini_server') &&
+            (!sanitized.key || sanitized.key.includes('serveur') || sanitized.key.includes('Intégré'))
+          ) {
+            sanitized.key = '';
+          }
+          const existing = map.get(sanitized.id);
+          if (!existing) {
+            map.set(sanitized.id, sanitized);
+          } else {
+            map.set(sanitized.id, { ...existing, ...sanitized });
+          }
+        });
+
+        const restored = Array.from(map.values());
+        setApiKeys(restored);
+        const storageKey = getUserApiKeyStorageKey(currentUser.uid);
+        localStorage.setItem(storageKey, JSON.stringify(restored));
+      }
+    } catch (e) {
+      console.error('Erreur restauration cloud manuelle:', e);
+      throw e;
+    }
+  };
+
+  const handleImportKeys = (importedKeys: ApiKeyRecord[], replace: boolean) => {
+    setApiKeys((prev) => {
+      let updated: ApiKeyRecord[];
+      if (replace) {
+        updated = importedKeys;
+      } else {
+        const map = new Map<string, ApiKeyRecord>();
+        prev.forEach((k) => map.set(k.id, k));
+        importedKeys.forEach((k) => {
+          if (k?.id) {
+            const existing = map.get(k.id);
+            map.set(k.id, existing ? { ...existing, ...k } : k);
+          }
+        });
+        updated = Array.from(map.values());
+      }
+      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+      if (currentUser) {
+        saveUserApiKeysToCloud(currentUser.uid, updated, replace).catch((err) =>
+          console.error('Erreur sync cloud import:', err)
+        );
+      }
+      return updated;
+    });
+  };
+
+  // Profile Handlers
+  const handleCreateProfile = (name: string, emoji: string) => {
+    const newProf: Profile = {
+      id: `prof_${Date.now()}`,
+      name,
+      emoji,
+      role: 'user',
+      created: new Date().toISOString(),
+    };
+    setProfiles((prev) => [...prev, newProf]);
+    setCurrentProfile(newProf);
+  };
+
+  const handleDeleteProfile = (id: string) => {
+    if (profiles.length <= 1) return;
+    const remaining = profiles.filter((p) => p.id !== id);
+    setProfiles(remaining);
+    if (currentProfile.id === id) {
+      setCurrentProfile(remaining[0]);
+    }
+  };
+
+  const handleSendToNotes = (title: string, content: string) => {
+    const newNote: NoteItem = {
+      id: `n_${Date.now()}`,
+      title,
+      content,
+      updated: Date.now(),
+      profileId: currentProfile.id,
+    };
+    setNotes((prev) => [newNote, ...prev]);
+    setActiveTab('prompts_notes');
+    setPromptsNotesSubTab('notes');
+  };
+
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#090a12] text-white flex flex-col items-center justify-center space-y-4">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-violet-600 via-indigo-600 to-cyan-400 shadow-xl shadow-violet-600/30 animate-pulse">
+          <Bot className="h-8 w-8 text-white" />
+        </div>
+        <div className="flex items-center gap-2 text-sm text-zinc-300 font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-violet-400" />
+          <span>Chargement du Cockpit Multi-IA Pro...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Check if current user is an admin or has an active subscription
+  const isAdmin = isUserAdmin(currentUser?.email);
+  const isSubscriptionActive =
+    isAdmin ||
+    (userSubscription?.status === 'active' &&
+      (!userSubscription.validUntil ||
+        new Date(userSubscription.validUntil).getTime() >= Date.now()));
+
+  // If user is logged in, but not active (pending, blocked, or expired) and not admin
+  if (currentUser && !isSubscriptionActive && !isSubscriptionLoading && userSubscription !== null) {
+    return (
+      <>
+        <SubscriptionPaywall
+          user={currentUser}
+          subscription={userSubscription}
+          onRefresh={() => refreshSubscription(currentUser)}
+          onOpenLegal={handleOpenLegal}
+        />
+        <LegalTermsModal
+          isOpen={isLegalModalOpen}
+          onClose={() => setIsLegalModalOpen(false)}
+          initialTab={legalModalTab}
+          onOpenAccountDeletion={() => setIsAccountDeletionOpen(true)}
+        />
+        <AccountDeletionModal
+          isOpen={isAccountDeletionOpen}
+          onClose={() => setIsAccountDeletionOpen(false)}
+          currentUser={currentUser}
+          onAccountDeleted={() => setCurrentUser(null)}
+        />
+      </>
+    );
+  }
+
+  const handleSavePrompt = (newPrompt: { title: string; content: string; tags: string[] }) => {
+    const item: PromptItem = {
+      id: `prompt_${Date.now()}`,
+      title: newPrompt.title,
+      text: newPrompt.content,
+      model: studioParams.modelId,
+      cat: 'custom',
+      isCustom: true,
+    };
+    handleAddPrompt(item);
+  };
+
+  const handleAddPrompt = (item: PromptItem) => {
+    setPrompts((prev) => [item, ...prev]);
+    try {
+      const existing = JSON.parse(localStorage.getItem('cockpit_prompts') || '[]');
+      localStorage.setItem('cockpit_prompts', JSON.stringify([item, ...existing]));
+    } catch {}
+  };
+
+  const handleDeletePrompt = (id: string) => {
+    setPrompts((prev) => prev.filter((p) => p.id !== id));
+    try {
+      const existing: PromptItem[] = JSON.parse(localStorage.getItem('cockpit_prompts') || '[]');
+      localStorage.setItem('cockpit_prompts', JSON.stringify(existing.filter((p) => p.id !== id)));
+    } catch {}
+  };
+
+  const handleUsePrompt = (promptText: string, modelId?: string) => {
+    handleInjectToOrchestrator(promptText, modelId);
+  };
+
+  const handleSaveNote = (title: string, content: string) => {
+    handleSendToNotes(title, content);
+  };
+
+  const handleDeleteNote = (id: string) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleSendToChat = (content: string) => {
+    handleInjectToOrchestrator(content);
+  };
+
+  const currentConv = conversations.find((c) => c.id === activeConvId) || conversations[0] || {
+    id: 'conv_default',
+    title: 'Session Principale',
+    messages: [],
+    model: 'gemini-3.8-flash',
+    created: new Date().toISOString(),
+    profileId: currentProfile.id,
+  };
+
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#060810] flex flex-col items-center justify-center p-4">
+        <div className="flex flex-col items-center space-y-4">
+          <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-500/30 to-blue-600/30 border border-cyan-500/40 p-2 shadow-2xl animate-pulse">
+            <LaptekLogoIcon className="h-full w-full text-cyan-400" />
+          </div>
+          <div className="text-center space-y-1">
+            <div className="text-sm font-bold text-white font-mono tracking-wider">NEXUS COCKPIT AI</div>
+            <div className="text-xs text-zinc-400">Vérification de la session sécurisée...</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory Gate: Requires registration/account + Admin Passcode "LaptekAI"
+  const isAccessUnlocked = Boolean(currentUser) && (isUserAdmin(currentUser?.email) || isPasscodeVerified);
+
+  if (!isAccessUnlocked) {
+    return (
+      <LandingPageView
+        onAuthSuccess={(user) => {
+          setIsPasscodeVerified(true);
+          try {
+            sessionStorage.setItem('laptek_passcode_verified', 'true');
+          } catch {}
+        }}
+        onOpenLegal={handleOpenLegal}
+        currentUser={currentUser}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`min-h-screen flex flex-col font-sans transition-colors duration-150 ${
+        isDark
+          ? activeTab === 'home'
+            ? 'bg-black text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200'
+            : 'bg-[#0a0d14] text-slate-100 selection:bg-amber-500/30 selection:text-amber-200'
+          : 'bg-slate-50 text-slate-900 selection:bg-amber-500/20 selection:text-amber-900'
+      }`}
+    >
+      {/* Nexus AI Focused TopBar */}
+      <NexusTopBar
+        activeTab={activeTab}
+        onNavigateTab={handleNavigateTab}
+        apiKeys={apiKeys}
+        isVaultLocked={isVaultLocked}
+        onToggleVaultLock={handleToggleVaultLock}
+        currentUser={currentUser}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        isAdmin={isAdmin}
+        onOpenAdminModal={() => setIsAdminSubModalOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenCloudDiagnostic={() => setIsCloudDiagnosticOpen(true)}
+        onOpenSidebar={() => setIsStudioNavOpen(true)}
+        onOpenTranscriber={() => setIsTranscriberOpen(true)}
+        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
+        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        isImmersiveMode={isImmersiveMode}
+        onToggleImmersiveMode={() => setIsImmersiveMode((prev) => !prev)}
+      />
+
+      {/* PWA & Mobile Native Install Banner */}
+      <PWAInstallBanner />
+
+      {/* Main Views Router */}
+      <div
+        className={`flex-1 min-h-0 w-full ${
+          ['home', 'orchestrator', 'project_auditor', 'orb'].includes(activeTab)
+            ? `h-[calc(100dvh-3.5rem)] overflow-hidden flex flex-col ${activeTab === 'home' ? 'bg-black' : ''}`
+            : 'pb-20 lg:pb-6'
+        }`}
+      >
+        <AnimatePresence initial={false} mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0.96 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.12 }}
+            className={`w-full min-h-0 ${
+              ['home', 'orchestrator', 'project_auditor', 'orb'].includes(activeTab)
+                ? 'h-full flex-1 flex flex-col overflow-hidden'
+                : ''
+            }`}
+          >
+            {activeTab === 'home' && (
+              <NexusOrbHomeView
+                conversation={currentConv}
+                onUpdateConversation={handleUpdateConversation}
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                selectedModel={currentConv?.model || getOrchestratorLeadModel(apiKeys)}
+                onSelectModel={(m) => handleUpdateConversation({ ...currentConv, model: m })}
+                userEmail={currentUser?.email || undefined}
+                currentUser={currentUser}
+                onOpenAuthModal={() => setIsAuthModalOpen(true)}
+                onOpenAdminModal={() => setIsAdminSubModalOpen(true)}
+                onNavigateTab={handleNavigateTab}
+                onOpenVault={() => handleNavigateTab('api_vault')}
+                onInjectToOrchestrator={handleInjectToOrchestrator}
+              />
+            )}
+
+            {activeTab === 'orchestrator' && (
+              <OrchestratorView
+                conversations={conversations}
+                activeConversationId={activeConvId}
+                onSelectConversation={setActiveConvId}
+                onNewConversation={handleNewConversation}
+                onDeleteConversation={handleDeleteConversation}
+                onUpdateConversation={handleUpdateConversation}
+                onImportConversations={handleImportConversations}
+                onClearAllConversations={handleClearAllConversations}
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                onOpenVault={() => handleNavigateTab('api_vault')}
+                onSaveNote={handleSendToNotes}
+                onOpenPromptsNotes={() => handleNavigateTab('prompts_notes')}
+                onNavigateTab={handleNavigateTab}
+                injectedPrompt={injectedPrompt}
+                injectedModel={injectedModel || studioParams.modelId}
+                onClearInjectedPrompt={() => {
+                  setInjectedPrompt('');
+                  setInjectedModel(null);
+                }}
+                isAdmin={isAdmin}
+                userEmail={currentUser?.email || undefined}
+                onOpenOrb={() => handleNavigateTab('home')}
+                onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+                onOpenRadialWheel={() => setIsRadialWheelOpen(true)}
+              />
+            )}
+
+            {activeTab === 'project_auditor' && (
+              <ProjectAuditorView
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                onSendToNotes={handleSendToNotes}
+                onInjectToOrchestrator={handleInjectToOrchestrator}
+              />
+            )}
+
+            {activeTab === 'creative_studio' && (
+              <CreativeStudioView
+                apiKeys={apiKeys}
+                onSaveApiKey={handleSaveKey}
+                onSendToNotes={handleSendToNotes}
+              />
+            )}
+
+            {activeTab === 'suno_audio' && (
+              <SunoAudioLtxStudioView
+                apiKeys={apiKeys}
+                userEmail={currentUser?.email || undefined}
+                onSendToNotes={handleSendToNotes}
+                onSendToOrchestrator={handleInjectToOrchestrator}
+              />
+            )}
+
+            {activeTab === 'agent_autonomous' && (
+              <AutonomousAgentView
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                onSendToNotes={handleSendToNotes}
+                onSendToOrchestrator={handleInjectToOrchestrator}
+                onNavigateTab={handleNavigateTab}
+              />
+            )}
+
+            {activeTab === 'browser_operator' && (
+              <ManusBrowserOperatorView
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                onSendToNotes={handleSendToNotes}
+                onSendToOrchestrator={handleInjectToOrchestrator}
+                onNavigateTab={handleNavigateTab}
+              />
+            )}
+
+            {activeTab === 'video_viral' && (
+              <VideoViralAnalyzerView
+                apiKeys={apiKeys}
+                userEmail={currentUser?.email || undefined}
+                onSendToNotes={handleSendToNotes}
+                onSendToOrchestrator={handleInjectToOrchestrator}
+                onNavigateTab={handleNavigateTab}
+              />
+            )}
+
+            {activeTab === 'structured_prompt' && (
+              <GoogleStudioStructuredPromptView
+                apiKeys={apiKeys}
+                studioParams={studioParams}
+                onOpenStudioParams={() => setIsStudioParamsOpen(true)}
+                onSendToNotes={handleSendToNotes}
+                onSavePrompt={handleSavePrompt}
+              />
+            )}
+
+            {activeTab === 'skills_academy' && (
+              <SkillsAcademyView
+                apiKeys={apiKeys}
+                userEmail={currentUser?.email || undefined}
+                onNavigateToChatWithPrompt={(prompt, modelId) => handleInjectToOrchestrator(prompt, modelId)}
+              />
+            )}
+
+            {activeTab === 'technical_audit' && (
+              <TechnicalAuditView
+                apiKeys={apiKeys}
+                onOpenVault={() => handleNavigateTab('api_vault')}
+                onNavigateTab={handleNavigateTab}
+                currentUserEmail={currentUser?.email || undefined}
+              />
+            )}
+
+            {activeTab === 'arena' && (
+              <ArenaView
+                apiKeys={apiKeys}
+                onLogExpense={handleLogExpense}
+                userEmail={currentUser?.email || undefined}
+              />
+            )}
+
+            {activeTab === 'api_vault' && (
+              <ApiVaultView
+                apiKeys={apiKeys}
+                currentUser={currentUser}
+                onSaveKey={handleSaveKey}
+                onDeleteKey={handleDeleteKey}
+                onClearAllKeys={handleClearAllKeys}
+                onForceSyncCloud={handleForceSyncApiKeys}
+                onForceRestoreCloud={handleForceRestoreApiKeys}
+                onImportKeys={handleImportKeys}
+                isVaultLocked={isVaultLocked}
+                onToggleVaultLock={handleToggleVaultLock}
+              />
+            )}
+
+            {activeTab === 'budget' && (
+              <TokenEconomyView
+                expenses={expenses}
+                onNavigateTab={handleNavigateTab}
+                onOpenVault={() => handleNavigateTab('api_vault')}
+              />
+            )}
+
+            {activeTab === 'prompts_notes' && (
+              <div className="w-full min-h-0 flex flex-col">
+                <div className="mx-auto max-w-7xl w-full px-4 pt-4 pb-2 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 p-1 rounded-xl bg-white/5 border border-white/10">
+                    <button
+                      onClick={() => setPromptsNotesSubTab('prompts')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        promptsNotesSubTab === 'prompts'
+                          ? 'bg-cyan-500 text-black shadow-md'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Bibliothèque de Prompts
+                    </button>
+                    <button
+                      onClick={() => setPromptsNotesSubTab('notes')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        promptsNotesSubTab === 'notes'
+                          ? 'bg-cyan-500 text-black shadow-md'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Notes &amp; Exports ({notes.length})
+                    </button>
+                  </div>
+                </div>
+                {promptsNotesSubTab === 'prompts' ? (
+                  <PromptLibraryView
+                    prompts={prompts}
+                    onAddPrompt={handleAddPrompt}
+                    onDeletePrompt={handleDeletePrompt}
+                    onSendToOrchestrator={handleUsePrompt}
+                    onNavigateTab={handleNavigateTab}
+                  />
+                ) : (
+                  <NotesView
+                    notes={notes}
+                    onSaveNotes={(updatedNotes) => {
+                      setNotes(updatedNotes);
+                      try {
+                        localStorage.setItem('laptek_saved_notes', JSON.stringify(updatedNotes));
+                      } catch {}
+                    }}
+                    apiKeys={apiKeys}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Fallback protection */}
+            {![
+              'home',
+              'orchestrator',
+              'project_auditor',
+              'creative_studio',
+              'suno_audio',
+              'agent_autonomous',
+              'browser_operator',
+              'video_viral',
+              'structured_prompt',
+              'skills_academy',
+              'technical_audit',
+              'arena',
+              'api_vault',
+              'budget',
+              'prompts_notes',
+            ].includes(activeTab) && (
+              <div className="flex flex-col items-center justify-center h-full min-h-[350px] text-zinc-400 gap-3 p-6 text-center">
+                <p className="text-sm text-zinc-300 font-medium">Espace non trouvé ou en cours de chargement</p>
+                <button
+                  onClick={() => handleNavigateTab('home')}
+                  className="px-4 py-2 rounded-xl bg-cyan-500 text-black text-xs font-bold hover:bg-cyan-400 transition-colors cursor-pointer shadow-md"
+                >
+                  Retourner à l'Accueil
+                </button>
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {/* Bottom Status & Legal Bar - Desktop only, hidden in immersive mode */}
+      {!isImmersiveMode && (
+        <footer
+          className={`hidden md:flex border-t px-4 py-2 text-[11px] items-center justify-between gap-2 transition-colors duration-150 ${
+            isDark
+              ? 'border-white/10 bg-[#0c0e18] text-zinc-400'
+              : 'border-slate-200 bg-slate-100 text-slate-600'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setIsCloudDiagnosticOpen(true)}
+              className="flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 cursor-pointer transition-all bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded-lg border border-emerald-500/30"
+              title="Tester la connexion et l'isolation des sessions Cloud Firestore"
+            >
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-semibold">Cloud Sync Firestore Actif</span>
+              <span className="text-[9px] font-bold uppercase bg-emerald-500/30 text-emerald-300 px-1 rounded">
+                Tester
+              </span>
+            </button>
+            <span className={isDark ? 'text-zinc-600' : 'text-slate-300'}>|</span>
+            <span>
+              Profil actif : <strong className={isDark ? 'text-zinc-200' : 'text-slate-900'}>{currentProfile.name}</strong>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => handleOpenLegal('cgu')}
+              className="hover:text-amber-500 transition-colors"
+            >
+              CGU
+            </button>
+            <span>•</span>
+            <button
+              onClick={() => handleOpenLegal('privacy')}
+              className="hover:text-emerald-500 transition-colors"
+            >
+              Confidentialité & RGPD
+            </button>
+            <span>•</span>
+            <button
+              onClick={() => handleOpenLegal('security')}
+              className="hover:text-cyan-500 transition-colors"
+            >
+              Sécurité des Clés
+            </button>
+            <span>•</span>
+            <button
+              onClick={() => handleOpenLegal('mentions')}
+              className="hover:text-amber-500 transition-colors"
+            >
+              Mentions Légales
+            </button>
+          </div>
+        </footer>
+      )}
+
+
+      {/* Command Palette (⌘K) */}
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onNavigate={handleNavigateTab}
+        onSelectPrompt={(text) => handleInjectToOrchestrator(text)}
+        onSelectModel={(modelId) => handleInjectToOrchestrator('', modelId)}
+        onOpenTranscriber={() => setIsTranscriberOpen(true)}
+        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
+        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        isAdmin={isAdmin}
+      />
+
+      {/* Radial Wheel / Quick Shortcuts Modal */}
+      <RadialActionWheelModal
+        isOpen={isRadialWheelOpen}
+        onClose={() => setIsRadialWheelOpen(false)}
+        onNavigate={handleNavigateTab}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        activeTab={activeTab}
+        isAdmin={isAdmin}
+      />
+
+      {/* Legal Center Modal */}
+      <LegalTermsModal
+        isOpen={isLegalModalOpen}
+        onClose={() => setIsLegalModalOpen(false)}
+        initialTab={legalModalTab}
+        onOpenAccountDeletion={() => setIsAccountDeletionOpen(true)}
+      />
+
+      {/* Profile Switcher Modal */}
+      <ProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        profiles={profiles}
+        currentProfile={currentProfile}
+        onSelectProfile={setCurrentProfile}
+        onCreateProfile={handleCreateProfile}
+        onDeleteProfile={handleDeleteProfile}
+        currentUser={currentUser}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+      />
+
+      {/* Auth & Google Login Modal */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        currentUser={currentUser}
+        onOpenAccountDeletion={() => setIsAccountDeletionOpen(true)}
+        onOpenAdminModal={() => setIsAdminSubModalOpen(true)}
+      />
+
+      {/* Account Deletion & Right to Erasure Modal */}
+      <AccountDeletionModal
+        isOpen={isAccountDeletionOpen}
+        onClose={() => setIsAccountDeletionOpen(false)}
+        currentUser={currentUser}
+        onAccountDeleted={() => setCurrentUser(null)}
+      />
+
+      {/* Changelog & Blog Modal */}
+      <ChangelogBlogModal
+        isOpen={isChangelogOpen}
+        onClose={() => setIsChangelogOpen(false)}
+      />
+
+      {/* Persistent Memory Modal */}
+      <MemoryManagerModal
+        isOpen={isMemoryOpen}
+        onClose={() => setIsMemoryOpen(false)}
+      />
+
+      {/* Global Settings & Configuration Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        apiKeys={apiKeys}
+        isVaultLocked={isVaultLocked}
+        onToggleVaultLock={handleToggleVaultLock}
+        onOpenVaultTab={() => handleNavigateTab('api_vault')}
+        onSaveKey={handleSaveKey}
+        onDeleteKey={handleDeleteKey}
+        currentProfile={currentProfile}
+        onOpenProfileModal={() => setIsProfileModalOpen(true)}
+        onOpenMemory={() => setIsMemoryOpen(true)}
+        onOpenChangelog={() => setIsChangelogOpen(true)}
+        onOpenLegal={handleOpenLegal}
+        currentUser={currentUser}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onOpenAdminSubscriptions={() => setIsAdminSubModalOpen(true)}
+        userSubscription={userSubscription}
+        onNavigateTab={handleNavigateTab}
+        onOpenAccountDeletion={() => setIsAccountDeletionOpen(true)}
+        onOpenCloudDiagnostic={() => setIsCloudDiagnosticOpen(true)}
+      />
+
+      {/* Cloud Session Diagnostic & Isolation Verification Modal */}
+      <CloudSessionDiagnosticModal
+        isOpen={isCloudDiagnosticOpen}
+        onClose={() => setIsCloudDiagnosticOpen(false)}
+        currentUser={currentUser}
+        conversations={conversations}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+      />
+
+      {/* Admin Subscription & Client Management Modal */}
+      {isAdmin && (
+        <AdminSubscriptionModal
+          isOpen={isAdminSubModalOpen}
+          onClose={() => {
+            setIsAdminSubModalOpen(false);
+            if (currentUser) refreshSubscription(currentUser);
+          }}
+          currentUserEmail={currentUser?.email}
+        />
+      )}
+
+      {/* Usage Guide & Interactive Support Chat Modal */}
+      <UsageGuideChatModal
+        isOpen={isUsageGuideOpen}
+        onClose={() => setIsUsageGuideOpen(false)}
+        activeTab={activeTab}
+        setActiveTab={handleNavigateTab}
+        apiKeys={apiKeys}
+        onOpenApiVault={() => handleNavigateTab('api_vault')}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
+
+      {/* Central Enterprise Knowledge Base Modal (LAPTEK) - Réservé Super-Admin */}
+      {isAdmin && (
+        <EnterpriseKnowledgeModal
+          isOpen={isKnowledgeModalOpen}
+          onClose={() => setIsKnowledgeModalOpen(false)}
+          currentUserEmail={currentUser?.email}
+        />
+      )}
+
+      {/* Comprehensive Studio Navigation Drawer (All 14+ Tools & Modules) */}
+      <LaptekStudioNavigationDrawer
+        isOpen={isStudioNavOpen}
+        onClose={() => setIsStudioNavOpen(false)}
+        activeTab={activeTab}
+        onNavigateTab={(tab) => {
+          handleNavigateTab(tab);
+          setIsStudioNavOpen(false);
+        }}
+        onOpenSettings={() => {
+          setIsSettingsOpen(true);
+          setIsStudioNavOpen(false);
+        }}
+        onOpenUsageGuide={() => {
+          setIsUsageGuideOpen(true);
+          setIsStudioNavOpen(false);
+        }}
+      />
+
+      {/* Studio Parameters Drawer */}
+      <LaptekStudioParameterDrawer
+        isOpen={isStudioParamsOpen}
+        onClose={() => setIsStudioParamsOpen(false)}
+        params={studioParams}
+        onChangeParams={setStudioParams}
+        apiKeys={apiKeys}
+        onOpenVault={() => {
+          handleNavigateTab('api_vault');
+          setIsStudioParamsOpen(false);
+        }}
+      />
+
+      {/* Ultra Mobile Bottom Navigation Bar (Smartphone First) */}
+      <LaptekMobileBottomBar
+        activeTab={activeTab}
+        onNavigateTab={handleNavigateTab}
+        onOpenParamsDrawer={() => setIsStudioParamsOpen(true)}
+        onOpenSidebar={() => setIsStudioNavOpen(true)}
+        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
+        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+      />
+
+      {/* NEXUS AI 3D Holographic Fullscreen Immersive Voice Orb (Mobile-First) */}
+      <NexusVoiceOrbScreen
+        isOpen={isJarvisVoiceOpen}
+        onClose={() => setIsJarvisVoiceOpen(false)}
+        conversation={conversations.find((c) => c.id === activeConvId) || conversations[0]}
+        onUpdateConversation={handleUpdateConversation}
+        apiKeys={apiKeys}
+        onLogExpense={handleLogExpense}
+        selectedModel={studioParams.modelId}
+        userEmail={currentUser?.email || undefined}
+        onNavigateTab={handleNavigateTab}
+        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+      />
+
+      {/* Hub Central de tous les Outils d'Origine (Raccourci Alt + O) */}
+      <OriginalToolsHubModal
+        isOpen={isToolsHubOpen}
+        onClose={() => setIsToolsHubOpen(false)}
+        onNavigateTab={handleNavigateTab}
+        onOpenJarvisVoice={() => setIsJarvisVoiceOpen(true)}
+        onOpenTranscriber={() => setIsTranscriberOpen(true)}
+        onOpenKnowledge={() => setIsKnowledgeModalOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenApiVault={() => handleNavigateTab('api_vault')}
+        isAdmin={isAdmin}
+      />
+
+      {/* Dedicated Audio Transcription Modal (gemini-3.5-transcribe) */}
+      <AudioTranscriberModal
+        isOpen={isTranscriberOpen}
+        onClose={() => setIsTranscriberOpen(false)}
+        apiKeys={apiKeys}
+        userEmail={currentUser?.email || undefined}
+        onInsertToChat={(text) => {
+          window.dispatchEvent(
+            new CustomEvent('cockpit_inject_prompt', {
+              detail: {
+                prompt: text,
+                openLivePreview: false,
+                autoSend: false,
+              },
+            })
+          );
+          handleNavigateTab('orchestrator');
+        }}
+        onInsertToNotes={(text) => {
+          const newNote: NoteItem = {
+            id: `note_${Date.now()}`,
+            title: `Note Vocale ${new Date().toLocaleDateString('fr-FR')}`,
+            content: text,
+            updated: Date.now(),
+          };
+          setNotes((prev) => [newNote, ...prev]);
+          handleNavigateTab('prompts_notes');
+        }}
+        onInsertToPromptLibrary={(title, prompt) => {
+          const newPrompt: PromptItem = {
+            id: `prompt_${Date.now()}`,
+            cat: 'custom',
+            title,
+            model: 'gemini-3.5-transcribe',
+            text: prompt,
+            isCustom: true,
+          };
+          setPrompts((prev) => [newPrompt, ...prev]);
+          handleNavigateTab('prompts_notes');
+        }}
+      />
+
+      {/* Permanent Floating Usage Guide & Assistant Launcher */}
+      <button
+        onClick={() => setIsUsageGuideOpen(true)}
+        className={`fixed bottom-16 md:bottom-5 right-4 z-40 items-center gap-2 rounded-full border border-cyan-500/40 bg-[#0d101d]/95 px-3.5 py-2 text-xs font-bold text-cyan-200 shadow-xl backdrop-blur-md hover:bg-cyan-600/20 hover:border-cyan-400 hover:scale-105 transition-all group active:scale-95 ${
+          activeTab === 'orchestrator' ? 'hidden md:flex' : 'flex'
+        }`}
+        title="Ouvrir le Guide Pas à Pas & Chat d'Assistance Dédié"
+        id="floatingUsageGuideBtn"
+      >
+        <span className="relative flex h-2.5 w-2.5">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
+          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-cyan-400" />
+        </span>
+        <HelpCircle className="h-4 w-4 text-cyan-400 group-hover:rotate-12 transition-transform" />
+        <span className="hidden sm:inline">Guide & Chat Support</span>
+      </button>
+    </div>
+  );
+}

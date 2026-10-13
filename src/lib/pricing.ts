@@ -1,0 +1,1821 @@
+import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
+
+export const USD_TO_EUR = 0.92;
+
+export const CAPABILITY_METADATA: Record<
+  ModelCapability,
+  { label: string; icon: string; description: string; tagColor: string }
+> = {
+  text: {
+    label: 'Texte & Chat',
+    icon: '💬',
+    description: 'Conversation, rédaction, synthèse et questions-réponses standard.',
+    tagColor: 'bg-zinc-500/10 text-zinc-300 border-zinc-500/30',
+  },
+  vision: {
+    label: 'Vision & Images',
+    icon: '🖼️',
+    description: 'Ingestion et analyse fine d’images, photos, diagrammes, graphiques et captures.',
+    tagColor: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+  },
+  pdf: {
+    label: 'Docs & PDF',
+    icon: '📄',
+    description: 'Lecture de documents volumineux, contrats, bilans comptables et rapports multi-pages.',
+    tagColor: 'bg-blue-500/10 text-blue-300 border-blue-500/30',
+  },
+  video: {
+    label: 'Vidéo & Clips',
+    icon: '🎬',
+    description: 'Compréhension de flux vidéo, détection d’actions et analyse d’extraits temporels.',
+    tagColor: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+  },
+  audio: {
+    label: 'Audio & Voix',
+    icon: '🎙️',
+    description: 'Transcription et traitement multimodal de messages audio.',
+    tagColor: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
+  },
+  code: {
+    label: 'Code & Dev',
+    icon: '⚡',
+    description: 'Génération de code TypeScript/Python/SQL, architecture, debug et refactoring.',
+    tagColor: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30',
+  },
+  reasoning: {
+    label: 'Raisonnement CoT',
+    icon: '🧠',
+    description: 'Chaîne de pensée approfondie (Deep Think) pour logique complexe, maths et déductions.',
+    tagColor: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+  },
+  web: {
+    label: 'Recherche Web',
+    icon: '🌐',
+    description: 'Recherche Google Grounding en temps réel avec sources vérifiées et actualisées.',
+    tagColor: 'bg-teal-500/10 text-teal-300 border-teal-500/30',
+  },
+  fast: {
+    label: 'Ultra-Rapide',
+    icon: '🚀',
+    description: 'Latence ultra-faible et débit élevé (>150 tokens/seconde).',
+    tagColor: 'bg-lime-500/10 text-lime-300 border-lime-500/30',
+  },
+  long: {
+    label: 'Contexte Long (≥200k)',
+    icon: '📚',
+    description: 'Capacité d’ingérer des livres entiers ou des bases de code complètes en un seul prompt.',
+    tagColor: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30',
+  },
+  imagegen: {
+    label: 'Génération Visuelle',
+    icon: '🎨',
+    description: 'Création d’illustrations et d’images haute résolution.',
+    tagColor: 'bg-pink-500/10 text-pink-300 border-pink-500/30',
+  },
+  streaming: {
+    label: 'Streaming Temps Réel',
+    icon: '🌊',
+    description: 'Génération continue et affichage instantané token par token.',
+    tagColor: 'bg-teal-500/10 text-teal-300 border-teal-500/30',
+  },
+  toolCalling: {
+    label: 'Appel d’Outils (Tools)',
+    icon: '🛠️',
+    description: 'Capacité d’invoquer des fonctions, calculatrices, recherches et APIs externes.',
+    tagColor: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30',
+  },
+  structuredOutput: {
+    label: 'Sortie Structurée (JSON)',
+    icon: '📊',
+    description: 'Respect strict des schémas JSON et formats de données typés.',
+    tagColor: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
+  },
+  imageGeneration: {
+    label: 'Génération d’Images',
+    icon: '🎨',
+    description: 'Création d’images et œuvres graphiques depuis une description textuelle.',
+    tagColor: 'bg-pink-500/10 text-pink-300 border-pink-500/30',
+  },
+  imageEditing: {
+    label: 'Édition d’Images',
+    icon: '🖌️',
+    description: 'Modification, inpainting et transformation d’images existantes.',
+    tagColor: 'bg-violet-500/10 text-violet-300 border-violet-500/30',
+  },
+  videoGeneration: {
+    label: 'Génération Vidéo',
+    icon: '🎥',
+    description: 'Synthèse de séquences vidéo et animations dynamiques.',
+    tagColor: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+  },
+};
+
+export const PROVIDER_METADATA: Partial<
+  Record<
+    AIProviderId,
+    { label: string; emoji: string; region: string; hint: string; hasFreeTier: boolean; directBrowserCORS: boolean; keyUrl: string }
+  >
+> = {
+  gemini: {
+    label: 'Google Gemini (Serveur ou Clé Perso)',
+    emoji: '✨',
+    region: 'Global / UE',
+    hint: 'Prêt à l’emploi via le backend natif de l’application ou votre clé API. Multimodal natif (vision, code, audio, vidéo) avec contexte 1M-2M tokens.',
+    hasFreeTier: true,
+    directBrowserCORS: true,
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  google: {
+    label: 'Google Gemini (Serveur ou Clé Perso)',
+    emoji: '✨',
+    region: 'Global / UE',
+    hint: 'Prêt à l’emploi via le backend natif de l’application ou votre clé API. Multimodal natif (vision, code, audio, vidéo) avec contexte 1M-2M tokens.',
+    hasFreeTier: true,
+    directBrowserCORS: true,
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  openrouter: {
+    label: 'OpenRouter (Catalogue Multi-IA 300+)',
+    emoji: '🔀',
+    region: 'Routage mondial unifié',
+    hint: 'Passerelle universelle donnant accès à 300+ modèles (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Qwen 2.5 Coder, Llama 3.3...) avec une seule clé.',
+    hasFreeTier: true,
+    directBrowserCORS: true,
+    keyUrl: 'https://openrouter.ai/keys',
+  },
+  anthropic: {
+    label: 'Anthropic Claude (3.7 Sonnet & Haiku)',
+    emoji: '🧠',
+    region: 'USA / Global',
+    hint: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet et Claude 3.5 Haiku.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  openai: {
+    label: 'OpenAI (GPT-4o & o3-mini)',
+    emoji: '🟢',
+    region: 'USA / Global',
+    hint: 'Génération de texte et raisonnement scientifique avec GPT-4o, GPT-4o-mini et o3-mini.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://platform.openai.com/api-keys',
+  },
+  deepseek: {
+    label: 'DeepSeek (V3 & R1 Reasoning)',
+    emoji: '🐳',
+    region: 'Asie / Global',
+    hint: 'Raisonnement CoT ouvert (DeepSeek R1) et codage haute précision (DeepSeek V3) à tarif ultra-compétitif.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  mistral: {
+    label: 'Mistral AI (Large 2 & Codestral)',
+    emoji: '🌬️',
+    region: 'France / UE (Souveraineté RGPD)',
+    hint: 'Champion français de l’IA. Modèles souverains Mistral Large 2, Codestral 256k et Ministral pour le code et le raisonnement.',
+    hasFreeTier: true,
+    directBrowserCORS: false,
+    keyUrl: 'https://console.mistral.ai/api-keys',
+  },
+  groq: {
+    label: 'Groq Cloud (Llama 3.3 70B & Mixtral)',
+    emoji: '⚡',
+    region: 'Inférence LPU Haute Vitesse',
+    hint: 'Inférence ultra-rapide (>500 tokens/sec) sur processeurs LPU avec Llama 3.3 70B et Mixtral 8x7B. Quotas gratuits très généreux.',
+    hasFreeTier: true,
+    directBrowserCORS: false,
+    keyUrl: 'https://console.groq.com/keys',
+  },
+  qwen: {
+    label: 'Qwen / DashScope (2.5 Coder & Max)',
+    emoji: '🌐',
+    region: 'Asie / Global',
+    hint: 'Modèles de référence pour le code (Qwen 2.5 Coder 32B) et la logique mathématique.',
+    hasFreeTier: true,
+    directBrowserCORS: false,
+    keyUrl: 'https://dashscope.console.aliyun.com/',
+  },
+  agnes: {
+    label: 'Agnes AI (Agent Intelligent & Multimodal)',
+    emoji: '🌸',
+    region: 'France / Suisse (Zéro Rétention)',
+    hint: 'Orchestration d’agents d’élite, raisonnement scientifique et modèles Agnes 2.5 Flash (512k) avec confidentialité absolue.',
+    hasFreeTier: true,
+    directBrowserCORS: false,
+    keyUrl: 'https://agnes-ai.com/',
+  },
+  venice: {
+    label: 'Venice AI (Zero Censorship & Privacy)',
+    emoji: '🎭',
+    region: 'Suisse / Décentralisé',
+    hint: 'Inférence décentralisée et respect absolu de la vie privée sans conservation des logs.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://venice.ai/settings/api',
+  },
+  pollinations: {
+    label: 'Pollinations AI (Génération Visuelle Libre)',
+    emoji: '🌸',
+    region: 'Global Libre',
+    hint: 'Génération d’images et modèles ouverts en accès libre sans clé requise.',
+    hasFreeTier: true,
+    directBrowserCORS: true,
+    keyUrl: 'https://pollinations.ai/',
+  },
+  krea: {
+    label: 'Krea AI (Génération & Retouche Visuelle)',
+    emoji: '🎨',
+    region: 'Global',
+    hint: 'Studio visuel et génération d’images photoréalistes en temps réel.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://www.krea.ai/',
+  },
+  minimax: {
+    label: 'MiniMax Video & Audio',
+    emoji: '🎬',
+    region: 'Global',
+    hint: 'Synthèse vidéo et audio de qualité cinématographique.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: 'https://www.minimax.io/',
+  },
+  other: {
+    label: 'Clé Personnalisée / Autre API',
+    emoji: '🔑',
+    region: 'Personnalisé',
+    hint: 'Point de terminaison personnalisé ou clé tierce compatible OpenAI / REST.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: '',
+  },
+};
+
+export const MASTER_MODELS_CATALOG: ModelSpec[] = [
+  // ==========================================
+  // 1. GOOGLE GEMINI (API DIRECTE OFFICIELLE)
+  // ==========================================
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash (Chef d’Orchestre IA · Vision Native & 1M Contexte)',
+    provider: 'gemini',
+    caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'web', 'code', 'reasoning'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '1M tokens (1 048 576)',
+    contextWindowNum: 1048576,
+    maxOutputTokens: 8192,
+    speedTps: 220,
+    status: 'available',
+    freeTier: true,
+    rpm: 15,
+    tpm: '1M',
+    rpd: 1500,
+    tpd: 'Infinie (1M ctx max)',
+    priorityOrder: 1,
+    description: 'Chef d’Orchestre Suprême Multimodal (Vision HD, Audio, Vidéo, Code). Analyse de documents massifs jusqu’à 1 Million de tokens, raisonnement cognitif étendu et pilotage/délégation automatique vers toutes les autres API.',
+    pricing: { promptPerM: 0.15, completionPerM: 0.60 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: true,
+      video: true,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'gemini-3.1-pro-preview',
+    label: 'Gemini 3.1 Pro (Google Direct · 2M Contexte · Raisonnement Élite)',
+    provider: 'gemini',
+    caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'code', 'reasoning'],
+    tier: 4,
+    cost: 'cheap',
+    contextWindow: '2M tokens',
+    contextWindowNum: 2097152,
+    maxOutputTokens: 8192,
+    speedTps: 110,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 2,
+    description: 'Modèle de raisonnement maximal avec fenêtre de 2 millions de tokens. Idéal pour l’audit de code massif, la vision complexe et les architectures logicielles lourdes.',
+    pricing: { promptPerM: 1.25, completionPerM: 5.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: true,
+      video: true,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    label: 'Gemini 3.1 Flash Lite (Google Direct · 1M Contexte)',
+    provider: 'gemini',
+    caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'code'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '1M tokens',
+    contextWindowNum: 1048576,
+    maxOutputTokens: 8192,
+    speedTps: 280,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 3,
+    description: 'Inférence ultra-rapide à latence minimale pour interactions en direct, streaming continu et vision rapide.',
+    pricing: { promptPerM: 0.075, completionPerM: 0.30 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: true,
+      video: true,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+
+  // ==========================================
+  // 2. MISTRAL AI (API DIRECTE OFFICIELLE)
+  // ==========================================
+  {
+    id: 'mistral/mistral-large-latest',
+    label: 'Mistral Large 2 (Mistral AI Direct)',
+    provider: 'mistral',
+    caps: ['text', 'code', 'reasoning', 'long'],
+    tier: 4,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 110,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 4,
+    description: 'Modèle souverain français de premier plan. Raisonnement de pointe, multilingue et conformité RGPD.',
+    pricing: { promptPerM: 2.0, completionPerM: 6.0 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'mistral/codestral-latest',
+    label: 'Codestral (Mistral AI Direct · 256K Contexte)',
+    provider: 'mistral',
+    caps: ['text', 'code', 'fast', 'reasoning', 'long'],
+    tier: 3,
+    cost: 'cheap',
+    contextWindow: '256K tokens',
+    contextWindowNum: 256000,
+    maxOutputTokens: 8192,
+    speedTps: 130,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 5,
+    description: 'Modèle de codage de précision par Mistral AI : 80+ langages informatiques et 256k tokens de contexte.',
+    pricing: { promptPerM: 0.30, completionPerM: 0.90 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'mistral/ministral-8b-latest',
+    label: 'Ministral 8B (Mistral AI Direct)',
+    provider: 'mistral',
+    caps: ['text', 'fast', 'code'],
+    tier: 2,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 160,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 6,
+    description: 'Modèle ultra-léger et rapide pour les requêtes courtes, la réécriture et les tâches instantanées.',
+    pricing: { promptPerM: 0.10, completionPerM: 0.10 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: false,
+      toolCalling: true,
+      agent: false,
+    },
+  },
+
+  // ==========================================
+  // 3. OPENROUTER (PASSERELLE UNIVERSELLE)
+  // ==========================================
+  {
+    id: 'openrouter/free',
+    label: 'OpenRouter Free Router (100% Gratuit · Zéro Crédit)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'vision', 'reasoning', 'fast', 'long'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '128K - 1M tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 150,
+    status: 'available',
+    freeTier: true,
+    openRouterTier: 'free_router',
+    priorityOrder: 7,
+    description: 'Routeur 100% gratuit officiel OpenRouter (https://openrouter.ai/openrouter/free). Sélectionne automatiquement parmi les modèles IA gratuits actifs.',
+    pricing: { promptPerM: 0, completionPerM: 0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/auto',
+    label: 'OpenRouter Auto (Routage Dynamique Pro)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'vision', 'reasoning', 'fast', 'long'],
+    tier: 3,
+    cost: 'paid',
+    contextWindow: '128K - 2M tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 140,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_router',
+    priorityOrder: 8,
+    description: 'Routeur intelligent payant OpenRouter achemine dynamiquement chaque requête vers le meilleur modèle selon le prompt.',
+    pricing: { promptPerM: 1.5, completionPerM: 6.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/anthropic/claude-sonnet-5.5',
+    label: 'Claude Sonnet 5.5 (Anthropic Flagship via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long', 'fast'],
+    tier: 4,
+    cost: 'paid',
+    contextWindow: '200K tokens',
+    contextWindowNum: 200000,
+    maxOutputTokens: 16384,
+    speedTps: 120,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 8.5,
+    description: 'Modèle vedette Anthropic : raisonnement hybride de pointe, vision haute fidélité et génération de code d’élite.',
+    pricing: { promptPerM: 3.0, completionPerM: 15.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/openai/gpt-6.1-sol',
+    label: 'GPT-6.1 Sol (OpenAI Flagship via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'code', 'reasoning', 'fast', 'long'],
+    tier: 4,
+    cost: 'paid',
+    contextWindow: '256K tokens',
+    contextWindowNum: 256000,
+    maxOutputTokens: 16384,
+    speedTps: 140,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 8.8,
+    description: 'Modèle frontière OpenAI multi-agents et raisonnement logique profond via OpenRouter.',
+    pricing: { promptPerM: 2.5, completionPerM: 10.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/qwen/qwen3.8-27b:free',
+    label: 'Qwen 3.8 27B Free (OpenRouter Free Tier)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'reasoning', 'fast', 'long'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '262K tokens',
+    contextWindowNum: 262144,
+    maxOutputTokens: 8192,
+    speedTps: 180,
+    status: 'available',
+    freeTier: true,
+    openRouterTier: 'free_model',
+    priorityOrder: 7.2,
+    description: 'Modèle Alibaba Qwen 3.8 27B 100% gratuit en direct sur OpenRouter. Excellent en code, synthèse et français.',
+    pricing: { promptPerM: 0, completionPerM: 0 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/nvidia/nemotron-3.5-lightning:free',
+    label: 'Nemotron 3.5 Lightning Free (NVIDIA 1M tokens · OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'reasoning', 'fast', 'long'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '1M tokens',
+    contextWindowNum: 1000000,
+    maxOutputTokens: 8192,
+    speedTps: 220,
+    status: 'available',
+    freeTier: true,
+    openRouterTier: 'free_model',
+    priorityOrder: 7.4,
+    description: 'Modèle NVIDIA Nemotron 3.5 Lightning à vitesse fulgurante et contexte géant de 1 million de tokens, 100% gratuit.',
+    pricing: { promptPerM: 0, completionPerM: 0 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/anthropic/claude-3.7-sonnet',
+    label: 'Claude 3.7 Sonnet (Anthropic via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long'],
+    tier: 4,
+    cost: 'paid',
+    contextWindow: '200K tokens',
+    contextWindowNum: 200000,
+    maxOutputTokens: 8192,
+    speedTps: 100,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 9,
+    description: 'Réflexion hybride de pointe (Thinking) et excellence en ingénierie de code via la passerelle OpenRouter.',
+    pricing: { promptPerM: 3.0, completionPerM: 15.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/anthropic/claude-3.5-sonnet',
+    label: 'Claude 3.5 Sonnet (Anthropic via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long'],
+    tier: 4,
+    cost: 'paid',
+    contextWindow: '200K tokens',
+    contextWindowNum: 200000,
+    maxOutputTokens: 8192,
+    speedTps: 90,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 10,
+    description: 'Référence éprouvée pour le développement web, l’architecture et la rédaction via OpenRouter.',
+    pricing: { promptPerM: 3.0, completionPerM: 15.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/openai/gpt-4o',
+    label: 'GPT-4o (OpenAI via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long', 'fast'],
+    tier: 3,
+    cost: 'paid',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 110,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 11,
+    description: 'Modèle multimodal phare d’OpenAI pour vision, calcul et logique générale accessible via clé OpenRouter.',
+    pricing: { promptPerM: 2.50, completionPerM: 10.0 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/openai/o3-mini',
+    label: 'o3-mini (OpenAI via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'reasoning', 'long'],
+    tier: 4,
+    cost: 'cheap',
+    contextWindow: '200K tokens',
+    contextWindowNum: 200000,
+    maxOutputTokens: 16384,
+    speedTps: 80,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 12,
+    description: 'Moteur de raisonnement profond pour sciences, mathématiques et programmation via OpenRouter.',
+    pricing: { promptPerM: 1.10, completionPerM: 4.40 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/deepseek/deepseek-r1',
+    label: 'DeepSeek R1 (DeepSeek via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'reasoning', 'long'],
+    tier: 4,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 70,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 13,
+    description: 'Champion open-weights du raisonnement mathématique et de la chaîne de pensée (CoT) via OpenRouter.',
+    pricing: { promptPerM: 0.55, completionPerM: 2.19 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/deepseek/deepseek-chat',
+    label: 'DeepSeek V3 (DeepSeek via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'fast', 'long'],
+    tier: 2,
+    cost: 'cheap',
+    contextWindow: '64K tokens',
+    contextWindowNum: 64000,
+    maxOutputTokens: 8192,
+    speedTps: 130,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 14,
+    description: 'Modèle généraliste ultra-économique pour rédaction et code via OpenRouter.',
+    pricing: { promptPerM: 0.14, completionPerM: 0.28 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',
+    label: 'Llama 3.3 70B Instruct (Free OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'reasoning', 'long', 'fast'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 130,
+    status: 'available',
+    freeTier: true,
+    openRouterTier: 'free_model',
+    priorityOrder: 15,
+    description: 'Modèle Meta Llama 3.3 70B de référence pour le raisonnement et l’analyse générale. 100% gratuit.',
+    pricing: { promptPerM: 0, completionPerM: 0 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/qwen/qwen-2.5-coder-32b-instruct',
+    label: 'Qwen 2.5 Coder 32B (Qwen via OpenRouter)',
+    provider: 'openrouter',
+    caps: ['text', 'code', 'fast', 'long'],
+    tier: 2,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 130,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 16,
+    description: 'Spécialiste de la génération de code TypeScript, React, Python et des architectures d’applications.',
+    pricing: { promptPerM: 0.15, completionPerM: 0.45 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+
+  // ==========================================
+  // 4. GROQ LPU & LOCAL / UTILITAIRE
+  // ==========================================
+  {
+    id: 'groq/llama-3.3-70b-versatile',
+    label: 'Llama 3.3 70B (Groq LPU Ultra-Rapide)',
+    provider: 'groq',
+    caps: ['text', 'code', 'fast', 'reasoning', 'long'],
+    tier: 2,
+    cost: 'free',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 500,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 17,
+    description: 'Inférence instantanée sur processeurs Groq LPU (> 500 tokens/seconde) avec quota gratuit généreux.',
+    pricing: { promptPerM: 0.59, completionPerM: 0.79 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'groq/mixtral-8x7b-32768',
+    label: 'Mixtral 8x7B (Groq LPU · 32k Contexte)',
+    provider: 'groq',
+    caps: ['text', 'code', 'fast', 'reasoning'],
+    tier: 2,
+    cost: 'free',
+    contextWindow: '32K tokens',
+    contextWindowNum: 32000,
+    maxOutputTokens: 8192,
+    speedTps: 450,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 18,
+    description: 'Mixture-of-Experts 8x7B exécuté sur Groq LPU avec débit élevé et quota gratuit généreux.',
+    pricing: { promptPerM: 0.24, completionPerM: 0.24 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+
+  // ==========================================
+  // 5. AGNES AI (AGENT INTELLIGENT & CONFIDENTIEL)
+  // ==========================================
+  {
+    id: 'agnes/agnes-2.5-flash',
+    label: 'Agnes 2.5 Flash (Agnes AI · 512k Contexte)',
+    provider: 'agnes',
+    caps: ['text', 'code', 'fast', 'long', 'reasoning'],
+    tier: 1,
+    cost: 'cheap',
+    contextWindow: '512K tokens',
+    contextWindowNum: 512000,
+    maxOutputTokens: 8192,
+    speedTps: 160,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 19,
+    description: 'Modèle agile d’Agnes AI pour la co-édition, les agents d’élite et le traitement multimodal avec zéro rétention de données.',
+    pricing: { promptPerM: 0.15, completionPerM: 0.60 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'agnes/Agnes-3.0-Flash',
+    label: 'Agnes 3.0 Flash (Agnes AI · Raisonnement Avancé)',
+    provider: 'agnes',
+    caps: ['text', 'code', 'reasoning', 'vision', 'long'],
+    tier: 3,
+    cost: 'cheap',
+    contextWindow: '512K tokens',
+    contextWindowNum: 512000,
+    maxOutputTokens: 8192,
+    speedTps: 130,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 20,
+    description: 'Raisonnement scientifique et coordination multi-agents haute précision sous politique de confidentialité stricte.',
+    pricing: { promptPerM: 0.40, completionPerM: 1.20 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'pollinations/openai-fast',
+    label: 'Pollinations AI (Gratuit Fallback)',
+    provider: 'pollinations',
+    caps: ['text', 'fast'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '16K tokens',
+    contextWindowNum: 16000,
+    maxOutputTokens: 4096,
+    speedTps: 140,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 21,
+    description: 'Secours 100% gratuit sans clé requise en cas d’indisponibilité temporaire des autres providers.',
+    pricing: { promptPerM: 0, completionPerM: 0 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: false,
+      toolCalling: false,
+      agent: false,
+    },
+  },
+];
+
+export function calculateCostEur(
+  modelId: string,
+  promptTokens: number = 0,
+  completionTokens: number = 0
+): number {
+  const model = MASTER_MODELS_CATALOG.find((m) => m.id === modelId);
+  if (!model || !model.pricing || model.cost === 'free') return 0;
+  const costUsd =
+    (promptTokens / 1_000_000) * model.pricing.promptPerM +
+    (completionTokens / 1_000_000) * model.pricing.completionPerM;
+  return Number((costUsd * USD_TO_EUR).toFixed(5));
+}
+
+// Filter and Sort Models Engine
+export function filterAndSortModels(
+  models: ModelSpec[],
+  options: {
+    search?: string;
+    capability?: ModelCapability | 'all';
+    provider?: string | 'all';
+    sort?: ModelSortOption;
+  }
+): ModelSpec[] {
+  const { search = '', capability = 'all', provider = 'all', sort = 'recommended' } = options;
+
+  let filtered = [...models];
+
+  // 1. Search Query filter (name, id, description, context, support URL paste like https://openrouter.ai/openrouter/free)
+  if (search.trim()) {
+    let q = search.toLowerCase().trim();
+    if (q.startsWith('https://openrouter.ai/')) {
+      q = q.replace('https://openrouter.ai/', '');
+    } else if (q.startsWith('http://openrouter.ai/')) {
+      q = q.replace('http://openrouter.ai/', '');
+    }
+    filtered = filtered.filter(
+      (m) =>
+        m.label.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.provider.toLowerCase().includes(q) ||
+        m.caps.some((c) => c.toLowerCase().includes(q))
+    );
+  }
+
+  // 2. Capability filter
+  if (capability && capability !== 'all') {
+    filtered = filtered.filter((m) => m.caps.includes(capability));
+  }
+
+  // 3. Provider filter
+  if (provider && provider !== 'all') {
+    if (provider === 'openrouter_free') {
+      filtered = filtered.filter(
+        (m) =>
+          m.provider === 'openrouter' &&
+          (m.freeTier ||
+            m.openRouterTier === 'free_router' ||
+            m.openRouterTier === 'free_model' ||
+            m.id === 'openrouter/free' ||
+            m.id.endsWith(':free'))
+      );
+    } else if (provider === 'openrouter_paid') {
+      filtered = filtered.filter(
+        (m) =>
+          m.provider === 'openrouter' &&
+          !m.freeTier &&
+          m.openRouterTier !== 'free_router' &&
+          m.openRouterTier !== 'free_model' &&
+          m.id !== 'openrouter/free' &&
+          !m.id.endsWith(':free')
+      );
+    } else {
+      filtered = filtered.filter((m) => m.provider === provider);
+    }
+  }
+
+  // 4. Sort
+  filtered.sort((a, b) => {
+    if (sort === 'name') {
+      return a.label.localeCompare(b.label);
+    }
+    if (sort === 'price_asc') {
+      const priceA = a.pricing?.promptPerM ?? (a.cost === 'free' ? 0 : 99);
+      const priceB = b.pricing?.promptPerM ?? (b.cost === 'free' ? 0 : 99);
+      return priceA - priceB;
+    }
+    if (sort === 'context_desc') {
+      const ctxA = a.contextWindowNum || parseInt(a.contextWindow, 10) * 1000 || 0;
+      const ctxB = b.contextWindowNum || parseInt(b.contextWindow, 10) * 1000 || 0;
+      return ctxB - ctxA;
+    }
+    if (sort === 'speed_desc') {
+      const spdA = a.speedTps || (a.caps.includes('fast') ? 150 : 80);
+      const spdB = b.speedTps || (b.caps.includes('fast') ? 150 : 80);
+      return spdB - spdA;
+    }
+    // 'recommended' default: Gemini / top models first, then tier
+    if (a.id === 'gemini-3.8-flash') return -1;
+    if (b.id === 'gemini-3.8-flash') return 1;
+    return (b.tier || 1) - (a.tier || 1);
+  });
+
+  return filtered;
+}
+
+// CUSTOM DYNAMIC MODEL PRIORITY ORDER MANAGEMENT & CONDUCTOR (CHEF D'ORCHESTRE)
+// Hiérarchie de basculement prioritaire : Gemini 3.8 Flash (Direct) > OpenRouter Free > Groq > Mistral
+const DEFAULT_PRIORITY_ORDER = [
+  'gemini-3.8-flash',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-flash-lite',
+  'openrouter/free',
+  'openrouter/meta-llama/llama-3.3-70b-instruct:free',
+  'groq/llama-3.3-70b-versatile',
+  'mistral/codestral-latest',
+  'openrouter/anthropic/claude-3.7-sonnet',
+  'openrouter/deepseek/deepseek-r1',
+  'openrouter/openai/gpt-4o',
+];
+
+export interface ChefPreset {
+  id: string;
+  name: string;
+  provider: string;
+  badge: string;
+  desc: string;
+  freeOrPaid: 'free' | 'paid' | 'byok';
+  avatar: string;
+  recommendedRole: string;
+}
+
+export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
+  {
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash (Google Direct)',
+    provider: 'Google AI Direct',
+    badge: 'Chef Vision & 1M Tokens · Gratuit',
+    desc: 'Vision multimodale haute fidélité (images, UI, schémas, graphiques, vidéo), 1 million de tokens de contexte, raisonnement cognitif étendu et coordination temps-réel de toutes les autres API spécialisées.',
+    freeOrPaid: 'free',
+    avatar: '🌐',
+    recommendedRole: 'Chef d’Orchestre Suprême (Vision, 1M Tokens, Gratuit & Raisonnement)',
+  },
+  {
+    id: 'gemini-3.1-pro-preview',
+    name: 'Gemini 3.1 Pro (Google Direct)',
+    provider: 'Google AI Direct',
+    badge: 'Grand Raisonnement (2M)',
+    desc: 'Fenêtre de contexte géante (2M tokens), vision complexe, architecture logicielle lourde.',
+    freeOrPaid: 'paid',
+    avatar: '👑',
+    recommendedRole: 'Chef de grands projets & vision avancée',
+  },
+  {
+    id: 'mistral/mistral-large-latest',
+    name: 'Mistral Large 2 (Mistral AI Direct)',
+    provider: 'Mistral AI',
+    badge: 'Souveraineté EU & Précision',
+    desc: 'Excellence linguistique en français, logique poussée et respect strict de la confidentialité.',
+    freeOrPaid: 'paid',
+    avatar: '🌬️',
+    recommendedRole: 'Chef souverain & conformité RGPD',
+  },
+  {
+    id: 'mistral/codestral-latest',
+    name: 'Codestral (Mistral AI Direct)',
+    provider: 'Mistral AI',
+    badge: 'Expert Code & 256K Contexte',
+    desc: 'Spécialiste de la génération de code, du refactoring et de l’analyse d’architecture.',
+    freeOrPaid: 'paid',
+    avatar: '⚡',
+    recommendedRole: 'Chef d’ingénierie logicielle & code',
+  },
+  {
+    id: 'openrouter/free',
+    name: 'OpenRouter Free Cascade',
+    provider: 'OpenRouter Gateway',
+    badge: '100% Zéro Token Payant',
+    desc: 'Cascade automatique sur les meilleurs modèles gratuits (Llama 3.3, Qwen 2.5, Gemma, DeepSeek).',
+    freeOrPaid: 'free',
+    avatar: '🆓',
+    recommendedRole: 'Chef économique 100% gratuit',
+  },
+  {
+    id: 'openrouter/auto',
+    name: 'OpenRouter Auto Router',
+    provider: 'OpenRouter Gateway',
+    badge: 'Routage Dynamique IA',
+    desc: 'Sélection dynamique automatique du meilleur modèle (+300 modèles) selon le prompt et le contexte.',
+    freeOrPaid: 'paid',
+    avatar: '🧭',
+    recommendedRole: 'Chef universel auto-adaptatif',
+  },
+  {
+    id: 'openrouter/anthropic/claude-3.7-sonnet',
+    name: 'Claude 3.7 Sonnet (via OpenRouter)',
+    provider: 'OpenRouter / Anthropic',
+    badge: 'Maître Architecte (Thinking)',
+    desc: 'Capacité de réflexion hybride de pointe, parfait pour diriger et ordonner du code complexe.',
+    freeOrPaid: 'paid',
+    avatar: '🎭',
+    recommendedRole: 'Chef haute précision & architecture logicielle',
+  },
+  {
+    id: 'openrouter/deepseek/deepseek-r1',
+    name: 'DeepSeek R1 (via OpenRouter)',
+    provider: 'OpenRouter / DeepSeek',
+    badge: 'Raisonnement Économique',
+    desc: 'Chaîne de pensée approfondie (Chain-of-Thought) et déductions logiques complexes.',
+    freeOrPaid: 'paid',
+    avatar: '🧠',
+    recommendedRole: 'Chef logique pure & analyse mathématique',
+  },
+  {
+    id: 'openrouter/openai/gpt-4o',
+    name: 'GPT-4o (via OpenRouter)',
+    provider: 'OpenRouter / OpenAI',
+    badge: 'Rigueur & Synthèse',
+    desc: 'Standard industriel pour la rigueur logique et les instructions complexes.',
+    freeOrPaid: 'paid',
+    avatar: '💼',
+    recommendedRole: 'Chef de projet & gouvernance',
+  },
+  {
+    id: 'groq/llama-3.3-70b-versatile',
+    name: 'Llama 3.3 70B (Groq LPU)',
+    provider: 'Groq',
+    badge: 'Ultra-Vitesse (Gratuit)',
+    desc: 'Vitesse de dispatch instantanée (>500 t/s) avec quotas gratuits très généreux.',
+    freeOrPaid: 'free',
+    avatar: '⚡',
+    recommendedRole: 'Chef ultra-réactif sans coût',
+  },
+];
+
+/**
+ * Reads all stored API keys across partitions to detect possessed credentials.
+ * Consolidates all partitions and merges non-empty credentials so no key is missed.
+ */
+export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
+  if (typeof window === 'undefined') return [];
+  const merged: ApiKeyRecord[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const storageKey = localStorage.key(i);
+      if (
+        storageKey &&
+        (storageKey.startsWith('cockpit_api_keys') ||
+          storageKey === 'nexus_api_vault_keys' ||
+          storageKey === 'laptek_api_keys')
+      ) {
+        const val = localStorage.getItem(storageKey);
+        if (val) {
+          try {
+            const parsed = JSON.parse(val);
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (item && item.key && typeof item.key === 'string' && item.key.trim().length > 0) {
+                  const existingIdx = merged.findIndex(
+                    (m) => m.provider === item.provider || m.id === item.id
+                  );
+                  if (existingIdx >= 0) {
+                    merged[existingIdx] = { ...merged[existingIdx], ...item };
+                  } else {
+                    merged.push(item);
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+    }
+  } catch {}
+  return merged;
+}
+
+/**
+ * Returns the user-designated Chef d'Orchestre (lead orchestrator model).
+ * S'adapte dynamiquement aux clés possédées : si l'utilisateur possède une clé OpenRouter
+ * sans clé Gemini, le Chef bascule IMMÉDIATEMENT sur OpenRouter sans jamais bloquer sur Gemini !
+ */
+export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
+  const hasProvidedKeys = apiKeys && apiKeys.some((k) => k.key && k.key.trim().length > 0);
+  const keys = hasProvidedKeys ? apiKeys! : getStoredApiKeysFromStorage();
+
+  const hasGoogleKey = keys.some(
+    (k) => (k.provider === 'google' || k.provider === 'gemini') && k.key?.trim()
+  );
+  const hasOpenRouterKey = keys.some(
+    (k) => k.provider === 'openrouter' && k.key?.trim()
+  );
+  const hasGroqKey = keys.some((k) => k.provider === 'groq' && k.key?.trim());
+  const hasMistralKey = keys.some((k) => k.provider === 'mistral' && k.key?.trim());
+  const hasAgnesKey = keys.some((k) => k.provider === 'agnes' && k.key?.trim());
+
+  // Helper pour désigner le meilleur chef alternatif si Gemini n'a pas de clé
+  const getBestAlternativeLead = (): string => {
+    if (hasOpenRouterKey) return 'openrouter/auto';
+    if (hasGroqKey) return 'groq/llama-3.3-70b-versatile';
+    if (hasMistralKey) return 'mistral/codestral-latest';
+    if (hasAgnesKey) return 'agnes/agnes-2.5-flash';
+    return 'openrouter/free';
+  };
+
+  try {
+    const saved = localStorage.getItem('cockpit_orchestrator_lead_model');
+    if (saved && saved.trim()) {
+      const clean = saved.trim();
+      // Si le modèle sauvegardé impose Gemini mais que l'utilisateur n'a pas de clé Gemini,
+      // basculer obligatoirement et immédiatement vers la clé possédée !
+      if (clean.includes('gemini') && !hasGoogleKey) {
+        return getBestAlternativeLead();
+      }
+      return clean;
+    }
+  } catch {}
+
+  // Si pas de clé Gemini mais présence d'autres clés, le Chef s'adapte automatiquement
+  if (!hasGoogleKey) {
+    return getBestAlternativeLead();
+  }
+
+  // Si clé Gemini disponible
+  return 'gemini-3.8-flash';
+}
+
+/**
+ * Updates the user-designated Chef d'Orchestre (lead orchestrator model).
+ * Also re-prioritizes this model to position #0 in the global priority order.
+ */
+export function setOrchestratorLeadModel(modelId: string): void {
+  try {
+    const cleanId = (modelId || '').trim();
+    if (!cleanId) return;
+    localStorage.setItem('cockpit_orchestrator_lead_model', cleanId);
+    const currOrder = getCustomModelPriorityOrder().filter((m) => m !== cleanId);
+    saveCustomModelPriorityOrder([cleanId, ...currOrder]);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('cockpit_orchestrator_lead_changed', { detail: { leadModel: cleanId } })
+      );
+    }
+  } catch {}
+}
+
+/**
+ * Check if the Chef d'Orchestre delegation mode is enabled (default: true).
+ * When enabled, the Chef decomposes the task and commands specialized/free worker APIs,
+ * preserving the Chef's personal token quota.
+ */
+export function isChefDelegationModeEnabled(): boolean {
+  try {
+    const val = localStorage.getItem('cockpit_chef_delegation_mode');
+    if (val === 'false') return false;
+  } catch {}
+  return true; // Active par défaut pour préserver les crédits du Chef
+}
+
+export function setChefDelegationMode(enabled: boolean): void {
+  try {
+    localStorage.setItem('cockpit_chef_delegation_mode', String(enabled));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('cockpit_chef_delegation_changed', { detail: { enabled } })
+      );
+    }
+  } catch {}
+}
+
+/**
+ * Fallback Chef used automatically if the primary Chef runs out of credits or 429 quota.
+ */
+export function getChefFallbackModel(): string {
+  try {
+    const saved = localStorage.getItem('cockpit_chef_fallback_model');
+    if (saved && saved.trim()) return saved.trim();
+  } catch {}
+  return 'gemini-3.8-flash';
+}
+
+export function setChefFallbackModel(modelId: string): void {
+  try {
+    const clean = (modelId || '').trim();
+    if (clean) {
+      localStorage.setItem('cockpit_chef_fallback_model', clean);
+    }
+  } catch {}
+}
+
+export function getCustomModelPriorityOrder(): string[] {
+  try {
+    const saved = localStorage.getItem('cockpit_model_priority_order');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    // ignore
+  }
+  return DEFAULT_PRIORITY_ORDER;
+}
+
+export function saveCustomModelPriorityOrder(order: string[]): void {
+  try {
+    localStorage.setItem('cockpit_model_priority_order', JSON.stringify(order));
+  } catch (err) {
+    // ignore
+  }
+}
+
+export function getOrderedModelsCatalog(catalog: ModelSpec[] = MASTER_MODELS_CATALOG): ModelSpec[] {
+  const customOrder = getCustomModelPriorityOrder();
+  const list = [...catalog];
+  list.sort((a, b) => {
+    const idxA = customOrder.indexOf(a.id);
+    const idxB = customOrder.indexOf(b.id);
+    const posA = idxA !== -1 ? idxA : (a.priorityOrder ?? 99);
+    const posB = idxB !== -1 ? idxB : (b.priorityOrder ?? 99);
+    return posA - posB;
+  });
+  return list;
+}
+
+// YOUTUBE LINK EXTRACTION HELPER
+export function parseYouTubeLinkData(input: string): { isYouTube: boolean; videoId?: string; cleanUrl?: string } {
+  const ytRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+  const match = input.match(ytRegex);
+  if (match && match[1]) {
+    return {
+      isYouTube: true,
+      videoId: match[1],
+      cleanUrl: `https://www.youtube.com/watch?v=${match[1]}`,
+    };
+  }
+  return { isYouTube: false };
+}
+
+// SMART AUTO-ROUTING & CHEF D'ORCHESTRE DELEGATION ENGINE
+export interface SmartRouteDecision {
+  category: string;
+  reason: string;
+  recommendedModelId: string;
+  fallbackChain: string[];
+  provider: AIProviderId | string;
+  detectedCaps: ModelCapability[];
+  confidence: number;
+  explanation: string;
+  leadModel?: string;
+  workerModel?: string;
+  isDelegated?: boolean;
+  tokenSavingsStrategy?: string;
+  estimatedTokensSaved?: number;
+}
+
+export function determineSmartAutoRoute(
+  prompt: string,
+  attachments: Attachment[] = [],
+  apiKeys: ApiKeyRecord[] = [],
+  catalog: ModelSpec[] = MASTER_MODELS_CATALOG,
+  explicitLeadModel?: string
+): SmartRouteDecision {
+  const text = (prompt || '').toLowerCase();
+  const activeLead = explicitLeadModel || getOrchestratorLeadModel(apiKeys);
+  const isDelegationActive = isChefDelegationModeEnabled();
+
+  const findProviderForModel = (modelId: string): AIProviderId | string => {
+    const spec = catalog.find((m) => m.id === modelId);
+    if (spec?.provider) return spec.provider;
+    if (modelId.startsWith('openrouter/')) return 'openrouter';
+    if (modelId.startsWith('groq/')) return 'groq';
+    if (modelId.startsWith('mistral/')) return 'mistral';
+    if (modelId.startsWith('deepseek/')) return 'deepseek';
+    if (modelId.startsWith('anthropic/')) return 'anthropic';
+    if (modelId.includes('gemini')) return 'gemini';
+    return 'openrouter';
+  };
+
+  const leadProvider = findProviderForModel(activeLead);
+
+  // Available worker keys in vault
+  const hasGoogle = apiKeys.some((k) => (k.provider === 'google' || k.provider === 'gemini') && k.key?.trim());
+  const hasGroq = apiKeys.some((k) => k.provider === 'groq' && k.key?.trim());
+  const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
+  const hasMistral = apiKeys.some((k) => k.provider === 'mistral' && k.key?.trim());
+  const hasDeepSeek = apiKeys.some((k) => k.provider === 'deepseek' && k.key?.trim());
+  const hasQwen = apiKeys.some((k) => (k.provider === 'qwen' || (k.service || '').toLowerCase().includes('qwen') || (k.service || '').toLowerCase().includes('dashscope')) && k.key?.trim());
+
+  // Fast helper for worker selection - respects available keys to avoid failover loops
+  const pickBestWorker = (preferCode: boolean, preferSpeed: boolean): string => {
+    if (!isDelegationActive) return activeLead;
+    if (preferCode) {
+      if (hasOpenRouter) return 'openrouter/auto';
+      if (hasDeepSeek) return 'deepseek/deepseek-chat';
+      if (hasMistral) return 'mistral/codestral-2501';
+      if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+      if (hasQwen) return 'qwen/qwen3.8-max';
+      return activeLead;
+    }
+    if (preferSpeed) {
+      if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+      if (hasOpenRouter) return 'openrouter/auto';
+      return activeLead;
+    }
+    // General / balanced
+    if (hasOpenRouter) return 'openrouter/auto';
+    if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+    if (hasDeepSeek) return 'deepseek/deepseek-chat';
+    if (hasMistral) return 'mistral/codestral-2501';
+    return activeLead;
+  };
+
+  const hasVideo = attachments.some(
+    (a) => a.mediaKind === 'video' || (a.type && a.type.startsWith('video/')) || (a.frames && a.frames.length > 0) || text.includes('.mp4') || text.includes('vidéo') || text.includes('video')
+  );
+  const hasAudio = attachments.some(
+    (a) => a.mediaKind === 'audio' || (a.type && a.type.startsWith('audio/')) || text.includes('chanson') || text.includes('audio') || text.includes('musique') || text.includes('mp3')
+  );
+  const hasImages = attachments.some(
+    (a) => a.mediaKind === 'image' || (a.dataUrl && a.dataUrl.startsWith('data:image/')) || (a.type && a.type.startsWith('image/'))
+  );
+  const hasPdfOrDocs = attachments.some(
+    (a) => a.mediaKind === 'pdf' || a.mediaKind === 'doc' || a.mediaKind === 'sheet' || (a.text && a.text.length > 10000)
+  );
+
+  const hasPdfNative = attachments.some(
+    (a) => a.mediaKind === 'pdf' || (a.type && a.type.includes('pdf')) || (a.name && a.name.toLowerCase().endsWith('.pdf'))
+  );
+
+  if (hasPdfNative) {
+    const worker = isDelegationActive ? 'openrouter/free' : activeLead;
+    return {
+      category: 'Lecture Native de PDF (Base64)',
+      reason: 'Document PDF natif détecté. Traité sous la supervision du Chef d\'Orchestre.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: isDelegationActive && worker !== activeLead,
+      tokenSavingsStrategy: "Forfait Chef d'Orchestre préservé via délégation d'extraction",
+      estimatedTokensSaved: 2000,
+      fallbackChain: [
+        worker,
+        activeLead,
+        'gemini-3.8-flash',
+        'openrouter/google/gemma-4-31b-it:free',
+        'openrouter/free',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['pdf', 'long', 'vision'],
+      confidence: 0.99,
+      explanation: isDelegationActive
+        ? `Chef d'Orchestre (${activeLead}) ➔ Délégation ouvrier (${worker}) pour absorber la lecture lourde sans vider les jetons du Chef.`
+        : `Routage direct Chef (${activeLead}).`,
+    };
+  }
+
+  const ytInfo = parseYouTubeLinkData(prompt);
+
+  const isCode =
+    /\b(code|bug|debug|function|fonction|script|api|sql|database|query|python|javascript|typescript|react|html|css|component|refactor|regex|curl|interface|class|enum|git|docker|repository|repo|dossier|fichiers|projet)\b/i.test(
+      text
+    ) ||
+    /```[\s\S]*```/.test(prompt) ||
+    text.includes('import ') ||
+    text.includes('const ') ||
+    text.includes('def ') ||
+    text.includes('select ') ||
+    text.includes('create table');
+
+  const isProjectRepo =
+    /\b(projet|dossier|repository|repo|architecture|fichiers|multi-fichiers|auditer|refactorer le projet)\b/i.test(text);
+
+  const isSocialMedia =
+    /\b(instagram|tiktok|linkedin|twitter|x\.com|facebook|post|tweet|story|reels|shorts)\b/i.test(text);
+
+  const isCasualChat =
+    !isCode &&
+    !isProjectRepo &&
+    !hasVideo &&
+    !hasAudio &&
+    !hasImages &&
+    !hasPdfNative &&
+    !ytInfo.isYouTube &&
+    (/^(bonjour|salut|coucou|hello|hi|hey|bonsoir|qui es[- ]tu|comment (vas[- ]tu|tu vas|ca va|ça va)|merci|tu peux m'aider|présente[- ]toi|parle[- ]moi|raconte|dis[- ]moi|que peux[- ]tu faire)\b/i.test(
+      text.trim()
+    ) || (text.trim().length > 0 && text.trim().length < 60 && !text.includes('{') && !text.includes('(')));
+
+  // 0. NATURAL HUMAN CONVERSATION / LIVE 3.8
+  if (isCasualChat) {
+    const worker = hasGoogle ? 'gemini-3.8-flash' : activeLead;
+    return {
+      category: '💬 Dialogue Humain & Voix Live 3.8',
+      reason: 'Échange naturel direct avec l\'Orbe Live 3.8. Réponse chaleureuse, empathique et fluide.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: false,
+      tokenSavingsStrategy: "Conversation directe ultra-fluide à faible latence",
+      estimatedTokensSaved: 500,
+      fallbackChain: [
+        worker,
+        activeLead,
+        'gemini-3.8-flash',
+        'openrouter/auto',
+        'groq/llama-3.3-70b-versatile',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['text', 'fast'],
+      confidence: 0.99,
+      explanation: `Conversation naturelle en direct : KAI Live 3.8 engage un dialogue humain fluide et interactif.`,
+    };
+  }
+
+  // 1. YOUTUBE SPECIFIC ROUTING
+  if (ytInfo.isYouTube) {
+    const worker = isDelegationActive ? pickBestWorker(false, true) : activeLead;
+    return {
+      category: 'Analyse YouTube & Vidéo Web',
+      reason: `Lien YouTube détecté (${ytInfo.videoId}). Analyse déléguée sous commandement du Chef.`,
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: isDelegationActive && worker !== activeLead,
+      tokenSavingsStrategy: "Forfait Chef préservé (extraction déléguée)",
+      estimatedTokensSaved: 1500,
+      fallbackChain: [
+        worker,
+        activeLead,
+        'openrouter/free',
+        'gemini-3.8-flash',
+        'groq/llama-3.3-70b-versatile',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['video', 'web', 'fast'],
+      confidence: 0.98,
+      explanation: `Chef d'Orchestre (${activeLead}) ➔ Ouvrier (${worker}) exécutant sans consommer le forfait Chef.`,
+    };
+  }
+
+  // 2. CHANSON / AUDIO ROUTING
+  if (hasAudio) {
+    const worker = isDelegationActive ? 'openrouter/nvidia/nemotron-3-nano-omni:free' : activeLead;
+    return {
+      category: 'Audio & Analyse Musicale',
+      reason: 'Fichier audio ou flux sonore détecté.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: isDelegationActive && worker !== activeLead,
+      tokenSavingsStrategy: "Forfait Chef préservé (traitement audio délégué)",
+      estimatedTokensSaved: 1800,
+      fallbackChain: [
+        worker,
+        activeLead,
+        'openrouter/free',
+        'gemini-3.8-flash',
+        'groq/llama-3.3-70b-versatile',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['audio', 'fast'],
+      confidence: 0.97,
+      explanation: `Chef d'Orchestre (${activeLead}) ➔ Ouvrier Multimodal (${worker}) sous ses ordres.`,
+    };
+  }
+
+  // 3. VIDÉO NATIVE / CLIPS
+  if (hasVideo) {
+    // If native video parsing is needed, the Chef handles if capable, otherwise specialized worker
+    const worker = activeLead.includes('gemini') ? activeLead : 'openrouter/nvidia/nemotron-3-nano-omni:free';
+    return {
+      category: 'Analyse Vidéo Multimodale',
+      reason: 'Fichier vidéo ou flux temporel nécessitant compréhension visuelle native.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: worker !== activeLead,
+      tokenSavingsStrategy: worker !== activeLead ? "Forfait Chef préservé" : "Prise en charge directe (expertise vidéo)",
+      fallbackChain: [
+        worker,
+        activeLead,
+        'gemini-3.8-flash',
+        'openrouter/free',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['video', 'vision'],
+      confidence: 0.98,
+      explanation: `Ordre Vidéo : Chef (${activeLead}) avec ouvrier vidéo (${worker}).`,
+    };
+  }
+
+  // 4. RÉSEAUX SOCIAUX
+  if (isSocialMedia) {
+    const worker = pickBestWorker(false, true);
+    return {
+      category: 'Réseaux Sociaux & Marketing',
+      reason: 'Rédaction ou optimisation de posts sociaux déléguée à un ouvrier ultra-rapide.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: isDelegationActive && worker !== activeLead,
+      tokenSavingsStrategy: "Forfait Chef préservé à 100%",
+      estimatedTokensSaved: 900,
+      fallbackChain: [
+        worker,
+        activeLead,
+        'groq/llama-3.3-70b-versatile',
+        'openrouter/free',
+      ].filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['text', 'fast'],
+      confidence: 0.95,
+      explanation: `Chef (${activeLead}) ➔ Ouvrier ultra-rapide (${worker}) pour les publications sans coût Chef.`,
+    };
+  }
+
+  // 5. ANALYSE DE DOSSIER / REPOSITORY / PROJET
+  if (isProjectRepo || isCode) {
+    const worker = pickBestWorker(true, false);
+    return {
+      category: isProjectRepo ? 'Analyse de Projet & Repository Code' : 'Coding Agent & Ingénierie',
+      reason: 'Tâche de code lourd (TypeScript, Python, SQL, architecture). Ouvrier spécialisé en code assigné.',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: isDelegationActive && worker !== activeLead,
+      tokenSavingsStrategy: "Préservation massive du forfait Chef (génération de code lourd déportée)",
+      estimatedTokensSaved: 3500,
+      fallbackChain: [
+        worker,
+        hasOpenRouter ? 'openrouter/qwen/qwen3.8-27b:free' : null,
+        hasGroq ? 'groq/llama-3.3-70b-versatile' : null,
+        activeLead,
+        hasOpenRouter ? 'openrouter/free' : null,
+      ].filter((v): v is string => Boolean(v)).filter((v, i, a) => a.indexOf(v) === i),
+      provider: findProviderForModel(worker),
+      detectedCaps: ['code', 'reasoning'],
+      confidence: 0.98,
+      explanation: `Chef d'Orchestre (${activeLead}) commande l'ouvrier spécialisé (${worker}) : des milliers de tokens de code générés sans épuiser le Chef !`,
+    };
+  }
+
+  // 6. DEFAULT POLYVALENT : DÉLÉGATION CHEF D'ORCHESTRE INTELLIGENTE
+  const worker = pickBestWorker(false, true);
+  return {
+    category: 'Chef d\'Orchestre & Délégation Intelligente',
+    reason: isDelegationActive
+      ? `Commandé par le Chef (${activeLead}) : tâche déléguée à l'ouvrier (${worker}) pour utiliser plein de tokens sans vider le forfait Chef.`
+      : `Piloté directement par le Chef d'Orchestre (${activeLead}).`,
+    recommendedModelId: worker,
+    leadModel: activeLead,
+    workerModel: worker,
+    isDelegated: isDelegationActive && worker !== activeLead,
+    tokenSavingsStrategy: "Préservation automatique du forfait du Chef d'Orchestre",
+    estimatedTokensSaved: 1200,
+    fallbackChain: [
+      worker,
+      hasGroq ? 'groq/llama-3.3-70b-versatile' : null,
+      hasOpenRouter ? 'openrouter/free' : null,
+      activeLead,
+      'gemini-3.8-flash',
+      hasMistral ? 'mistral/codestral-latest' : null,
+    ].filter((v): v is string => Boolean(v)).filter((v, i, a) => a.indexOf(v) === i),
+    provider: findProviderForModel(worker),
+    detectedCaps: ['text', 'fast'],
+    confidence: 0.95,
+    explanation: isDelegationActive
+      ? `Chef d'Orchestre : ${activeLead} (donne les ordres) ➔ Ouvrier Exécutant : ${worker} (génère la réponse lourde sans toucher aux crédits du Chef).`
+      : `Exécution directe par le Chef d'Orchestre (${activeLead}).`,
+  };
+}
+
+export function autoDetectTaskProfile(
+  message: string,
+  attachmentsCount: number,
+  hasImageOrVideo: boolean
+): {
+  category: string;
+  reason: string;
+  recommendedModelId: string;
+  requiredCaps: ModelCapability[];
+} {
+  const decision = determineSmartAutoRoute(message, hasImageOrVideo ? [{ name: 'file', type: 'image/png', size: 1, mediaKind: 'image' }] : []);
+  return {
+    category: decision.category,
+    reason: decision.reason,
+    recommendedModelId: decision.recommendedModelId,
+    requiredCaps: decision.detectedCaps,
+  };
+}
+
+/**
+ * Synchronise en direct la liste des modèles disponibles auprès des API officielles configurées :
+ * - OpenRouter (300+ modèles incluant Claude 3.7/3.5, GPT-4o, DeepSeek R1, Llama 3.3, Qwen 2.5 Coder...)
+ * - Google Gemini (Gemini 2.5 Flash, Pro, etc.)
+ * - Mistral AI (Mistral Large 2, Codestral, Ministral...)
+ */
+export async function syncLiveModelsCatalog(
+  apiKeys: ApiKeyRecord[] = [],
+  forceRefresh: boolean = false
+): Promise<{ success: boolean; count: number; models: ModelSpec[]; timestamp: string }> {
+  try {
+    const nowStr = new Date().toISOString();
+
+    const openRouterKey = apiKeys.find((k) => k.provider === 'openrouter' && k.key?.trim())?.key?.trim();
+    const groqKey = apiKeys.find((k) => k.provider === 'groq' && k.key?.trim())?.key?.trim();
+    const mistralKey = apiKeys.find(
+      (k) => (k.provider === 'mistral' || (k.service || '').toLowerCase().includes('mistral') || (k.service || '').toLowerCase().includes('codestral')) && k.key?.trim()
+    )?.key?.trim();
+    const geminiKey = apiKeys.find(
+      (k) => (k.provider === 'gemini' || k.provider === 'google' || k.id === 'k_gemini_server') && k.key?.trim()
+    )?.key?.trim();
+    const openaiKey = apiKeys.find((k) => k.provider === 'openai' && k.key?.trim())?.key?.trim();
+    const anthropicKey = apiKeys.find((k) => (k.provider === 'anthropic' || (k.service || '').toLowerCase().includes('claude')) && k.key?.trim())?.key?.trim();
+    const deepseekKey = apiKeys.find((k) => k.provider === 'deepseek' && k.key?.trim())?.key?.trim();
+    const qwenKey = apiKeys.find((k) => (k.provider === 'qwen' || (k.service || '').toLowerCase().includes('dashscope') || (k.service || '').toLowerCase().includes('qwen')) && k.key?.trim())?.key?.trim();
+
+    const res = await fetch('/api/models/live-catalog', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        openRouterKey,
+        mistralKey,
+        geminiKey,
+        groqKey,
+        openaiKey,
+        anthropicKey,
+        deepseekKey,
+        qwenKey,
+        forceRefresh,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Erreur serveur (${res.status})`);
+    }
+
+    const data = await res.json();
+    let returnedModels: ModelSpec[] = Array.isArray(data.models) ? data.models : [];
+
+    // Fallback to MASTER_MODELS_CATALOG if returned empty
+    if (returnedModels.length === 0) {
+      returnedModels = MASTER_MODELS_CATALOG;
+    }
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('cockpit_synced_models_v1', JSON.stringify(returnedModels));
+      localStorage.setItem('cockpit_models_last_sync', nowStr);
+      window.dispatchEvent(new CustomEvent('cockpit-models-updated', { detail: returnedModels }));
+    }
+
+    return {
+      success: true,
+      count: returnedModels.length,
+      models: returnedModels,
+      timestamp: nowStr,
+    };
+  } catch (err: any) {
+    console.warn('[Sync Live Models] Sync failed, using Master Catalog:', err);
+    const fallback = MASTER_MODELS_CATALOG;
+    const nowStr = new Date().toISOString();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('cockpit_synced_models_v1', JSON.stringify(fallback));
+      localStorage.setItem('cockpit_models_last_sync', nowStr);
+      window.dispatchEvent(new CustomEvent('cockpit-models-updated', { detail: fallback }));
+    }
+    return {
+      success: true,
+      count: fallback.length,
+      models: fallback,
+      timestamp: nowStr,
+    };
+  }
+}
+

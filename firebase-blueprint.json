@@ -1,0 +1,77 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil utilisateur et statut de son abonnement",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "pending", "expired", "blocked"] },
+        "planName": { "type": "string" },
+        "validUntil": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "UserData": {
+      "title": "UserData",
+      "description": "Données globales d'espace de travail synchronisées dans le cloud",
+      "type": "object",
+      "properties": {
+        "conversations": { "type": "array" },
+        "notes": { "type": "array" },
+        "prompts": { "type": "array" },
+        "expenses": { "type": "array" },
+        "profiles": { "type": "array" },
+        "apiKeys": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "ConversationSession": {
+      "title": "ConversationSession",
+      "description": "Session de conversation individuelle strictement privée et isolée par utilisateur",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "messages": { "type": "array" },
+        "model": { "type": "string" },
+        "created": { "type": "string" },
+        "profileId": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title"]
+    },
+    "ApiKeyVault": {
+      "title": "ApiKeyVault",
+      "description": "Coffre-fort privé de clés API chiffrées strictement isolé par utilisateur",
+      "type": "object",
+      "properties": {
+        "apiKeys": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Stocke le profil de l'utilisateur et son statut d'abonnement."
+    },
+    "/users/{userId}/data/{docId}": {
+      "schema": "UserData",
+      "description": "Stocke les données d'espace de travail cloud (conversations, notes, dépenses)."
+    },
+    "/users/{userId}/conversations/{convId}": {
+      "schema": "ConversationSession",
+      "description": "Stocke les sessions de conversation individuelles strictement isolées par utilisateur."
+    },
+    "/users/{userId}/apiKeys/{keyId}": {
+      "schema": "ApiKeyVault",
+      "description": "Stocke le coffre-fort de clés API privé propre à l'utilisateur."
+    }
+  }
+}

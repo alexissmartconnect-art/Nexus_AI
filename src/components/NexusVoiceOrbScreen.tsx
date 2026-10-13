@@ -1,0 +1,1554 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  X,
+  Sparkles,
+  RotateCcw,
+  Send,
+  Square,
+  AlertCircle,
+  Sliders,
+  MessageSquare,
+  ArrowLeft,
+  Settings,
+  WifiOff,
+  Check,
+  Edit3,
+  Bot,
+  ExternalLink,
+  BrainCircuit,
+  Cpu,
+  Activity,
+  Lock,
+  Zap,
+  Radio,
+  FileText,
+} from 'lucide-react';
+import {
+  NexusHolographicOrb3D,
+  NexusOrbState,
+} from './NexusHolographicOrb3D';
+import {
+  orbMachineReducer,
+  INITIAL_ORB_MACHINE_STATE,
+} from '../lib/nexusOrbStateMachine';
+import { VoiceAudioRecorder, VoiceRecorderState, VoiceRecorderCallbacks } from '../lib/voiceAudioRecorder';
+import { NexusSpeechSynthesizer } from '../lib/nexusSpeechSynthesis';
+import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
+import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
+import { LiveApiClient, LiveClientState } from '../lib/liveApiClient';
+import { Conversation, Message, ApiKeyRecord } from '../types';
+import { executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
+import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
+import {
+  analyzeAssistantIntent,
+  extractSpokenAssistantResponse,
+} from '../lib/assistantIntentRouter';
+
+export type VoiceEngineMode = 'live_api' | 'transcribe' | 'orchestrated';
+export type LiveVoiceName = 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+
+export interface NexusVoiceOrbScreenProps {
+  isOpen: boolean;
+  onClose: () => void;
+  conversation: Conversation;
+  onUpdateConversation: (updated: Conversation) => void;
+  apiKeys: ApiKeyRecord[];
+  onLogExpense: (amount: number, desc: string, model: string, tokens: number) => void;
+  selectedModel?: string;
+  userEmail?: string;
+  onNavigateTab?: (tab: string) => void;
+  onOpenToolsHub?: () => void;
+}
+
+export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
+  isOpen,
+  onClose,
+  conversation,
+  onUpdateConversation,
+  apiKeys,
+  onLogExpense,
+  selectedModel,
+  userEmail,
+  onNavigateTab,
+  onOpenToolsHub,
+}) => {
+  // Engine Mode
+  const [engineMode, setEngineMode] = useState<VoiceEngineMode>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_orb_engine_mode');
+      return (saved as VoiceEngineMode) || 'live_api';
+    } catch {
+      return 'live_api';
+    }
+  });
+
+  const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => {
+    try {
+      return (localStorage.getItem('nexus_orb_live_voice') as LiveVoiceName) || 'Zephyr';
+    } catch {
+      return 'Zephyr';
+    }
+  });
+
+  const [liveExtendedThinking, setLiveExtendedThinking] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_orb_live_thinking') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  // Centralized State Machine (Ambient | Idle | Listening | Processing | Thinking | Speaking | Error | Disconnected)
+  const [orbMachine, dispatchOrbAction] = React.useReducer(orbMachineReducer, INITIAL_ORB_MACHINE_STATE);
+  const orbState = orbMachine.current;
+  const errorMessage = orbMachine.errorMessage;
+  const errorActionHint = orbMachine.errorHint;
+
+  const [audioLevel, setAudioLevel] = useState<number>(0);
+  const [liveTranscript, setLiveTranscript] = useState<string>('');
+  const [isEditingTranscript, setIsEditingTranscript] = useState<boolean>(false);
+  const [editedTranscript, setEditedTranscript] = useState<string>('');
+  const [lastAiResponseExcerpt, setLastAiResponseExcerpt] = useState<string>('');
+
+  const liveClientRef = useRef<LiveApiClient | null>(null);
+  const [liveClientState, setLiveClientState] = useState<LiveClientState>('disconnected');
+
+  // Track modal open status in ref to prevent orphaned async callbacks from triggering speech when closed
+  const isOpenRef = useRef<boolean>(isOpen);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Track background/foreground visibility to suspend rendering loop & audio tracking
+  const [isAppInBackground, setIsAppInBackground] = useState<boolean>(() => {
+    return typeof document !== 'undefined' ? document.hidden : false;
+  });
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const hidden = typeof document !== 'undefined' ? document.hidden : false;
+      setIsAppInBackground(hidden);
+      if (hidden) {
+        if (animFrameIdRef.current) {
+          cancelAnimationFrame(animFrameIdRef.current);
+          animFrameIdRef.current = null;
+        }
+      } else {
+        if (isOpenRef.current && orbStateRef.current === 'listening' && voiceRecorderRef.current) {
+          startMicLevelTracker(voiceRecorderRef.current);
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  // Dedicated AI Thinking State & Real-Time Cognitive Pipeline
+  const [thinkingDuration, setThinkingDuration] = useState<number>(0);
+  const [thinkingStep, setThinkingStep] = useState<string>('Compréhension sémantique & exploration...');
+  const [thinkingStreamedText, setThinkingStreamedText] = useState<string>('');
+  const thinkingTimerRef = useRef<number | null>(null);
+  const thinkingStartRef = useRef<number>(0);
+
+  // Settings & Preferences
+  const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_orb_voice_tts') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [continuousMode, setContinuousMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_orb_continuous') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [speechSpeed, setSpeechSpeed] = useState<number>(1.05);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
+  const [hasDiagnosticAlert, setHasDiagnosticAlert] = useState<boolean>(false);
+
+  // References
+  const diagnosticsMonitorRef = useRef<WebAudioLifecycleMonitor | null>(null);
+  if (!diagnosticsMonitorRef.current) {
+    diagnosticsMonitorRef.current = new WebAudioLifecycleMonitor();
+  }
+
+  useEffect(() => {
+    const monitor = diagnosticsMonitorRef.current;
+    if (!monitor) return;
+    const unsub = monitor.subscribe((snapshot) => {
+      setHasDiagnosticAlert(
+        snapshot.issues.length > 0 ||
+        snapshot.silenceDetected ||
+        snapshot.audioContextState === 'suspended'
+      );
+    });
+    return () => unsub();
+  }, []);
+
+  const voiceRecorderRef = useRef<VoiceAudioRecorder | null>(null);
+  const speechSynthesizerRef = useRef<NexusSpeechSynthesizer | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const animFrameIdRef = useRef<number | null>(null);
+  const orbStateRef = useRef<NexusOrbState>(orbState);
+  orbStateRef.current = orbState;
+  const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
+
+  // Sync settings to localStorage
+  const handleToggleVoiceOutput = () => {
+    setIsVoiceOutputEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('nexus_orb_voice_tts', String(next));
+      } catch {}
+      if (!next && speechSynthesizerRef.current) {
+        speechSynthesizerRef.current.stop();
+      }
+      return next;
+    });
+  };
+
+  const handleToggleContinuous = () => {
+    setContinuousMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('nexus_orb_continuous', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const stopThinkingTimer = useCallback(() => {
+    if (thinkingTimerRef.current !== null) {
+      window.clearInterval(thinkingTimerRef.current);
+      thinkingTimerRef.current = null;
+    }
+  }, []);
+
+  const startThinkingTimer = useCallback(() => {
+    stopThinkingTimer();
+    setThinkingDuration(0);
+    setThinkingStep('Compréhension sémantique & intention...');
+    setThinkingStreamedText('');
+    thinkingStartRef.current = Date.now();
+
+    thinkingTimerRef.current = window.setInterval(() => {
+      const elapsedSec = (Date.now() - thinkingStartRef.current) / 1000;
+      setThinkingDuration(elapsedSec);
+
+      if (elapsedSec < 1.4) {
+        setThinkingStep('Compréhension de la demande & analyse sémantique...');
+      } else if (elapsedSec < 3.0) {
+        setThinkingStep('Exploration contextuelle & orchestration des modèles...');
+      } else {
+        setThinkingStep('Formulation, synthèse et vérification de la réponse...');
+      }
+    }, 100);
+  }, [stopThinkingTimer]);
+
+  // Monitor network connectivity for 'disconnected' state
+  useEffect(() => {
+    const handleOnline = () => {
+      if (orbStateRef.current === 'disconnected') {
+        dispatchOrbAction({ type: 'RECONNECT' });
+      }
+    };
+    const handleOffline = () => {
+      dispatchOrbAction({ type: 'DISCONNECT' });
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    if (!navigator.onLine) {
+      handleOffline();
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Initialize Speech Synthesizer
+  useEffect(() => {
+    const geminiKey = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim())?.key;
+
+    const synth = new NexusSpeechSynthesizer(
+      {
+        onStart: () => {
+          dispatchOrbAction({ type: 'START_SPEAKING' });
+        },
+        onEnd: () => {
+          dispatchOrbAction({ type: 'STOP_SPEAKING' });
+          setAudioLevel(0);
+          // If continuous conversation is on and modal is still open, automatically re-listen after a polite breath pause
+          if (continuousMode && isOpenRef.current) {
+            setTimeout(() => {
+              if (orbStateRef.current === 'idle' && isOpenRef.current) {
+                handleStartListening();
+              }
+            }, 800);
+          }
+        },
+        onError: (err) => {
+          console.warn('[NexusVoiceOrb] TTS notice:', err);
+          dispatchOrbAction({ type: 'STOP_SPEAKING' });
+          setAudioLevel(0);
+        },
+        onAudioLevel: (level) => {
+          setAudioLevel(level);
+        },
+      },
+      {
+        voiceName: liveVoice,
+        apiKey: geminiKey,
+        userEmail: userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+      }
+    );
+
+    synth.setMuted(!isVoiceOutputEnabled);
+    speechSynthesizerRef.current = synth;
+
+    return () => {
+      synth.stop();
+    };
+  }, [isVoiceOutputEnabled, continuousMode, isOpen, liveVoice, apiKeys, userEmail]);
+
+  // Audio level polling for Voice Recorder (suspended in background)
+  const startMicLevelTracker = useCallback((recorder: VoiceAudioRecorder) => {
+    if (animFrameIdRef.current) {
+      cancelAnimationFrame(animFrameIdRef.current);
+      animFrameIdRef.current = null;
+    }
+    const update = () => {
+      if (document.hidden || !isOpenRef.current) {
+        animFrameIdRef.current = null;
+        return;
+      }
+      if (orbStateRef.current === 'listening') {
+        const lvl = recorder.getAudioLevel();
+        setAudioLevel(lvl);
+        diagnosticsMonitorRef.current?.updateSignalMetrics(lvl);
+        animFrameIdRef.current = requestAnimationFrame(update);
+      }
+    };
+    if (!document.hidden && isOpenRef.current) {
+      animFrameIdRef.current = requestAnimationFrame(update);
+    }
+  }, []);
+
+  // Stop listening helper
+  const handleStopListening = useCallback(async (): Promise<string | null> => {
+    if (!voiceRecorderRef.current) return null;
+    if (animFrameIdRef.current) {
+      cancelAnimationFrame(animFrameIdRef.current);
+      animFrameIdRef.current = null;
+    }
+    dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
+    const finalTranscript = await voiceRecorderRef.current.stop();
+    return finalTranscript;
+  }, []);
+
+  // Start listening helper
+  const handleStartListening = useCallback(async () => {
+    if (!navigator.onLine) {
+      dispatchOrbAction({ type: 'DISCONNECT' });
+      return;
+    }
+
+    // If Nexus is speaking, interrupt immediately (Critical Requirement)
+    if (speechSynthesizerRef.current && speechSynthesizerRef.current.getIsSpeaking()) {
+      speechSynthesizerRef.current.stop();
+    }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
+    setLiveTranscript('');
+    setIsEditingTranscript(false);
+
+    // Initialize or refresh recorder callbacks
+    const callbacks: VoiceRecorderCallbacks = {
+      onStateChange: (state: VoiceRecorderState) => {
+        if (state.interimText) {
+          setLiveTranscript(state.interimText);
+        }
+        if (state.status === 'transcribing') {
+          dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
+        }
+        if (state.status === 'error') {
+          dispatchOrbAction({
+            type: 'FAIL',
+            errorMessage: state.errorMessage || "Erreur d'accès au microphone",
+            errorHint: state.errorActionHint || "Veuillez autoriser l'accès au micro dans votre navigateur.",
+          });
+        }
+      },
+      onTranscriptResult: (text: string) => {
+        setLiveTranscript(text);
+      },
+      onAutoSubmit: (text: string) => {
+        setLiveTranscript(text);
+        if (text.trim() && processSpokenQueryRef.current) {
+          processSpokenQueryRef.current(text.trim());
+        }
+      },
+      onAudioContextAttached: (ctx) => {
+        diagnosticsMonitorRef.current?.attachAudioContext(ctx);
+        if (voiceRecorderRef.current) {
+          diagnosticsMonitorRef.current?.attachAnalyserNode(voiceRecorderRef.current.getAnalyserNode());
+        }
+      },
+      onMediaStreamAttached: (stream) => {
+        diagnosticsMonitorRef.current?.attachMediaStream(stream);
+      },
+      getApiKey: () => {
+        const k = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim());
+        return k?.key;
+      },
+      getUserEmail: () => userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+    };
+
+    if (!voiceRecorderRef.current) {
+      voiceRecorderRef.current = new VoiceAudioRecorder(callbacks);
+    } else {
+      voiceRecorderRef.current.setCallbacks(callbacks);
+    }
+
+    const success = await voiceRecorderRef.current.start();
+    if (success) {
+      dispatchOrbAction({ type: 'START_LISTENING' });
+      startMicLevelTracker(voiceRecorderRef.current);
+    } else {
+      const err = voiceRecorderRef.current.getState();
+      dispatchOrbAction({
+        type: 'FAIL',
+        errorMessage: err.errorMessage || "Impossible d'accéder au microphone.",
+        errorHint: err.errorActionHint || "Vérifiez vos autorisations système ou HTTPS.",
+      });
+    }
+  }, [apiKeys, startMicLevelTracker]);
+
+  // Execute query with Nexus AI (Shared Conversation Engine)
+  const processSpokenQuery = useCallback(
+    async (queryText: string) => {
+      const cleanPrompt = queryText.trim();
+      if (!cleanPrompt) {
+        dispatchOrbAction({ type: 'SET_IDLE' });
+        return;
+      }
+
+      dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
+      setLiveTranscript(cleanPrompt);
+
+      // 1. Append User Message to the active conversation
+      const userMsgId = `msg_${Date.now()}_voice_usr`;
+      const userMessage: Message = {
+        id: userMsgId,
+        role: 'user',
+        content: cleanPrompt,
+        time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      };
+
+      const updatedMessages = [...(conversation.messages || []), userMessage];
+      const updatedConv: Conversation = {
+        ...conversation,
+        messages: updatedMessages,
+      };
+
+      onUpdateConversation(updatedConv);
+
+      // 2. Prepare Abort Controller & Switch to Thinking
+      abortControllerRef.current = new AbortController();
+      dispatchOrbAction({ type: 'START_THINKING' });
+      startThinkingTimer();
+
+      const rawModel =
+        selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/auto';
+
+      // 0. Smart Assistant Intent & Tool Routing
+      const intent = analyzeAssistantIntent(cleanPrompt);
+      if (intent.isDispatchable) {
+        // Record confirmation
+        const assistantMsgId = `msg_${Date.now()}_voice_ai`;
+        const assistantMessage: Message = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: intent.displayMessage,
+          model: 'Nexus Assistant Router',
+          time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        };
+
+        onUpdateConversation({
+          ...conversation,
+          messages: [...updatedMessages, assistantMessage],
+        });
+
+        setLastAiResponseExcerpt(intent.assistantSpokenPhrase);
+
+        // Speak natural assistant confirmation
+        if (isVoiceOutputEnabled && speechSynthesizerRef.current && intent.assistantSpokenPhrase) {
+          dispatchOrbAction({ type: 'START_SPEAKING' });
+          speechSynthesizerRef.current.speak(intent.assistantSpokenPhrase, 'fr-FR', speechSpeed);
+        } else {
+          dispatchOrbAction({ type: 'SET_IDLE' });
+        }
+
+        // Dispatch to target tool and close modal
+        window.dispatchEvent(
+          new CustomEvent('cockpit_inject_prompt', {
+            detail: {
+              prompt: cleanPrompt,
+              openLivePreview: intent.openLivePreview,
+              autoSend: intent.autoExecuteInChat,
+              modelId: rawModel,
+            },
+          })
+        );
+
+        onClose();
+        if (onNavigateTab) {
+          onNavigateTab(intent.routeTab);
+        }
+        return;
+      }
+
+      const hasGoogle = apiKeys.some((k) => (k.provider === 'google' || k.provider === 'gemini') && k.key?.trim());
+      const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
+
+      const activeExecutionModel = (rawModel.includes('gemini') && !hasGoogle && hasOpenRouter)
+        ? 'openrouter/auto'
+        : rawModel;
+
+      try {
+        let replyText = '';
+        let isStreamSuccess = false;
+        let streamTtsSession: any = null;
+
+        // Initialize low-latency streaming TTS session if voice output is enabled
+        if (isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
+          streamTtsSession = speechSynthesizerRef.current.startStreamingSpeech({
+            lang: 'fr-FR',
+            rate: speechSpeed,
+            voiceName: liveVoice,
+          });
+        }
+
+        // Try streaming first to reflect real-time reasoning and generation with instant audio streaming
+        try {
+          const executionProvider = activeExecutionModel.startsWith('openrouter/')
+            ? 'openrouter'
+            : activeExecutionModel.includes('/')
+            ? activeExecutionModel.split('/')[0]
+            : 'gemini';
+
+          await streamOrchestratedChat(
+            executionProvider,
+            activeExecutionModel,
+            updatedMessages,
+            apiKeys,
+            conversation.systemPrompt ||
+              "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
+            (chunk: string) => {
+              replyText += chunk;
+              isStreamSuccess = true;
+              setThinkingStreamedText((prev) => prev + chunk);
+              if (streamTtsSession) {
+                streamTtsSession.feedChunk(chunk);
+              }
+            },
+            (errStr) => {
+              console.warn('[NexusVoiceOrb] Stream fallback:', errStr);
+            },
+            abortControllerRef.current.signal,
+            userEmail
+          );
+
+          if (streamTtsSession && isStreamSuccess) {
+            await streamTtsSession.endStream();
+          }
+        } catch (streamErr) {
+          console.warn('[NexusVoiceOrb] Stream notice, continuing to fallback:', streamErr);
+          if (streamTtsSession) {
+            streamTtsSession.abort();
+            streamTtsSession = null;
+          }
+        }
+
+        let result: any = null;
+        if (!isStreamSuccess || !replyText.trim()) {
+          result = await executeOrchestratedChat({
+            messages: updatedMessages,
+            selectedModel: activeExecutionModel,
+            apiKeys,
+            systemInstruction:
+              conversation.systemPrompt ||
+              "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
+            signal: abortControllerRef.current.signal,
+            userEmail,
+          });
+          replyText = result?.text?.trim() || '';
+          if (!replyText) {
+            throw new Error("Aucune réponse n'a été renvoyée par le modèle d'IA. Vérifiez vos clés d'API et la disponibilité du serveur.");
+          }
+
+          // In direct non-streamed fallback, speak once complete
+          if (isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
+            const spokenText = extractSpokenAssistantResponse(replyText);
+            if (spokenText) {
+              dispatchOrbAction({ type: 'START_SPEAKING' });
+              await speechSynthesizerRef.current.speak(spokenText, 'fr-FR', speechSpeed);
+            }
+          }
+        }
+
+        stopThinkingTimer();
+        setLastAiResponseExcerpt(replyText);
+
+        // 3. Append Assistant Message to the active conversation
+        const assistantMsgId = `msg_${Date.now()}_voice_nexus`;
+        const assistantMessage: Message = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: replyText,
+          model: result?.model || activeExecutionModel,
+          provider: (result?.provider as string) || 'gemini',
+          modelEmoji: '✨',
+          time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+          latency: result?.latency || Math.round(Date.now() - thinkingStartRef.current),
+        };
+
+        const finalConv: Conversation = {
+          ...updatedConv,
+          messages: [...updatedMessages, assistantMessage],
+        };
+        onUpdateConversation(finalConv);
+
+        // 4. Log Expense
+        if (result?.usage) {
+          const cost = calculateCostEur(
+            result.model || activeExecutionModel,
+            result.usage.promptTokens,
+            result.usage.candidatesTokens
+          );
+          onLogExpense(
+            cost,
+            `Interaction Vocale Nexus : ${cleanPrompt.slice(0, 30)}...`,
+            result.model || activeExecutionModel,
+            result.usage.totalTokens
+          );
+        }
+      } catch (err: any) {
+        stopThinkingTimer();
+        if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
+          dispatchOrbAction({ type: 'CANCEL' });
+          return;
+        }
+        console.error('[NexusVoiceOrb] Chat execution error:', err);
+        dispatchOrbAction({
+          type: 'FAIL',
+          errorMessage: "Échec du traitement par Nexus.",
+          errorHint: err?.message || "Vérifiez vos clés d'API ou votre connexion.",
+        });
+      } finally {
+        stopThinkingTimer();
+        abortControllerRef.current = null;
+      }
+    },
+    [conversation, onUpdateConversation, apiKeys, selectedModel, userEmail, onLogExpense, isVoiceOutputEnabled, speechSpeed]
+  );
+  processSpokenQueryRef.current = processSpokenQuery;
+
+  // Live API Connection Handler
+  const startLiveApiSession = useCallback(async () => {
+    if (liveClientRef.current) {
+      liveClientRef.current.disconnect();
+    }
+
+    const geminiKey = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim())?.key;
+    const model = liveExtendedThinking ? 'gemini-3.8-live-extended-thinking' : 'gemini-3.8-live';
+
+    const client = new LiveApiClient(
+      {
+        model,
+        voiceName: liveVoice,
+        systemInstruction:
+          conversation.systemPrompt ||
+          "Tu es l'assistant vocal holographique Nexus IA en temps réel. Tu es ultra-réactif, naturel, concis et empathique. Réponds en français direct et fluide.",
+        apiKey: geminiKey,
+        userEmail: userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+      },
+      {
+        onStateChange: (state) => {
+          setLiveClientState(state);
+          if (state === 'listening') {
+            dispatchOrbAction({ type: 'START_LISTENING' });
+          } else if (state === 'speaking') {
+            dispatchOrbAction({ type: 'START_SPEAKING' });
+          } else if (state === 'interrupted') {
+            dispatchOrbAction({ type: 'START_LISTENING' });
+          } else if (state === 'ready') {
+            dispatchOrbAction({ type: 'START_LISTENING' });
+          } else if (state === 'disconnected') {
+            dispatchOrbAction({ type: 'SET_IDLE' });
+            setAudioLevel(0);
+          } else if (state === 'error') {
+            dispatchOrbAction({
+              type: 'FAIL',
+              errorMessage: 'Erreur session Live API (gemini-3.8-live)',
+              errorHint: 'Vérifiez la connexion réseau et votre clé API Gemini.',
+            });
+          }
+        },
+        onUserTranscript: (text) => {
+          setLiveTranscript(text);
+          const userMsg: Message = {
+            id: `msg_${Date.now()}_live_user`,
+            role: 'user',
+            content: text,
+            time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+          };
+          onUpdateConversation({
+            ...conversation,
+            messages: [...(conversation.messages || []), userMsg],
+          });
+        },
+        onModelTranscript: (text) => {
+          setLastAiResponseExcerpt(text);
+          const aiMsg: Message = {
+            id: `msg_${Date.now()}_live_ai`,
+            role: 'assistant',
+            content: text,
+            model: model,
+            provider: 'gemini',
+            time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+          };
+          onUpdateConversation({
+            ...conversation,
+            messages: [...(conversation.messages || []), aiMsg],
+          });
+        },
+        onAudioLevel: (userLvl, modelLvl) => {
+          const activeLevel = Math.max(userLvl, modelLvl);
+          setAudioLevel(activeLevel);
+          diagnosticsMonitorRef.current?.updateSignalMetrics(activeLevel);
+        },
+        onError: (err) => {
+          dispatchOrbAction({
+            type: 'FAIL',
+            errorMessage: 'Erreur Live API (gemini-3.8-live)',
+            errorHint: err,
+          });
+        },
+      }
+    );
+
+    liveClientRef.current = client;
+    await client.connect();
+  }, [apiKeys, liveExtendedThinking, liveVoice, conversation, userEmail, onUpdateConversation]);
+
+  const stopLiveApiSession = useCallback(() => {
+    if (liveClientRef.current) {
+      liveClientRef.current.disconnect();
+      liveClientRef.current = null;
+    }
+    dispatchOrbAction({ type: 'SET_IDLE' });
+    setAudioLevel(0);
+  }, []);
+
+  // Main Action: Triggered on Central Button or Tap on the Holographic Orb
+  const handlePrimaryAction = useCallback(async () => {
+    // Mode Live API (gemini-3.8-live)
+    if (engineMode === 'live_api') {
+      if (liveClientState === 'listening' || liveClientState === 'speaking' || liveClientState === 'ready') {
+        stopLiveApiSession();
+        return;
+      }
+      startLiveApiSession();
+      return;
+    }
+
+    // If Speaking: Interrupt immediately -> Switch to Listening
+    if (orbState === 'speaking') {
+      speechSynthesizerRef.current?.stop();
+      dispatchOrbAction({ type: 'STOP_SPEAKING' });
+      handleStartListening();
+      return;
+    }
+
+    // If Thinking or Processing: Interrupt/Cancel -> Return to Idle
+    if (orbState === 'thinking' || orbState === 'processing') {
+      stopThinkingTimer();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      dispatchOrbAction({ type: 'CANCEL' });
+      return;
+    }
+
+    // If Listening: Stop recording & Send to Nexus
+    if (orbState === 'listening') {
+      const text = await handleStopListening();
+      const query = text?.trim() || liveTranscript.trim();
+      if (query) {
+        if (engineMode === 'transcribe') {
+          // Just keep transcribed text in HUD
+          setLiveTranscript(query);
+          dispatchOrbAction({ type: 'SET_IDLE' });
+        } else {
+          processSpokenQuery(query);
+        }
+      } else {
+        const recState = voiceRecorderRef.current?.getState();
+        if (recState?.errorMessage) {
+          dispatchOrbAction({
+            type: 'FAIL',
+            errorMessage: recState.errorMessage,
+            errorHint: recState.errorActionHint || undefined,
+          });
+        } else {
+          dispatchOrbAction({ type: 'SET_IDLE' });
+        }
+      }
+      return;
+    }
+
+    // If Error: Clear error and try listening again
+    if (orbState === 'error') {
+      dispatchOrbAction({ type: 'SET_IDLE' });
+      handleStartListening();
+      return;
+    }
+
+    // If Disconnected: Retry connection check
+    if (orbState === 'disconnected') {
+      if (navigator.onLine) {
+        dispatchOrbAction({ type: 'RECONNECT' });
+        handleStartListening();
+      }
+      return;
+    }
+
+    // If Idle: Start listening
+    handleStartListening();
+  }, [
+    engineMode,
+    liveClientState,
+    orbState,
+    startLiveApiSession,
+    stopLiveApiSession,
+    handleStartListening,
+    handleStopListening,
+    liveTranscript,
+    processSpokenQuery,
+  ]);
+
+  // Clean cleanup when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      stopThinkingTimer();
+      if (voiceRecorderRef.current) {
+        voiceRecorderRef.current.cancel();
+      }
+      if (speechSynthesizerRef.current) {
+        speechSynthesizerRef.current.stop();
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      if (animFrameIdRef.current) {
+        cancelAnimationFrame(animFrameIdRef.current);
+      }
+      dispatchOrbAction({ type: 'FORCE_TRANSITION', target: 'idle' });
+      setAudioLevel(0);
+      setLiveTranscript('');
+      setThinkingStreamedText('');
+    }
+  }, [isOpen, stopThinkingTimer]);
+
+  // Render Status Badge Copy & Styling
+  const getStatusBadgeInfo = () => {
+    switch (orbState) {
+      case 'listening':
+        return {
+          text: 'Nexus écoute...',
+          color: 'text-amber-300 border-amber-500/40 bg-amber-500/10 shadow-amber-500/20',
+          dot: 'bg-amber-400 animate-ping',
+        };
+      case 'processing':
+        return {
+          text: 'Analyse de votre demande...',
+          color: 'text-purple-300 border-purple-500/40 bg-purple-500/10 shadow-purple-500/20',
+          dot: 'bg-purple-400 animate-pulse',
+        };
+      case 'thinking':
+        return {
+          text: `Nexus réfléchit (${thinkingDuration.toFixed(1)}s)...`,
+          color: 'text-fuchsia-300 border-fuchsia-500/40 bg-fuchsia-500/15 shadow-fuchsia-500/25 ring-1 ring-fuchsia-500/30',
+          dot: 'bg-fuchsia-400 animate-ping',
+        };
+      case 'speaking':
+        return {
+          text: 'Nexus vous répond...',
+          color: 'text-cyan-300 border-cyan-500/40 bg-cyan-500/10 shadow-cyan-500/20',
+          dot: 'bg-cyan-400 animate-pulse',
+        };
+      case 'error':
+        return {
+          text: 'Attention requise',
+          color: 'text-red-300 border-red-500/40 bg-red-500/10 shadow-red-500/20',
+          dot: 'bg-red-500',
+        };
+      case 'disconnected':
+        return {
+          text: 'Hors ligne',
+          color: 'text-zinc-400 border-zinc-600/40 bg-zinc-800/40',
+          dot: 'bg-zinc-500',
+        };
+      case 'idle':
+      default:
+        return {
+          text: 'Nexus • Prêt à échanger',
+          color: 'text-cyan-200 border-cyan-500/30 bg-[#0c1322]/80 shadow-cyan-500/10',
+          dot: 'bg-emerald-400 animate-pulse',
+        };
+    }
+  };
+
+  const statusBadge = getStatusBadgeInfo();
+
+  if (!isOpen) return null;
+
+  return (
+    <AnimatePresence>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.98 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.98 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="fixed inset-0 z-50 flex flex-col justify-between bg-[#060810] text-[#f1f5f9] overflow-hidden select-none"
+        style={{
+          height: '100dvh',
+          paddingTop: 'max(env(safe-area-inset-top), 14px)',
+          paddingBottom: 'max(env(safe-area-inset-bottom), 18px)',
+        }}
+      >
+        {/* Ambient Holographic Radial Lighting */}
+        <div
+          className={`pointer-events-none absolute inset-0 transition-opacity duration-700 ${
+            orbState === 'listening'
+              ? 'bg-[radial-gradient(circle_at_50%_45%,rgba(245,158,11,0.18),transparent_65%)] opacity-100'
+              : orbState === 'thinking' || orbState === 'processing'
+              ? 'bg-[radial-gradient(circle_at_50%_45%,rgba(168,85,247,0.22),transparent_65%)] opacity-100'
+              : orbState === 'speaking'
+              ? 'bg-[radial-gradient(circle_at_50%_45%,rgba(6,182,212,0.22),transparent_65%)] opacity-100'
+              : orbState === 'error'
+              ? 'bg-[radial-gradient(circle_at_50%_45%,rgba(239,68,68,0.18),transparent_65%)] opacity-100'
+              : 'bg-[radial-gradient(circle_at_50%_45%,rgba(14,165,233,0.12),transparent_65%)] opacity-90'
+          }`}
+        />
+
+        {/* 1. TOP BAR (Minimalist & Functional) */}
+        <header className="relative z-20 flex items-center justify-between px-4 sm:px-6 h-12 w-full max-w-5xl mx-auto">
+          {/* Back to Chat & Quick Tools Launcher */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 active:scale-95 text-xs font-semibold text-zinc-300 backdrop-blur-md transition-all cursor-pointer shadow-lg"
+              title="Retourner au chat textuel"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-zinc-400" />
+              <span className="hidden sm:inline">Mode Chat</span>
+              <span className="sm:hidden">Chat</span>
+            </button>
+
+            {onOpenToolsHub && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenToolsHub();
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 active:scale-95 text-xs font-semibold text-cyan-200 backdrop-blur-md transition-all cursor-pointer shadow-lg"
+                title="Raccourci : Tous les outils d'origine (Alt+O)"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="text-[11px] font-mono">Outils</span>
+              </button>
+            )}
+          </div>
+
+          {/* Central Live Status Badge */}
+          <div
+            className={`inline-flex items-center gap-2 px-3.5 py-1 rounded-full border text-[11px] font-bold tracking-wide backdrop-blur-xl shadow-lg transition-all ${statusBadge.color}`}
+          >
+            <span className="relative flex h-2 w-2">
+              <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${statusBadge.dot}`} />
+              <span className={`relative inline-flex rounded-full h-2 w-2 ${statusBadge.dot.replace('animate-ping', '').replace('animate-pulse', '')}`} />
+            </span>
+            <span>{statusBadge.text}</span>
+          </div>
+
+          {/* Right Action Controls: Audio Toggle & Quick Settings */}
+          <div className="flex items-center gap-2">
+            {/* Web Audio API Diagnostic Button */}
+            <button
+              onClick={() => setIsDiagnosticsOpen(true)}
+              className={`p-2 rounded-full border backdrop-blur-md transition-all cursor-pointer active:scale-95 ${
+                isDiagnosticsOpen
+                  ? 'border-cyan-400 bg-cyan-500/25 text-cyan-300 shadow-md shadow-cyan-500/30'
+                  : hasDiagnosticAlert
+                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-300 animate-pulse shadow-md shadow-amber-500/20'
+                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10'
+              }`}
+              title="Diagnostic Web Audio API & Microphone"
+            >
+              <Activity className="h-4 w-4" />
+            </button>
+
+            <button
+              onClick={handleToggleVoiceOutput}
+              className={`p-2 rounded-full border backdrop-blur-md transition-all cursor-pointer active:scale-95 ${
+                isVoiceOutputEnabled
+                  ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300 shadow-md shadow-cyan-500/20'
+                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
+              }`}
+              title={isVoiceOutputEnabled ? 'Voix activée (Cliquez pour couper)' : 'Voix coupée (Cliquez pour activer)'}
+            >
+              {isVoiceOutputEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+
+            <button
+              onClick={() => setIsSettingsOpen(!isSettingsOpen)}
+              className="p-2 rounded-full border border-white/10 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all cursor-pointer backdrop-blur-md"
+              title="Options et réglages vocaux"
+            >
+              <Sliders className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Mode Selector Tabs (Live API 3.8 / Transcription 3.5 / Orchestrateur) */}
+        <div className="relative z-20 flex items-center justify-center gap-1.5 px-4 my-1">
+          <div className="flex items-center p-1 rounded-full border border-white/10 bg-black/60 backdrop-blur-xl shadow-lg">
+            <button
+              onClick={() => {
+                if (engineMode === 'live_api') stopLiveApiSession();
+                setEngineMode('live_api');
+                try { localStorage.setItem('nexus_orb_engine_mode', 'live_api'); } catch {}
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                engineMode === 'live_api'
+                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md shadow-cyan-500/20'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5 text-yellow-300" />
+              <span>Live API 3.8</span>
+            </button>
+
+            <button
+              onClick={() => {
+                if (engineMode === 'live_api') stopLiveApiSession();
+                setEngineMode('transcribe');
+                try { localStorage.setItem('nexus_orb_engine_mode', 'transcribe'); } catch {}
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                engineMode === 'transcribe'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-md shadow-amber-500/20'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>Transcription 3.5</span>
+            </button>
+
+            <button
+              onClick={() => {
+                if (engineMode === 'live_api') stopLiveApiSession();
+                setEngineMode('orchestrated');
+                try { localStorage.setItem('nexus_orb_engine_mode', 'orchestrated'); } catch {}
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                engineMode === 'orchestrated'
+                  ? 'bg-gradient-to-r from-violet-500 to-purple-600 text-white shadow-md shadow-violet-500/20'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Multi-Modèles</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Settings Drawer Overlay */}
+        <AnimatePresence>
+          {isSettingsOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="absolute top-14 right-4 z-40 w-80 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 shadow-2xl backdrop-blur-2xl text-xs space-y-3"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold text-white">
+                <span>Paramètres Vocaux & Live API</span>
+                <button
+                  onClick={() => setIsSettingsOpen(false)}
+                  className="text-zinc-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Voice Persona Selector for Live API */}
+              <div>
+                <div className="font-semibold text-zinc-200 mb-1.5 flex items-center justify-between">
+                  <span>Voix Persona (Live API 3.8)</span>
+                  <span className="text-cyan-400 font-mono font-bold">{liveVoice}</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as LiveVoiceName[]).map((v) => (
+                    <button
+                      key={v}
+                      onClick={() => {
+                        setLiveVoice(v);
+                        try { localStorage.setItem('nexus_orb_live_voice', v); } catch {}
+                      }}
+                      className={`py-1 rounded text-center font-bold text-[10px] transition-colors cursor-pointer ${
+                        liveVoice === v
+                          ? 'bg-cyan-500 text-black'
+                          : 'bg-white/5 text-zinc-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Extended Thinking Toggle for Live API */}
+              <div className="flex items-center justify-between pt-1">
+                <div>
+                  <div className="font-semibold text-zinc-200">Raisonnement Avancé Live</div>
+                  <div className="text-[10px] text-zinc-400">gemini-3.8-live-extended-thinking</div>
+                </div>
+                <button
+                  onClick={() => {
+                    setLiveExtendedThinking((prev) => {
+                      const next = !prev;
+                      try { localStorage.setItem('nexus_orb_live_thinking', String(next)); } catch {}
+                      return next;
+                    });
+                  }}
+                  className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer ${
+                    liveExtendedThinking ? 'bg-cyan-500' : 'bg-zinc-700'
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                      liveExtendedThinking ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Toggle Voice Output */}
+              <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                <div>
+                  <div className="font-semibold text-zinc-200">Lecture Vocale (TTS)</div>
+                  <div className="text-[10px] text-zinc-400">Nexus répond avec sa voix</div>
+                </div>
+                <button
+                  onClick={handleToggleVoiceOutput}
+                  className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer ${
+                    isVoiceOutputEnabled ? 'bg-cyan-500' : 'bg-zinc-700'
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                      isVoiceOutputEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Continuous Conversation Mode */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-semibold text-zinc-200">Mode Enchaînement</div>
+                  <div className="text-[10px] text-zinc-400">Relance l'écoute après la réponse</div>
+                </div>
+                <button
+                  onClick={handleToggleContinuous}
+                  className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer ${
+                    continuousMode ? 'bg-cyan-500' : 'bg-zinc-700'
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                      continuousMode ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Web Audio Diagnostics Entry */}
+              <div className="pt-2 border-t border-white/10">
+                <button
+                  onClick={() => {
+                    setIsSettingsOpen(false);
+                    setIsDiagnosticsOpen(true);
+                  }}
+                  className="w-full py-1.5 px-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  Diagnostic Web Audio & Micro
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 2. CENTER AREA: THE HOLOGRAPHIC 3D ORB */}
+        <main className="relative flex-1 flex flex-col items-center justify-center min-h-0 w-full px-4 overflow-hidden">
+          {/* Three.js Holographic 3D Orb Canvas */}
+          <div className="relative w-full max-w-[360px] sm:max-w-[420px] aspect-square flex items-center justify-center">
+            <NexusHolographicOrb3D
+              orbState={orbState}
+              audioLevel={audioLevel}
+              onOrbClick={handlePrimaryAction}
+              className="w-full h-full"
+              isSuspended={!isOpen || isAppInBackground}
+            />
+
+            {/* Gesture Hint Overlay */}
+            <div className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 text-[10px] uppercase tracking-wider text-zinc-400/80 font-mono text-center">
+              {orbState === 'speaking'
+                ? 'Appuyez pour interrompre'
+                : orbState === 'listening'
+                ? 'Appuyez pour envoyer'
+                : orbState === 'thinking' || orbState === 'processing'
+                ? 'Appuyez pour annuler'
+                : 'Appuyez pour parler'}
+            </div>
+          </div>
+
+          {/* 3. MIDDLE AREA: PROGRESSIVE LIVE TRANSCRIPTION & EXCERPT HUD */}
+          <div className="w-full max-w-lg mx-auto min-h-[68px] flex flex-col items-center justify-center mt-2 px-2 text-center">
+            {/* Error Message Box */}
+            {orbState === 'error' && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full max-w-md p-3 rounded-2xl border border-red-500/40 bg-red-950/60 backdrop-blur-xl text-left shadow-xl"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <p className="text-xs font-bold text-red-200">{errorMessage}</p>
+                    {errorActionHint && (
+                      <p className="text-[11px] text-red-300/80 mt-0.5 leading-snug">{errorActionHint}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-1.5 shrink-0">
+                    {typeof window !== 'undefined' && VoiceAudioRecorder.isPlainHttp() && (
+                      <button
+                        onClick={() => VoiceAudioRecorder.redirectToHttps()}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-extrabold active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1 shadow-md"
+                      >
+                        <Lock className="h-3 w-3" />
+                        Passer en HTTPS
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setIsDiagnosticsOpen(true)}
+                      className="px-2.5 py-1 rounded-lg border border-red-500/40 bg-red-900/40 text-red-200 hover:bg-red-900/60 text-[11px] font-bold active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <Activity className="h-3 w-3" />
+                      Diagnostic
+                    </button>
+                    <button
+                      onClick={handlePrimaryAction}
+                      className="px-2.5 py-1 rounded-lg bg-red-500 text-white text-[11px] font-bold hover:bg-red-400 active:scale-95 transition-all cursor-pointer"
+                    >
+                      Réessayer
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {/* Disconnected Box */}
+            {orbState === 'disconnected' && (
+              <div className="p-3 rounded-2xl border border-zinc-700 bg-zinc-900/80 backdrop-blur-xl text-center max-w-sm">
+                <WifiOff className="h-5 w-5 text-zinc-400 mx-auto mb-1" />
+                <p className="text-xs font-semibold text-zinc-200">Connexion Internet requise</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">Veuillez vérifier votre réseau.</p>
+              </div>
+            )}
+
+            {/* Live Spoken Transcription Display */}
+            {orbState === 'listening' && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full max-w-md px-4 py-2.5 rounded-2xl border border-amber-500/25 bg-[#0f121d]/85 backdrop-blur-xl shadow-xl"
+              >
+                {liveTranscript ? (
+                  <p className="text-sm sm:text-base font-medium text-amber-200 leading-snug break-words">
+                    « {liveTranscript} »
+                  </p>
+                ) : (
+                  <p className="text-xs italic text-zinc-400 animate-pulse">
+                    Parlez naturellement... Nexus écoute vos instructions.
+                  </p>
+                )}
+              </motion.div>
+            )}
+
+            {/* Editing Transcript Inline Mode */}
+            {isEditingTranscript && (
+              <div className="w-full max-w-md flex items-center gap-2 p-1.5 rounded-2xl border border-cyan-500/40 bg-[#0d101e]/95 backdrop-blur-xl">
+                <input
+                  type="text"
+                  value={editedTranscript}
+                  onChange={(e) => setEditedTranscript(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setIsEditingTranscript(false);
+                      processSpokenQuery(editedTranscript);
+                    }
+                  }}
+                  autoFocus
+                  className="flex-1 bg-transparent px-3 py-1.5 text-xs text-white outline-none font-medium"
+                  placeholder="Corrigez votre message..."
+                />
+                <button
+                  onClick={() => {
+                    setIsEditingTranscript(false);
+                    processSpokenQuery(editedTranscript);
+                  }}
+                  className="p-2 rounded-xl bg-cyan-500 text-black hover:bg-cyan-400 font-bold active:scale-95 transition-all cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Dedicated AI Thinking State & Cognitive Stream HUD */}
+            {orbState === 'thinking' && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                className="w-full max-w-md px-4 py-3 rounded-2xl border border-fuchsia-500/40 bg-[#120f24]/90 backdrop-blur-xl shadow-2xl shadow-fuchsia-950/50 text-left space-y-2"
+              >
+                {/* Header with Cognitive Badge & Chronometer */}
+                <div className="flex items-center justify-between pb-2 border-b border-fuchsia-500/20">
+                  <div className="flex items-center gap-2">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-fuchsia-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-fuchsia-500" />
+                    </span>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-fuchsia-300 font-mono flex items-center gap-1.5">
+                      <BrainCircuit className="h-3.5 w-3.5 text-fuchsia-400 animate-pulse" />
+                      <span>Nexus réfléchit</span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-200 font-bold">
+                      {thinkingDuration.toFixed(1)}s
+                    </span>
+                    <button
+                      onClick={handlePrimaryAction}
+                      className="text-[10px] font-bold text-zinc-400 hover:text-red-300 px-2 py-0.5 rounded bg-white/5 hover:bg-red-500/10 transition-colors cursor-pointer"
+                      title="Annuler la réflexion"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cognitive Pipeline Stage or Progressive Live Stream */}
+                {thinkingStreamedText ? (
+                  <div>
+                    <div className="text-[10px] font-mono text-fuchsia-300/80 mb-1 flex items-center gap-1">
+                      <Sparkles className="h-3 w-3 text-fuchsia-400" />
+                      <span>Formulation en direct :</span>
+                    </div>
+                    <p className="text-xs text-zinc-200 line-clamp-3 leading-relaxed font-sans">
+                      {thinkingStreamedText}
+                      <span className="inline-block w-1.5 h-3 ml-0.5 bg-fuchsia-400 animate-pulse" />
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {liveTranscript && (
+                      <p className="text-xs font-medium text-fuchsia-200 line-clamp-1 italic">
+                        « {liveTranscript} »
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2 text-[11px] text-fuchsia-300/90 font-medium">
+                      <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400 animate-ping shrink-0" />
+                      <span className="truncate">{thinkingStep}</span>
+                    </div>
+                    {/* Breathing Cognitive Progress Line */}
+                    <div className="w-full h-1 rounded-full bg-fuchsia-950/60 overflow-hidden border border-fuchsia-500/20">
+                      <motion.div
+                        className="h-full bg-gradient-to-r from-fuchsia-500 via-purple-400 to-pink-500"
+                        animate={{
+                          x: ['-100%', '100%'],
+                        }}
+                        transition={{
+                          repeat: Infinity,
+                          duration: 1.6,
+                          ease: 'easeInOut',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {/* Speaking / Last Response Excerpt */}
+            {(orbState === 'speaking' || (orbState === 'idle' && lastAiResponseExcerpt)) && !liveTranscript && !isEditingTranscript && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="w-full max-w-md px-4 py-2 rounded-2xl border border-white/10 bg-[#0c0f1a]/70 backdrop-blur-md"
+              >
+                <div className="flex items-center gap-2 mb-1 justify-center">
+                  <Sparkles className="h-3 w-3 text-cyan-400" />
+                  <span className="text-[10px] uppercase font-bold tracking-wider text-cyan-300">
+                    {orbState === 'speaking' ? 'Réponse de Nexus' : 'Dernière réponse'}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-300 line-clamp-2 leading-relaxed">
+                  {lastAiResponseExcerpt}
+                </p>
+              </motion.div>
+            )}
+          </div>
+        </main>
+
+        {/* 4. BOTTOM CONTROLS: SMARTPHONE-FIRST MINIMALIST ERGONOMICS */}
+        <footer className="relative z-20 w-full max-w-md mx-auto px-6 py-2 flex items-center justify-between">
+          {/* Left Button: Return to Chat View */}
+          <button
+            onClick={onClose}
+            className="flex flex-col items-center justify-center gap-1 w-16 h-16 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 active:scale-90 text-zinc-400 hover:text-white transition-all cursor-pointer backdrop-blur-md group"
+            title="Revenir au mode texte"
+          >
+            <MessageSquare className="h-5 w-5 group-hover:scale-110 transition-transform text-zinc-300" />
+            <span className="text-[9px] font-bold uppercase tracking-wider">Chat</span>
+          </button>
+
+          {/* Central Major Control: Dynamic High-Impact Ergonomic Button */}
+          <div className="relative flex items-center justify-center">
+            {/* Outer Pulsing Ring for active states */}
+            {(orbState === 'listening' || orbState === 'speaking') && (
+              <span
+                className={`absolute -inset-2.5 rounded-full animate-ping opacity-35 ${
+                  orbState === 'listening' ? 'bg-amber-400' : 'bg-cyan-400'
+                }`}
+              />
+            )}
+
+            <button
+              onClick={handlePrimaryAction}
+              className={`relative z-10 w-20 h-20 sm:w-22 sm:h-22 rounded-full flex items-center justify-center shadow-2xl transition-all active:scale-90 cursor-pointer ${
+                orbState === 'listening'
+                  ? 'bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-400 text-black shadow-amber-500/40 border-2 border-amber-300'
+                  : orbState === 'thinking' || orbState === 'processing'
+                  ? 'bg-gradient-to-tr from-purple-600 to-fuchsia-600 text-white shadow-purple-500/40 border-2 border-fuchsia-400'
+                  : orbState === 'speaking'
+                  ? 'bg-gradient-to-tr from-cyan-600 via-sky-500 to-blue-400 text-black shadow-cyan-500/40 border-2 border-cyan-200'
+                  : orbState === 'error'
+                  ? 'bg-gradient-to-tr from-red-600 to-rose-500 text-white shadow-red-500/40 border-2 border-red-300'
+                  : 'bg-gradient-to-tr from-cyan-500 via-sky-400 to-teal-300 text-black shadow-cyan-500/30 border-2 border-cyan-100 hover:scale-105'
+              }`}
+              title={
+                orbState === 'listening'
+                  ? "Arrêter l'enregistrement et envoyer"
+                  : orbState === 'speaking'
+                  ? 'Interrompre Nexus'
+                  : orbState === 'thinking'
+                  ? "Annuler l'exécution"
+                  : 'Parler à Nexus'
+              }
+            >
+              {orbState === 'listening' ? (
+                <Square className="h-7 w-7 fill-black" />
+              ) : orbState === 'thinking' || orbState === 'processing' ? (
+                <Square className="h-7 w-7 fill-white" />
+              ) : orbState === 'speaking' ? (
+                <Square className="h-7 w-7 fill-black" />
+              ) : (
+                <Mic className="h-8 w-8" />
+              )}
+            </button>
+          </div>
+
+          {/* Right Button: Manual Transcript Edit / Clear */}
+          {liveTranscript && orbState === 'idle' ? (
+            <button
+              onClick={() => {
+                setEditedTranscript(liveTranscript);
+                setIsEditingTranscript(true);
+              }}
+              className="flex flex-col items-center justify-center gap-1 w-16 h-16 rounded-2xl border border-cyan-500/40 bg-cyan-500/10 active:scale-90 text-cyan-300 transition-all cursor-pointer backdrop-blur-md"
+              title="Corriger la transcription"
+            >
+              <Edit3 className="h-5 w-5" />
+              <span className="text-[9px] font-bold uppercase tracking-wider">Corriger</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleToggleVoiceOutput}
+              className={`flex flex-col items-center justify-center gap-1 w-16 h-16 rounded-2xl border active:scale-90 transition-all cursor-pointer backdrop-blur-md ${
+                isVoiceOutputEnabled
+                  ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
+              }`}
+              title={isVoiceOutputEnabled ? 'Désactiver la voix' : 'Activer la voix'}
+            >
+              {isVoiceOutputEnabled ? (
+                <Volume2 className="h-5 w-5" />
+              ) : (
+                <VolumeX className="h-5 w-5" />
+              )}
+              <span className="text-[9px] font-bold uppercase tracking-wider">
+                {isVoiceOutputEnabled ? 'Voix ON' : 'Voix OFF'}
+              </span>
+            </button>
+          )}
+        </footer>
+
+        {/* Web Audio API Lifecycle Diagnostic Modal */}
+        {diagnosticsMonitorRef.current && (
+          <WebAudioDiagnosticsModal
+            isOpen={isDiagnosticsOpen}
+            onClose={() => setIsDiagnosticsOpen(false)}
+            monitor={diagnosticsMonitorRef.current}
+            onTriggerListening={handleStartListening}
+          />
+        )}
+      </motion.div>
+    </AnimatePresence>
+  );
+};

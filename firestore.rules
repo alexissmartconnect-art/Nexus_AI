@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'alexis.smartconnect@gmail.com' ||
+        request.auth.token.email == 'laptek2607@gmail.com' ||
+        request.auth.token.admin == true
+      );
+    }
+
+    // Helper: Verify protected billing & subscription fields are unchanged during user profile updates
+    function billingFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['status', 'planName', 'validUntil', 'credits', 'isBlocked', 'role']);
+    }
+
+    // Connection test document for healthcheck verification
+    match /test/{docId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      // User can read their own profile, Admins can read user profiles
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Creation: User can create their initial profile, but billing fields must be default
+      allow create: if isOwner(userId) && (
+        !request.resource.data.keys().hasAny(['status', 'planName', 'validUntil', 'isBlocked', 'role']) ||
+        request.resource.data.status == 'trial' || request.resource.data.status == 'free'
+      );
+
+      // Update: User can update their non-billing profile fields (displayName, photoURL, settings),
+      // BUT cannot modify billing/status/credits/role fields unless Admin.
+      allow update: if (isOwner(userId) && billingFieldsUnchanged()) || isAdmin();
+
+      allow delete: if isAdmin();
+
+      // Private User Sub-collections (Conversations, Notes, API Keys, Workspaces, Media History)
+      // Strictly restricted to owner. Admins cannot read or modify private user API keys or chats.
+      match /apiKeys/{keyId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /conversations/{convId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /notes/{noteId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /history/{histId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /{allChildren=**} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+  }
+}

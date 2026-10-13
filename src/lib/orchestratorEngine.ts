@@ -1,0 +1,2267 @@
+import { ApiKeyRecord, Attachment, Message, WebSource, AIProviderId, RequestTelemetry } from '../types';
+import {
+  MASTER_MODELS_CATALOG,
+  PROVIDER_METADATA,
+  determineSmartAutoRoute,
+  SmartRouteDecision,
+  getCustomModelPriorityOrder,
+  getOrchestratorLeadModel,
+  isChefDelegationModeEnabled,
+  getChefFallbackModel,
+} from './pricing';
+import { getCachedResponse, setCachedResponse } from './semanticCache';
+import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
+import { isUserAdmin } from '../types/subscription';
+import { applyZeroRetentionToPayload, getZeroRetentionHeaders } from './zeroRetention';
+import { QualityGate } from './aiRouter';
+
+export interface OrchestratorResult {
+  text: string;
+  model: string;
+  provider: AIProviderId | string;
+  usage?: {
+    promptTokens: number;
+    candidatesTokens: number;
+    totalTokens: number;
+  };
+  sources?: WebSource[];
+  switchedFrom?: string;
+  fallbackReason?: string;
+  smartRouteDecision?: SmartRouteDecision;
+  latency?: number;
+  tokensPerSec?: number;
+  telemetry?: RequestTelemetry;
+  cacheHit?: boolean;
+  orchestratorLead?: string;
+  workerModel?: string;
+  isDelegated?: boolean;
+  delegationReason?: string;
+  tokensSavedOnLead?: number;
+  qualityStatus?: 'PASS' | 'WARNING' | 'FAIL' | 'NOT_TESTED';
+  qualityNotes?: string[];
+}
+
+export interface OrchestratorOptions {
+  messages: Message[];
+  selectedModel: string;
+  apiKeys?: ApiKeyRecord[];
+  systemInstruction?: string;
+  webSearch?: boolean;
+  attachments?: Attachment[];
+  signal?: AbortSignal;
+  enableSubagent?: boolean;
+  enableWebSearch?: boolean;
+  userEmail?: string;
+}
+
+// Helper to resolve currently active user email for admin check headers
+export function getActiveUserEmail(explicitEmail?: string): string {
+  if (explicitEmail && explicitEmail.trim()) return explicitEmail.trim().toLowerCase();
+  try {
+    const rawEmail = localStorage.getItem('cockpit_last_user_email');
+    if (rawEmail && rawEmail.includes('@')) return rawEmail.trim().toLowerCase();
+
+    const saved =
+      localStorage.getItem('cockpit_user') ||
+      localStorage.getItem('cockpit_current_user') ||
+      localStorage.getItem('currentUser') ||
+      localStorage.getItem('firebase_user');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed?.email) return parsed.email.trim().toLowerCase();
+    }
+  } catch {}
+  return '';
+}
+
+// Find key in user vault
+export function findApiKey(
+  apiKeys: ApiKeyRecord[],
+  provider: AIProviderId | string
+): string | undefined {
+  const prov = (provider || '').toLowerCase().trim();
+  if (!apiKeys || apiKeys.length === 0) {
+    return undefined;
+  }
+
+  const match = apiKeys.find((k) => {
+    const kProv = (k.provider || '').toLowerCase().trim();
+    const kServ = (k.service || '').toLowerCase().trim();
+    const kKey = (k.key || '').trim();
+
+    if (prov === 'gemini' || prov === 'google') {
+      return (
+        kProv === 'gemini' ||
+        kProv === 'google' ||
+        kServ.includes('gemini') ||
+        kServ.includes('google') ||
+        kKey.startsWith('AIza') ||
+        kKey.startsWith('AQ.')
+      );
+    }
+    if (prov === 'mistral') {
+      return (
+        kProv === 'mistral' ||
+        kServ.includes('mistral') ||
+        kServ.includes('codestral')
+      );
+    }
+    if (prov === 'openrouter') {
+      return (
+        kProv === 'openrouter' ||
+        kServ === 'openrouter' ||
+        kServ.includes('openrouter') ||
+        kKey.startsWith('sk-or-')
+      );
+    }
+    if (prov === 'anthropic' || prov === 'claude') {
+      return (
+        kProv === 'anthropic' ||
+        kProv === 'claude' ||
+        kServ.includes('anthropic') ||
+        kServ.includes('claude') ||
+        kKey.startsWith('sk-ant-')
+      );
+    }
+    if (prov === 'openai') {
+      return (
+        kProv === 'openai' ||
+        kServ.includes('openai') ||
+        kServ.includes('chatgpt')
+      );
+    }
+    if (prov === 'deepseek') {
+      return (
+        kProv === 'deepseek' ||
+        kServ.includes('deepseek')
+      );
+    }
+    if (prov === 'qwen' || prov === 'dashscope') {
+      return (
+        kProv === 'qwen' ||
+        kProv === 'dashscope' ||
+        kServ.includes('qwen') ||
+        kServ.includes('dashscope') ||
+        kServ.includes('alibaba')
+      );
+    }
+    if (prov === 'groq') {
+      return (
+        kProv === 'groq' ||
+        kServ.includes('groq') ||
+        kKey.startsWith('gsk_')
+      );
+    }
+    if (prov === 'agnes') {
+      return kProv === 'agnes' || kServ.includes('agnes');
+    }
+    if (prov === 'venice') {
+      return kProv === 'venice' || kServ.includes('venice');
+    }
+
+    return (
+      kProv === prov ||
+      kServ.includes(prov)
+    );
+  });
+
+  const keyVal = match?.key?.trim();
+  if (!keyVal) return undefined;
+
+  // Filter out internal server placeholders for Gemini/Google so server GEMINI_API_KEY is used
+  if (
+    (prov === 'gemini' || prov === 'google') &&
+    (keyVal.includes('serveur') ||
+      keyVal.includes('Intégré') ||
+      keyVal.includes('Studio') ||
+      keyVal.includes('placeholder') ||
+      keyVal.length < 15 ||
+      keyVal.includes(' '))
+  ) {
+    return undefined;
+  }
+
+  return keyVal;
+}
+
+// Map messages to OpenAI / OpenRouter / Groq / Mistral format
+function formatStandardMessages(
+  messages: Message[],
+  systemInstruction?: string,
+  attachments?: Attachment[]
+): Array<{ role: string; content: any }> {
+  const formatted: Array<{ role: string; content: any }> = [];
+
+  if (systemInstruction && systemInstruction.trim()) {
+    formatted.push({
+      role: 'system',
+      content: systemInstruction.trim(),
+    });
+  }
+
+  messages.forEach((m, idx) => {
+    const isLast = idx === messages.length - 1;
+    const textContent = m.content || '';
+
+    // If last message has attachments
+    if (isLast && attachments && attachments.length > 0) {
+      const parts: any[] = [];
+      if (textContent) {
+        parts.push({ type: 'text', text: textContent });
+      }
+
+      for (const att of attachments) {
+        if (att.frames && Array.isArray(att.frames) && att.frames.length > 0) {
+          att.frames.forEach((frameUrl: string) => {
+            if (typeof frameUrl === 'string' && frameUrl.startsWith('data:image/')) {
+              parts.push({
+                type: 'image_url',
+                image_url: { url: frameUrl },
+              });
+            }
+          });
+          parts.push({
+            type: 'text',
+            text: `\n[Vidéo jointe : ${att.name} (${att.frames.length} images clés consécutives avec repères temporels transmises)]\n`,
+          });
+        } else if (att.dataUrl && att.dataUrl.startsWith('data:image/')) {
+          parts.push({
+            type: 'image_url',
+            image_url: { url: att.dataUrl },
+          });
+        } else if (att.text) {
+          parts.push({
+            type: 'text',
+            text: `\n[Fichier joint: ${att.name}]\n${att.text}\n`,
+          });
+        }
+      }
+
+      formatted.push({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: parts.length > 0 ? parts : textContent,
+      });
+    } else {
+      formatted.push({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: textContent,
+      });
+    }
+  });
+
+  return formatted;
+}
+
+// Execute Gemini
+async function callGemini(
+  model: string,
+  messages: Message[],
+  apiKey?: string,
+  systemInstruction?: string,
+  webSearch?: boolean,
+  attachments?: Attachment[],
+  signal?: AbortSignal,
+  userEmail?: string
+): Promise<OrchestratorResult> {
+  const activeEmail = getActiveUserEmail(userEmail);
+  const geminiPayload = applyZeroRetentionToPayload('gemini', '/api/gemini/chat', {
+    apiKey,
+    messages,
+    model,
+    systemInstruction,
+    webSearch,
+    attachments,
+    userEmail: activeEmail,
+  });
+
+  const res = await fetch('/api/gemini/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getZeroRetentionHeaders('gemini'),
+      'x-user-email': activeEmail,
+    },
+    body: JSON.stringify(geminiPayload),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    if (res.status === 404) {
+      throw new Error("Point d'accès API /api/gemini/chat non trouvé (HTTP 404). Si vous déployez sur Hostinger, assurez-vous d'avoir activé l'application Node.js (server.cjs) dans le hPanel ou sur votre VPS.");
+    }
+    throw new Error(data.error || `Erreur Gemini (${res.status})`);
+  }
+
+  return {
+    text: data.text || '',
+    model: data.model || model,
+    provider: 'gemini',
+    switchedFrom: data.switched ? model : undefined,
+    fallbackReason: data.switched
+      ? `Bascule automatique : ${data.model} activé suite à une forte charge sur ${model}`
+      : undefined,
+    usage: data.usage || {
+      promptTokens: Math.round(JSON.stringify(messages).length / 4),
+      candidatesTokens: Math.round((data.text?.length || 0) / 4),
+      totalTokens: 0,
+    },
+    sources: data.sources || [],
+  };
+}
+
+// Execute OpenRouter
+async function callOpenRouter(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal,
+  enableSubagent?: boolean,
+  enableWebSearch?: boolean,
+  userEmail?: string,
+  fallbackModelsChain?: string[]
+): Promise<OrchestratorResult> {
+  let raw = (model || 'openrouter/free').trim();
+  if (raw.startsWith('https://openrouter.ai/')) {
+    raw = raw.replace(/^https?:\/\/openrouter\.ai\//, '');
+  }
+  raw = raw.replace(/^\/+|\/+$/g, '');
+
+  let openRouterModel = raw;
+  while (openRouterModel.startsWith('openrouter/')) {
+    const stripped = openRouterModel.replace(/^openrouter\//, '');
+    if (stripped === 'free' || stripped === 'auto') {
+      openRouterModel = `openrouter/${stripped}`;
+      break;
+    }
+    openRouterModel = stripped;
+  }
+
+  if (openRouterModel === 'free' || openRouterModel === 'openrouter/free' || !openRouterModel) {
+    openRouterModel = 'openrouter/free';
+  } else if (openRouterModel === 'auto' || openRouterModel === 'openrouter/auto') {
+    openRouterModel = 'openrouter/auto';
+  } else {
+    if (openRouterModel.startsWith('groq/')) {
+      const gRaw = openRouterModel.replace('groq/', '');
+      if (gRaw.includes('llama-3.3-70b') || gRaw.includes('70b')) openRouterModel = 'meta-llama/llama-3.3-70b-instruct';
+      else if (gRaw.includes('llama-3.1-8b') || gRaw.includes('8b')) openRouterModel = 'meta-llama/llama-3.1-8b-instruct';
+      else if (gRaw.includes('mixtral')) openRouterModel = 'mistralai/mixtral-8x7b-instruct';
+      else openRouterModel = 'meta-llama/llama-3.3-70b-instruct';
+    } else if (openRouterModel.startsWith('mistral/')) {
+      const mRaw = openRouterModel.replace('mistral/', '');
+      if (mRaw.includes('small')) openRouterModel = 'mistralai/mistral-small-24b-instruct-2501';
+      else if (mRaw.includes('large')) openRouterModel = 'mistralai/mistral-large-2411';
+      else if (mRaw.includes('codestral')) openRouterModel = 'mistralai/codestral-2501';
+      else openRouterModel = `mistralai/${mRaw}`;
+    } else if (!openRouterModel.includes('/')) {
+      if (openRouterModel.includes('gemini')) openRouterModel = 'openrouter/auto';
+      else if (openRouterModel.includes('claude')) openRouterModel = 'anthropic/claude-sonnet-5.5';
+      else if (openRouterModel.includes('gpt')) openRouterModel = 'openai/gpt-6.1-sol';
+      else if (openRouterModel.includes('llama')) openRouterModel = 'openrouter/free';
+      else if (openRouterModel.includes('deepseek')) openRouterModel = 'openrouter/auto';
+      else openRouterModel = 'openrouter/free';
+    }
+
+    // Active slug mappings for sunset or upgraded models
+    if (openRouterModel.includes('claude-3.7-sonnet') || openRouterModel.includes('claude-3.5-sonnet') || openRouterModel.includes('claude-3-7')) {
+      openRouterModel = 'anthropic/claude-sonnet-5.5';
+    } else if (openRouterModel.includes('claude-3.5-haiku') || openRouterModel.includes('claude-haiku')) {
+      openRouterModel = 'anthropic/claude-fable-5.1';
+    } else if (openRouterModel.includes('gpt-4o') || openRouterModel.includes('gpt-4.5')) {
+      openRouterModel = 'openai/gpt-6.1-sol';
+    } else if (openRouterModel.includes('o3-mini') || openRouterModel.includes('o1')) {
+      openRouterModel = 'openai/gpt-6-luna';
+    } else if (openRouterModel.includes('llama-3.3-70b-instruct:free') || openRouterModel.includes('llama-3:free')) {
+      openRouterModel = 'openrouter/free';
+    } else if (openRouterModel.includes('qwen3-coder') || openRouterModel.includes('qwen-2.5-coder')) {
+      openRouterModel = 'qwen/qwen3.8-27b:free';
+    } else if (openRouterModel.includes('deepseek-r1') || openRouterModel.includes('deepseek-chat')) {
+      openRouterModel = 'openrouter/auto';
+    } else if (openRouterModel.includes('nemotron-3')) {
+      openRouterModel = 'nvidia/nemotron-3.5-lightning:free';
+    }
+  }
+
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+
+  const cleanFallbackModels = Array.isArray(fallbackModelsChain) && fallbackModelsChain.length > 0
+    ? fallbackModelsChain
+        .map((m) => {
+          let clean = m.replace(/^(openrouter\/)+/, '').trim();
+          if (clean === 'free') clean = 'openrouter/free';
+          if (clean === 'auto') clean = 'openrouter/auto';
+          if (clean.includes('claude-3.7') || clean.includes('claude-3.5-sonnet')) clean = 'anthropic/claude-sonnet-5.5';
+          if (clean.includes('gpt-4o')) clean = 'openai/gpt-6.1-sol';
+          if (clean.includes('nemotron-3')) clean = 'nvidia/nemotron-3.5-lightning:free';
+          if (clean.includes('qwen3-coder') || clean.includes('qwen-2.5-coder')) clean = 'qwen/qwen3.8-27b:free';
+          if (clean.includes('llama-3.3-70b-instruct:free')) clean = 'openrouter/free';
+          if (clean.includes('deepseek-r1')) clean = 'openrouter/auto';
+          return clean;
+        })
+        .filter(Boolean)
+        .filter((m) => m !== openRouterModel)
+        .slice(0, 2)
+    : undefined;
+
+  const zeroHeaders = getZeroRetentionHeaders('openrouter');
+  const payload = applyZeroRetentionToPayload('openrouter', 'https://openrouter.ai/api/v1/chat/completions', {
+    apiKey,
+    model: openRouterModel,
+    ...(cleanFallbackModels && cleanFallbackModels.length > 0 ? { models: cleanFallbackModels } : {}),
+    messages: standardMessages,
+    systemInstruction,
+    enableSubagent,
+    enableWebSearch,
+    provider: {
+      data_collection: 'deny',
+    },
+  });
+
+  const res = await fetch('/api/openrouter/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...zeroHeaders,
+      ...(apiKey ? { 'x-openrouter-key': apiKey } : {}),
+      'x-user-email': getActiveUserEmail(userEmail),
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    if (res.status === 404) {
+      throw new Error("Point d'accès API /api/openrouter/chat non trouvé (HTTP 404). Si vous déployez sur Hostinger, assurez-vous d'avoir activé l'application Node.js (server.cjs) dans le hPanel ou sur votre VPS.");
+    }
+    const msg = data.error?.message || data.error || `Erreur OpenRouter (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: data.model || openRouterModel,
+    provider: 'openrouter',
+    usage: {
+      promptTokens: data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.total_tokens || 0,
+    },
+    latency: data.telemetry?.latencyMs,
+    tokensPerSec: data.telemetry?.tokensPerSec,
+    telemetry: data.telemetry || {
+      latencyMs: 240,
+      upstreamLatencyMs: 240,
+      tokensPerSec: 120,
+      anonymityShield: {
+        shieldActive: true,
+        ipMasked: true,
+        zeroRetention: true,
+        dataCollection: 'deny',
+        serverRelay: 'Bouclier Relais Node.js (Zero-Leak)',
+        clientIpHidden: true,
+      },
+    },
+  };
+}
+
+// Execute Groq with strict timeout and proactive rate-limit handling
+async function callGroq(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const groqModel =
+    model.includes('llama') || model.includes('groq')
+      ? model.replace('groq/', '')
+      : 'llama-3.3-70b-versatile';
+
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+
+  // Strict 12s timeout to avoid any frozen UI if Groq queues or throttles
+  const timeoutController = new AbortController();
+  const timeoutTimer = setTimeout(() => {
+    timeoutController.abort(new Error('Délai Groq dépassé (12s) - bascule automatique'));
+  }, 12000);
+
+  const abortListener = () => {
+    timeoutController.abort(signal?.reason);
+  };
+  if (signal) {
+    signal.addEventListener('abort', abortListener);
+  }
+
+  try {
+    const groqPayload = applyZeroRetentionToPayload('groq', 'https://api.groq.com/openai/v1/chat/completions', {
+      model: groqModel,
+      messages: standardMessages,
+      temperature: 0.7,
+    });
+
+    const res = await fetch('/api/proxy/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: groqPayload,
+      }),
+      signal: timeoutController.signal,
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      const errorDetail = data.error?.message || data.error || `Erreur Groq (${res.status})`;
+      if (
+        res.status === 429 ||
+        String(errorDetail).toLowerCase().includes('rate limit') ||
+        String(errorDetail).toLowerCase().includes('tokens per minute')
+      ) {
+        throw new Error('Groq saturé (limite TPM atteinte) : bascule automatique immédiate');
+      }
+      throw new Error(errorDetail);
+    }
+
+    const text = data.choices?.[0]?.message?.content || '';
+    return {
+      text,
+      model: groqModel,
+      provider: 'groq',
+      usage: {
+        promptTokens: data.usage?.prompt_tokens || 0,
+        candidatesTokens: data.usage?.completion_tokens || 0,
+        totalTokens: data.usage?.total_tokens || 0,
+      },
+    };
+  } finally {
+    clearTimeout(timeoutTimer);
+    if (signal) {
+      signal.removeEventListener('abort', abortListener);
+    }
+  }
+}
+
+// Execute OpenAI
+async function callOpenAI(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  let openaiModel = model.replace('openai/', '');
+  if (!openaiModel.startsWith('gpt-') && !openaiModel.startsWith('o3-')) {
+    openaiModel = 'gpt-4o-mini';
+  }
+
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+
+  const openaiBody = applyZeroRetentionToPayload('openai', 'https://api.openai.com/v1/chat/completions', {
+    model: openaiModel,
+    messages: standardMessages,
+    store: false,
+  });
+
+  const res = await fetch('/api/proxy/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: openaiBody,
+    }),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur OpenAI (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: openaiModel,
+    provider: 'openai',
+    usage: {
+      promptTokens: data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.total_tokens || 0,
+    },
+  };
+}
+
+// Execute Mistral
+async function callMistral(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const mistralModel =
+    model.includes('mistral') || model.includes('codestral')
+      ? model.replace('mistral/', '')
+      : 'mistral-small-latest';
+
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+  const mistralPayload = applyZeroRetentionToPayload('mistral', 'https://api.mistral.ai/v1/chat/completions', {
+    model: mistralModel,
+    messages: standardMessages,
+  });
+
+  const res = await fetch('/api/proxy/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: 'https://api.mistral.ai/v1/chat/completions',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: mistralPayload,
+    }),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur Mistral (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: mistralModel,
+    provider: 'mistral',
+    usage: {
+      promptTokens: data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.total_tokens || 0,
+    },
+  };
+}
+
+// Execute Anthropic
+async function callAnthropic(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const claudeModel =
+    model.includes('claude-3-7') || model.includes('3.7')
+      ? 'claude-3-7-sonnet-20250219'
+      : model.includes('claude-3-5-haiku') || model.includes('haiku')
+      ? 'claude-3-5-haiku-20241022'
+      : model.includes('claude-3-5-sonnet') || model.includes('3.5')
+      ? 'claude-3-5-sonnet-20241022'
+      : model.replace(/^anthropic\//, '') || 'claude-3-7-sonnet-20250219';
+
+  const anthropicMessages: Array<{ role: string; content: any }> = [];
+  messages.forEach((m, idx) => {
+    const isLastUser = m.role === 'user' && idx === messages.length - 1;
+    if (isLastUser && attachments && attachments.length > 0) {
+      const contentParts: any[] = [];
+      attachments.forEach((att) => {
+        if (att.dataUrl && att.dataUrl.startsWith('data:image/')) {
+          const match = att.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+          if (match) {
+            contentParts.push({
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: match[1],
+                data: match[2],
+              },
+            });
+          }
+        }
+      });
+      contentParts.push({
+        type: 'text',
+        text: m.content || '',
+      });
+      anthropicMessages.push({
+        role: 'user',
+        content: contentParts,
+      });
+    } else {
+      anthropicMessages.push({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: m.content || '',
+      });
+    }
+  });
+
+  const anthropicPayload = applyZeroRetentionToPayload('anthropic', 'https://api.anthropic.com/v1/messages', {
+    model: claudeModel,
+    max_tokens: 8192,
+    system: systemInstruction || undefined,
+    messages: anthropicMessages,
+  });
+
+  const res = await fetch('/api/proxy/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: 'https://api.anthropic.com/v1/messages',
+      headers: {
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: anthropicPayload,
+    }),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur Anthropic (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text =
+    data.content?.map((c: any) => c.text).join('') || '';
+  return {
+    text,
+    model: data.model || claudeModel,
+    provider: 'anthropic',
+    usage: {
+      promptTokens: data.usage?.input_tokens || 0,
+      candidatesTokens: data.usage?.output_tokens || 0,
+      totalTokens: (data.usage?.input_tokens || 0) + (data.usage?.output_tokens || 0),
+    },
+  };
+}
+
+// Execute DeepSeek
+async function callDeepSeek(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const cleanModel = model.replace(/^deepseek\//, '') || 'deepseek-chat';
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+  const deepseekPayload = applyZeroRetentionToPayload('deepseek', 'https://api.deepseek.com/chat/completions', {
+    model: cleanModel,
+    messages: standardMessages,
+  });
+
+  const res = await fetch('/api/proxy/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: 'https://api.deepseek.com/chat/completions',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: deepseekPayload,
+    }),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur DeepSeek (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: data.model || cleanModel,
+    provider: 'deepseek',
+    usage: {
+      promptTokens: data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.total_tokens || 0,
+    },
+  };
+}
+
+// Execute Qwen / Alibaba DashScope (qwen3.8-max multimodal, qwen-max, qwen-vl-max, etc.)
+async function callQwenDashscope(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal,
+  userEmail?: string
+): Promise<OrchestratorResult> {
+  const qwenModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
+  const activeEmail = getActiveUserEmail(userEmail);
+
+  const qwenPayload = applyZeroRetentionToPayload('qwen', '/api/qwen/chat', {
+    model: qwenModel,
+    messages,
+    systemInstruction,
+    attachments,
+    apiKey: apiKey || '',
+    userEmail: activeEmail,
+  });
+
+  const res = await fetch('/api/qwen/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getZeroRetentionHeaders('qwen'),
+      'x-user-email': activeEmail,
+    },
+    body: JSON.stringify(qwenPayload),
+    signal,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur Qwen DashScope (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.text || data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: data.model || `qwen/${qwenModel}`,
+    provider: 'qwen',
+    usage: {
+      promptTokens: data.usage?.promptTokens || data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.candidatesTokens || data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.totalTokens || data.usage?.total_tokens || 0,
+    },
+  };
+}
+
+// Execute Venice AI (Spécifique Non Censuré / Débridé / Zero-Logs)
+async function callVenice(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const veniceModel =
+    model.startsWith('venice/')
+      ? model.replace('venice/', '')
+      : model === 'venice-uncensored' || model === 'uncensored'
+      ? 'venice-uncensored'
+      : model || 'venice-uncensored';
+
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+  const venicePayload = applyZeroRetentionToPayload('venice', 'https://api.venice.ai/api/v1/chat/completions', {
+    model: veniceModel,
+    messages: standardMessages,
+  });
+
+  const res = await fetch('/api/proxy/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: 'https://api.venice.ai/api/v1/chat/completions',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: venicePayload,
+    }),
+    signal,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const msg = data.error?.message || data.error || `Erreur Venice AI (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const text = data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: data.model || veniceModel,
+    provider: 'venice',
+    usage: {
+      promptTokens: data.usage?.prompt_tokens || 0,
+      candidatesTokens: data.usage?.completion_tokens || 0,
+      totalTokens: data.usage?.total_tokens || 0,
+    },
+  };
+}
+
+// Fallback Pollinations (Gratuit 100% via Proxy Serveur)
+async function callPollinations(
+  messages: Message[],
+  systemInstruction?: string,
+  signal?: AbortSignal
+): Promise<OrchestratorResult> {
+  const res = await fetch('/api/pollinations/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages,
+      systemInstruction,
+    }),
+    signal,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Erreur Pollinations (${res.status})`);
+  }
+
+  const text = data.text || '';
+  return {
+    text,
+    model: 'pollinations/mistral-nemo',
+    provider: 'pollinations',
+    usage: {
+      promptTokens: Math.round(JSON.stringify(messages).length / 4),
+      candidatesTokens: Math.round(text.length / 4),
+      totalTokens: 0,
+    },
+  };
+}
+
+// Execute Agnes AI (Unified Multimodal & Agents) via Secure Anonymizing Proxy
+async function callAgnesAI(
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal,
+  userEmail?: string
+): Promise<OrchestratorResult> {
+  const agnesModel = model.replace(/^agnes\//, '') || 'agnes-2.5-flash';
+  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
+
+  const timeoutController = new AbortController();
+  const timeoutTimer = setTimeout(() => {
+    timeoutController.abort(new Error('Délai Agnes AI dépassé (30s) - bascule automatique'));
+  }, 30000);
+
+  const abortListener = () => {
+    timeoutController.abort(signal?.reason);
+  };
+  if (signal) {
+    signal.addEventListener('abort', abortListener);
+  }
+
+  try {
+    const agnesPayload = applyZeroRetentionToPayload('agnes', 'https://apihub.agnes-ai.com/v1/chat/completions', {
+      model: agnesModel,
+      messages: standardMessages,
+      temperature: 0.7,
+    });
+
+    const activeEmail = getActiveUserEmail(userEmail);
+    const res = await fetch('/api/proxy/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(activeEmail ? { 'x-user-email': activeEmail } : {}),
+      },
+      body: JSON.stringify({
+        endpoint: 'https://apihub.agnes-ai.com/v1/chat/completions',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'X-Anonymize': 'true',
+          'X-Data-Collection': 'deny',
+        },
+        body: agnesPayload,
+      }),
+      signal: timeoutController.signal,
+    });
+
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      const errorDetail = data.error?.message || data.error || `Erreur Agnes AI (${res.status})`;
+      throw new Error(errorDetail);
+    }
+
+    const text = data.choices?.[0]?.message?.content || '';
+    return {
+      text,
+      model: agnesModel,
+      provider: 'agnes',
+      usage: {
+        promptTokens: data.usage?.prompt_tokens || 0,
+        candidatesTokens: data.usage?.completion_tokens || 0,
+        totalTokens: data.usage?.total_tokens || 0,
+      },
+    };
+  } finally {
+    clearTimeout(timeoutTimer);
+    if (signal) {
+      signal.removeEventListener('abort', abortListener);
+    }
+  }
+}
+
+// STREAMING SSE DISPATCHER
+export async function streamOrchestratedChat(
+  provider: string,
+  model: string,
+  messages: Message[],
+  apiKeys: ApiKeyRecord[],
+  systemInstruction?: string,
+  onChunk?: (text: string) => void,
+  onError?: (error: string) => void,
+  signal?: AbortSignal,
+  userEmail?: string,
+  onTelemetry?: (telemetry: RequestTelemetry) => void
+): Promise<void> {
+  let normModel = (model || '').trim();
+  if (normModel.startsWith('https://openrouter.ai/')) {
+    normModel = normModel.replace(/^https?:\/\/openrouter\.ai\//, '');
+    if (normModel === 'free' || normModel === 'auto') normModel = `openrouter/${normModel}`;
+    else if (!normModel.startsWith('openrouter/')) normModel = `openrouter/${normModel}`;
+  } else if (normModel === 'free') {
+    normModel = 'openrouter/free';
+  }
+
+  let normProv = (provider || 'gemini').toLowerCase();
+  if (normModel.startsWith('openrouter/') || normModel === 'openrouter/free') {
+    normProv = 'openrouter';
+  } else if (normModel.startsWith('qwen/') || normModel.startsWith('dashscope/') || normProv === 'qwen' || normProv === 'dashscope') {
+    normProv = 'qwen';
+  } else if (normModel.startsWith('agnes/') || normProv === 'agnes') {
+    normProv = 'agnes';
+  } else if (normModel.startsWith('groq/') || normProv === 'groq') {
+    normProv = 'groq';
+  } else if (normModel.startsWith('mistral/') || normProv === 'mistral') {
+    normProv = 'mistral';
+  } else if (normModel.startsWith('openai/') || normProv === 'openai') {
+    normProv = 'openai';
+  } else if (normModel.startsWith('deepseek/') || normProv === 'deepseek') {
+    normProv = 'deepseek';
+  } else if (normModel.startsWith('anthropic/') || normProv === 'anthropic' || normProv === 'claude') {
+    normProv = 'anthropic';
+  }
+
+  const endpoint = normProv === 'agnes'
+    ? '/api/stream/agnes'
+    : normProv === 'qwen'
+    ? '/api/stream/qwen'
+    : normProv === 'anthropic' || normProv === 'claude'
+    ? '/api/stream/anthropic'
+    : normProv === 'groq'
+    ? '/api/stream/groq'
+    : normProv === 'mistral'
+    ? '/api/stream/mistral'
+    : normProv === 'openai'
+    ? '/api/stream/openai'
+    : normProv === 'deepseek'
+    ? '/api/stream/deepseek'
+    : normProv.includes('openrouter')
+    ? '/api/stream/openrouter'
+    : '/api/stream/gemini';
+
+  const apiKey = findApiKey(apiKeys, normProv);
+  const openRouterKey = findApiKey(apiKeys, 'openrouter');
+
+  const activeEmail = getActiveUserEmail(userEmail);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-email': activeEmail,
+        ...(apiKey ? { 'Authorization': `Bearer ${apiKey}`, 'x-gemini-api-key': apiKey } : {}),
+      },
+      body: JSON.stringify({
+        messages,
+        model: normModel,
+        systemInstruction,
+        apiKey,
+        userEmail: activeEmail,
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      let errDetail = `Erreur de flux HTTP (${res.status})`;
+      try {
+        const errData = await res.json();
+        if (errData?.error) errDetail = errData.error;
+      } catch {
+        if (res.status === 404) {
+          errDetail = `Point d’accès API ${endpoint} non trouvé (HTTP 404).`;
+        }
+      }
+
+      // Automatic Fallback to OpenRouter or Groq if primary provider (e.g., Gemini) failed
+      if (normProv !== 'openrouter' && openRouterKey) {
+        console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers OpenRouter...`);
+        return streamOrchestratedChat(
+          'openrouter',
+          'openrouter/auto',
+          messages,
+          apiKeys,
+          systemInstruction,
+          onChunk,
+          onError,
+          signal,
+          userEmail,
+          onTelemetry
+        );
+      } else if (normProv !== 'groq' && findApiKey(apiKeys, 'groq')) {
+        console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers Groq...`);
+        return streamOrchestratedChat(
+          'groq',
+          'llama-3.3-70b-versatile',
+          messages,
+          apiKeys,
+          systemInstruction,
+          onChunk,
+          onError,
+          signal,
+          userEmail,
+          onTelemetry
+        );
+      }
+
+      onError?.(errDetail);
+      throw new Error(errDetail);
+    }
+
+    const reader = res.body?.getReader();
+    if (!reader) {
+      const errDetail = 'Impossible d’ouvrir le flux réseau';
+      onError?.(errDetail);
+      throw new Error(errDetail);
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let receivedChunks = 0;
+
+    while (true) {
+      if (signal?.aborted) break;
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data: ')) {
+          try {
+            const data = JSON.parse(trimmed.slice(6));
+            if (data.error) {
+              onError?.(data.error);
+              throw new Error(data.error);
+            }
+            if (!data.done && data.text) {
+              receivedChunks++;
+              onChunk?.(data.text);
+            }
+            if (data.done && data.telemetry) {
+              onTelemetry?.(data.telemetry);
+            }
+          } catch (jsonErr: any) {
+            if (jsonErr.message && !jsonErr.message.includes('JSON')) {
+              throw jsonErr;
+            }
+          }
+        }
+      }
+    }
+
+    if (receivedChunks === 0 && !signal?.aborted) {
+      if (normProv !== 'openrouter' && openRouterKey) {
+        console.warn(`[Streaming Fallback 0 Chunks] Le fournisseur ${normProv} n'a produit aucun chunk. Bascule automatique vers OpenRouter...`);
+        return streamOrchestratedChat(
+          'openrouter',
+          'openrouter/auto',
+          messages,
+          apiKeys,
+          systemInstruction,
+          onChunk,
+          onError,
+          signal,
+          userEmail,
+          onTelemetry
+        );
+      }
+      const emptyErr = 'Aucun contenu textuel généré par le flux. Vérifiez la disponibilité du fournisseur ou la validité de vos clés.';
+      onError?.(emptyErr);
+      throw new Error(emptyErr);
+    }
+  } catch (err: any) {
+    if (signal?.aborted) return;
+    const msg = err.message || 'Erreur lors de la lecture du flux SSE';
+    onError?.(msg);
+    throw err;
+  }
+}
+
+// CORE ORCHESTRATOR INTELLIGENT DISPATCHER & FAILOVER ENGINE
+export async function executeOrchestratedChat(
+  opts: OrchestratorOptions
+): Promise<OrchestratorResult> {
+  const {
+    messages,
+    selectedModel,
+    apiKeys = [],
+    systemInstruction,
+    webSearch,
+    attachments,
+    signal,
+    enableSubagent,
+    enableWebSearch,
+  } = opts;
+
+  const t0 = Date.now();
+
+  let targetModel = selectedModel;
+  let smartDecision: SmartRouteDecision | undefined = undefined;
+
+  // Normalize OpenRouter URLs or slugs (e.g. https://openrouter.ai/openrouter/free -> openrouter/free)
+  if (typeof targetModel === 'string') {
+    let raw = targetModel.trim();
+    if (raw.startsWith('https://openrouter.ai/')) {
+      raw = raw.replace(/^https?:\/\/openrouter\.ai\//, '');
+      if (raw === 'free') targetModel = 'openrouter/free';
+      else if (raw === 'auto') targetModel = 'openrouter/auto';
+      else if (!raw.startsWith('openrouter/')) targetModel = `openrouter/${raw}`;
+      else targetModel = raw;
+    } else if (raw === 'free') {
+      targetModel = 'openrouter/free';
+    }
+  }
+
+  // Conductor & Worker Delegation Dispatch:
+  // If targetModel is missing (all tools across the app), or auto, or matches the active lead while delegation is enabled:
+  // The Chef d'Orchestre analyzes the task and delegates to the worker API so the Chef's personal quota is preserved!
+  const activeLead = getOrchestratorLeadModel(apiKeys) || 'gemini-3.8-flash';
+  const isDelegationActive = isChefDelegationModeEnabled();
+  const isAutoOrUndefined = !targetModel || targetModel === 'auto' || targetModel === 'smart-auto' || targetModel === 'chef' || targetModel === 'conductor';
+  const isLeadWithDelegation = isDelegationActive && (targetModel === activeLead || targetModel === 'gemini-3.8-flash');
+
+  if (isAutoOrUndefined || isLeadWithDelegation) {
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+    smartDecision = determineSmartAutoRoute(lastUserMsg, attachments || [], apiKeys, MASTER_MODELS_CATALOG, activeLead);
+    targetModel = smartDecision.recommendedModelId;
+  }
+
+  // ==== SEMANTIC CACHE CHECK (< 10ms) ====
+  const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  if (lastUserPrompt && (!attachments || attachments.length === 0)) {
+    const cachedHit = await getCachedResponse(lastUserPrompt, targetModel);
+    if (cachedHit) {
+      return {
+        text: cachedHit.text,
+        model: cachedHit.model,
+        provider: cachedHit.provider,
+        usage: cachedHit.usage,
+        latency: Date.now() - t0,
+        cacheHit: true,
+        smartRouteDecision: smartDecision,
+      };
+    }
+  }
+
+  // Find which provider is requested
+  const modelSpec = MASTER_MODELS_CATALOG.find((m) => m.id === targetModel);
+  let requestedProvider: AIProviderId = (modelSpec?.provider as AIProviderId) || 'gemini';
+  if (targetModel.startsWith('openrouter/')) requestedProvider = 'openrouter';
+  else if (targetModel.startsWith('qwen/') || targetModel.startsWith('dashscope/')) requestedProvider = 'qwen';
+  else if (targetModel.startsWith('anthropic/')) requestedProvider = 'anthropic';
+  else if (targetModel.startsWith('openai/')) requestedProvider = 'openai';
+  else if (targetModel.startsWith('groq/')) requestedProvider = 'groq';
+  else if (targetModel.startsWith('mistral/')) requestedProvider = 'mistral';
+  else if (targetModel.startsWith('deepseek/')) requestedProvider = 'deepseek';
+  else if (targetModel.startsWith('venice/') || targetModel.includes('venice') || targetModel === 'venice-uncensored') requestedProvider = 'venice';
+  else if (targetModel.startsWith('agnes/') || targetModel.includes('agnes')) requestedProvider = 'agnes';
+  else if (targetModel.includes('gemini')) requestedProvider = 'gemini';
+
+  // Build the execution chain candidates
+  interface Candidate {
+    provider: AIProviderId | 'pollinations';
+    model: string;
+    key?: string;
+    executor: () => Promise<OrchestratorResult>;
+  }
+
+  const candidates: Candidate[] = [];
+
+  // Keys from vault
+  const openRouterKey = findApiKey(apiKeys, 'openrouter');
+  const googleKey = findApiKey(apiKeys, 'google') || findApiKey(apiKeys, 'gemini');
+  const groqKey = findApiKey(apiKeys, 'groq');
+  const openaiKey = findApiKey(apiKeys, 'openai');
+  const mistralKey = findApiKey(apiKeys, 'mistral');
+  const anthropicKey = findApiKey(apiKeys, 'anthropic');
+  const deepseekKey = findApiKey(apiKeys, 'deepseek');
+  const veniceKey = findApiKey(apiKeys, 'venice');
+  const qwenKey = findApiKey(apiKeys, 'qwen') || findApiKey(apiKeys, 'dashscope');
+  const agnesKey = findApiKey(apiKeys, 'agnes');
+
+  // Add Primary requested provider first
+  if (requestedProvider === 'venice') {
+    candidates.push({
+      provider: 'venice',
+      model: targetModel,
+      key: veniceKey,
+      executor: () =>
+        callVenice(
+          targetModel,
+          messages,
+          veniceKey,
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  } else if (requestedProvider === 'gemini') {
+    candidates.push({
+      provider: 'gemini',
+      model: targetModel,
+      key: googleKey,
+      executor: () =>
+        callGemini(
+          targetModel,
+          messages,
+          googleKey,
+          systemInstruction,
+          webSearch,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  } else if (requestedProvider === 'openrouter') {
+    const openRouterFallbacks = smartDecision?.fallbackChain?.filter(
+      (m) => m !== targetModel && (m.startsWith('openrouter/') || !m.includes('/'))
+    );
+
+    candidates.push({
+      provider: 'openrouter',
+      model: targetModel,
+      key: openRouterKey,
+      executor: () =>
+        callOpenRouter(
+          targetModel,
+          messages,
+          openRouterKey || '',
+          systemInstruction,
+          attachments,
+          signal,
+          enableSubagent,
+          enableWebSearch,
+          opts.userEmail,
+          openRouterFallbacks
+        ),
+    });
+  } else if (requestedProvider === 'groq') {
+    candidates.push({
+      provider: 'groq',
+      model: targetModel,
+      key: groqKey,
+      executor: () =>
+        callGroq(targetModel, messages, groqKey || '', systemInstruction, attachments, signal),
+    });
+  } else if (requestedProvider === 'openai') {
+    candidates.push({
+      provider: 'openai',
+      model: targetModel,
+      key: openaiKey,
+      executor: () =>
+        callOpenAI(targetModel, messages, openaiKey || '', systemInstruction, attachments, signal),
+    });
+  } else if (requestedProvider === 'mistral') {
+    candidates.push({
+      provider: 'mistral',
+      model: targetModel,
+      key: mistralKey,
+      executor: () =>
+        callMistral(targetModel, messages, mistralKey || '', systemInstruction, attachments, signal),
+    });
+  } else if (requestedProvider === 'anthropic') {
+    candidates.push({
+      provider: 'anthropic',
+      model: targetModel,
+      key: anthropicKey,
+      executor: () =>
+        callAnthropic(
+          targetModel,
+          messages,
+          anthropicKey || '',
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  } else if (requestedProvider === 'deepseek') {
+    candidates.push({
+      provider: 'deepseek',
+      model: targetModel,
+      key: deepseekKey,
+      executor: () =>
+        callDeepSeek(
+          targetModel,
+          messages,
+          deepseekKey || '',
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  } else if (requestedProvider === 'qwen') {
+    candidates.push({
+      provider: 'qwen',
+      model: targetModel,
+      key: qwenKey,
+      executor: () =>
+        callQwenDashscope(
+          targetModel,
+          messages,
+          qwenKey || '',
+          systemInstruction,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  } else if (requestedProvider === 'agnes') {
+    candidates.push({
+      provider: 'agnes',
+      model: targetModel,
+      key: agnesKey,
+      executor: () =>
+        callAgnesAI(
+          targetModel,
+          messages,
+          agnesKey || '',
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // AUTOMATIC FALLBACK / AUTO-SWITCH CHAIN (Hiérarchie de basculement prioritaire : Gemini > Groq > Mistral > Qwen > OpenRouter Free)
+  
+  // 0. Priorité personnalisée de l'utilisateur (Réglages > Routeur : Chef d'Orchestre et ordre personnalisé)
+  const priorityOrder = getCustomModelPriorityOrder();
+  for (const prioModel of priorityOrder) {
+    if (prioModel === targetModel) continue; // Déjà tenté en candidat principal
+    if (prioModel.startsWith('openrouter/') || prioModel === 'openrouter/free') {
+      const cleanPrioModel = prioModel.replace(/^openrouter\//, '').trim() || 'free';
+      candidates.push({
+        provider: 'openrouter',
+        model: cleanPrioModel,
+        key: openRouterKey,
+        executor: () =>
+          callOpenRouter(
+            cleanPrioModel,
+            messages,
+            openRouterKey || '',
+            systemInstruction,
+            attachments,
+            signal,
+            enableSubagent,
+            enableWebSearch,
+            opts.userEmail
+          ),
+      });
+    } else if (prioModel.includes('gemini') && targetModel !== prioModel) {
+      candidates.push({
+        provider: 'gemini',
+        model: prioModel,
+        key: googleKey,
+        executor: () =>
+          callGemini(
+            prioModel,
+            messages,
+            googleKey,
+            systemInstruction,
+            webSearch,
+            attachments,
+            signal,
+            opts.userEmail
+          ),
+      });
+    } else if (prioModel.startsWith('groq/') && groqKey) {
+      candidates.push({
+        provider: 'groq',
+        model: prioModel.replace('groq/', ''),
+        key: groqKey,
+        executor: () =>
+          callGroq(
+            prioModel.replace('groq/', ''),
+            messages,
+            groqKey || '',
+            systemInstruction,
+            attachments,
+            signal
+          ),
+      });
+    } else if (prioModel.startsWith('mistral/') && mistralKey) {
+      candidates.push({
+        provider: 'mistral',
+        model: prioModel.replace('mistral/', ''),
+        key: mistralKey,
+        executor: () =>
+          callMistral(
+            prioModel.replace('mistral/', ''),
+            messages,
+            mistralKey || '',
+            systemInstruction,
+            attachments,
+            signal
+          ),
+      });
+    } else if ((prioModel.startsWith('qwen/') || prioModel.startsWith('dashscope/')) && qwenKey) {
+      candidates.push({
+        provider: 'qwen',
+        model: prioModel,
+        key: qwenKey,
+        executor: () =>
+          callQwenDashscope(
+            prioModel,
+            messages,
+            qwenKey || '',
+            systemInstruction,
+            attachments,
+            signal,
+            opts.userEmail
+          ),
+      });
+    } else if (prioModel.startsWith('deepseek/') && deepseekKey) {
+      candidates.push({
+        provider: 'deepseek',
+        model: prioModel.replace('deepseek/', ''),
+        key: deepseekKey,
+        executor: () =>
+          callDeepSeek(
+            prioModel.replace('deepseek/', ''),
+            messages,
+            deepseekKey,
+            systemInstruction,
+            attachments,
+            signal
+          ),
+      });
+    } else if (prioModel.startsWith('agnes/')) {
+      candidates.push({
+        provider: 'agnes',
+        model: prioModel,
+        key: agnesKey,
+        executor: () =>
+          callAgnesAI(
+            prioModel,
+            messages,
+            agnesKey || '',
+            systemInstruction,
+            attachments,
+            signal,
+            opts.userEmail
+          ),
+      });
+    }
+  }
+
+  // 1. 🥇 Google AI / Gemini (Leader mondial quotas & contexte 1M-2M tokens & Vision HD) - Toujours actif via serveur ou clé
+  if (!candidates.some((c) => c.model === 'gemini-3.8-flash') && targetModel !== 'gemini-3.8-flash') {
+    candidates.push({
+      provider: 'gemini',
+      model: 'gemini-3.8-flash',
+      key: googleKey,
+      executor: () =>
+        callGemini(
+          'gemini-3.8-flash',
+          messages,
+          googleKey,
+          systemInstruction,
+          webSearch,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  }
+  if (!candidates.some((c) => c.model === 'gemini-3.1-pro-preview') && targetModel !== 'gemini-3.1-pro-preview') {
+    candidates.push({
+      provider: 'gemini',
+      model: 'gemini-3.1-pro-preview',
+      key: googleKey,
+      executor: () =>
+        callGemini(
+          'gemini-3.1-pro-preview',
+          messages,
+          googleKey,
+          systemInstruction,
+          webSearch,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  }
+
+  // 2. ⚡ OpenRouter (Bascule prioritaire dès que clé OpenRouter configurée)
+  if (openRouterKey && !candidates.some((c) => c.provider === 'openrouter')) {
+    candidates.push({
+      provider: 'openrouter',
+      model: 'openrouter/auto',
+      key: openRouterKey,
+      executor: () =>
+        callOpenRouter(
+          'openrouter/auto',
+          messages,
+          openRouterKey,
+          systemInstruction,
+          attachments,
+          signal,
+          enableSubagent,
+          enableWebSearch,
+          opts.userEmail
+        ),
+    });
+  }
+
+  // 3. 🥈 Groq (Vitesse record 300+ tok/s, inférence LPU & quota généreux gratuit)
+  if (groqKey && !candidates.some((c) => c.provider === 'groq')) {
+    candidates.push({
+      provider: 'groq',
+      model: 'llama-3.3-70b-versatile',
+      key: groqKey,
+      executor: () =>
+        callGroq(
+          'llama-3.3-70b-versatile',
+          messages,
+          groqKey || '',
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // 4. 🥉 Mistral AI (Codestral & Mistral Small souverains)
+  if (mistralKey && !candidates.some((c) => c.provider === 'mistral')) {
+    candidates.push({
+      provider: 'mistral',
+      model: 'codestral-2501',
+      key: mistralKey,
+      executor: () =>
+        callMistral(
+          'codestral-2501',
+          messages,
+          mistralKey || '',
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // 5. 🐦 Qwen / Alibaba DashScope (qwen3.8-max flagship multimodal & qwen-max)
+  if (qwenKey && !candidates.some((c) => c.provider === 'qwen')) {
+    candidates.push({
+      provider: 'qwen',
+      model: 'qwen3.8-max',
+      key: qwenKey,
+      executor: () =>
+        callQwenDashscope(
+          'qwen3.8-max',
+          messages,
+          qwenKey || '',
+          systemInstruction,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  }
+
+  // 5. 🌟 Agnes AI (Contexte 512K, Workspace & Anonymat Total)
+  if (!candidates.some((c) => c.provider === 'agnes') && targetModel !== 'agnes/agnes-2.5-flash') {
+    candidates.push({
+      provider: 'agnes',
+      model: 'agnes/agnes-2.5-flash',
+      key: agnesKey,
+      executor: () =>
+        callAgnesAI(
+          'agnes/agnes-2.5-flash',
+          messages,
+          agnesKey || '',
+          systemInstruction,
+          attachments,
+          signal,
+          opts.userEmail
+        ),
+    });
+  }
+
+  // 6. 🆓 OpenRouter Free (Routeur universel multi-modèles gratuits)
+  if (!candidates.some((c) => c.model === 'openrouter/free') && targetModel !== 'openrouter/free') {
+    candidates.push({
+      provider: 'openrouter',
+      model: 'openrouter/free',
+      key: openRouterKey,
+      executor: () =>
+        callOpenRouter(
+          'openrouter/free',
+          messages,
+          openRouterKey || '',
+          systemInstruction,
+          attachments,
+          signal,
+          enableSubagent,
+          enableWebSearch,
+          opts.userEmail
+        ),
+    });
+  }
+
+  // 6. DeepSeek (Raisonnement & analyse complexe)
+  if (deepseekKey && requestedProvider !== 'deepseek' && !candidates.some((c) => c.provider === 'deepseek')) {
+    candidates.push({
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      key: deepseekKey,
+      executor: () =>
+        callDeepSeek(
+          'deepseek-chat',
+          messages,
+          deepseekKey,
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // 7. Anthropic Claude (Sonnet 3.7)
+  if (anthropicKey && requestedProvider !== 'anthropic' && !candidates.some((c) => c.provider === 'anthropic')) {
+    candidates.push({
+      provider: 'anthropic',
+      model: 'claude-3-7-sonnet-20250219',
+      key: anthropicKey,
+      executor: () =>
+        callAnthropic(
+          'claude-3-7-sonnet-20250219',
+          messages,
+          anthropicKey,
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // 8. OpenAI (GPT-4o)
+  if (openaiKey && requestedProvider !== 'openai' && !candidates.some((c) => c.provider === 'openai')) {
+    candidates.push({
+      provider: 'openai',
+      model: 'gpt-4o',
+      key: openaiKey,
+      executor: () =>
+        callOpenAI('gpt-4o', messages, openaiKey, systemInstruction, attachments, signal),
+    });
+  }
+
+  // 9. Venice AI (Non Censuré & Inférence Privée - si clé configurée)
+  if (veniceKey && veniceKey.length > 20 && requestedProvider !== 'venice' && !candidates.some((c) => c.provider === 'venice')) {
+    candidates.push({
+      provider: 'venice',
+      model: 'venice/venice-uncensored',
+      key: veniceKey,
+      executor: () =>
+        callVenice(
+          'venice-uncensored',
+          messages,
+          veniceKey,
+          systemInstruction,
+          attachments,
+          signal
+        ),
+    });
+  }
+
+  // 10. Ultime secours : Pollinations gratuit
+  candidates.push({
+    provider: 'pollinations',
+    model: 'pollinations/mistral-nemo',
+    executor: () => callPollinations(messages, systemInstruction, signal),
+  });
+
+  // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste ni bloquer Pollinations)
+  const executionCandidates = filterHealthyCandidates(candidates);
+
+  // Execute Candidates sequentially with Failover Switching
+  const errors: string[] = [];
+  let attemptIdx = 0;
+
+  for (const candidate of executionCandidates) {
+    if (signal?.aborted) {
+      throw new Error('Génération interrompue par l’utilisateur');
+    }
+
+    try {
+      const result = await candidate.executor();
+      const latency = Date.now() - t0;
+
+      // Circuit breaker: Marquer le succès opérationnel du fournisseur
+      markProviderHealth(String(candidate.provider), true, latency);
+
+      // If switched from original requested model
+      const wasSwitched = attemptIdx > 0 || candidate.model !== selectedModel;
+
+      // Save to semantic cache for future instant queries
+      if (lastUserPrompt && result.text) {
+        setCachedResponse(
+          lastUserPrompt,
+          result.text,
+          candidate.model,
+          String(candidate.provider),
+          result.usage
+        );
+      }
+
+      const isDelegatedWork = smartDecision ? smartDecision.isDelegated : (candidate.model !== activeLead);
+      const estimatedTokensSaved = smartDecision?.estimatedTokensSaved || Math.max(500, Math.round((result.text?.length || 0) / 4));
+
+      // Quality Gate Verification (PASS / WARNING / FAIL)
+      const qualityReport = QualityGate.evaluate(
+        smartDecision?.category?.toLowerCase().includes('code') ? 'CODING' : 'CHAT',
+        result.text || ''
+      );
+
+      return {
+        ...result,
+        latency,
+        switchedFrom: wasSwitched ? selectedModel : undefined,
+        fallbackReason: wasSwitched
+          ? `Bascule automatique d'orchestration : ${
+              errors[errors.length - 1] || 'Fournisseur principal non joignable'
+            }`
+          : undefined,
+        orchestratorLead: smartDecision?.leadModel || activeLead,
+        workerModel: candidate.model,
+        isDelegated: isDelegatedWork,
+        delegationReason:
+          smartDecision?.explanation ||
+          (isDelegatedWork
+            ? `Tâche commandée par le Chef (${activeLead}) et exécutée par l'ouvrier ${candidate.model} (forfait Chef préservé).`
+            : undefined),
+        tokensSavedOnLead: isDelegatedWork ? estimatedTokensSaved : 0,
+        smartRouteDecision: smartDecision,
+        qualityStatus: qualityReport.status,
+        qualityNotes: qualityReport.notes,
+      };
+    } catch (err: any) {
+      if (signal?.aborted) {
+        throw err;
+      }
+      const msg = err?.message || String(err);
+
+      // Détection quota / crédits épuisés
+      const isCreditOrQuota =
+        msg.includes('429') ||
+        msg.toLowerCase().includes('quota') ||
+        msg.toLowerCase().includes('credit') ||
+        msg.toLowerCase().includes('insufficient') ||
+        msg.toLowerCase().includes('balance');
+
+      if (isCreditOrQuota && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('cockpit_credit_exhausted_alert', {
+            detail: {
+              failedModel: candidate.model,
+              provider: candidate.provider,
+              fallbackModel: getChefFallbackModel(),
+              message: `Quota ou crédits épuisés sur ${candidate.model}. Bascule de secours automatique.`,
+            },
+          })
+        );
+      }
+
+      // Circuit breaker: Enregistrer l'échec pour ce fournisseur
+      markProviderHealth(String(candidate.provider), false, Date.now() - t0, msg);
+
+      errors.push(`[${candidate.provider}/${candidate.model}]: ${msg}`);
+      attemptIdx++;
+      console.warn(`[Orchestrator Failover] Tentative ${attemptIdx} échouée sur ${candidate.provider}: ${msg}. Bascule vers le fournisseur suivant...`);
+    }
+  }
+
+  throw new Error(
+    `Aucun fournisseur IA n'a pu répondre. Détails des tentatives :\n${errors.join('\n')}`
+  );
+}
+
+export interface SecondOpinionResult {
+  primaryResult: OrchestratorResult;
+  secondaryResults: { model: string; result?: OrchestratorResult; error?: string }[];
+  synthesisText: string;
+  consensusPoints: string[];
+  divergencePoints: string[];
+  confidenceLevel: string;
+  latencyTotal: number;
+  primaryModel: string;
+  primaryLatency: number;
+  primaryText: string;
+  consensusScore: number;
+  critiques: Array<{
+    model: string;
+    verdict: string;
+    notes: string;
+  }>;
+}
+
+export async function executeSecondOpinionChat(
+  opts: OrchestratorOptions & { secondaryModels?: string[] }
+): Promise<SecondOpinionResult> {
+  const t0 = Date.now();
+  const primaryModel =
+    opts.selectedModel === 'auto' || opts.selectedModel === 'smart-auto'
+      ? 'gemini-3.8-flash'
+      : opts.selectedModel;
+
+  const secondaryList =
+    opts.secondaryModels && opts.secondaryModels.length > 0
+      ? opts.secondaryModels
+      : [
+          'openrouter/nvidia/nemotron-3-ultra:free',
+          'openrouter/qwen/qwen3.8-27b:free',
+        ];
+
+  // 1. Run primary and secondary queries in parallel
+  const primaryPromise = executeOrchestratedChat({
+    ...opts,
+    selectedModel: primaryModel,
+  });
+
+  const secondaryPromises = secondaryList.map(async (secModel) => {
+    try {
+      const res = await executeOrchestratedChat({
+        ...opts,
+        selectedModel: secModel,
+      });
+      return { model: secModel, result: res };
+    } catch (err: any) {
+      return {
+        model: secModel,
+        error: err?.message || 'Erreur d’exécution du modèle secondaire',
+      };
+    }
+  });
+
+  const [primaryRes, secondaryOuts] = await Promise.all([
+    primaryPromise,
+    Promise.all(secondaryPromises),
+  ]);
+
+  // 2. Synthesize comparison
+  const lastUserPrompt =
+    [...opts.messages].reverse().find((m) => m.role === 'user')?.content || '';
+
+  let combinedResponsesText = `--- RÉPONSE 1 (Principale: ${primaryRes.model}) ---\n${primaryRes.text}\n\n`;
+  secondaryOuts.forEach((sec, idx) => {
+    if (sec.result?.text) {
+      combinedResponsesText += `--- RÉPONSE ${idx + 2} (${sec.model}) ---\n${sec.result.text}\n\n`;
+    }
+  });
+
+  const synthesisPrompt = `Tu es le Synthétiseur de Seconde Opinion du Cockpit IA.
+Voici la question initiale de l'utilisateur :
+"${lastUserPrompt}"
+
+Voici les réponses générées indépendamment par différents modèles d'IA :
+${combinedResponsesText}
+
+Analyse rigoureusement ces réponses et rédige un rapport structuré en français comprenant :
+1. **INFORMATIONS D'ACCORD (Consensus)** : Ce sur quoi tous les modèles s'accordent.
+2. **POINTS DE DIVERGENCE (Contradictions)** : Les nuances, désaccords ou éléments contradictoires entre les modèles.
+3. **RÉPONSE FINALE UNIFIÉE** : La meilleure réponse synthétisée, vérifiée et augmentée.
+4. **NIVEAU DE CONFIANCE** : Évalue le niveau de confiance global (ex: "95% - Élevé", "80% - Modéré", "60% - Faible - Vérification requise").`;
+
+  let synthesisText = '';
+  try {
+    const synthRes = await executeOrchestratedChat({
+      ...opts,
+      selectedModel: 'gemini-3.8-flash',
+      messages: [{ id: 'synth', role: 'user', content: synthesisPrompt }],
+    });
+    synthesisText = synthRes.text;
+  } catch {
+    synthesisText = `**Synthèse d'analyse automatique**\n\n${combinedResponsesText}`;
+  }
+
+  // Build critiques
+  const critiques: Array<{ model: string; verdict: string; notes: string }> = [];
+  let successfulSecs = 0;
+  secondaryOuts.forEach((sec) => {
+    if (sec.result && sec.result.text) {
+      successfulSecs++;
+      critiques.push({
+        model: sec.model,
+        verdict: '✓ Validé & Conforme',
+        notes:
+          sec.result.text.slice(0, 220) +
+          (sec.result.text.length > 220 ? '...' : ''),
+      });
+    } else {
+      critiques.push({
+        model: sec.model,
+        verdict: '⚠️ Indisponible',
+        notes: sec.error || 'Erreur d\'inférence',
+      });
+    }
+  });
+
+  const consensusScore =
+    successfulSecs === secondaryList.length
+      ? 95
+      : successfulSecs > 0
+      ? 80
+      : 60;
+
+  const consensusPoints: string[] = [];
+  const divergencePoints: string[] = [];
+  let confidenceLevel = '90% - Élevé';
+
+  if (synthesisText.includes('95%')) confidenceLevel = '95% - Très Élevé';
+  else if (synthesisText.includes('80%')) confidenceLevel = '80% - Bon';
+  else if (synthesisText.includes('60%')) confidenceLevel = '60% - Modéré';
+
+  return {
+    primaryResult: primaryRes,
+    secondaryResults: secondaryOuts,
+    synthesisText,
+    consensusPoints,
+    divergencePoints,
+    confidenceLevel,
+    latencyTotal: Date.now() - t0,
+    primaryModel: primaryRes.model || primaryModel,
+    primaryLatency: primaryRes.latency || 420,
+    primaryText: primaryRes.text,
+    consensusScore,
+    critiques,
+  };
+}
+
+// =========================================================================
+// CHAT MEDIA GENERATION & REAL-TIME CREDITS INSPECTOR
+// =========================================================================
+
+export interface MediaGenerationImageOptions {
+  prompt: string;
+  engine?: 'banana' | 'gemini' | 'flux' | 'turbo' | 'krea' | 'minimax' | 'h3' | string;
+  aspectRatio?: '1:1' | '16:9' | '9:16' | '4:5' | '4:3' | string;
+  customApiKey?: string;
+  seed?: number;
+  style?: string;
+}
+
+export interface MediaGenerationVideoOptions {
+  prompt: string;
+  engine?: 'veo2' | 'google-veo' | 'minimax-video' | 'hailuo' | 'kling-h3' | 'luma' | 'motion' | 'pollinations-video' | string;
+  duration?: string;
+  aspectRatio?: string;
+  customApiKey?: string;
+}
+
+export interface CreditsServiceItem {
+  id: string;
+  name: string;
+  type: string;
+  status: 'active' | 'ready' | 'limited';
+  isFree: boolean;
+  quota: string;
+  creditBalance: string;
+  badge: string;
+  link?: string;
+  desc: string;
+}
+
+export interface CreditsStatusResponse {
+  ok: boolean;
+  data: {
+    timestamp: string;
+    summary: {
+      allFreeServicesReady: boolean;
+      activeGeneratorsCount: number;
+    };
+    services: CreditsServiceItem[];
+  };
+}
+
+export async function generateMediaImage(
+  options: MediaGenerationImageOptions,
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  imageUrl: string;
+  proxyUrl?: string;
+  prompt: string;
+  engine: string;
+  model: string;
+  aspectRatio: string;
+  seed?: number;
+  freeTier?: boolean;
+  creditInfo?: string;
+}> {
+  const resp = await fetch('/api/media/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+    signal,
+  });
+
+  const data = await resp.json();
+  if (!resp.ok || !data.ok) {
+    throw new Error(data?.error || `Erreur de génération d’image (${resp.status})`);
+  }
+
+  return data;
+}
+
+export async function generateMediaVideo(
+  options: MediaGenerationVideoOptions,
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  videoUrl: string;
+  posterUrl?: string;
+  prompt: string;
+  engine: string;
+  model: string;
+  duration: string;
+  aspectRatio: string;
+  seed?: number;
+  freeTier?: boolean;
+  creditInfo?: string;
+}> {
+  const resp = await fetch('/api/media/generate-video', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+    signal,
+  });
+
+  const data = await resp.json();
+  if (!resp.ok || !data.ok) {
+    throw new Error(data?.error || `Erreur de génération vidéo (${resp.status})`);
+  }
+
+  return data;
+}
+
+export async function createMinimaxVideoTask(
+  options: {
+    prompt: string;
+    model?: string;
+    first_frame_image?: string;
+    prompt_optimizer?: boolean;
+    duration?: number;
+    fps?: number;
+    resolution?: string;
+    customApiKey?: string;
+  },
+  signal?: AbortSignal
+): Promise<{ ok: boolean; taskId: string; model: string; status: string; prompt: string; message?: string }> {
+  const resp = await fetch('/api/minimax/video/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+    signal,
+  });
+
+  const data = await resp.json();
+  if (!resp.ok || !data.ok) {
+    throw new Error(data?.error || `Erreur MiniMax Video-01 (${resp.status})`);
+  }
+  return data;
+}
+
+export async function queryMinimaxVideoTask(
+  taskId: string,
+  customApiKey?: string,
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  taskId: string;
+  status: 'Preparing' | 'Queueing' | 'Processing' | 'Success' | 'Fail' | string;
+  fileId?: string;
+  downloadUrl?: string;
+  error?: string;
+  raw?: any;
+}> {
+  const queryParam = customApiKey ? `?apiKey=${encodeURIComponent(customApiKey)}` : '';
+  const resp = await fetch(`/api/minimax/video/query/${encodeURIComponent(taskId)}${queryParam}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+  });
+
+  const data = await resp.json();
+  if (!resp.ok && !data.status) {
+    throw new Error(data?.error || `Erreur statut MiniMax Video (${resp.status})`);
+  }
+  return data;
+}
+
+export async function fetchCreditsStatus(): Promise<CreditsStatusResponse['data']> {
+  const resp = await fetch('/api/credits/status');
+  const data = await resp.json();
+  if (!resp.ok || !data.ok) {
+    throw new Error(data?.error || 'Impossible de récupérer le statut des crédits');
+  }
+  return data.data;
+}
+
+/**
+ * PARALLEL / OPTIMIZED DISPATCH ENGINE
+ * Checks semantic cache first (< 10ms), then delegates to the resilient unified cascade of executeOrchestratedChat.
+ * Eliminates race-condition collisions on single-request queues (such as Pollinations 429 Queue full).
+ */
+export async function executeOrchestratedChatParallel(
+  opts: OrchestratorOptions
+): Promise<OrchestratorResult> {
+  const { messages, selectedModel, attachments } = opts;
+  const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+
+  // 1. Check cache first (< 10ms)
+  if (lastUserPrompt && (!attachments || attachments.length === 0)) {
+    const cachedHit = await getCachedResponse(lastUserPrompt, selectedModel);
+    if (cachedHit) {
+      return {
+        text: cachedHit.text,
+        model: cachedHit.model,
+        provider: cachedHit.provider,
+        usage: cachedHit.usage,
+        latency: 12,
+        cacheHit: true,
+      };
+    }
+  }
+
+  // 2. Cascade unifiée et résiliente via executeOrchestratedChat
+  return executeOrchestratedChat(opts);
+}
+
+

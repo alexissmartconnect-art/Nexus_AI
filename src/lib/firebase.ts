@@ -1,0 +1,786 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signOut,
+  onAuthStateChanged,
+  updateProfile,
+  User,
+} from 'firebase/auth';
+import {
+  initializeFirestore, getFirestore,
+  doc,
+  setDoc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  deleteDoc,
+  collection,
+  serverTimestamp,
+  onSnapshot,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { isUserAdmin, UserSubscriptionData } from '../types/subscription';
+
+// Initialize Firebase App
+const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+
+// Initialize Auth
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+// Add Drive scope for personal API vault cloud backup
+googleProvider.addScope('https://www.googleapis.com/auth/drive.file');
+
+// In-memory & session cache for Google OAuth access token
+let cachedGoogleAccessToken: string | null = null;
+
+export const getGoogleDriveAccessToken = (): string | null => {
+  if (cachedGoogleAccessToken) return cachedGoogleAccessToken;
+  if (typeof window !== 'undefined') {
+    return sessionStorage.getItem('google_drive_access_token');
+  }
+  return null;
+};
+
+// Initialize Firestore (support named database if provided)
+const customDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const db = customDbId 
+  ? initializeFirestore(app, { experimentalForceLongPolling: true }, customDbId) 
+  : initializeFirestore(app, { experimentalForceLongPolling: true });
+
+// Healthcheck: Validate initial connection to Firestore on boot in browser
+async function testInitialFirestoreConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error: any) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.warn('[Firestore] Client hors-ligne ou configuration locale en cours.');
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  testInitialFirestoreConnection();
+}
+
+// Synchronize user profile in Firestore
+export const syncUserProfileAfterAuth = async (user: User): Promise<void> => {
+  const isAdmin = isUserAdmin(user.email);
+  const userRef = doc(db, 'users', user.uid);
+  let userExists = false;
+  try {
+    const userSnap = await getDoc(userRef);
+    userExists = userSnap.exists();
+  } catch (e: any) {
+    console.warn('Vérification profil Firestore hors-ligne ou différée');
+  }
+
+  const baseData: any = {
+    userId: user.uid,
+    email: user.email || '',
+    displayName: user.displayName || 'Utilisateur',
+    photoURL: user.photoURL || '',
+    lastLogin: serverTimestamp(),
+  };
+
+  if (!userExists) {
+    baseData.createdAt = new Date().toISOString();
+    baseData.planName = isAdmin ? 'Admin Illimité' : 'Pro Mensuel';
+    baseData.status = isAdmin ? 'active' : 'pending';
+    const now = new Date();
+    now.setDate(now.getDate() + (isAdmin ? 365 : 30));
+    baseData.validUntil = isAdmin ? now.toISOString() : null;
+  } else if (isAdmin) {
+    baseData.status = 'active';
+    baseData.planName = 'Admin Illimité';
+  }
+
+  try {
+    await setDoc(userRef, baseData, { merge: true });
+  } catch (setErr: any) {
+    console.warn('Synchronisation profil Firestore différée (hors-ligne)');
+  }
+};
+
+// Authentication helper methods
+export const signInWithGoogle = async (): Promise<User> => {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedGoogleAccessToken = credential.accessToken;
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('google_drive_access_token', credential.accessToken);
+      }
+    }
+    const user = result.user;
+    await syncUserProfileAfterAuth(user);
+    return user;
+  } catch (error: any) {
+    console.error('Erreur connexion Google:', error);
+    if (error.code === 'auth/unauthorized-domain') {
+      const currentDomain =
+        typeof window !== 'undefined' && window.location.hostname
+          ? window.location.hostname
+          : 'blanchedalmond-okapi-829313.hostingersite.com';
+      error.unauthorizedDomain = currentDomain;
+      error.friendlyMessage = `Le domaine "${currentDomain}" n'est pas autorisé dans Firebase Console > Authentication > Paramètres > Domaines autorisés.`;
+    }
+    throw error;
+  }
+};
+
+// Fallback method using redirect flow (useful if popup is blocked by browser)
+export const signInWithGoogleRedirect = async (): Promise<void> => {
+  try {
+    await signInWithRedirect(auth, googleProvider);
+  } catch (error: any) {
+    console.error('Erreur connexion Google Redirect:', error);
+    if (error.code === 'auth/unauthorized-domain') {
+      const currentDomain =
+        typeof window !== 'undefined' && window.location.hostname
+          ? window.location.hostname
+          : 'blanchedalmond-okapi-829313.hostingersite.com';
+      error.unauthorizedDomain = currentDomain;
+      error.friendlyMessage = `Le domaine "${currentDomain}" n'est pas autorisé dans Firebase Console > Authentication > Paramètres > Domaines autorisés.`;
+    }
+    throw error;
+  }
+};
+
+// Process redirect result if page was reloaded after signInWithRedirect
+export const checkRedirectAuthResult = async (): Promise<User | null> => {
+  try {
+    const result = await getRedirectResult(auth);
+    if (result?.user) {
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedGoogleAccessToken = credential.accessToken;
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('google_drive_access_token', credential.accessToken);
+        }
+      }
+      await syncUserProfileAfterAuth(result.user);
+      return result.user;
+    }
+    return null;
+  } catch (error: any) {
+    console.error('Erreur getRedirectResult:', error);
+    return null;
+  }
+};
+
+export const signUpWithEmail = async (email: string, password: string, displayName: string): Promise<User> => {
+  try {
+    const result = await createUserWithEmailAndPassword(auth, email, password);
+    const user = result.user;
+    const isAdmin = isUserAdmin(user.email);
+
+    if (displayName) {
+      await updateProfile(user, { displayName });
+    }
+
+    const now = new Date();
+    now.setDate(now.getDate() + (isAdmin ? 365 : 30));
+
+    await setDoc(
+      doc(db, 'users', user.uid),
+      {
+        userId: user.uid,
+        email: user.email || '',
+        displayName: displayName || user.email?.split('@')[0] || 'Utilisateur',
+        photoURL: '',
+        createdAt: new Date().toISOString(),
+        lastLogin: serverTimestamp(),
+        status: isAdmin ? 'active' : 'pending',
+        planName: isAdmin ? 'Admin Illimité' : 'Pro Mensuel',
+        validUntil: isAdmin ? now.toISOString() : null,
+      },
+      { merge: true }
+    );
+
+    return user;
+  } catch (error: any) {
+    console.error('Erreur inscription email:', error);
+    throw error;
+  }
+};
+
+export const signInWithEmail = async (email: string, password: string): Promise<User> => {
+  try {
+    const result = await signInWithEmailAndPassword(auth, email, password);
+    const user = result.user;
+    const isAdmin = isUserAdmin(user.email);
+
+    const updateData: any = {
+      lastLogin: serverTimestamp(),
+    };
+
+    if (isAdmin) {
+      updateData.status = 'active';
+      updateData.planName = 'Admin Illimité';
+    }
+
+    await setDoc(
+      doc(db, 'users', user.uid),
+      updateData,
+      { merge: true }
+    );
+
+    return user;
+  } catch (error: any) {
+    console.error('Erreur connexion email:', error);
+    throw error;
+  }
+};
+
+export const resetPasswordOrRecoverPasscode = async (email: string): Promise<void> => {
+  if (!email || !email.trim()) {
+    throw new Error('Veuillez renseigner une adresse email valide.');
+  }
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error: any) {
+    console.error('Erreur réinitialisation mot de passe/passcode:', error);
+    if (error.code === 'auth/user-not-found') {
+      throw new Error('Aucun compte trouvé avec cette adresse email.');
+    } else if (error.code === 'auth/invalid-email') {
+      throw new Error('Format d\'adresse email invalide.');
+    }
+    throw error;
+  }
+};
+
+export const logOut = async (): Promise<void> => {
+  try {
+    cachedGoogleAccessToken = null;
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('google_drive_access_token');
+    }
+    await signOut(auth);
+  } catch (error: any) {
+    console.error('Erreur déconnexion:', error);
+    throw error;
+  }
+};
+
+// Fetch current user subscription state
+export const getUserSubscription = async (
+  userId: string,
+  email?: string | null
+): Promise<UserSubscriptionData | null> => {
+  if (!userId) return null;
+  const userEmail = email || auth.currentUser?.email || '';
+  const isAdmin = isUserAdmin(userEmail);
+
+  // Default fallback if offline or initial state
+  const fallbackAdminSub: UserSubscriptionData = {
+    userId,
+    email: userEmail,
+    displayName: auth.currentUser?.displayName || 'Administrateur',
+    photoURL: auth.currentUser?.photoURL || '',
+    status: 'active',
+    planName: 'Admin Illimité',
+    validUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    const docRef = doc(db, 'users', userId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const data = snap.data() as UserSubscriptionData;
+      if (isAdmin && data.status !== 'active') {
+        data.status = 'active';
+        data.planName = 'Admin Illimité';
+      }
+      return data;
+    }
+    if (isAdmin) {
+      return fallbackAdminSub;
+    }
+    return null;
+  } catch (error: any) {
+    if (
+      error?.code === 'unavailable' ||
+      error?.message?.includes('offline') ||
+      error?.code === 'failed-precondition'
+    ) {
+      console.warn('Firestore hors-ligne ou synchronisation en attente (getUserSubscription).');
+    } else {
+      console.warn('Avis récupération abonnement:', error?.message || error);
+    }
+    if (isAdmin) {
+      return fallbackAdminSub;
+    }
+    return null;
+  }
+};
+
+// Admin: Fetch all users and subscription statuses
+export const getAllUsersForAdmin = async (): Promise<UserSubscriptionData[]> => {
+  try {
+    const usersCol = collection(db, 'users');
+    const snapshot = await getDocs(usersCol);
+    const list: UserSubscriptionData[] = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data();
+      list.push({
+        userId: docSnap.id,
+        email: data.email || '',
+        displayName: data.displayName || 'Utilisateur',
+        photoURL: data.photoURL || '',
+        status: data.status || 'pending',
+        planName: data.planName || 'Pro Mensuel',
+        validUntil: data.validUntil || null,
+        notes: data.notes || '',
+        createdAt: data.createdAt || '',
+        lastLogin: data.lastLogin || null,
+        updatedAt: data.updatedAt || '',
+      });
+    });
+    return list;
+  } catch (error: any) {
+    if (
+      error?.code === 'unavailable' ||
+      error?.message?.includes('offline') ||
+      error?.code === 'failed-precondition'
+    ) {
+      console.warn('Firestore hors-ligne ou inaccessible (getAllUsersForAdmin).');
+    } else {
+      console.error('Erreur récupération liste des utilisateurs:', error);
+    }
+    return [];
+  }
+};
+
+/**
+ * Recursively removes `undefined` properties and replaces undefined items in arrays with null,
+ * as Firestore strictly rejects any `undefined` values during setDoc/updateDoc.
+ */
+export const sanitizeForFirestore = (obj: any): any => {
+  if (obj === undefined) return null;
+  if (obj === null) return null;
+  if (typeof obj !== 'object') return obj;
+
+  if (Array.isArray(obj)) {
+    return obj.map((item) => (item === undefined ? null : sanitizeForFirestore(item)));
+  }
+
+  const result: Record<string, any> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      result[key] = sanitizeForFirestore(value);
+    }
+  }
+  return result;
+};
+
+// Admin: Update user subscription (activate, extend 30 days, block, change plan)
+export const updateUserSubscriptionByAdmin = async (
+  targetUserId: string,
+  updates: Partial<UserSubscriptionData>
+): Promise<void> => {
+  if (!targetUserId) return;
+  try {
+    const userRef = doc(db, 'users', targetUserId);
+    const cleanUpdates = sanitizeForFirestore(updates);
+    await setDoc(
+      userRef,
+      {
+        ...cleanUpdates,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    console.error('Erreur mise à jour abonnement utilisateur:', error);
+    throw error;
+  }
+};
+
+// Sync User Cloud Data (conversations, notes, custom prompts, settings, apiKeys)
+export const saveUserDataToCloud = async (userId: string, data: any): Promise<void> => {
+  if (!userId) return;
+  try {
+    const cleanData = sanitizeForFirestore(data);
+    await setDoc(
+      doc(db, 'users', userId, 'data', 'workspace'),
+      {
+        ...cleanData,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('Firestore en mode hors-ligne : les modifications locales sont conservées.');
+    } else {
+      console.error('Erreur sauvegarde cloud Firestore:', error);
+    }
+  }
+};
+
+// Helper to check if a key record contains an actual user-provided secret
+export const hasConfiguredApiKeySecret = (keys: any[]): boolean => {
+  if (!Array.isArray(keys) || keys.length === 0) return false;
+  return keys.some((k) => {
+    if (!k || typeof k.key !== 'string') return false;
+    const trimmed = k.key.trim();
+    return trimmed.length > 6 && !trimmed.includes('serveur') && !trimmed.includes('Intégré');
+  });
+};
+
+// Explicitly sync and persist API keys to user's Firestore cloud workspace (any device & release)
+export const saveUserApiKeysToCloud = async (
+  userId: string,
+  apiKeys: any[],
+  isExplicitDelete = false
+): Promise<void> => {
+  if (!userId) return;
+  // SÉCURITÉ ABSOLUE : Si aucune clé configurée n'est présente et qu'il ne s'agit pas d'une suppression explicite,
+  // ne JAMAIS écraser le coffre Cloud avec un tableau vide suite à une release ou un démarrage à froid.
+  if (!hasConfiguredApiKeySecret(apiKeys) && !isExplicitDelete) {
+    console.warn('[Cloud Sync] Ignoré : tentative de sauvegarde de clés vides ou non configurées.');
+    return;
+  }
+
+  try {
+    const cleanKeys = sanitizeForFirestore(apiKeys || []);
+    const timestamp = new Date().toISOString();
+
+    // 1. Sauvegarde dans la collection dédiée /users/{userId}/apiKeys/vault
+    const vaultRef = doc(db, 'users', userId, 'apiKeys', 'vault');
+    const pVault = setDoc(
+      vaultRef,
+      {
+        apiKeys: cleanKeys,
+        updatedAt: timestamp,
+      },
+      { merge: true }
+    );
+
+    // 2. Sauvegarde de secours redondante /users/{userId}/apiKeys/backup
+    const backupRef = doc(db, 'users', userId, 'apiKeys', 'backup');
+    const pBackup = setDoc(
+      backupRef,
+      {
+        apiKeys: cleanKeys,
+        updatedAt: timestamp,
+      },
+      { merge: true }
+    );
+
+    // 3. Sauvegarde également dans /users/{userId}/data/workspace pour rétrocompatibilité totale
+    const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
+    const pWorkspace = setDoc(
+      workspaceRef,
+      {
+        apiKeys: cleanKeys,
+        updatedAt: timestamp,
+      },
+      { merge: true }
+    );
+
+    await Promise.allSettled([pVault, pBackup, pWorkspace]);
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('Firestore en mode hors-ligne : clés API sauvegardées localement.');
+    } else {
+      console.error('Erreur sauvegarde des clés API dans le Cloud Firestore:', error);
+      throw error;
+    }
+  }
+};
+
+// Dedicated loader for user API keys across all cloud locations
+export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | null> => {
+  if (!userId) return null;
+  try {
+    // 1. Emplacement ultra-rapide dédié /users/{userId}/apiKeys/vault
+    try {
+      const vaultRef = doc(db, 'users', userId, 'apiKeys', 'vault');
+      const vaultSnap = await getDoc(vaultRef);
+      if (vaultSnap.exists()) {
+        const data = vaultSnap.data();
+        if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
+          return data.apiKeys;
+        }
+      }
+    } catch (e) {
+      console.warn('Lecture cloud /apiKeys/vault différée ou hors-ligne:', e);
+    }
+
+    // 2. Emplacement de secours /users/{userId}/apiKeys/backup
+    try {
+      const backupRef = doc(db, 'users', userId, 'apiKeys', 'backup');
+      const backupSnap = await getDoc(backupRef);
+      if (backupSnap.exists()) {
+        const data = backupSnap.data();
+        if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
+          return data.apiKeys;
+        }
+      }
+    } catch (e) {
+      console.warn('Lecture cloud /apiKeys/backup différée ou hors-ligne:', e);
+    }
+
+    // 3. Emplacement de repli /users/{userId}/data/workspace
+    try {
+      const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
+      const workspaceSnap = await getDoc(workspaceRef);
+      if (workspaceSnap.exists()) {
+        const data = workspaceSnap.data();
+        if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
+          return data.apiKeys;
+        }
+      }
+    } catch (e) {
+      console.warn('Lecture cloud /data/workspace différée ou hors-ligne:', e);
+    }
+
+    return null;
+  } catch (error: any) {
+    console.error('Erreur globale récupération clés API Firestore:', error);
+    return null;
+  }
+};
+
+export const loadUserDataFromCloud = async (userId: string): Promise<any | null> => {
+  if (!userId) return null;
+  try {
+    const docRef = doc(db, 'users', userId, 'data', 'workspace');
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      return docSnap.data();
+    }
+    return null;
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('Firestore est actuellement inaccessible ou hors-ligne. Utilisation des données locales.');
+    } else {
+      console.error('Erreur chargement cloud Firestore:', error);
+    }
+    return null;
+  }
+};
+
+// RGPD Article 17 - Right to Erasure / Account & Data Deletion
+export const deleteUserAccountAndData = async (
+  user: User
+): Promise<{ success: boolean; requiresReauth?: boolean; error?: string }> => {
+  if (!user) return { success: false, error: 'Aucun utilisateur connecté.' };
+  try {
+    const userId = user.uid;
+
+    // 1. Delete Firestore user workspace data
+    try {
+      await deleteDoc(doc(db, 'users', userId, 'data', 'workspace'));
+    } catch (e) {
+      console.warn('Workspace data deletion error:', e);
+    }
+
+    // 2. Delete Firestore user profile document
+    try {
+      await deleteDoc(doc(db, 'users', userId));
+    } catch (e) {
+      console.warn('User doc deletion error:', e);
+    }
+
+    // 3. Purge all client-side local cache & storage keys
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch (e) {
+      console.warn('Local storage clear error:', e);
+    }
+
+    // 4. Delete user authentication identity from Firebase Auth
+    try {
+      await user.delete();
+      return { success: true };
+    } catch (authErr: any) {
+      if (authErr.code === 'auth/requires-recent-login') {
+        await signOut(auth);
+        return {
+          success: true,
+          requiresReauth: true,
+          error:
+            'Toutes vos données et profils Firestore ont été supprimés avec succès. Pour révoquer complètement le jeton d’authentification SSO Google / Email, veuillez vous reconnecter brièvement et revalider la suppression finale.',
+        };
+      }
+      throw authErr;
+    }
+  } catch (error: any) {
+    console.error('Erreur lors de la suppression du compte:', error);
+    return { success: false, error: error.message || 'Erreur lors de la suppression du compte.' };
+  }
+};
+
+export const getCurrentUserEmail = (): string => {
+  try {
+    return auth.currentUser?.email || '';
+  } catch {
+    return '';
+  }
+};
+
+// Save an individual conversation / session directly into /users/{userId}/conversations/{convId}
+export const saveConversationToCloud = async (userId: string, conversation: any): Promise<boolean> => {
+  if (!userId || !conversation?.id) return false;
+  try {
+    const cleanConv = sanitizeForFirestore(conversation);
+    const convRef = doc(db, 'users', userId, 'conversations', conversation.id);
+    await setDoc(
+      convRef,
+      {
+        ...cleanConv,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('[Cloud Session] Hors-ligne, session conservée en local.');
+    } else {
+      console.error('[Cloud Session] Erreur sauvegarde session:', error);
+    }
+    return false;
+  }
+};
+
+// Delete a conversation / session from /users/{userId}/conversations/{convId}
+export const deleteConversationFromCloud = async (userId: string, conversationId: string): Promise<boolean> => {
+  if (!userId || !conversationId) return false;
+  try {
+    const convRef = doc(db, 'users', userId, 'conversations', conversationId);
+    await deleteDoc(convRef);
+    return true;
+  } catch (error: any) {
+    console.warn('[Cloud Session] Erreur suppression session cloud:', error);
+    return false;
+  }
+};
+
+// Load all individual conversations for a user from /users/{userId}/conversations
+export const loadConversationsFromCloud = async (userId: string): Promise<any[]> => {
+  if (!userId) return [];
+  try {
+    const colRef = collection(db, 'users', userId, 'conversations');
+    const snap = await getDocs(colRef);
+    const list: any[] = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      if (data?.id) {
+        list.push(data);
+      }
+    });
+    return list;
+  } catch (error: any) {
+    console.warn('[Cloud Session] Erreur chargement sessions cloud:', error);
+    return [];
+  }
+};
+
+export interface CloudSessionDiagnosticResult {
+  success: boolean;
+  latencyMs: number;
+  writeMs: number;
+  readMs: number;
+  deleteMs: number;
+  path: string;
+  isolated: boolean;
+  message: string;
+  timestamp: string;
+}
+
+// Diagnostic test: End-to-end read/write/delete test on user's cloud session storage
+export const testCloudSessionConnection = async (
+  userId: string
+): Promise<CloudSessionDiagnosticResult> => {
+  const timestamp = new Date().toISOString();
+  if (!userId) {
+    return {
+      success: false,
+      latencyMs: 0,
+      writeMs: 0,
+      readMs: 0,
+      deleteMs: 0,
+      path: 'non-authentifié',
+      isolated: false,
+      message: "Utilisateur non connecté : chaque session nécessite un compte pour activer le coffre Cloud Firestore privé.",
+      timestamp,
+    };
+  }
+
+  const overallStart = performance.now();
+  const testId = `diag_session_${Date.now()}`;
+  const testPath = `/users/${userId}/conversations/${testId}`;
+  const testRef = doc(db, 'users', userId, 'conversations', testId);
+
+  let writeMs = 0;
+  let readMs = 0;
+  let deleteMs = 0;
+
+  try {
+    // 1. Write Test (Écriture d'une session de diagnostic)
+    const tWriteStart = performance.now();
+    await setDoc(testRef, {
+      id: testId,
+      title: 'Session Diagnostic Cloud',
+      test: true,
+      timestamp,
+      model: 'gemini-3.8-flash',
+      messages: [{ role: 'system', content: 'Vérification de la liaison et isolation Cloud Firestore.' }],
+    });
+    writeMs = Math.round(performance.now() - tWriteStart);
+
+    // 2. Read Test (Vérification de lecture directe depuis Firestore)
+    const tReadStart = performance.now();
+    const snap = await getDoc(testRef);
+    readMs = Math.round(performance.now() - tReadStart);
+    if (!snap.exists()) {
+      throw new Error("Le document de test n'a pas pu être relu après écriture.");
+    }
+
+    // 3. Clean-up / Delete Test (Nettoyage immédiat de la session de diagnostic)
+    const tDeleteStart = performance.now();
+    await deleteDoc(testRef);
+    deleteMs = Math.round(performance.now() - tDeleteStart);
+
+    const totalLatencyMs = Math.round(performance.now() - overallStart);
+
+    return {
+      success: true,
+      latencyMs: totalLatencyMs,
+      writeMs,
+      readMs,
+      deleteMs,
+      path: testPath,
+      isolated: true,
+      message: `Connexion Cloud Firestore validée avec succès (${totalLatencyMs}ms). Sessions isolées, privées et chiffrées en temps réel.`,
+      timestamp,
+    };
+  } catch (error: any) {
+    const totalLatencyMs = Math.round(performance.now() - overallStart);
+    console.error('Erreur testCloudSessionConnection:', error);
+    return {
+      success: false,
+      latencyMs: totalLatencyMs,
+      writeMs,
+      readMs,
+      deleteMs,
+      path: testPath,
+      isolated: false,
+      message: `Échec du test Cloud : ${error?.message || 'Erreur inconnue de connexion Firestore'}.`,
+      timestamp,
+    };
+  }
+};

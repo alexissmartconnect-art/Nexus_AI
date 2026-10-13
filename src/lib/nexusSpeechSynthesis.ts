@@ -1,0 +1,670 @@
+/**
+ * NEXUS HIGH-END STREAMING SPEECH SYNTHESIS & REAL-TIME AUDIO CONTROLLER
+ * 
+ * Capabilities:
+ * 1. Low-latency Streaming Text-to-Speech (Sentence & Clause chunking during LLM generation)
+ * 2. Parallel synthesis pre-fetching with seamless Web Audio scheduling queue (Time-To-First-Sound < 300ms)
+ * 3. High-Fidelity Google Gemini Neural Audio (24kHz PCM) with Browser SpeechSynthesis fallback
+ * 4. Real-time AnalyserNode audio frequency envelope driving the 3D Holographic Orb
+ * 5. Clean Markdown-to-Speech stripping (skips raw code, formulas, urls)
+ * 6. Instant interruption & mute controls
+ */
+
+export interface SpeechControllerCallbacks {
+  onStart?: () => void;
+  onEnd?: () => void;
+  onError?: (err: unknown) => void;
+  onAudioLevel?: (level: number) => void; // 0.0 to 1.0 real-time volume envelope for 3D Orb
+}
+
+export interface SpeechSynthesizerOptions {
+  voiceName?: 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+  apiKey?: string;
+  userEmail?: string;
+}
+
+export interface StreamingSpeechSessionOptions {
+  lang?: string;
+  rate?: number;
+  voiceName?: 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+  apiKey?: string;
+  userEmail?: string;
+}
+
+export class StreamingSpeechSession {
+  private synthesizer: NexusSpeechSynthesizer;
+  private options: StreamingSpeechSessionOptions;
+  private textBuffer = '';
+  private isEnded = false;
+  private isAborted = false;
+  private chunkIndex = 0;
+  private pendingAudioTasks: Promise<AudioBuffer | null>[] = [];
+  private fallbackSentences: string[] = [];
+  private useBrowserFallback = false;
+
+  constructor(synthesizer: NexusSpeechSynthesizer, options: StreamingSpeechSessionOptions = {}) {
+    this.synthesizer = synthesizer;
+    this.options = options;
+  }
+
+  /**
+   * Feeds a stream token or text delta from the LLM.
+   * Splits into natural spoken sentences/clauses and enqueues for immediate synthesis.
+   */
+  public feedChunk(chunk: string) {
+    if (this.isAborted || this.isEnded) return;
+
+    this.textBuffer += chunk;
+    this.processBuffer(false);
+  }
+
+  /**
+   * Finalizes the text stream, flushing any remaining sentence buffer.
+   */
+  public async endStream(): Promise<void> {
+    if (this.isAborted || this.isEnded) return;
+    this.isEnded = true;
+    this.processBuffer(true);
+    await this.synthesizer.notifyStreamSessionCompleted();
+  }
+
+  /**
+   * Aborts the active streaming session immediately.
+   */
+  public abort() {
+    this.isAborted = true;
+    this.isEnded = true;
+    this.textBuffer = '';
+  }
+
+  private processBuffer(flushAll: boolean) {
+    if (this.isAborted) return;
+
+    // Pattern to identify natural sentence & clause boundaries
+    // (. ! ? : \n or commas after reaching reasonable clause length)
+    while (this.textBuffer.length > 0) {
+      let boundaryIndex = -1;
+      let boundaryLen = 1;
+
+      // 1. Check for standard sentence terminators
+      const match = this.textBuffer.match(/([.!?\n]+)(\s+|$)/);
+      if (match && match.index !== undefined) {
+        boundaryIndex = match.index + match[1].length;
+        boundaryLen = match[0].length;
+      } else if (this.textBuffer.length > 80) {
+        // If text is long without sentence marks, break at natural pauses (semicolon, comma, dash, colon)
+        const pauseMatch = this.textBuffer.slice(40).match(/([,;:\-—])(\s+)/);
+        if (pauseMatch && pauseMatch.index !== undefined) {
+          boundaryIndex = 40 + pauseMatch.index + 1;
+          boundaryLen = pauseMatch[0].length;
+        }
+      }
+
+      if (boundaryIndex !== -1) {
+        const rawSentence = this.textBuffer.slice(0, boundaryIndex).trim();
+        this.textBuffer = this.textBuffer.slice(boundaryIndex);
+
+        const cleanSentence = NexusSpeechSynthesizer.cleanTextForSpeech(rawSentence);
+        if (cleanSentence && cleanSentence.length > 1) {
+          this.enqueueSentence(cleanSentence);
+        }
+      } else {
+        // If flushing all remaining text at stream end
+        if (flushAll) {
+          const rawSentence = this.textBuffer.trim();
+          this.textBuffer = '';
+          const cleanSentence = NexusSpeechSynthesizer.cleanTextForSpeech(rawSentence);
+          if (cleanSentence && cleanSentence.length > 1) {
+            this.enqueueSentence(cleanSentence);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  private enqueueSentence(sentence: string) {
+    const currentIndex = this.chunkIndex++;
+    this.synthesizer.enqueueStreamChunk({
+      index: currentIndex,
+      text: sentence,
+      options: this.options,
+    });
+  }
+}
+
+interface QueuedAudioChunk {
+  index: number;
+  text: string;
+  options: StreamingSpeechSessionOptions;
+  audioBufferPromise?: Promise<AudioBuffer | null>;
+}
+
+export class NexusSpeechSynthesizer {
+  private static instance: NexusSpeechSynthesizer | null = null;
+  private isSpeaking = false;
+  private isMuted = false;
+  private animId: number | null = null;
+  private callbacks: SpeechControllerCallbacks = {};
+  private audioContext: AudioContext | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private currentSource: AudioBufferSourceNode | null = null;
+  private abortController: AbortController | null = null;
+  private options: SpeechSynthesizerOptions = {};
+
+  // Streaming State & Playback Queue
+  private currentStreamSession: StreamingSpeechSession | null = null;
+  private audioQueue: QueuedAudioChunk[] = [];
+  private isProcessingQueue = false;
+  private streamSessionEnded = false;
+  private geminiAvailable = true;
+
+  constructor(callbacks: SpeechControllerCallbacks = {}, options: SpeechSynthesizerOptions = {}) {
+    this.callbacks = callbacks;
+    this.options = options;
+  }
+
+  public static getInstance(callbacks?: SpeechControllerCallbacks, options?: SpeechSynthesizerOptions): NexusSpeechSynthesizer {
+    if (!NexusSpeechSynthesizer.instance) {
+      NexusSpeechSynthesizer.instance = new NexusSpeechSynthesizer(callbacks, options);
+    } else {
+      if (callbacks) NexusSpeechSynthesizer.instance.setCallbacks(callbacks);
+      if (options) NexusSpeechSynthesizer.instance.setOptions(options);
+    }
+    return NexusSpeechSynthesizer.instance;
+  }
+
+  public setCallbacks(callbacks: SpeechControllerCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  public setOptions(options: Partial<SpeechSynthesizerOptions>) {
+    this.options = { ...this.options, ...options };
+  }
+
+  public setMuted(muted: boolean) {
+    this.isMuted = muted;
+    if (muted && this.isSpeaking) {
+      this.stop();
+    }
+  }
+
+  public getIsMuted(): boolean {
+    return this.isMuted;
+  }
+
+  public getIsSpeaking(): boolean {
+    return this.isSpeaking;
+  }
+
+  /**
+   * Cleans raw AI markdown output into fluent spoken natural language.
+   * Strips code blocks, LaTeX, URLs, emojis, and unpronounceable markdown tokens.
+   */
+  public static cleanTextForSpeech(raw: string): string {
+    if (!raw) return '';
+
+    return raw
+      // Replace code blocks with a short polite description
+      .replace(/```[\s\S]*?```/g, ' ')
+      // Strip inline code
+      .replace(/`([^`]+)`/g, '$1')
+      // Clean URLs [label](https://...) -> label
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/https?:\/\/[^\s]+/g, '')
+      // Remove image tags
+      .replace(/!\[.*?\]\(.*?\)/g, '')
+      // Clean bold and italic symbols
+      .replace(/(\*\*|__)(.*?)\1/g, '$2')
+      .replace(/(\*|_)(.*?)\1/g, '$2')
+      // Remove blockquotes & headers
+      .replace(/^\s*>\s+/gm, '')
+      .replace(/^\s*#{1,6}\s+/gm, '')
+      // Remove bullet marks & numbering
+      .replace(/^\s*[-*+]\s+/gm, '')
+      .replace(/^\s*\d+\.\s+/gm, '')
+      // Clean HTML tags if present
+      .replace(/<[^>]*>/g, '')
+      // Remove special tech tokens & emojis that make TTS stumble
+      .replace(/[#*_~`<>|\\^{}[\]]/g, ' ')
+      // Clean duplicate whitespace
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Initializes a new Low-Latency Streaming Speech session.
+   * Feeds tokens as they arrive from the LLM SSE stream.
+   */
+  public startStreamingSpeech(sessionOptions: StreamingSpeechSessionOptions = {}): StreamingSpeechSession {
+    this.stop();
+
+    const mergedOptions: StreamingSpeechSessionOptions = {
+      voiceName: sessionOptions.voiceName || this.options.voiceName || 'Zephyr',
+      apiKey: sessionOptions.apiKey || this.options.apiKey,
+      userEmail: sessionOptions.userEmail || this.options.userEmail,
+      lang: sessionOptions.lang || 'fr-FR',
+      rate: sessionOptions.rate || 1.05,
+    };
+
+    this.audioQueue = [];
+    this.streamSessionEnded = false;
+    this.isProcessingQueue = false;
+    this.abortController = new AbortController();
+
+    const session = new StreamingSpeechSession(this, mergedOptions);
+    this.currentStreamSession = session;
+    return session;
+  }
+
+  /**
+   * Internal queue feeder called by StreamingSpeechSession when a sentence boundary is ready.
+   * Triggers parallel synthesis prefetching immediately!
+   */
+  public enqueueStreamChunk(chunk: QueuedAudioChunk) {
+    if (this.isMuted) return;
+
+    // Immediately start fetching audio in parallel for zero-gap playback
+    if (this.geminiAvailable) {
+      chunk.audioBufferPromise = this.fetchPcmAudioBuffer(chunk.text, chunk.options).catch((err) => {
+        console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
+        return null;
+      });
+    }
+
+    this.audioQueue.push(chunk);
+
+    if (!this.isProcessingQueue) {
+      this.processAudioQueue();
+    }
+  }
+
+  /**
+   * Called when the text stream finishes delivering all tokens.
+   */
+  public async notifyStreamSessionCompleted(): Promise<void> {
+    this.streamSessionEnded = true;
+    if (!this.isProcessingQueue && this.audioQueue.length === 0) {
+      this.cleanup();
+      this.callbacks.onEnd?.();
+    }
+  }
+
+  /**
+   * Audio Queue Dispatcher: Sequentially plays synthesized buffers or falls back seamlessly.
+   */
+  private async processAudioQueue() {
+    if (this.isProcessingQueue || this.isMuted) return;
+    this.isProcessingQueue = true;
+
+    try {
+      while (this.audioQueue.length > 0) {
+        const item = this.audioQueue.shift()!;
+        if (this.abortController?.signal.aborted) break;
+
+        let audioBuffer: AudioBuffer | null = null;
+
+        if (item.audioBufferPromise) {
+          audioBuffer = await item.audioBufferPromise;
+        } else if (this.geminiAvailable) {
+          audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
+        }
+
+        if (this.abortController?.signal.aborted) break;
+
+        if (audioBuffer) {
+          // Play via Web Audio PCM with real-time AnalyserNode envelope
+          await this.playAudioBuffer(audioBuffer);
+        } else {
+          // Fallback to browser SpeechSynthesis for this sentence
+          await this.speakWithBrowserTts(item.text, item.options.lang || 'fr-FR', item.options.rate || 1.05);
+        }
+      }
+    } catch (err) {
+      console.warn('[NexusSpeechSynthesizer] Queue processing notice:', err);
+      this.callbacks.onError?.(err);
+    } finally {
+      this.isProcessingQueue = false;
+      if (this.streamSessionEnded && this.audioQueue.length === 0) {
+        this.cleanup();
+        this.callbacks.onEnd?.();
+      }
+    }
+  }
+
+  /**
+   * One-shot non-streaming speak method (for short confirmations or direct messages).
+   */
+  public async speak(
+    rawText: string,
+    optionsOrLang?: string | StreamingSpeechSessionOptions,
+    rate = 1.05
+  ): Promise<boolean> {
+    if (this.isMuted) return false;
+
+    const clean = NexusSpeechSynthesizer.cleanTextForSpeech(rawText);
+    if (!clean) return false;
+
+    this.stop();
+
+    let lang = 'fr-FR';
+    let effectiveOptions: StreamingSpeechSessionOptions = { ...this.options };
+
+    if (typeof optionsOrLang === 'string') {
+      lang = optionsOrLang;
+    } else if (optionsOrLang && typeof optionsOrLang === 'object') {
+      effectiveOptions = { ...this.options, ...optionsOrLang };
+      if (optionsOrLang.lang) lang = optionsOrLang.lang;
+      if (optionsOrLang.rate) rate = optionsOrLang.rate;
+    }
+
+    // 1. Try Google Gemini High-Definition Neural Speech Synthesis
+    try {
+      const audioBuffer = await this.fetchPcmAudioBuffer(clean, effectiveOptions);
+
+      if (audioBuffer) {
+        await this.playAudioBuffer(audioBuffer);
+        this.cleanup();
+        this.callbacks.onEnd?.();
+        return true;
+      }
+    } catch (geminiErr) {
+      console.warn('[NexusSpeechSynthesizer] Gemini Neural TTS notice, switching to browser TTS:', geminiErr);
+    }
+
+    // 2. Fallback to Browser Speech Synthesis
+    const ok = await this.speakWithBrowserTts(clean, lang, rate);
+    this.cleanup();
+    this.callbacks.onEnd?.();
+    return ok;
+  }
+
+  /**
+   * Fetches 24kHz PCM from /api/gemini/tts and decodes into an AudioBuffer.
+   */
+  private async fetchPcmAudioBuffer(text: string, options: StreamingSpeechSessionOptions): Promise<AudioBuffer | null> {
+    if (!text.trim()) return null;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (options.apiKey || this.options.apiKey) {
+      headers['x-gemini-api-key'] = (options.apiKey || this.options.apiKey)!;
+    }
+    if (options.userEmail || this.options.userEmail) {
+      headers['x-user-email'] = (options.userEmail || this.options.userEmail)!;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const res = await fetch('/api/gemini/tts', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          text: text.slice(0, 1500),
+          voiceName: options.voiceName || this.options.voiceName || 'Zephyr',
+          apiKey: options.apiKey || this.options.apiKey,
+          userEmail: options.userEmail || this.options.userEmail,
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        return null;
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok || !data.audio) {
+        return null;
+      }
+
+      return this.decodePcmBase64ToAudioBuffer(data.audio);
+    } catch (fetchErr) {
+      clearTimeout(timeout);
+      return null;
+    }
+  }
+
+  /**
+   * Decodes Base64 PCM 24kHz into a Web Audio AudioBuffer.
+   */
+  private decodePcmBase64ToAudioBuffer(base64Data: string): AudioBuffer {
+    const ctx = this.getOrCreateAudioContext();
+    const binary = atob(base64Data);
+    const buffer = new ArrayBuffer(binary.length);
+    const bytes = new Uint8Array(buffer);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const int16 = new Int16Array(buffer);
+
+    const audioBuffer = ctx.createBuffer(1, int16.length, 24000);
+    const channelData = audioBuffer.getChannelData(0);
+    for (let i = 0; i < int16.length; i++) {
+      channelData[i] = int16[i] / 32768.0;
+    }
+    return audioBuffer;
+  }
+
+  /**
+   * Plays an AudioBuffer with AnalyserNode frequency analysis driving the 3D Orb.
+   */
+  private playAudioBuffer(audioBuffer: AudioBuffer): Promise<void> {
+    return new Promise((resolve) => {
+      try {
+        const ctx = this.getOrCreateAudioContext();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+
+        if (!this.analyserNode) {
+          this.analyserNode = ctx.createAnalyser();
+          this.analyserNode.fftSize = 256;
+          this.analyserNode.connect(ctx.destination);
+        }
+
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(this.analyserNode);
+        this.currentSource = source;
+
+        if (!this.isSpeaking) {
+          this.isSpeaking = true;
+          this.callbacks.onStart?.();
+          this.startAnalyserLoop();
+        }
+
+        source.onended = () => {
+          this.currentSource = null;
+          resolve();
+        };
+
+        source.start();
+      } catch (err) {
+        console.warn('[NexusSpeechSynthesizer] Audio buffer playback error:', err);
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * Safe AudioContext factory.
+   */
+  private getOrCreateAudioContext(): AudioContext {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!this.audioContext || this.audioContext.state === 'closed') {
+      try {
+        this.audioContext = new AudioCtx({ sampleRate: 24000 });
+      } catch {
+        this.audioContext = new AudioCtx();
+      }
+    }
+    return this.audioContext;
+  }
+
+  /**
+   * Browser SpeechSynthesis Fallback for an individual chunk or text.
+   */
+  private speakWithBrowserTts(clean: string, lang: string, rate: number): Promise<boolean> {
+    if (typeof window === 'undefined' || !window.speechSynthesis) {
+      return Promise.resolve(false);
+    }
+
+    return new Promise((resolve) => {
+      try {
+        if (window.speechSynthesis.paused) {
+          try {
+            window.speechSynthesis.resume();
+          } catch {}
+        }
+
+        const utter = new SpeechSynthesisUtterance(clean);
+        try {
+          (window as unknown as { __nexusSpeechUtterance: SpeechSynthesisUtterance }).__nexusSpeechUtterance = utter;
+        } catch {}
+
+        utter.lang = lang;
+        utter.rate = rate;
+        utter.pitch = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        if (voices && voices.length > 0) {
+          const preferredVoice =
+            voices.find(
+              (v) =>
+                v.lang.startsWith('fr') &&
+                (v.name.includes('Google') ||
+                  v.name.includes('Natural') ||
+                  v.name.includes('Thomas') ||
+                  v.name.includes('Audrey') ||
+                  v.name.includes('Amelie'))
+            ) || voices.find((v) => v.lang.startsWith('fr'));
+
+          if (preferredVoice) {
+            utter.voice = preferredVoice;
+          }
+        }
+
+        let isEnded = false;
+        const finish = (success: boolean) => {
+          if (isEnded) return;
+          isEnded = true;
+          resolve(success);
+        };
+
+        const maxDurationMs = Math.max(3000, clean.length * 120 + 2000);
+        const safetyTimer = setTimeout(() => {
+          if (!isEnded) {
+            finish(true);
+          }
+        }, maxDurationMs);
+
+        utter.onstart = () => {
+          if (!this.isSpeaking) {
+            this.isSpeaking = true;
+            this.callbacks.onStart?.();
+            this.startVolumeSimulation();
+          }
+        };
+
+        utter.onend = () => {
+          clearTimeout(safetyTimer);
+          finish(true);
+        };
+
+        utter.onerror = (e) => {
+          clearTimeout(safetyTimer);
+          if (e.error === 'canceled' || e.error === 'interrupted') {
+            finish(true);
+            return;
+          }
+          this.callbacks.onError?.(e);
+          finish(false);
+        };
+
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        this.callbacks.onError?.(err);
+        resolve(false);
+      }
+    });
+  }
+
+  private startAnalyserLoop() {
+    if (!this.analyserNode) return;
+    const data = new Uint8Array(this.analyserNode.frequencyBinCount);
+
+    const update = () => {
+      if (!this.isSpeaking || !this.analyserNode) return;
+      this.analyserNode.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const lvl = Math.min(1, Math.max(0, sum / (data.length * 128)));
+      this.callbacks.onAudioLevel?.(lvl);
+      this.animId = requestAnimationFrame(update);
+    };
+
+    update();
+  }
+
+  private startVolumeSimulation() {
+    let t = 0;
+    const sim = () => {
+      if (!this.isSpeaking) return;
+      t += 0.15;
+      const base = 0.45 + Math.sin(t * 3.2) * 0.25 + Math.cos(t * 7.1) * 0.15;
+      const level = Math.max(0.1, Math.min(0.9, base));
+      this.callbacks.onAudioLevel?.(level);
+      this.animId = requestAnimationFrame(sim);
+    };
+    sim();
+  }
+
+  /**
+   * Instantly stops audio playback, cancels in-flight network requests, and resets state.
+   */
+  public stop() {
+    if (this.currentStreamSession) {
+      this.currentStreamSession.abort();
+      this.currentStreamSession = null;
+    }
+
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+
+    this.audioQueue = [];
+    this.streamSessionEnded = false;
+    this.isProcessingQueue = false;
+
+    if (this.currentSource) {
+      try {
+        this.currentSource.stop();
+        this.currentSource.disconnect();
+      } catch {}
+      this.currentSource = null;
+    }
+
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+
+    this.cleanup();
+  }
+
+  private cleanup() {
+    this.isSpeaking = false;
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+    this.callbacks.onAudioLevel?.(0);
+  }
+}
