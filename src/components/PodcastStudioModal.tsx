@@ -233,7 +233,7 @@ Renvoie UNIQUEMENT le JSON valide.`;
         // Fallback to fetch if orchestrator threw
         const userEmail = getActiveUserEmail();
         const apiKey = getStoredGeminiKey();
-        const response = await fetch('/api/gemini/chat', {
+        const response = await fetch('/api/ai/run', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -247,6 +247,7 @@ Renvoie UNIQUEMENT le JSON valide.`;
                 content: `Titre du document : ${documentTitle || 'Dossier Stratégique'}\n\nContenu à synthétiser en podcast :\n${(documentContent || documentTitle).slice(0, 5000)}`,
               },
             ],
+            provider: 'gemini',
             model: 'gemini-2.5-flash',
             systemInstruction,
             temperature: 0.7,

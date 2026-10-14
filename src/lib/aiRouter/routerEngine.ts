@@ -304,29 +304,22 @@ export class RouterEngine {
     signal: AbortSignal,
     onChunk?: (chunk: string) => void
   ): Promise<string> {
+    // Seule route publique IA : POST /api/ai/run. Fournisseurs servis par l'orchestrateur serveur.
+    const SERVED = ['gemini', 'openrouter', 'groq', 'mistral'];
+    if (!SERVED.includes(model.provider)) {
+      throw new Error(`Le fournisseur « ${model.provider} » n'est pas encore servi par la route IA unifiée (/api/ai/run).`);
+    }
     const payload = {
+      provider: model.provider,
       model: model.id,
       messages: req.messages,
       systemInstruction: req.systemInstruction,
       temperature: req.temperature,
-      maxTokens: req.maxTokens || model.maxOutputTokens,
-      tools: req.tools,
-      userEmail: req.userEmail,
+      maxOutputTokens: req.maxTokens || model.maxOutputTokens,
+      stream: Boolean(onChunk),
     };
 
-    // Determine target endpoint
-    let endpoint = '/api/chat';
-    if (model.provider === 'gemini') {
-      endpoint = onChunk ? '/api/stream/gemini' : '/api/gemini/chat';
-    } else if (model.provider === 'openrouter') {
-      endpoint = onChunk ? '/api/stream/openrouter' : '/api/openrouter/chat';
-    } else if (model.provider === 'groq') {
-      endpoint = onChunk ? '/api/stream/groq' : '/api/chat';
-    } else if (model.provider === 'mistral') {
-      endpoint = onChunk ? '/api/stream/mistral' : '/api/chat';
-    }
-
-    const response = await fetch(endpoint, {
+    const response = await fetch('/api/ai/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -372,10 +365,13 @@ export class RouterEngine {
         }
       }
 
-      return fullText || 'Génération terminée.';
+      if (!fullText.trim()) throw new Error('Réponse vide du fournisseur : aucun texte reçu.');
+      return fullText;
     }
 
     const data = await response.json();
-    return data.text || data.content || data.response || JSON.stringify(data);
+    const text = typeof data.text === 'string' ? data.text.trim() : '';
+    if (!text) throw new Error('Réponse vide du fournisseur : aucun texte reçu.');
+    return text;
   }
 }

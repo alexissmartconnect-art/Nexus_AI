@@ -1,0 +1,355 @@
+/**
+ * Route publique unique : POST /api/ai/run (JSON, ou SSE si Accept: text/event-stream).
+ * Les anciennes routes /api/stream/*, /api/chat, /api/gemini/chat, /api/openrouter/chat et
+ * /api/proxy/chat sont des alias minces, marqués @deprecated, qui passent par le même orchestrateur.
+ *
+ * Aucune réponse simulée : une erreur réelle devient un code HTTP explicite.
+ * Aucun contenu de prompt n'est journalisé.
+ */
+import type { Express, Request, Response } from 'express';
+import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth';
+import { PrivacyRefusalError, messagesToText } from './policy';
+import { AiQuota, createAiQuotaFromEnv } from './quota';
+import { AiOrchestratorError, runOrchestrated, type OrchestratorInput } from './orchestrator';
+import { AiProviderError, type ChatMessage, type ChatRole, type ProviderId } from './types';
+import { contentToText } from './adapters/common';
+
+const PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare', 'fal'];
+const STRATEGIES = ['FREE', 'ECO', 'BALANCED', 'MAX_QUALITY'] as const;
+const ROLES: ChatRole[] = ['system', 'user', 'assistant'];
+const MAX_MESSAGES = 100;
+const MAX_CONTENT_CHARS = 200_000;
+
+export interface AiRouteDeps {
+  quota: AiQuota;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+  serverKeys: Partial<Record<ProviderId, string>>;
+  cloudflareAccountId?: string;
+  env: NodeJS.ProcessEnv;
+}
+
+export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, quota?: AiQuota): AiRouteDeps {
+  const fallbackAllowed = env.ALLOW_SERVER_KEY_FALLBACK !== 'false';
+  const serverKeys: Partial<Record<ProviderId, string>> = {};
+  if (fallbackAllowed) {
+    const map: Record<ProviderId, string | undefined> = {
+      openrouter: env.OPENROUTER_API_KEY,
+      gemini: env.GEMINI_API_KEY,
+      groq: env.GROQ_API_KEY,
+      mistral: env.MISTRAL_API_KEY,
+      cloudflare: env.CLOUDFLARE_API_TOKEN,
+      fal: env.FAL_KEY,
+    };
+    for (const p of PROVIDERS) {
+      const v = (map[p] || '').trim();
+      if (v) serverKeys[p] = v;
+    }
+  }
+  return {
+    quota: quota ?? createAiQuotaFromEnv(env, fetchImpl),
+    fetchImpl,
+    timeoutMs: Number(env.AI_TIMEOUT_MS) > 0 ? Number(env.AI_TIMEOUT_MS) : 45_000,
+    serverKeys,
+    cloudflareAccountId: (env.CLOUDFLARE_ACCOUNT_ID || '').trim() || undefined,
+    env,
+  };
+}
+
+/** Sujet de quota : uid vérifié (signature RS256 via auth.ts) sinon IP. */
+export async function quotaSubjectOf(req: Request): Promise<string> {
+  const token = idTokenCandidateOf(req);
+  if (token) {
+    const claims = await verifyFirebaseIdToken(token).catch(() => null);
+    if (claims?.sub) return `uid:${claims.sub}`;
+  }
+  return `ip:${req.ip || 'inconnue'}`;
+}
+
+export class BadRequest extends Error {}
+
+/** Valide et normalise le corps. Lève BadRequest avec un message clair. */
+export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolean } {
+  if (!rawBody || typeof rawBody !== 'object') throw new BadRequest('Corps JSON requis.');
+  const body = normalizeEnvelope(rawBody);
+  const rawMessages = body.messages;
+  if (!Array.isArray(rawMessages) || rawMessages.length === 0) throw new BadRequest('messages (tableau non vide) est requis.');
+  if (rawMessages.length > MAX_MESSAGES) throw new BadRequest(`Trop de messages (max ${MAX_MESSAGES}).`);
+  const messages: ChatMessage[] = rawMessages.map((m: any, i: number) => {
+    const role = ROLES.includes(m?.role) ? (m.role as ChatRole) : null;
+    if (!role) throw new BadRequest(`messages[${i}].role invalide (system, user ou assistant).`);
+    const content = typeof m.content === 'string' ? m.content : contentToText(m.content);
+    if (content.length > MAX_CONTENT_CHARS) throw new BadRequest(`messages[${i}] dépasse ${MAX_CONTENT_CHARS} caractères.`);
+    return { role, content };
+  });
+  const strategy = body.strategy === undefined ? undefined : body.strategy;
+  if (strategy !== undefined && !(STRATEGIES as readonly string[]).includes(strategy)) {
+    throw new BadRequest(`strategy invalide (${STRATEGIES.join(', ')}).`);
+  }
+  const provider = body.provider === undefined || body.provider === '' ? undefined : body.provider;
+  if (provider !== undefined && !PROVIDERS.includes(provider)) throw new BadRequest(`provider invalide (${PROVIDERS.join(', ')}).`);
+  const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 200) : undefined;
+  if (body.temperature !== undefined && (typeof body.temperature !== 'number' || body.temperature < 0 || body.temperature > 2)) {
+    throw new BadRequest('temperature doit être un nombre entre 0 et 2.');
+  }
+  if (body.maxOutputTokens !== undefined && (!Number.isInteger(body.maxOutputTokens) || body.maxOutputTokens < 1 || body.maxOutputTokens > 32768)) {
+    throw new BadRequest('maxOutputTokens doit être un entier entre 1 et 32768.');
+  }
+  const apiKeys: Partial<Record<ProviderId, string>> = {};
+  if (body.apiKeys && typeof body.apiKeys === 'object') {
+    for (const p of PROVIDERS) {
+      const v = body.apiKeys[p];
+      if (typeof v === 'string' && v.trim()) apiKeys[p] = v.trim();
+    }
+  }
+  // Compatibilité : une clé unique s'applique au fournisseur demandé.
+  if (typeof body.apiKey === 'string' && body.apiKey.trim() && provider) {
+    apiKeys[provider as ProviderId] = body.apiKey.trim();
+  }
+  return {
+    messages,
+    systemInstruction: typeof body.systemInstruction === 'string' && body.systemInstruction.trim() ? body.systemInstruction : undefined,
+    strategy,
+    provider,
+    model,
+    temperature: body.temperature,
+    maxOutputTokens: body.maxOutputTokens,
+    // Simple AVIS du client. La décision reste serveur (policy.ts).
+    zeroRetentionPreference: typeof body.zeroRetention === 'boolean' ? body.zeroRetention : undefined,
+    apiKeys,
+    subject: '',
+    stream: body.stream === true,
+  };
+}
+
+/** Ajoute le champ OpenAI `choices` pour les anciens appelants (même contenu que `text`). */
+export function withCompat<T extends { text: string }>(out: T): T & { choices: { message: { role: 'assistant'; content: string } }[] } {
+  return { ...out, choices: [{ message: { role: 'assistant', content: out.text } }] };
+}
+
+/**
+ * Accepte l'enveloppe héritée { endpoint, headers, body } (ancien proxy) et la convertit
+ * en requête normalisée. L'hôte de l'endpoint doit figurer dans la liste blanche.
+ */
+export function normalizeEnvelope(body: any): any {
+  if (!body || typeof body !== 'object' || Array.isArray(body.messages) || !body.endpoint || !body.body) return body;
+  let host = '';
+  try {
+    host = new URL(String(body.endpoint)).hostname.toLowerCase();
+  } catch {
+    throw new BadRequest('endpoint invalide.');
+  }
+  const hit = ENDPOINT_HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`));
+  if (!hit) throw new BadRequest('Fournisseur non pris en charge par cette route (liste blanche : OpenRouter, Groq, Mistral, Gemini).');
+  const headers = body.headers || {};
+  const auth = String(headers.Authorization || headers.authorization || '');
+  const inner = body.body || {};
+  return {
+    messages: Array.isArray(inner.messages) ? inner.messages : [{ role: 'user', content: String(inner.prompt || '') }],
+    model: inner.model,
+    provider: hit[1],
+    apiKey: auth.startsWith('Bearer ') ? auth.slice(7).trim() : undefined,
+    temperature: inner.temperature,
+    maxOutputTokens: inner.max_tokens ?? inner.maxOutputTokens,
+    zeroRetention: body.zeroRetention,
+  };
+}
+
+function sendError(res: Response, err: unknown): void {
+  if (err instanceof BadRequest) {
+    res.status(400).json({ error: err.message, code: 'BAD_REQUEST' });
+    return;
+  }
+  if (err instanceof PrivacyRefusalError) {
+    res.status(422).json({ error: err.message, code: err.code, blocked: true });
+    return;
+  }
+  if (err instanceof AiOrchestratorError) {
+    res.status(err.status).json({ error: err.message, code: err.code, fallbacks: err.fallbacks });
+    return;
+  }
+  if (err instanceof AiProviderError) {
+    res.status(err.kind === 'rate_limit' ? 429 : 502).json({ error: err.message, code: err.kind.toUpperCase(), provider: err.provider });
+    return;
+  }
+  const msg = err instanceof Error ? err.message : 'Erreur interne inattendue.';
+  console.error('[api/ai/run] erreur interne :', err instanceof Error ? err.name : 'inconnue');
+  res.status(500).json({ error: msg, code: 'INTERNAL' });
+}
+
+/** Exécute une requête normalisée et répond en JSON ou en SSE selon Accept. */
+export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, input: OrchestratorInput & { stream: boolean }): Promise<void> {
+  const wantsSse = String(req.headers.accept || '').includes('text/event-stream') || input.stream;
+  try {
+    const subject = await quotaSubjectOf(req);
+    const out = await runOrchestrated({ ...input, subject }, deps);
+    if (!wantsSse) {
+      res.json(withCompat(out));
+      return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('Connection', 'keep-alive');
+    // Un seul segment de texte (pas de streaming token par token pour l'instant), puis les métadonnées.
+    res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...withCompat(out), done: true })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  } catch (err) {
+    if (wantsSse && !res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+    }
+    if (wantsSse) {
+      const message = err instanceof Error ? err.message : 'Erreur interne.';
+      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks } : {};
+      res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
+      res.end();
+      return;
+    }
+    sendError(res, err);
+  }
+}
+
+/** Déduit le fournisseur à partir du nom de modèle (alias uniquement). */
+export function inferProviderFromModel(model: string | undefined): ProviderId {
+  const m = String(model || '').toLowerCase();
+  if (m.startsWith('@cf/')) return 'cloudflare';
+  if (m.startsWith('gemini')) return 'gemini';
+  if (m.startsWith('openrouter/') || m.includes(':free') || m.includes('/')) return 'openrouter';
+  if (/^(mistral|open-mistral|codestral|ministral)/.test(m)) return 'mistral';
+  return 'groq';
+}
+
+const ENDPOINT_HOSTS: Array<[string, ProviderId]> = [
+  ['openrouter.ai', 'openrouter'],
+  ['api.groq.com', 'groq'],
+  ['api.mistral.ai', 'mistral'],
+  ['generativelanguage.googleapis.com', 'gemini'],
+];
+
+/** Alias /api/stream/<fournisseur>. @deprecated — utiliser POST /api/ai/run. */
+export function legacyStream(provider: ProviderId | null) {
+  return async (req: Request, res: Response) => {
+    const deps = (req.app.locals.aiDeps as AiRouteDeps);
+    const body = req.body || {};
+    let input: OrchestratorInput;
+    try {
+      input = parseRunBody({
+        ...body,
+        provider: provider ?? body.provider,
+        messages: Array.isArray(body.messages) ? body.messages : [{ role: 'user', content: String(body.message || '') }],
+      });
+    } catch (err) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.write(`data: ${JSON.stringify({ error: err instanceof Error ? err.message : 'Requête invalide.', done: true })}\n\n`);
+      return res.end();
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Connection', 'keep-alive');
+    try {
+      const subject = await quotaSubjectOf(req);
+      const out = await runOrchestrated({ ...input, subject }, deps);
+      res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur interne.';
+      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks } : {};
+      res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
+      res.end();
+    }
+  };
+}
+
+/** Alias JSON (/api/chat, /api/gemini/chat, /api/openrouter/chat). @deprecated. */
+export function legacyJson(provider: ProviderId | null) {
+  return async (req: Request, res: Response) => {
+    const deps = req.app.locals.aiDeps as AiRouteDeps;
+    const headerKey = String(req.headers['x-gemini-api-key'] || req.headers['x-openrouter-key'] || '').trim();
+    let input: OrchestratorInput;
+    try {
+      const resolved = provider ?? req.body?.provider ?? inferProviderFromModel(req.body?.model);
+      input = parseRunBody({
+        ...(req.body || {}),
+        provider: resolved,
+        apiKey: req.body?.apiKey || headerKey || undefined,
+      });
+    } catch (err) {
+      return sendError(res, err);
+    }
+    await handleRun(req, res, deps, { ...input, stream: false });
+  };
+}
+
+/** Alias /api/proxy/chat : endpoint -> fournisseur par liste blanche d'hôtes. @deprecated. */
+export function legacyProxy() {
+  return async (req: Request, res: Response) => {
+    const deps = req.app.locals.aiDeps as AiRouteDeps;
+    const { endpoint, headers = {}, body } = req.body || {};
+    if (typeof endpoint !== 'string' || !body) return res.status(400).json({ error: 'endpoint et body sont requis.' });
+    let host = '';
+    try {
+      host = new URL(endpoint).hostname.toLowerCase();
+    } catch {
+      return res.status(400).json({ error: 'endpoint invalide.' });
+    }
+    const hit = ENDPOINT_HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`));
+    if (!hit) return res.status(403).json({ error: 'Sécurité SSRF : fournisseur non autorisé pour ce proxy.' });
+    const auth = String(headers.Authorization || headers.authorization || '');
+    const apiKey = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const messages = Array.isArray(body.messages) ? body.messages : [{ role: 'user', content: String(body.prompt || '') }];
+    let input: OrchestratorInput;
+    try {
+      input = parseRunBody({ messages, model: body.model, provider: hit[1], apiKey, temperature: body.temperature, maxOutputTokens: body.max_tokens });
+    } catch (err) {
+      return sendError(res, err);
+    }
+    try {
+      const subject = await quotaSubjectOf(req);
+      const out = await runOrchestrated({ ...input, subject }, deps);
+      // Forme compatible OpenAI pour les anciens appelants, plus les champs normalisés.
+      res.json({ ...out, choices: [{ message: { role: 'assistant', content: out.text } }] });
+    } catch (err) {
+      sendError(res, err);
+    }
+  };
+}
+
+export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): void {
+  app.locals.aiDeps = deps;
+
+  app.post('/api/ai/run', async (req: Request, res: Response) => {
+    let input: OrchestratorInput & { stream: boolean };
+    try {
+      input = parseRunBody(req.body);
+    } catch (err) {
+      return sendError(res, err);
+    }
+    // Clés transmises en en-tête (anciens clients) : prioritaires seulement si absentes du corps.
+    const fromHeaders: Partial<Record<ProviderId, string>> = {};
+    const hg = String(req.headers['x-gemini-api-key'] || '').trim();
+    const ho = String(req.headers['x-openrouter-key'] || '').trim();
+    if (hg) fromHeaders.gemini = hg;
+    if (ho) fromHeaders.openrouter = ho;
+    input.apiKeys = { ...fromHeaders, ...(input.apiKeys || {}) };
+    await handleRun(req, res, deps, input);
+  });
+
+  // --- Alias @deprecated ---------------------------------------------------
+  app.post('/api/stream/gemini', legacyStream('gemini'));
+  app.post('/api/stream/openrouter', legacyStream('openrouter'));
+  app.post('/api/stream/groq', legacyStream('groq'));
+  app.post('/api/stream/mistral', legacyStream('mistral'));
+  app.post('/api/gemini/chat', legacyJson('gemini'));
+  app.post('/api/openrouter/chat', legacyJson('openrouter'));
+  app.post('/api/chat', legacyJson(null));
+  app.post('/api/proxy/chat', legacyProxy());
+}
+
+export { messagesToText };
