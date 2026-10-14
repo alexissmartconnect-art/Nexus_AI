@@ -1,0 +1,56 @@
+import { openRouterPrivacyProvider, interpretOpenRouterPolicyError } from '../policy';
+import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
+import { callJson, contentToText, requireText } from './common';
+import { toOpenAiMessages } from './openaiCompat';
+
+/**
+ * Le filtre data_collection=deny + zdr=true est appliqué selon la DÉCISION serveur,
+ * sans exemption pour les modèles ':free'. Une erreur de politique devient un message explicite.
+ */
+export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
+  const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req), stream: false };
+  if (ctx.decision.zeroRetention) body.provider = openRouterPrivacyProvider();
+  if (req.temperature !== undefined) body.temperature = req.temperature;
+  if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
+
+  const { json, headers } = await callJson(ctx, {
+    provider: 'openrouter',
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    headers: {
+      Authorization: `Bearer ${ctx.apiKey}`,
+      'HTTP-Referer': 'https://cockpit.ia',
+      'X-Title': 'Cockpit Multi-IA',
+    },
+    body,
+    classify: (status, raw) => {
+      const msg = interpretOpenRouterPolicyError(status, raw);
+      return msg ? { kind: 'policy', message: msg } : null;
+    },
+  });
+
+  const choice = json?.choices?.[0];
+  const text = requireText('openrouter', contentToText(choice?.message?.content), req.model);
+  const u = json?.usage;
+  return {
+    text,
+    provider: 'openrouter',
+    model: typeof json?.model === 'string' ? json.model : req.model,
+    usage: {
+      promptTokens: num(u?.prompt_tokens),
+      completionTokens: num(u?.completion_tokens),
+      totalTokens: num(u?.total_tokens),
+      measured: typeof u?.total_tokens === 'number',
+    },
+    rateLimit: { remaining: undefined, retryAfterSec: undefined, ...rl(headers) },
+  };
+}
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+function rl(headers: Headers): { remaining?: number } {
+  const raw = headers.get('x-ratelimit-remaining');
+  const n = raw === null ? NaN : Number(raw);
+  return Number.isFinite(n) ? { remaining: n } : {};
+}

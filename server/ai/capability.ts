@@ -1,0 +1,56 @@
+/**
+ * Déclaration des capacités par fournisseur : gratuit/payant, rétention, streaming, outils,
+ * taille de contexte. La rétention vient de la table unique de policy.ts (pas de duplication).
+ * Valeurs « null » = non déclaré (inconnu) : jamais supposé.
+ */
+import { PROVIDER_RETENTION, type RetentionClass } from './policy';
+import type { ProviderId } from './types';
+
+export type Modality = 'text' | 'image' | 'video';
+
+export interface ProviderCapability {
+  id: ProviderId;
+  label: string;
+  /** Un palier gratuit existe. Un modèle gratuit reste gratuit : aucun quota gratuit n'est traité comme payant. */
+  freeTier: boolean;
+  retention: RetentionClass;
+  modalities: Modality[];
+  /** Le serveur relaie du streaming token par token. Non implémenté : false partout pour l'instant. */
+  streaming: boolean;
+  /** Le serveur envoie des outils (function calling). Non implémenté : false partout pour l'instant. */
+  tools: boolean;
+  contextTokens: number | null;
+  /** Variable d'environnement contenant la clé serveur de repli. */
+  keyEnv: string;
+}
+
+export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
+  openrouter: {
+    id: 'openrouter', label: 'OpenRouter', freeTier: true, retention: PROVIDER_RETENTION.openrouter,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: null, keyEnv: 'OPENROUTER_API_KEY',
+  },
+  gemini: {
+    id: 'gemini', label: 'Google Gemini', freeTier: true, retention: PROVIDER_RETENTION.gemini,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 1_048_576, keyEnv: 'GEMINI_API_KEY',
+  },
+  groq: {
+    id: 'groq', label: 'Groq', freeTier: true, retention: PROVIDER_RETENTION.groq,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'GROQ_API_KEY',
+  },
+  mistral: {
+    id: 'mistral', label: 'Mistral', freeTier: true, retention: PROVIDER_RETENTION.mistral,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'MISTRAL_API_KEY',
+  },
+  cloudflare: {
+    id: 'cloudflare', label: 'Cloudflare Workers AI', freeTier: true, retention: PROVIDER_RETENTION.cloudflare,
+    modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: null, keyEnv: 'CLOUDFLARE_API_TOKEN',
+  },
+  fal: {
+    id: 'fal', label: 'fal.ai', freeTier: false, retention: PROVIDER_RETENTION.fal,
+    modalities: ['video'], streaming: false, tools: false, contextTokens: null, keyEnv: 'FAL_KEY',
+  },
+};
+
+export function providersFor(modality: Modality): ProviderId[] {
+  return (Object.keys(CAPABILITIES) as ProviderId[]).filter((p) => CAPABILITIES[p].modalities.includes(modality));
+}

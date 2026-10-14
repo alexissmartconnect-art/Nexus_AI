@@ -1,0 +1,47 @@
+import type { AiAdapterContext, AiProviderResult, AiRunRequest, ProviderId } from '../types';
+import { callJson, contentToText, requireText } from './common';
+
+/** Messages au format OpenAI (system inclus si fourni). */
+export function toOpenAiMessages(req: AiRunRequest): { role: string; content: string }[] {
+  const out: { role: string; content: string }[] = [];
+  if (req.systemInstruction) out.push({ role: 'system', content: req.systemInstruction });
+  for (const m of req.messages) out.push({ role: m.role, content: m.content });
+  return out;
+}
+
+/** Appel générique à une API de chat compatible OpenAI (Groq, Mistral). */
+export async function runOpenAiCompatible(
+  provider: ProviderId,
+  url: string,
+  req: AiRunRequest,
+  ctx: AiAdapterContext
+): Promise<AiProviderResult> {
+  const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req), stream: false };
+  if (req.temperature !== undefined) body.temperature = req.temperature;
+  if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
+
+  const { json } = await callJson(ctx, {
+    provider,
+    url,
+    headers: { Authorization: `Bearer ${ctx.apiKey}` },
+    body,
+  });
+  const text = requireText(provider, contentToText(json?.choices?.[0]?.message?.content), req.model);
+  const u = json?.usage;
+  const measured = typeof u?.total_tokens === 'number';
+  return {
+    text,
+    provider,
+    model: typeof json?.model === 'string' ? json.model : req.model,
+    usage: {
+      promptTokens: num(u?.prompt_tokens),
+      completionTokens: num(u?.completion_tokens),
+      totalTokens: num(u?.total_tokens),
+      measured,
+    },
+  };
+}
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
