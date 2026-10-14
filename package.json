@@ -2,17 +2,18 @@
   "name": "react-example",
   "private": true,
   "version": "0.0.0",
-  "main": "dist/server.cjs",
+  "main": "build/server.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "build": "vite build && npm run build:server",
     "build:hostinger": "node pack-hostinger.cjs",
-    "start": "node dist/server.cjs",
+    "start": "node build/server.cjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist build server.js server.cjs server.cjs.map",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/**/*.test.ts tests/**/*.test.tsx"
+    "test": "tsx --test tests/**/*.test.ts tests/**/*.test.tsx",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap=external --outfile=build/server.cjs && node scripts/prune-server-artifacts.cjs"
   },
   "engines": {
     "node": ">=20.0.0",

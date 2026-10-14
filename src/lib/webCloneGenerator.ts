@@ -1383,9 +1383,9 @@ app.listen(PORT, '0.0.0.0', () => {
         name: 'cloned-nodejs-fullstack-app',
         version: '1.0.0',
         scripts: {
-          start: 'node dist/server.cjs',
+          start: 'node build/server.cjs',
           dev: 'tsx server.ts',
-          build: 'esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs',
+          build: 'esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap=external --outfile=build/server.cjs',
         },
         dependencies: {
           express: '^4.21.2',
@@ -1405,7 +1405,7 @@ app.listen(PORT, '0.0.0.0', () => {
     files['ecosystem.config.js'] = `module.exports = {
   apps: [{
     name: '${siteTitle.toLowerCase().replace(/\\s+/g, '-')}-server',
-    script: 'dist/server.cjs',
+    script: 'build/server.cjs',
     instances: 'max',
     exec_mode: 'cluster',
     env: {

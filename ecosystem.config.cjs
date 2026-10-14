@@ -2,7 +2,7 @@ module.exports = {
   apps: [
     {
       name: 'cockpit-ai',
-      script: 'dist/server.cjs',
+      script: 'build/server.cjs',
       instances: 1,
       exec_mode: 'fork',
       kill_timeout: 5000,

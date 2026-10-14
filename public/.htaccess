@@ -6,8 +6,10 @@
 # ------------------------------------------------------------------------------
 # 1. PROTECTION ANTI-PIRATAGE : BLOCAGE DES FICHIERS SENSIBLES
 # ------------------------------------------------------------------------------
-# Interdire formellement l'acces aux fichiers de configuration, logs, backups, scripts
-<FilesMatch "(^\.|\.env|\.git|\.yml|\.yaml|\.sql|\.bak|\.log|\.sh|\.bat|\.lock|\.md|\.ts|\.tsx|package\.json|tsconfig\.json)">
+# Interdire formellement l'acces aux fichiers de configuration, logs, backups, scripts.
+# INCLUT desormais .map (les source maps embarquent le code source complet via
+# sourcesContent), .cjs/.mjs (bundle Node du serveur) et server.js.
+<FilesMatch "(^\.|\.env|\.git|\.yml|\.yaml|\.sql|\.bak|\.log|\.sh|\.bat|\.lock|\.md|\.ts|\.tsx|\.map|\.cjs|\.mjs|\.pyc|\.tsbuildinfo|server\.js|package\.json|package-lock\.json|tsconfig\.json)">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

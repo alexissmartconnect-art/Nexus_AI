@@ -29,7 +29,7 @@ if command -v pm2 &> /dev/null; then
   pm2 save
   echo "✅ Application rechargée avec succès via PM2 !"
 else
-  echo "⚠️ PM2 non détecté. Vous pouvez démarrer le serveur via 'node dist/server.cjs'."
+  echo "⚠️ PM2 non détecté. Vous pouvez démarrer le serveur via 'node build/server.cjs'."
 fi
 
 echo "🎉 [Hostinger Deploy] Déploiement terminé avec succès !"

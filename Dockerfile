@@ -27,9 +27,12 @@ ENV PORT=3000
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+# Le bundle serveur est volontairement hors de la racine statique (dist/) :
+# il n'est donc JAMAIS téléchargeable par le navigateur, source map comprise.
+COPY --from=builder /app/build ./build
 
 # Exposition du port
 EXPOSE 3000
 
 # Lancement du serveur unifié
-CMD ["node", "dist/server.cjs"]
+CMD ["node", "build/server.cjs"]
