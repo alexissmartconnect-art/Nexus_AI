@@ -1,3 +1,7 @@
+import { useToolLauncher } from '../hooks/useToolLauncher';
+import { ToolAction, ToolNavigation } from '../lib/toolLauncher';
+import { ToolFeedback } from './tools/ToolFeedback';
+import { shouldIgnoreToolKey, hasToolKeyModifier, canNavigateToolResults } from '../lib/toolKeyboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
@@ -26,11 +30,11 @@ import { useLaptekTheme } from '../context/LaptekThemeContext';
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
-  onNavigate: (tab: string) => void;
+  onNavigate: ToolNavigation;
   onSelectPrompt: (promptText: string) => void;
   onSelectModel: (modelId: string) => void;
-  onOpenTranscriber?: () => void;
-  onOpenJarvis?: () => void;
+  onOpenTranscriber?: ToolAction;
+  onOpenJarvis?: ToolAction;
   onOpenToolsHub?: () => void;
   isAdmin?: boolean;
 }
@@ -71,16 +75,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const launchTool = (toolId: string, target: string, actionType: string) => {
-    prefs.registerUsage(toolId);
-    onClose();
-    if (actionType === 'modal') {
-      if (target === 'orb_voice' && onOpenJarvis) onOpenJarvis();
-      else if (target === 'transcriber' && onOpenTranscriber) onOpenTranscriber();
-      return;
-    }
-    onNavigate(target);
-  };
+  const launcher = useToolLauncher({ onNavigate, onOpenJarvis, onOpenTranscriber }, onClose);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const launchTool = launcher.launch;
 
   const sections = useMemo<PaletteSection[]>(() => {
     const q = query.trim();
@@ -127,7 +124,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: `quick-${tool.id}`,
           label: tool.name,
           hint: tool.shortDescription,
-          run: () => launchTool(tool.id, tool.target, tool.actionType),
+          run: () => void launchTool(tool.id),
           icon: tool.icon,
           hex: getToolAccent(tool, isDark).hex,
           shortcut: tool.shortcut,
@@ -150,7 +147,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: tool.id,
           label: tool.name,
           hint: tool.shortDescription,
-          run: () => launchTool(tool.id, tool.target, tool.actionType),
+          run: () => void launchTool(tool.id),
           icon: tool.icon,
           hex: theme.hex,
           shortcut: tool.shortcut,
@@ -210,14 +207,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     return result;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, prefs.favorites, prefs.recents, isAdmin, isDark]);
+  }, [query, prefs.favorites, prefs.recents, isAdmin, isDark, launchTool, onNavigate, onClose, onOpenToolsHub, onSelectModel, onSelectPrompt]);
 
   const flatEntries = useMemo(() => sections.flatMap((section) => section.entries), [sections]);
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [query, sections]);
+  }, [query]);
+
+  useEffect(() => {
+    setActiveIndex((index) => Math.min(index, Math.max(0, flatEntries.length - 1)));
+  }, [flatEntries.length]);
 
   useEffect(() => {
     const entry = flatEntries[activeIndex];
@@ -228,16 +228,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-      if (e.altKey && (e.key === 'o' || e.key === 'O')) {
+      if (shouldIgnoreToolKey(e)) return;
+      if (e.key === 'Escape' && !hasToolKeyModifier(e)) {
         e.preventDefault();
         onClose();
-        if (onOpenToolsHub) onOpenToolsHub();
         return;
       }
+      if (!canNavigateToolResults(e, searchInputRef.current)) return;
       if (flatEntries.length === 0) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -273,10 +270,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onClick={(e) => e.stopPropagation()}
         id="commandPaletteModal"
       >
+        <ToolFeedback error={launcher.error || prefs.error} pending={launcher.pending} />
         {/* Search Input Bar */}
         <div className={`flex items-center gap-3 border-b px-4 py-3.5 ${surface.divider}`}>
           <Search className="h-5 w-5 text-violet-500 dark:text-violet-400" />
           <input
+            ref={searchInputRef}
             type="text"
             className={`flex-1 bg-transparent text-sm focus:outline-none ${isDark ? 'text-white placeholder-zinc-500' : 'text-slate-900 placeholder-slate-400'}`}
             placeholder="Rechercher un outil, un modèle, un prompt ou un raccourci…"

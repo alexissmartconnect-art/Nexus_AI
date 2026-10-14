@@ -1,3 +1,7 @@
+import { useToolLauncher } from '../hooks/useToolLauncher';
+import { ToolAction, ToolNavigation } from '../lib/toolLauncher';
+import { ToolFeedback } from './tools/ToolFeedback';
+import { shouldIgnoreToolKey, hasToolKeyModifier, keyboardTarget, isInteractiveTarget, canNavigateToolResults } from '../lib/toolKeyboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -10,7 +14,6 @@ import {
   Layers,
   Wand2,
   Compass,
-  CheckCircle2,
   Star,
   History,
   Keyboard,
@@ -61,9 +64,9 @@ export const ORIGINAL_TOOLS_LIST = SYSTEM_TOOLS_CATALOG;
 export interface OriginalToolsHubModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onNavigateTab: (tabId: string) => void;
-  onOpenJarvisVoice?: () => void;
-  onOpenTranscriber?: () => void;
+  onNavigateTab: ToolNavigation;
+  onOpenJarvisVoice?: ToolAction;
+  onOpenTranscriber?: ToolAction;
   onOpenKnowledge?: () => void;
   onOpenSettings?: () => void;
   onOpenApiVault?: () => void;
@@ -123,69 +126,47 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
 
   /* ----------------------------- Raccourcis ----------------------------- */
 
-  const handleLaunchTool = useCallback(
-    (tool: SystemToolRecord, source: 'click' | 'keyboard' = 'click') => {
-      prefs.registerUsage(tool.id);
-      onClose();
-      if (tool.actionType === 'modal') {
-        if (tool.target === 'orb_voice' && onOpenJarvisVoice) onOpenJarvisVoice();
-        else if (tool.target === 'transcriber' && onOpenTranscriber) onOpenTranscriber();
-        return;
-      }
-      onNavigateTab(tool.target);
-      if (source === 'keyboard') {
-        console.log(
-          `%c⚡ [ToolsHub] Lancement clavier ${formatToolShortcut(tool)} -> ${tool.name}`,
-          'color: #22d3ee; font-weight: bold;'
-        );
-      }
-    },
-    [onClose, onNavigateTab, onOpenJarvisVoice, onOpenTranscriber, prefs.registerUsage]
-  );
+  const launcher = useToolLauncher({ onNavigate: onNavigateTab, onOpenJarvis: onOpenJarvisVoice, onOpenTranscriber }, onClose);
+  const handleLaunchTool = useCallback((tool: SystemToolRecord) => launcher.launch(tool.id), [launcher.launch]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (shouldIgnoreToolKey(e)) return;
+      if (e.key === 'Escape' && !hasToolKeyModifier(e)) {
+        e.preventDefault();
         onClose();
         return;
       }
 
-      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      const isTyping = tag === 'input' || tag === 'textarea' || (e.target as HTMLElement)?.isContentEditable;
-
-      // Alt + lettre : raccourci global (géré aussi par App.tsx). On laisse
-      // le gestionnaire global prendre la main pour éviter un double lancement.
-      if (e.altKey || e.metaKey || e.ctrlKey) return;
-
-      // Raccourcis d'outils à une lettre (Hub ouvert, hors champ de saisie)
-      if (!isTyping) {
+      if (hasToolKeyModifier(e)) return;
+      const target = keyboardTarget(e);
+      if (!isInteractiveTarget(target)) {
         const matchedTool = findToolByShortcutKey(e.key);
         if (matchedTool) {
           e.preventDefault();
-          handleLaunchTool(matchedTool, 'keyboard');
+          void handleLaunchTool(matchedTool);
           return;
         }
       }
-
-      if (isTyping && e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
+      if (!canNavigateToolResults(e, searchInputRef.current)) return;
 
       // Navigation clavier dans la liste plate des outils filtrés
       const total = flatTools.length;
       if (total === 0) return;
 
-      if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey && isTyping)) {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         setFocusedIndex((prev) => (prev + 1) % total);
-      } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey && isTyping)) {
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setFocusedIndex((prev) => (prev - 1 + total) % total);
       } else if (e.key === 'Enter') {
         const tool = flatTools[focusedIndex];
         if (tool) {
           e.preventDefault();
-          handleLaunchTool(tool, 'keyboard');
+          handleLaunchTool(tool);
         }
       }
     };
@@ -229,7 +210,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
     const funcDef = TOOL_FUNCTIONS[tool.function];
     const isFavorite = prefs.isFavorite(tool.id);
     const isActiveTab = Boolean(activeTab && tool.target === activeTab);
-    const isFocused = flatTools[indexInFlatList]?.id === tool.id;
+    const isFocused = indexInFlatList === focusedIndex;
 
     return (
       <motion.div
@@ -246,7 +227,14 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
         onClick={() => handleLaunchTool(tool)}
         onMouseEnter={() => setFocusedIndex(indexInFlatList)}
         role="button"
-        tabIndex={-1}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || shouldIgnoreToolKey(e.nativeEvent) || hasToolKeyModifier(e.nativeEvent)) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            void handleLaunchTool(tool);
+          }
+        }}
         aria-label={`${tool.name} — ${themeDef.label} — raccourci ${formatToolShortcut(tool) || 'aucun'}`}
         className={`group relative flex flex-col overflow-hidden rounded-2xl border transition-all cursor-pointer ${
           isDark ? 'shadow-lg' : 'shadow-sm'
@@ -333,7 +321,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
 
           <div className="flex items-center justify-between font-mono text-[11px] font-semibold text-cyan-600 dark:text-cyan-400/90">
             <span className="flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3 text-emerald-500 dark:text-emerald-400" />
+              <ArrowUpRight className="h-3 w-3" />
               <span>Ouvrir l'outil</span>
             </span>
             <span className={`font-sans text-[10px] ${surface.faint}`}>
@@ -371,6 +359,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
               : 'border-slate-300 bg-white text-slate-800 shadow-slate-400/30'
           }`}
         >
+          <ToolFeedback error={launcher.error || prefs.error} pending={launcher.pending} />
           {/* ------------------------------ HEADER ------------------------------ */}
           <div
             className={`relative border-b px-4 py-3.5 sm:px-6 ${surface.divider} ${

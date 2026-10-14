@@ -145,4 +145,13 @@ describe('Catalogue des outils — raccourcis, thèmes & fonctions', () => {
     const ids = SYSTEM_TOOLS_CATALOG.map((tool) => tool.id);
     assert.equal(new Set(ids).size, ids.length);
   });
+
+  test('le tri catalogue restaure l’ordre canonique même après une recherche alphabétique', () => {
+    const sections = buildToolSections(searchTools(), 'theme', 'catalog');
+    sections.forEach((section) => {
+      assert.deepEqual(section.tools.map((tool) => tool.id),
+        SYSTEM_TOOLS_CATALOG.filter((tool) => tool.theme === section.id).map((tool) => tool.id));
+    });
+  });
+
 });

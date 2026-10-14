@@ -811,6 +811,7 @@ export const FUNCTION_ORDER: ToolFunctionId[] = ['create', 'execute', 'analyze',
 
 function applySort(tools: SystemToolRecord[], sort: ToolSortMode): SystemToolRecord[] {
   const list = [...tools];
+  if (sort === 'catalog') list.sort((a, b) => SYSTEM_TOOLS_CATALOG.indexOf(a) - SYSTEM_TOOLS_CATALOG.indexOf(b));
   if (sort === 'alpha') list.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
   if (sort === 'shortcut') {
     list.sort((a, b) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SYSTEM_TOOLS_CATALOG, SystemToolRecord } from './toolsCatalog';
 
 /**
@@ -11,9 +11,9 @@ import { SYSTEM_TOOLS_CATALOG, SystemToolRecord } from './toolsCatalog';
  * serveur consommé) et synchronisé entre les onglets via l'événement `storage`.
  */
 
-const FAVORITES_KEY = 'nexus_tools_favorites_v1';
-const RECENTS_KEY = 'nexus_tools_recents_v1';
-const LAYOUT_KEY = 'nexus_tools_layout_v1';
+export const FAVORITES_KEY = 'nexus_tools_favorites_v1';
+export const RECENTS_KEY = 'nexus_tools_recents_v1';
+export const LAYOUT_KEY = 'nexus_tools_layout_v1';
 
 export const MAX_RECENT_TOOLS = 6;
 
@@ -59,17 +59,29 @@ function readStorage<T>(key: string, fallback: T): T {
 function writeStorage(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
-    window.dispatchEvent(new CustomEvent(TOOL_PREFERENCES_EVENT, { detail: { key } }));
-  } catch {
-    // Quota atteint ou stockage indisponible : on dégrade silencieusement
-    // sans jamais casser l'interface.
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`Préférences non enregistrées (${key}) : ${detail}`, { cause });
   }
+  window.dispatchEvent(new CustomEvent(TOOL_PREFERENCES_EVENT, { detail: { key } }));
 }
 
 const knownToolIds = new Set(SYSTEM_TOOLS_CATALOG.map((tool) => tool.id));
 
-function sanitizeIds(ids: string[]): string[] {
-  return Array.from(new Set(ids.filter((id) => knownToolIds.has(id))));
+function sanitizeIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  return Array.from(new Set(ids.filter((id): id is string => typeof id === 'string' && knownToolIds.has(id))));
+}
+
+function sanitizeLayout(value: unknown): ToolsLayoutPreferences {
+  const prefs = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+  return {
+    groupMode: prefs.groupMode === 'function' ? 'function' : 'theme',
+    sortMode: prefs.sortMode === 'alpha' || prefs.sortMode === 'shortcut' ? prefs.sortMode : 'catalog',
+    density: prefs.density === 'compact' ? 'compact' : 'confortable',
+    showShortcutsPanel: typeof prefs.showShortcutsPanel === 'boolean' ? prefs.showShortcutsPanel : false,
+  };
 }
 
 /* ------------------------------ Favoris ------------------------------ */
@@ -80,6 +92,7 @@ export function getFavoriteToolIds(): string[] {
 
 export function toggleFavoriteToolId(toolId: string): string[] {
   const current = getFavoriteToolIds();
+  if (!knownToolIds.has(toolId)) return current;
   const next = current.includes(toolId) ? current.filter((id) => id !== toolId) : [...current, toolId];
   writeStorage(FAVORITES_KEY, next);
   return next;
@@ -88,7 +101,7 @@ export function toggleFavoriteToolId(toolId: string): string[] {
 /* --------------------------- Récents outils --------------------------- */
 
 export function getRecentToolIds(): string[] {
-  return sanitizeIds(readStorage<string[]>(RECENTS_KEY, []));
+  return sanitizeIds(readStorage<unknown>(RECENTS_KEY, [])).slice(0, MAX_RECENT_TOOLS);
 }
 
 export function pushRecentToolId(toolId: string): string[] {
@@ -105,11 +118,11 @@ export function clearRecentToolIds(): void {
 /* ------------------------ Préférences de layout ------------------------ */
 
 export function getToolsLayoutPreferences(): ToolsLayoutPreferences {
-  return { ...DEFAULT_LAYOUT_PREFERENCES, ...readStorage<Partial<ToolsLayoutPreferences>>(LAYOUT_KEY, {}) };
+  return sanitizeLayout(readStorage<unknown>(LAYOUT_KEY, {}));
 }
 
 export function saveToolsLayoutPreferences(prefs: Partial<ToolsLayoutPreferences>): ToolsLayoutPreferences {
-  const next = { ...getToolsLayoutPreferences(), ...prefs };
+  const next = sanitizeLayout({ ...getToolsLayoutPreferences(), ...prefs });
   writeStorage(LAYOUT_KEY, next);
   return next;
 }
@@ -117,6 +130,7 @@ export function saveToolsLayoutPreferences(prefs: Partial<ToolsLayoutPreferences
 /* --------------------------------- Hook --------------------------------- */
 
 export interface ToolPreferencesState {
+  error: string | null;
   favoriteIds: string[];
   recentIds: string[];
   favorites: SystemToolRecord[];
@@ -139,6 +153,7 @@ function orderByIds(ids: string[]): SystemToolRecord[] {
  * composants montés (Hub, TopBar, Palette) et entre les onglets du navigateur.
  */
 export function useToolPreferences(): ToolPreferencesState {
+  const [error, setError] = useState<string | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => getFavoriteToolIds());
   const [recentIds, setRecentIds] = useState<string[]>(() => getRecentToolIds());
   const [layout, setLayout] = useState<ToolsLayoutPreferences>(() => getToolsLayoutPreferences());
@@ -151,6 +166,9 @@ export function useToolPreferences(): ToolPreferencesState {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      try {
+        if (event.storageArea && event.storageArea !== window.localStorage) return;
+      } catch { return; }
       if (!event.key || [FAVORITES_KEY, RECENTS_KEY, LAYOUT_KEY].includes(event.key)) refresh();
     };
     window.addEventListener('storage', onStorage);
@@ -161,30 +179,44 @@ export function useToolPreferences(): ToolPreferencesState {
     };
   }, [refresh]);
 
+  const persist = useCallback((operation: () => unknown) => {
+    try {
+      operation();
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+    // Relire le stockage réel, jamais un état optimiste non persisté.
+    refresh();
+  }, [refresh]);
+
   const toggleFavorite = useCallback((toolId: string) => {
-    setFavoriteIds(toggleFavoriteToolId(toolId));
-  }, []);
+    persist(() => toggleFavoriteToolId(toolId));
+  }, [persist]);
 
   const registerUsage = useCallback((toolId: string) => {
-    setRecentIds(pushRecentToolId(toolId));
-  }, []);
+    persist(() => pushRecentToolId(toolId));
+  }, [persist]);
 
   const clearRecents = useCallback(() => {
-    clearRecentToolIds();
-    setRecentIds([]);
-  }, []);
+    persist(clearRecentToolIds);
+  }, [persist]);
 
   const updateLayout = useCallback((prefs: Partial<ToolsLayoutPreferences>) => {
-    setLayout(saveToolsLayoutPreferences(prefs));
-  }, []);
+    persist(() => saveToolsLayoutPreferences(prefs));
+  }, [persist]);
+
+  const favorites = useMemo(() => orderByIds(favoriteIds), [favoriteIds]);
+  const recents = useMemo(() => orderByIds(recentIds), [recentIds]);
 
   const isFavorite = useCallback((toolId: string) => favoriteIds.includes(toolId), [favoriteIds]);
 
   return {
+    error,
     favoriteIds,
     recentIds,
-    favorites: orderByIds(favoriteIds),
-    recents: orderByIds(recentIds),
+    favorites,
+    recents,
     layout,
     isFavorite,
     toggleFavorite,

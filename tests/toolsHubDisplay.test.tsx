@@ -91,7 +91,7 @@ function restoreDom() {
 }
 
 function pressKey(key: string, init: Record<string, boolean> = {}) {
-  win.dispatchEvent(
+  (win.document.activeElement || win.document.body).dispatchEvent(
     new win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
   );
 }
@@ -119,6 +119,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
   let hubModule: any;
   let paletteModule: any;
   let radialModule: any;
+  let topBarModule: any;
   let catalog: any;
   let prefs: any;
 
@@ -131,6 +132,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     hubModule = await import('../src/components/OriginalToolsHubModal.js');
     paletteModule = await import('../src/components/CommandPalette.js');
     radialModule = await import('../src/components/RadialActionWheelModal.js');
+    topBarModule = await import('../src/components/NexusTopBar.js');
     catalog = await import('../src/lib/toolsCatalog.js');
     prefs = await import('../src/lib/toolPreferences.js');
   });
@@ -169,7 +171,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     );
     assert.ok((html.match(/<kbd/g) || []).length >= catalog.SYSTEM_TOOLS_CATALOG.length);
     assert.ok(html.includes('Ouvert'), 'l’outil correspondant à l’onglet actif doit être signalé');
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('la touche d’un outil lance son onglet et alimente l’historique des récents', async () => {
@@ -181,11 +183,12 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         React.createElement(hubModule.OriginalToolsHubModal, {
           isOpen: true,
           onClose: () => {},
-          onNavigateTab: (tab: string) => navigated.push(tab),
+          onNavigateTab: (tab: string) => { navigated.push(tab); },
         })
       );
     });
 
+    (win.document.activeElement as HTMLElement)?.blur();
     await actFn(async () => {
       pressKey('w');
     });
@@ -205,7 +208,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
       pressKey('z');
     });
     assert.deepEqual(navigated, []);
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('la navigation clavier ↑ ↓ + Entrée ouvre l’outil focalisé', async () => {
@@ -217,19 +220,17 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         React.createElement(hubModule.OriginalToolsHubModal, {
           isOpen: true,
           onClose: () => {},
-          onNavigateTab: (tab: string) => navigated.push(tab),
+          onNavigateTab: (tab: string) => { navigated.push(tab); },
         })
       );
     });
 
-    await actFn(async () => {
-      pressKey('ArrowDown');
-      pressKey('ArrowDown');
-      pressKey('Enter');
-    });
+    await actFn(async () => pressKey('ArrowDown'));
+    await actFn(async () => pressKey('ArrowDown'));
+    await actFn(async () => pressKey('Enter'));
     assert.equal(navigated.length, 1);
     assert.equal(navigated[0], 'technical_audit', '3e outil de l’ordre catalogue');
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('les préférences de disposition (thème/fonction, densité, tri) sont persistées', async () => {
@@ -263,7 +264,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     assert.equal(stored.groupMode, 'function');
     assert.equal(stored.density, 'compact');
     assert.ok(['catalog', 'alpha', 'shortcut'].includes(stored.sortMode));
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('l’antisèche des raccourcis expose les raccourcis globaux et ceux des outils', async () => {
@@ -292,7 +293,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         `raccourci global manquant: ${shortcut.label}`
       );
     });
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('les favoris épinglés remontent dans le Hub, la roue radiale et la palette', async () => {
@@ -343,7 +344,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     });
     html = container.innerHTML;
     assert.ok(html.includes('Favoris &amp; Récents') || html.includes('Favoris & Récents'));
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('la palette ⌘K groupe les outils par thème et ouvre l’outil sélectionné', async () => {
@@ -355,7 +356,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         React.createElement(paletteModule.CommandPalette, {
           isOpen: true,
           onClose: () => {},
-          onNavigate: (tab: string) => navigated.push(tab),
+          onNavigate: (tab: string) => { navigated.push(tab); },
           onSelectPrompt: () => {},
           onSelectModel: () => {},
           onOpenToolsHub: () => navigated.push('__hub__'),
@@ -370,13 +371,12 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     assert.ok(html.includes('Mod&egrave;les IA') || html.includes('Modèles IA'));
     assert.ok(html.includes('Prompts Recommand'));
 
-    typeInto(container.querySelector('#commandPaletteInput'), 'devis');
-    await actFn(async () => {});
+    await actFn(async () => typeInto(container.querySelector('#commandPaletteInput'), 'devis'));
     await actFn(async () => {
       pressKey('Enter');
     });
     assert.deepEqual(navigated, ['budget'], '« devis » doit mener au contrôleur de coûts');
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
 
   test('la roue radiale liste tous les outils du catalogue sans duplication', async () => {
@@ -388,7 +388,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         React.createElement(radialModule.RadialActionWheelModal, {
           isOpen: true,
           onClose: () => {},
-          onNavigate: (tab: string) => navigated.push(tab),
+          onNavigate: (tab: string) => { navigated.push(tab); },
           onOpenCommandPalette: () => navigated.push('__palette__'),
           activeTab: 'home',
           onOpenToolsHub: () => navigated.push('__hub__'),
@@ -410,6 +410,229 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
       .map((button) => button.getAttribute('title') || '')
       .filter((title) => title.startsWith('Navigateur Autonome'));
     assert.equal(filtered.length, 1);
-    root.unmount();
+    await actFn(async () => root.unmount());
   });
+
+  function surfaceComponent(surface: string) {
+    return surface === 'hub' ? hubModule.OriginalToolsHubModal
+      : surface === 'palette' ? paletteModule.CommandPalette
+      : surface === 'roue' ? radialModule.RadialActionWheelModal : topBarModule.NexusTopBar;
+  }
+  async function mountSurface(surface: string, props: Record<string, unknown> = {}) {
+    const root = createRootFn(container);
+    await actFn(async () => root.render(React.createElement(surfaceComponent(surface), {
+      isOpen: true, onClose: () => {}, activeTab: 'home',
+      onNavigate: () => {}, onNavigateTab: () => {},
+      onSelectModel: () => {}, onSelectPrompt: () => {}, onOpenCommandPalette: () => {},
+      apiKeys: [], isVaultLocked: false, onToggleVaultLock: () => {}, onOpenSettings: () => {},
+      ...props,
+    })));
+    if (surface === 'barre') {
+      await actFn(async () => click(findButton((button) => (button.title || '').startsWith('Accéder aux Studios'))));
+    }
+    return root;
+  }
+  function toolNode(id: string): Element {
+    const tool = catalog.SYSTEM_TOOLS_CATALOG.find((tool: any) => tool.id === id);
+    const node = Array.from(container.querySelectorAll('[role="button"],button')).find((node) =>
+      node.getAttribute('aria-label')?.startsWith(tool.name)
+      || node.getAttribute('title')?.startsWith(tool.name)
+      || node.textContent?.includes(tool.name));
+    assert.ok(node, `outil ${id} absent`);
+    return node;
+  }
+
+  for (const surface of ['hub', 'palette', 'roue', 'barre']) {
+    test(`${surface} : les 16 destinations passent par le lanceur commun`, async () => {
+      for (const tool of catalog.SYSTEM_TOOLS_CATALOG) {
+        win.localStorage.clear();
+        const calls: string[] = [];
+        const navigate = (tab: string) => { calls.push(tab); };
+        const root = await mountSurface(surface, {
+          onNavigate: navigate, onNavigateTab: navigate,
+          onOpenJarvis: () => { calls.push('orb_voice'); },
+          onOpenJarvisVoice: () => { calls.push('orb_voice'); },
+          onOpenTranscriber: () => { calls.push('transcriber'); },
+        });
+        try {
+          await actFn(async () => click(toolNode(tool.id)));
+          assert.deepEqual(calls, [tool.target]);
+          assert.deepEqual(prefs.getRecentToolIds(), [tool.id]);
+        } finally { await actFn(async () => root.unmount()); }
+      }
+    });
+
+    test(`${surface} : modale indisponible, cause affichée sans fermeture ni récent`, async () => {
+      win.localStorage.clear();
+      let closed = 0;
+      const root = await mountSurface(surface, { onClose: () => { closed++; } });
+      try {
+        await actFn(async () => click(toolNode('transcriber_audio')));
+        assert.match(container.querySelector('[role="alert"]')?.textContent || '', /gestionnaire absent.*transcriber/);
+        assert.equal(closed, 0);
+        assert.deepEqual(prefs.getRecentToolIds(), []);
+        assert.ok(toolNode('transcriber_audio'));
+      } finally { await actFn(async () => root.unmount()); }
+    });
+
+    test(`${surface} : rejet asynchrone réel, aucun succès fictif`, async () => {
+      win.localStorage.clear();
+      let closed = 0;
+      const reject = async () => { throw new Error('Route indisponible : accès refusé'); };
+      const root = await mountSurface(surface, { onClose: () => { closed++; }, onNavigate: reject, onNavigateTab: reject });
+      try {
+        await actFn(async () => click(toolNode('budget')));
+        assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Route indisponible : accès refusé/);
+        assert.equal(closed, 0);
+        assert.deepEqual(prefs.getRecentToolIds(), []);
+      } finally { await actFn(async () => root.unmount()); }
+    });
+
+    test(`${surface} : double clic pendant l’ouverture, un seul appel`, async () => {
+      win.localStorage.clear();
+      let accept: () => void;
+      let calls = 0;
+      let closed = 0;
+      const navigate = () => { calls++; return new Promise<void>((resolve) => { accept = resolve; }); };
+      const root = await mountSurface(surface, { onClose: () => { closed++; }, onNavigate: navigate, onNavigateTab: navigate });
+      try {
+        await actFn(async () => {
+          const node = toolNode('arena');
+          click(node); click(node);
+        });
+        assert.equal(calls, 1);
+        assert.equal(closed, 0);
+        assert.deepEqual(prefs.getRecentToolIds(), []);
+        assert.match(container.querySelector('[role="status"]')?.textContent || '', /Ouverture en cours/);
+        await actFn(async () => accept());
+        assert.deepEqual(prefs.getRecentToolIds(), ['arena']);
+        if (surface !== 'barre') assert.equal(closed, 1);
+      } finally { await actFn(async () => root.unmount()); }
+    });
+  }
+
+  test('Hub : lettres ignorées pendant la saisie, Entrée sur un favori non détournée', async () => {
+    win.localStorage.clear();
+    let calls = 0;
+    const root = await mountSurface('hub', { onNavigateTab: () => { calls++; } });
+    try {
+      const input = container.querySelector('input')!;
+      input.focus();
+      await actFn(async () => { pressKey('w'); pressKey('Enter', { isComposing: true }); });
+      assert.equal(calls, 0);
+      const button = findButton((button) => (button.title || '').includes('favori'))!;
+      assert.ok(button);
+      button.focus();
+      let event: KeyboardEvent;
+      await actFn(async () => {
+        event = new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        button.dispatchEvent(event);
+      });
+      assert.equal(event.defaultPrevented, false, 'le clic natif du bouton reste possible');
+      assert.equal(calls, 0);
+    } finally { await actFn(async () => root.unmount()); }
+  });
+
+  test('Palette : IME, répétition et Entrée sur un bouton ne lancent pas la sélection implicite', async () => {
+    win.localStorage.clear();
+    let calls = 0;
+    const root = await mountSurface('palette', { onNavigate: () => { calls++; } });
+    try {
+      await actFn(async () => {
+        pressKey('Enter', { isComposing: true });
+        pressKey('Enter', { repeat: true });
+        pressKey('Enter', { ctrlKey: true });
+      });
+      assert.equal(calls, 0);
+      (toolNode('budget') as HTMLElement).focus();
+      await actFn(async () => pressKey('Enter'));
+      assert.equal(calls, 0);
+      // jsdom ne synthétise pas le clic natif Entrée : le déclencher explicitement.
+      await actFn(async () => click(toolNode('budget')));
+      assert.equal(calls, 1);
+      assert.deepEqual(prefs.getRecentToolIds(), ['budget']);
+    } finally { await actFn(async () => root.unmount()); }
+  });
+
+  test('Barre : un refus plein écran ne simule pas un état actif', async () => {
+    let toggled = 0;
+    win.document.documentElement.requestFullscreen = async () => { throw new Error('Permission refusée'); };
+    const root = await mountSurface('barre', { onToggleImmersiveMode: () => { toggled++; } });
+    try {
+      await actFn(async () => click(container.querySelector('[aria-label="Mode plein écran immersif"]')));
+      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Plein écran indisponible.*Permission refusée/);
+      assert.equal(toggled, 0);
+      assert.match(container.querySelector('[aria-label="Mode plein écran immersif"]')!.getAttribute('title')!, /Basculer/);
+    } finally {
+      delete win.document.documentElement.requestFullscreen;
+      await actFn(async () => root.unmount());
+    }
+  });
+
+
+  test('préférences : synchronisation entre composants et événements de stockage', async () => {
+    win.localStorage.clear();
+    const states: any[] = [];
+    function Probe({ index }: { index: number }) {
+      states[index] = prefs.useToolPreferences();
+      return null;
+    }
+    const root = createRootFn(container);
+    await actFn(async () => root.render(<><Probe index={0} /><Probe index={1} /></>));
+    try {
+      await actFn(async () => states[0].toggleFavorite('arena'));
+      assert.deepEqual(states[1].favoriteIds, ['arena']);
+      await actFn(async () => {
+        win.localStorage.setItem(prefs.FAVORITES_KEY, JSON.stringify(['budget']));
+        win.dispatchEvent(new win.StorageEvent('storage', { key: prefs.FAVORITES_KEY, storageArea: win.localStorage }));
+      });
+      assert.deepEqual(states[0].favoriteIds, ['budget']);
+      assert.deepEqual(states[1].favoriteIds, ['budget']);
+      await actFn(async () => {
+        win.localStorage.clear();
+        win.dispatchEvent(new win.StorageEvent('storage', { key: null, storageArea: win.localStorage }));
+      });
+      assert.deepEqual(states[0].favoriteIds, []);
+      assert.deepEqual(states[1].favoriteIds, []);
+    } finally { await actFn(async () => root.unmount()); }
+  });
+
+  test('préférences : écriture refusée, erreur exposée et pas de favori fantôme', async () => {
+    win.localStorage.clear();
+    const root = await mountSurface('hub');
+    const original = win.Storage.prototype.setItem;
+    win.Storage.prototype.setItem = () => { throw new Error('Stockage interdit'); };
+    try {
+      const button = findButton((button) => button.getAttribute('aria-label') === 'Épingler en favori')!;
+      await actFn(async () => click(button));
+      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Préférences non enregistrées.*Stockage interdit/);
+      assert.equal(button.getAttribute('aria-pressed'), 'false');
+      assert.deepEqual(prefs.getFavoriteToolIds(), []);
+    } finally {
+      win.Storage.prototype.setItem = original;
+      await actFn(async () => root.unmount());
+    }
+  });
+
+  test('historique refusé après ouverture : avertissement visible, menu conservé', async () => {
+    win.localStorage.clear();
+    let opened = 0;
+    let closed = 0;
+    const root = await mountSurface('palette', {
+      onNavigate: () => { opened++; }, onClose: () => { closed++; },
+    });
+    const original = win.Storage.prototype.setItem;
+    win.Storage.prototype.setItem = () => { throw new Error('Quota dépassé'); };
+    try {
+      await actFn(async () => click(toolNode('arena')));
+      assert.equal(opened, 1);
+      assert.equal(closed, 0);
+      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Outil ouvert, mais historique non enregistré.*Quota dépassé/);
+      assert.deepEqual(prefs.getRecentToolIds(), []);
+    } finally {
+      win.Storage.prototype.setItem = original;
+      await actFn(async () => root.unmount());
+    }
+  });
+
 });
