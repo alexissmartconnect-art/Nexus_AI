@@ -47,6 +47,8 @@ import { CloudSessionDiagnosticModal } from './components/CloudSessionDiagnostic
 import { LaptekLogoIcon } from './components/LaptekLogoIcon';
 import { getOrchestratorLeadModel, getStoredApiKeysFromStorage } from './lib/pricing';
 import { useLaptekTheme } from './context/LaptekThemeContext';
+import { findToolByShortcutKey, formatToolShortcut, SystemToolRecord } from './lib/toolsCatalog';
+import { pushRecentToolId } from './lib/toolPreferences';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   auth,
@@ -83,7 +85,7 @@ import { getUserStorageKey, getUserApiKeyStorageKey } from './lib/userStorageKey
 export { getUserStorageKey, getUserApiKeyStorageKey };
 
 export default function App() {
-  const { isDark } = useLaptekTheme();
+  const { isDark, toggleTheme } = useLaptekTheme();
   const [activeTab, setActiveTab] = useState<string>('home');
   const [isStudioNavOpen, setIsStudioNavOpen] = useState<boolean>(false);
   const [isStudioParamsOpen, setIsStudioParamsOpen] = useState<boolean>(false);
@@ -379,7 +381,33 @@ export default function App() {
     setActiveTab(resolved);
   }, [currentUser]);
 
-  // Global Keyboard Shortcuts (Cmd+K / Ctrl+K for Command Palette, Alt+R for Radial Wheel, Alt+O for Tools Hub)
+  /**
+   * Lanceur unique des outils du catalogue : utilisé par les raccourcis clavier
+   * globaux (Alt + lettre). Ferme les overlays, journalise l'usage réel dans
+   * « outils récents » et route vers l'onglet ou la modale cible.
+   */
+  const launchCatalogTool = useCallback((tool: SystemToolRecord) => {
+    setIsCommandPaletteOpen(false);
+    setIsRadialWheelOpen(false);
+    setIsToolsHubOpen(false);
+    pushRecentToolId(tool.id);
+
+    if (tool.actionType === 'modal') {
+      if (tool.target === 'orb_voice') {
+        setIsJarvisVoiceOpen(true);
+      } else if (tool.target === 'transcriber') {
+        setIsTranscriberOpen(true);
+      }
+      return;
+    }
+    handleNavigateTab(tool.target);
+    console.log(
+      `%c⚡ [GlobalShortcuts] ${formatToolShortcut(tool)} -> ${tool.name}`,
+      'color: #22d3ee; font-weight: bold;'
+    );
+  }, [handleNavigateTab]);
+
+  // Global Keyboard Shortcuts (Ctrl+K palette, Alt+O hub, Alt+R roue, Alt+T thème, Alt+lettre outil)
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
       const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
@@ -427,7 +455,29 @@ export default function App() {
         return;
       }
 
-      // 4. Escape => Close any global modal if open
+      // 4. Alt + T => Bascule du thème visuel (clair / sombre)
+      if (e.altKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('%c🎨 [GlobalShortcuts] Déclenchement: Alt + T -> Bascule thème clair/sombre', 'color: #f59e0b; font-weight: bold;');
+        toggleTheme();
+        return;
+      }
+
+      // 5. Alt + <lettre> => Lancement direct d'un outil du catalogue
+      //    (source de vérité : SYSTEM_TOOLS_CATALOG, aucun doublon codé en dur)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[a-zA-Z]$/.test(e.key)) {
+        // Alt + O (hub) et Alt + R (roue radiale) sont déjà traités ci-dessus.
+        const matchedTool = findToolByShortcutKey(e.key);
+        if (matchedTool) {
+          e.preventDefault();
+          e.stopPropagation();
+          launchCatalogTool(matchedTool);
+          return;
+        }
+      }
+
+      // 6. Escape => Close any global modal if open
       if (e.key === 'Escape') {
         setIsCommandPaletteOpen(false);
         setIsRadialWheelOpen(false);
@@ -472,7 +522,8 @@ export default function App() {
       window.removeEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
       window.removeEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
     };
-  }, []);
+    // toggleTheme & launchCatalogTool : dépendances réelles des raccourcis globaux
+  }, [toggleTheme, launchCatalogTool]);
 
   // Profiles State
   const [profiles, setProfiles] = useState<Profile[]>(() => {
@@ -1743,6 +1794,10 @@ export default function App() {
         onClose={() => setIsRadialWheelOpen(false)}
         onNavigate={handleNavigateTab}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
+        onOpenTranscriber={() => setIsTranscriberOpen(true)}
+        onOpenKnowledge={() => setIsKnowledgeModalOpen(true)}
         activeTab={activeTab}
         isAdmin={isAdmin}
       />
@@ -1923,6 +1978,7 @@ export default function App() {
         isOpen={isToolsHubOpen}
         onClose={() => setIsToolsHubOpen(false)}
         onNavigateTab={handleNavigateTab}
+        activeTab={activeTab}
         onOpenJarvisVoice={() => setIsJarvisVoiceOpen(true)}
         onOpenTranscriber={() => setIsTranscriberOpen(true)}
         onOpenKnowledge={() => setIsKnowledgeModalOpen(true)}

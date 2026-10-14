@@ -17,12 +17,6 @@ import {
   KeyRound,
   PieChart,
   Video,
-  Code2,
-  FileText,
-  Layers,
-  Wand2,
-  Activity,
-  Zap,
 } from 'lucide-react';
 
 export type ToolThemeId = 'web_code' | 'media_audio' | 'ai_agents' | 'prompts_academy' | 'security_system';
@@ -32,12 +26,20 @@ export type ToolFunctionId = 'create' | 'execute' | 'analyze' | 'structure' | 'p
 export interface ToolThemeDefinition {
   id: ToolThemeId;
   label: string;
+  /** Label court utilisé dans les rails de navigation, onglets et puces denses. */
+  shortLabel: string;
   tagline: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   badge: string;
   accentColor: string;
   bgClass: string;
   borderClass: string;
+  /** Variante mode clair (thème Laptek light). */
+  lightAccentColor: string;
+  lightBgClass: string;
+  lightBorderClass: string;
+  /** Couleur hexadécimale brute, utilisée pour les liserés et halos personnalisés. */
+  hex: string;
 }
 
 export interface ToolFunctionDefinition {
@@ -47,6 +49,9 @@ export interface ToolFunctionDefinition {
   badge: string;
   accentColor: string;
   bgClass: string;
+  /** Variante mode clair (thème Laptek light). */
+  lightAccentColor: string;
+  lightBgClass: string;
 }
 
 export interface SystemToolRecord {
@@ -60,7 +65,7 @@ export interface SystemToolRecord {
   fullDescription: string;
   details: string[];
   capabilities: string[];
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   accentColor: string;
   bgGradient: string;
   badge: string;
@@ -74,52 +79,77 @@ export const TOOL_THEMES: Record<ToolThemeId, ToolThemeDefinition> = {
   web_code: {
     id: 'web_code',
     label: 'Web, Code & Sandbox',
+    shortLabel: 'Web & Code',
     tagline: 'Création d’apps, bac à sable interactif & navigation automatisée',
     icon: FolderSearch,
     badge: 'Code & Web',
     accentColor: 'text-emerald-400',
     bgClass: 'bg-emerald-500/10 hover:bg-emerald-500/20',
     borderClass: 'border-emerald-500/30',
+    lightAccentColor: 'text-emerald-700',
+    lightBgClass: 'bg-emerald-500/10 hover:bg-emerald-500/15',
+    lightBorderClass: 'border-emerald-500/40',
+    hex: '#10b981',
   },
   media_audio: {
     id: 'media_audio',
     label: 'Création Média, Vidéo & Audio',
+    shortLabel: 'Média & Audio',
     tagline: 'Production multimédia, rendu HD, sound design & analyse virale',
     icon: Palette,
     badge: 'Multimédia',
     accentColor: 'text-fuchsia-400',
     bgClass: 'bg-fuchsia-500/10 hover:bg-fuchsia-500/20',
     borderClass: 'border-fuchsia-500/30',
+    lightAccentColor: 'text-fuchsia-700',
+    lightBgClass: 'bg-fuchsia-500/10 hover:bg-fuchsia-500/15',
+    lightBorderClass: 'border-fuchsia-500/40',
+    hex: '#e879f9',
   },
   ai_agents: {
     id: 'ai_agents',
     label: 'Agents Autonomes & Orchestration',
+    shortLabel: 'Agents IA',
     tagline: 'Dialogue multi-modèles, consensus, arène et agents d’élite',
     icon: Bot,
     badge: 'Agents & IA',
     accentColor: 'text-violet-400',
     bgClass: 'bg-violet-500/10 hover:bg-violet-500/20',
     borderClass: 'border-violet-500/30',
+    lightAccentColor: 'text-violet-700',
+    lightBgClass: 'bg-violet-500/10 hover:bg-violet-500/15',
+    lightBorderClass: 'border-violet-500/40',
+    hex: '#8b5cf6',
   },
   prompts_academy: {
     id: 'prompts_academy',
     label: 'Prompts, Savoirs & Modèles',
+    shortLabel: 'Prompts & Savoirs',
     tagline: 'Ingénierie Few-Shot, bibliothèque de templates & académie des skills',
     icon: Boxes,
     badge: 'Savoirs & Prompts',
     accentColor: 'text-amber-400',
     bgClass: 'bg-amber-500/10 hover:bg-amber-500/20',
     borderClass: 'border-amber-500/30',
+    lightAccentColor: 'text-amber-700',
+    lightBgClass: 'bg-amber-500/15 hover:bg-amber-500/20',
+    lightBorderClass: 'border-amber-500/40',
+    hex: '#fbbf24',
   },
   security_system: {
     id: 'security_system',
     label: 'Gouvernance, Sécurité & Coûts',
+    shortLabel: 'Sécurité & Coûts',
     tagline: 'Coffre-fort hermétique, maîtrise budgétaire et monitoring de santé',
     icon: ShieldCheck,
     badge: 'Sécurité & Système',
     accentColor: 'text-cyan-400',
     bgClass: 'bg-cyan-500/10 hover:bg-cyan-500/20',
     borderClass: 'border-cyan-500/30',
+    lightAccentColor: 'text-cyan-700',
+    lightBgClass: 'bg-cyan-500/10 hover:bg-cyan-500/15',
+    lightBorderClass: 'border-cyan-500/40',
+    hex: '#22d3ee',
   },
 };
 
@@ -131,6 +161,8 @@ export const TOOL_FUNCTIONS: Record<ToolFunctionId, ToolFunctionDefinition> = {
     badge: 'Génération',
     accentColor: 'text-pink-400',
     bgClass: 'bg-pink-500/15 border-pink-500/30',
+    lightAccentColor: 'text-pink-700',
+    lightBgClass: 'bg-pink-500/10 border-pink-500/30',
   },
   execute: {
     id: 'execute',
@@ -139,6 +171,8 @@ export const TOOL_FUNCTIONS: Record<ToolFunctionId, ToolFunctionDefinition> = {
     badge: 'Automatisation',
     accentColor: 'text-sky-400',
     bgClass: 'bg-sky-500/15 border-sky-500/30',
+    lightAccentColor: 'text-sky-700',
+    lightBgClass: 'bg-sky-500/10 border-sky-500/30',
   },
   analyze: {
     id: 'analyze',
@@ -147,6 +181,8 @@ export const TOOL_FUNCTIONS: Record<ToolFunctionId, ToolFunctionDefinition> = {
     badge: 'Analyse',
     accentColor: 'text-rose-400',
     bgClass: 'bg-rose-500/15 border-rose-500/30',
+    lightAccentColor: 'text-rose-700',
+    lightBgClass: 'bg-rose-500/10 border-rose-500/30',
   },
   structure: {
     id: 'structure',
@@ -155,6 +191,8 @@ export const TOOL_FUNCTIONS: Record<ToolFunctionId, ToolFunctionDefinition> = {
     badge: 'Structure',
     accentColor: 'text-amber-400',
     bgClass: 'bg-amber-500/15 border-amber-500/30',
+    lightAccentColor: 'text-amber-700',
+    lightBgClass: 'bg-amber-500/15 border-amber-500/40',
   },
   protect: {
     id: 'protect',
@@ -163,6 +201,8 @@ export const TOOL_FUNCTIONS: Record<ToolFunctionId, ToolFunctionDefinition> = {
     badge: 'Protection',
     accentColor: 'text-emerald-400',
     bgClass: 'bg-emerald-500/15 border-emerald-500/30',
+    lightAccentColor: 'text-emerald-700',
+    lightBgClass: 'bg-emerald-500/10 border-emerald-500/30',
   },
 };
 
@@ -288,6 +328,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'video_viral',
     tags: ['video', 'viral', 'tiktok', 'reels', 'shorts', 'hook', 'audience'],
+    shortcut: 'Y',
   },
   {
     id: 'orb_voice',
@@ -307,6 +348,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'modal',
     target: 'orb_voice',
     tags: ['vocal', 'voix', 'live', 'gemini', 'audio', 'parole', 'synthese'],
+    shortcut: 'H',
   },
   {
     id: 'transcriber_audio',
@@ -326,6 +368,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'modal',
     target: 'transcriber',
     tags: ['transcription', 'texte', 'audio', 'stt', 'dictee', 'reunion'],
+    shortcut: 'N',
   },
 
   // 3. THEME : AGENTS AUTONOMES & ORCHESTRATION
@@ -367,7 +410,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'agent_autonomous',
     tags: ['agent', 'smith', 'nova', 'motion', 'video', 'manim', 'moviepy', 'autonome', 'reasoning', 'thinking', 'taches', 'planification'],
-    shortcut: 'O',
+    shortcut: 'I',
   },
   {
     id: 'arena',
@@ -387,6 +430,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'arena',
     tags: ['arene', 'debat', 'comparatif', 'consensus', 'benchmarking', 'claude', 'gpt'],
+    shortcut: 'D',
   },
 
   // 4. THEME : PROMPTS, SAVOIRS & MODÈLES
@@ -408,6 +452,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'structured_prompt',
     tags: ['few-shot', 'prompt', 'exemples', 'google', 'tableau', 'calibration'],
+    shortcut: 'F',
   },
   {
     id: 'prompts_notes',
@@ -427,6 +472,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'prompts_notes',
     tags: ['prompts', 'notes', 'templates', 'carnet', 'hailuo', 'krea', 'marketing'],
+    shortcut: 'B',
   },
   {
     id: 'skills_academy',
@@ -446,6 +492,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'skills_academy',
     tags: ['formation', 'academie', 'skills', 'guides', 'methodes', 'apprentissage'],
+    shortcut: 'E',
   },
 
   // 5. THEME : GOUVERNANCE, SÉCURITÉ & COÛTS
@@ -487,6 +534,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'budget',
     tags: ['budget', 'couts', 'devis', 'factures', 'finance', 'tokens', 'pdf'],
+    shortcut: 'P',
   },
 ];
 
@@ -526,4 +574,327 @@ export function getToolsGroupedByFunction(): Record<ToolFunctionId, SystemToolRe
   });
 
   return grouped;
+}
+
+/* ------------------------------------------------------------------ */
+/*  RACCOURCIS CLAVIER — REGISTRE CENTRAL                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Raccourcis globaux « système » (non liés à un outil du catalogue).
+ * Ils sont déclarés ici pour que TOUTES les surfaces d'affichage
+ * (Hub, Palette ⌘K, Roue radiale, TopBar) montrent exactement la même
+ * vérité, sans liste dupliquée en dur dans les composants.
+ */
+export interface GlobalShortcutDefinition {
+  id: string;
+  keys: string[];
+  /** Libellé court prêt à l'affichage (ex: « Alt + O »). */
+  display: string;
+  label: string;
+  description: string;
+  group: 'navigation' | 'outils';
+}
+
+export const GLOBAL_SHORTCUTS: GlobalShortcutDefinition[] = [
+  {
+    id: 'command_palette',
+    keys: ['ctrl+k', 'cmd+k'],
+    display: 'Ctrl + K',
+    label: 'Palette de commandes',
+    description: 'Recherche universelle : outils, modèles IA et prompts.',
+    group: 'navigation',
+  },
+  {
+    id: 'tools_hub',
+    keys: ['alt+o'],
+    display: 'Alt + O',
+    label: 'Hub des Outils & Studios',
+    description: `Ouvre le hub 360° regroupant les ${SYSTEM_TOOLS_CATALOG.length} outils par thème et fonction.`,
+    group: 'navigation',
+  },
+  {
+    id: 'radial_wheel',
+    keys: ['alt+r'],
+    display: 'Alt + R',
+    label: 'Roue radiale des studios',
+    description: 'Grille de lancement rapide filtrable, orientée mobile.',
+    group: 'navigation',
+  },
+  {
+    id: 'theme_toggle',
+    keys: ['alt+t'],
+    display: 'Alt + T',
+    label: 'Basculer le thème clair / sombre',
+    description: 'Bascule instantanée du thème visuel Laptek.',
+    group: 'navigation',
+  },
+];
+
+/** Touche « Alt » affichée devant chaque raccourci d'outil. */
+export const TOOL_SHORTCUT_MODIFIER = 'Alt';
+
+/**
+ * Touches réservées par les raccourcis globaux de navigation.
+ * Aucun outil du catalogue ne peut se les attribuer (garde-fou anti-collision).
+ */
+export const RESERVED_SHORTCUT_KEYS = ['O', 'R', 'T'];
+
+/**
+ * Carte d'identité complète des raccourcis clavier, prête à l'affichage :
+ * raccourcis globaux de navigation + raccourcis de lancement des outils.
+ */
+export function getShortcutMap(): { global: GlobalShortcutDefinition[]; tools: SystemToolRecord[] } {
+  return { global: GLOBAL_SHORTCUTS, tools: getToolShortcutList() };
+}
+
+/**
+ * Formate le raccourci d'un outil pour l'affichage :
+ * `W` -> `Alt + W`. Retourne `undefined` si l'outil n'a pas de raccourci.
+ */
+export function formatToolShortcut(tool: Pick<SystemToolRecord, 'shortcut'>): string | undefined {
+  if (!tool.shortcut) return undefined;
+  return `${TOOL_SHORTCUT_MODIFIER} + ${tool.shortcut}`;
+}
+
+/**
+ * Résout un raccourci clavier (avec ou sans la touche Alt) vers l'outil
+ * correspondant. Insensible à la casse et aux accents.
+ */
+export function findToolByShortcutKey(rawKey?: string | null): SystemToolRecord | undefined {
+  if (!rawKey) return undefined;
+  const normalized = rawKey.trim().toUpperCase();
+  if (!normalized || normalized.length !== 1) return undefined;
+  return SYSTEM_TOOLS_CATALOG.find((tool) => tool.shortcut === normalized);
+}
+
+/** Vérifie l'unicité des raccourcis (garde-fou de non-régression). */
+export function getDuplicateShortcuts(): string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  SYSTEM_TOOLS_CATALOG.forEach((tool) => {
+    if (!tool.shortcut) return;
+    if (seen.has(tool.shortcut)) duplicates.add(tool.shortcut);
+    seen.add(tool.shortcut);
+  });
+  return Array.from(duplicates);
+}
+
+/* ------------------------------------------------------------------ */
+/*  RECHERCHE & FILTRAGE UNIFIÉS                                       */
+/* ------------------------------------------------------------------ */
+
+export interface ToolSearchOptions {
+  theme?: ToolThemeId | 'all';
+  function?: ToolFunctionId | 'all';
+  query?: string;
+  onlyWithShortcut?: boolean;
+  ids?: string[];
+}
+
+/**
+ * Normalisation FR : minuscules + suppression des accents, pour que
+ * « arène », « Arene » et « ARENE » retournent strictement les mêmes outils.
+ */
+function normalizeFr(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/** Construit l'index texte complet d'un outil (une seule fois par recherche). */
+function buildToolSearchIndex(tool: SystemToolRecord): string {
+  return [
+    tool.name,
+    tool.badge,
+    tool.shortDescription,
+    tool.fullDescription,
+    tool.themeLabel,
+    TOOL_THEMES[tool.theme].shortLabel,
+    tool.functionLabel,
+    TOOL_FUNCTIONS[tool.function].badge,
+    tool.shortcut ? `${tool.shortcut} alt+${tool.shortcut}` : '',
+    tool.capabilities.join(' '),
+    tool.details.join(' '),
+    tool.tags.join(' '),
+  ]
+    .join(' ');
+}
+
+/** Index de recherche pré-calculé (mémoïsé par outil). */
+const TOOL_SEARCH_INDEX = new Map<string, string>();
+
+function getToolSearchIndex(tool: SystemToolRecord): string {
+  const cached = TOOL_SEARCH_INDEX.get(tool.id);
+  if (cached) return cached;
+  const index = normalizeFr(buildToolSearchIndex(tool));
+  TOOL_SEARCH_INDEX.set(tool.id, index);
+  return index;
+}
+
+/**
+ * Score de pertinence : 0 = aucune correspondance, plus le score est élevé,
+ * plus la correspondance est forte (nom > badge > raccourci > tags > reste).
+ */
+export function scoreToolMatch(tool: SystemToolRecord, rawQuery: string): number {
+  const q = normalizeFr(rawQuery);
+  if (!q) return 1;
+
+  const name = normalizeFr(tool.name);
+  const badge = normalizeFr(tool.badge);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  let score = 0;
+
+  for (const token of tokens) {
+    let tokenScore = 0;
+    if (name === token) tokenScore = 140;
+    else if (name.startsWith(token)) tokenScore = 100;
+    else if (name.includes(token)) tokenScore = 70;
+    else if (badge.toLowerCase().includes(token)) tokenScore = 55;
+    else if (tool.shortcut && token.replace(/[^a-z0-9]/gi, '').toUpperCase() === tool.shortcut) tokenScore = 50;
+    else if (tool.tags.some((tag) => tag.startsWith(token))) tokenScore = 40;
+    else if (tool.capabilities.some((cap) => normalizeFr(cap).includes(token))) tokenScore = 28;
+    else if (tool.tags.some((tag) => tag.includes(token))) tokenScore = 22;
+    else if (getToolSearchIndex(tool).includes(token)) tokenScore = 10;
+
+    if (tokenScore === 0) return 0; // tous les mots doivent correspondre
+    score += tokenScore;
+  }
+
+  return score;
+}
+
+/** Filtre + classe le catalogue selon une requête et des filtres de facette. */
+export function searchTools(options: ToolSearchOptions = {}): SystemToolRecord[] {
+  const { theme = 'all', function: fn = 'all', query = '', onlyWithShortcut = false, ids } = options;
+
+  return SYSTEM_TOOLS_CATALOG.filter((tool) => {
+    if (theme !== 'all' && tool.theme !== theme) return false;
+    if (fn !== 'all' && tool.function !== fn) return false;
+    if (onlyWithShortcut && !tool.shortcut) return false;
+    if (ids && !ids.includes(tool.id)) return false;
+    return scoreToolMatch(tool, query) > 0;
+  }).sort((a, b) => {
+    const q = query.trim();
+    if (q) {
+      const diff = scoreToolMatch(b, q) - scoreToolMatch(a, q);
+      if (diff !== 0) return diff;
+    }
+    return a.name.localeCompare(b.name, 'fr');
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  DISPOSITION : SECTIONS PAR THÈME / PAR FONCTION                    */
+/* ------------------------------------------------------------------ */
+
+export type ToolSortMode = 'catalog' | 'alpha' | 'shortcut';
+export type ToolGroupMode = 'theme' | 'function';
+
+export interface ToolGroupSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  hex: string;
+  badge: string;
+  accentText: string;
+  accentBg: string;
+  accentBorder: string;
+  tools: SystemToolRecord[];
+}
+
+export const THEME_ORDER: ToolThemeId[] = ['web_code', 'media_audio', 'ai_agents', 'prompts_academy', 'security_system'];
+export const FUNCTION_ORDER: ToolFunctionId[] = ['create', 'execute', 'analyze', 'structure', 'protect'];
+
+function applySort(tools: SystemToolRecord[], sort: ToolSortMode): SystemToolRecord[] {
+  const list = [...tools];
+  if (sort === 'alpha') list.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  if (sort === 'shortcut') {
+    list.sort((a, b) => {
+      if (a.shortcut && b.shortcut) return a.shortcut.localeCompare(b.shortcut);
+      if (a.shortcut) return -1;
+      if (b.shortcut) return 1;
+      return a.name.localeCompare(b.name, 'fr');
+    });
+  }
+  return list;
+}
+
+/**
+ * Découpe une liste d'outil en sections visuelles (par thème ou par fonction),
+ * dans un ordre stable, en ignorant les sections vides.
+ */
+export function buildToolSections(
+  tools: SystemToolRecord[],
+  mode: ToolGroupMode = 'theme',
+  sort: ToolSortMode = 'catalog',
+  isDark = true
+): ToolGroupSection[] {
+  if (mode === 'function') {
+    return FUNCTION_ORDER.map((id) => {
+      const def = TOOL_FUNCTIONS[id];
+      return {
+        id,
+        title: def.label,
+        subtitle: def.actionTagline,
+        icon: TOOL_THEMES.ai_agents.icon,
+        hex: '#8b5cf6',
+        badge: def.badge,
+        accentText: isDark ? def.accentColor : def.lightAccentColor,
+        accentBg: isDark ? def.bgClass : def.lightBgClass,
+        accentBorder: 'border-white/10',
+        tools: applySort(
+          tools.filter((tool) => tool.function === id),
+          sort
+        ),
+      } as ToolGroupSection;
+    }).filter((section) => section.tools.length > 0);
+  }
+
+  return THEME_ORDER.map((id) => {
+    const def = TOOL_THEMES[id];
+    return {
+      id,
+      title: def.label,
+      subtitle: def.tagline,
+      icon: def.icon,
+      hex: def.hex,
+      badge: def.badge,
+      accentText: isDark ? def.accentColor : def.lightAccentColor,
+      accentBg: isDark ? def.bgClass : def.lightBgClass,
+      accentBorder: isDark ? def.borderClass : def.lightBorderClass,
+      tools: applySort(
+        tools.filter((tool) => tool.theme === id),
+        sort
+      ),
+    } as ToolGroupSection;
+  }).filter((section) => section.tools.length > 0);
+}
+
+/** Compte le nombre d'outils par thème (utilisé par les puces de filtre). */
+export function countToolsByTheme(): Record<ToolThemeId, number> {
+  const counts = { web_code: 0, media_audio: 0, ai_agents: 0, prompts_academy: 0, security_system: 0 } as Record<ToolThemeId, number>;
+  SYSTEM_TOOLS_CATALOG.forEach((tool) => {
+    counts[tool.theme] += 1;
+  });
+  return counts;
+}
+
+/** Compte le nombre d'outils par fonction opérationnelle. */
+export function countToolsByFunction(): Record<ToolFunctionId, number> {
+  const counts = { create: 0, execute: 0, analyze: 0, structure: 0, protect: 0 } as Record<ToolFunctionId, number>;
+  SYSTEM_TOOLS_CATALOG.forEach((tool) => {
+    counts[tool.function] += 1;
+  });
+  return counts;
+}
+
+/** Retourne la liste complète des raccourcis outils, triée par touche. */
+export function getToolShortcutList(): SystemToolRecord[] {
+  return SYSTEM_TOOLS_CATALOG.filter((tool) => Boolean(tool.shortcut)).sort((a, b) =>
+    (a.shortcut || '').localeCompare(b.shortcut || '')
+  );
 }

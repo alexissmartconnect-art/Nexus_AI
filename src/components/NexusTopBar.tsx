@@ -3,7 +3,6 @@ import {
   Sparkles,
   KeyRound,
   Coins,
-  Layers,
   Lock,
   Unlock,
   Sun,
@@ -11,26 +10,15 @@ import {
   User,
   Settings,
   Loader2,
-  Cloud,
   LayoutGrid,
-  FolderSearch,
   Palette,
-  Music,
-  Zap,
-  Globe,
   Bot,
-  Video,
   ChevronDown,
-  GraduationCap,
   Code2,
   Maximize2,
   Minimize2,
   Shield,
-  ShieldCheck,
-  FileText,
   Search,
-  Wand2,
-  ArrowUpRight,
   X,
   Compass,
 } from 'lucide-react';
@@ -45,10 +33,14 @@ import {
   SYSTEM_TOOLS_CATALOG,
   TOOL_THEMES,
   TOOL_FUNCTIONS,
+  THEME_ORDER,
   ToolThemeId,
   ToolFunctionId,
   SystemToolRecord,
+  searchTools,
 } from '../lib/toolsCatalog';
+import { useToolPreferences } from '../lib/toolPreferences';
+import { ShortcutKey } from './tools/ToolVisualAtoms';
 
 export interface NexusTopBarProps {
   activeTab: string;
@@ -95,6 +87,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   const taskActivity = useTaskActivity();
   const isProcessing = propIsProcessing ?? taskActivity.isProcessing;
   const { primaryTask, isTabBusy } = taskActivity;
+  const toolPrefs = useToolPreferences();
   const [isToolsDropdownOpen, setIsToolsDropdownOpen] = useState(false);
   const [dropdownTheme, setDropdownTheme] = useState<ToolThemeId | 'all'>('all');
   const [dropdownFunction, setDropdownFunction] = useState<ToolFunctionId | 'all'>('all');
@@ -138,22 +131,27 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   const leadModelSpec = MASTER_MODELS_CATALOG.find((m) => m.id === leadModelId);
   const leadModelName = leadModelSpec?.label || (leadModelId.includes('openrouter') ? 'OpenRouter Auto' : 'Chef d\'Orchestre IA');
 
-  const displayedDropdownTools = React.useMemo(() => {
-    return SYSTEM_TOOLS_CATALOG.filter((tool) => {
-      if (dropdownTheme !== 'all' && tool.theme !== dropdownTheme) return false;
-      if (dropdownFunction !== 'all' && tool.function !== dropdownFunction) return false;
-      if (dropdownSearch.trim()) {
-        const q = dropdownSearch.toLowerCase().trim();
-        const inName = tool.name.toLowerCase().includes(q);
-        const inDesc = tool.shortDescription.toLowerCase().includes(q);
-        const inTags = tool.tags.some((t) => t.toLowerCase().includes(q));
-        const inFunc = tool.functionLabel.toLowerCase().includes(q);
-        const inTheme = tool.themeLabel.toLowerCase().includes(q);
-        if (!inName && !inDesc && !inTags && !inFunc && !inTheme) return false;
-      }
-      return true;
-    });
-  }, [dropdownTheme, dropdownFunction, dropdownSearch]);
+  // Recherche unifiée (score de pertinence partagé avec le Hub et la palette ⌘K)
+  const displayedDropdownTools = React.useMemo(
+    () =>
+      searchTools({
+        theme: dropdownTheme,
+        function: dropdownFunction,
+        query: dropdownSearch,
+      }),
+    [dropdownTheme, dropdownFunction, dropdownSearch]
+  );
+
+  /** Outils du dropdown découpés en sections thématiques, favoris en tête. */
+  const dropdownSections = React.useMemo(() => {
+    const favorites = displayedDropdownTools.filter((tool) => toolPrefs.isFavorite(tool.id));
+    const sections = THEME_ORDER.map((themeId) => ({
+      themeId,
+      theme: TOOL_THEMES[themeId],
+      tools: displayedDropdownTools.filter((tool) => tool.theme === themeId),
+    })).filter((section) => section.tools.length > 0);
+    return { favorites, sections };
+  }, [displayedDropdownTools, toolPrefs.favoriteIds]);
 
   const isCurrentTabInTools = SYSTEM_TOOLS_CATALOG.some((t) => t.target === activeTab);
   const activeToolSpec = SYSTEM_TOOLS_CATALOG.find((t) => t.target === activeTab);
@@ -161,6 +159,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
 
   const handleSelectTool = (tool: SystemToolRecord) => {
     setIsToolsDropdownOpen(false);
+    toolPrefs.registerUsage(tool.id);
     if (tool.actionType === 'modal') {
       if (tool.target === 'orb_voice' && onOpenJarvis) {
         onOpenJarvis();
@@ -170,6 +169,64 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
     } else {
       onNavigateTab(tool.target);
     }
+  };
+
+  /**
+   * Ligne d'outil compacte du dropdown : icône thémée, nom, badge fonction,
+   * raccourci clavier et état « actif ». Rendu mutualisé (favoris + sections).
+   */
+  const renderToolRow = (tool: SystemToolRecord) => {
+    const Icon = tool.icon;
+    const isSelected = activeTab === tool.target;
+    const funcDef = TOOL_FUNCTIONS[tool.function];
+    const themeDef = TOOL_THEMES[tool.theme];
+
+    return (
+      <button
+        key={tool.id}
+        onClick={() => handleSelectTool(tool)}
+        title={`${tool.name} — ${tool.shortDescription}`}
+        className={`w-full flex items-start gap-2.5 p-2 rounded-xl text-left transition-all cursor-pointer ${
+          isSelected
+            ? isDark
+              ? 'bg-violet-600/20 border border-violet-500/40 text-white'
+              : 'bg-violet-50 border border-violet-300 text-violet-950 font-medium'
+            : isDark
+            ? 'hover:bg-white/5 border border-transparent text-zinc-300'
+            : 'hover:bg-slate-100 border border-transparent text-slate-700'
+        }`}
+      >
+        <div
+          className={`p-2 rounded-xl border shrink-0 mt-0.5 ${
+            isDark ? tool.accentColor : `${themeDef.lightAccentColor} ${themeDef.lightBorderClass} ${themeDef.lightBgClass.split(' ')[0]}`
+          }`}
+        >
+          <Icon className="h-4 w-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className={`text-xs font-bold flex items-center justify-between gap-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
+            <span className="truncate">{tool.name}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {toolPrefs.isFavorite(tool.id) && <span className="text-[10px] text-amber-400">★</span>}
+              {tool.shortcut && <ShortcutKey shortcut={tool.shortcut} isDark={isDark} />}
+              <span
+                className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full border ${
+                  isDark ? funcDef.bgClass : funcDef.lightBgClass
+                } ${isDark ? funcDef.accentColor : funcDef.lightAccentColor}`}
+              >
+                {funcDef.badge}
+              </span>
+              {isSelected && (
+                <span className="text-[9px] text-cyan-500 dark:text-cyan-300 font-mono font-bold">Actif</span>
+              )}
+            </span>
+          </div>
+          <p className={`text-[11px] line-clamp-1 mt-0.5 ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+            {tool.shortDescription}
+          </p>
+        </div>
+      </button>
+    );
   };
 
   return (
@@ -435,8 +492,8 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                       })}
                     </div>
 
-                    {/* Tools List */}
-                    <div className="grid grid-cols-1 gap-1 max-h-[50vh] overflow-y-auto pr-1">
+                    {/* Tools List — regroupée par univers thématique */}
+                    <div className="grid grid-cols-1 gap-1 max-h-[52vh] overflow-y-auto pr-1">
                       {displayedDropdownTools.length === 0 ? (
                         <div className="py-8 text-center text-xs text-zinc-500">
                           <p>Aucun outil ne correspond aux filtres.</p>
@@ -452,51 +509,61 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                           </button>
                         </div>
                       ) : (
-                        displayedDropdownTools.map((tool) => {
-                          const Icon = tool.icon;
-                          const isSelected = activeTab === tool.target;
-                          const themeDef = TOOL_THEMES[tool.theme];
-                          const funcDef = TOOL_FUNCTIONS[tool.function];
+                        <>
+                          {dropdownSections.favorites.length > 0 && !dropdownSearch.trim() && (
+                            <div className={`mb-1 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none ${isDark ? '' : ''}`}>
+                              <span className={`shrink-0 font-mono text-[9px] font-bold uppercase tracking-widest ${isDark ? 'text-amber-400' : 'text-amber-600'}`}>
+                                ★ Favoris
+                              </span>
+                              {dropdownSections.favorites.slice(0, 5).map((tool) => (
+                                <button
+                                  key={`fav-${tool.id}`}
+                                  type="button"
+                                  onClick={() => handleSelectTool(tool)}
+                                  title={tool.name}
+                                  className={`flex shrink-0 items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold transition-all cursor-pointer ${
+                                    isDark
+                                      ? 'border-amber-400/30 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
+                                      : 'border-amber-400/40 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  <tool.icon className="h-3 w-3" />
+                                  {tool.badge}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
-                          return (
-                            <button
-                              key={tool.id}
-                              onClick={() => handleSelectTool(tool)}
-                              className={`w-full flex items-start gap-2.5 p-2 rounded-xl text-left transition-all cursor-pointer ${
-                                isSelected
-                                  ? isDark
-                                    ? 'bg-violet-600/20 border border-violet-500/40 text-white'
-                                    : 'bg-violet-50 border border-violet-300 text-violet-950 font-medium'
-                                  : isDark
-                                  ? 'hover:bg-white/5 border border-transparent text-zinc-300'
-                                  : 'hover:bg-slate-100 border border-transparent text-slate-700'
-                              }`}
-                            >
-                              <div className={`p-2 rounded-xl border shrink-0 mt-0.5 ${tool.accentColor}`}>
-                                <Icon className="h-4 w-4" />
+                          {dropdownSections.sections.map(({ themeId, theme, tools }) => (
+                            <div key={themeId} className="mb-1">
+                              <div className={`flex items-center gap-1.5 border-b px-1 pb-1 ${isDark ? 'border-white/5' : 'border-slate-100'}`}>
+                                <theme.icon className="h-3 w-3" style={{ color: theme.hex }} />
+                                <span className={`font-mono text-[9px] font-bold uppercase tracking-widest ${isDark ? theme.accentColor : theme.lightAccentColor}`}>
+                                  {theme.shortLabel}
+                                </span>
+                                <span className={`font-mono text-[9px] ${isDark ? 'text-zinc-600' : 'text-slate-400'}`}>
+                                  {tools.length}
+                                </span>
                               </div>
-                              <div className="flex-1 min-w-0">
-                                <div className={`text-xs font-bold flex items-center justify-between gap-1 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                                  <span className="truncate">{tool.name}</span>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full border ${funcDef.bgClass} ${funcDef.accentColor}`}>
-                                      {funcDef.badge}
-                                    </span>
-                                    {isSelected && (
-                                      <span className="text-[9px] text-cyan-500 dark:text-cyan-300 font-mono font-bold">
-                                        Actif
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                                <p className={`text-[11px] line-clamp-1 mt-0.5 ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-                                  {tool.shortDescription}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })
+
+                              {tools.map((tool) => renderToolRow(tool))}
+                            </div>
+                          ))}
+                        </>
                       )}
+                    </div>
+
+                    {/* Pied du dropdown : raccourcis clavier disponibles */}
+                    <div className={`mt-2 flex items-center justify-between gap-2 border-t px-1 pt-2 font-mono text-[10px] ${isDark ? 'border-white/10 text-zinc-500' : 'border-slate-200 text-slate-400'}`}>
+                      <span className="flex items-center gap-1.5">
+                        <kbd className={`rounded border px-1 py-0.5 ${isDark ? 'border-white/15 bg-white/5 text-zinc-300' : 'border-slate-300 bg-slate-100 text-slate-600'}`}>Alt</kbd>
+                        + lettre = lancement direct
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <ShortcutKey shortcut="Ctrl + K" isDark={isDark} withModifier={false} title="Palette de commandes" />
+                        <ShortcutKey shortcut="Alt + O" isDark={isDark} withModifier={false} title="Hub des outils 360°" />
+                        <ShortcutKey shortcut="Alt + R" isDark={isDark} withModifier={false} title="Roue radiale des studios" />
+                      </span>
                     </div>
                   </motion.div>
                 )}
