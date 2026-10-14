@@ -19,6 +19,14 @@ import {
   enforceProductionSafety,
   isServerAdminUser,
 } from './server/middleware/auth';
+import {
+  assessRequest,
+  guardThirdPartyPrompt,
+  interpretOpenRouterPolicyError,
+  messagesToText,
+  openRouterPrivacyProvider,
+  PrivacyRefusalError,
+} from './server/ai/policy';
 
 dotenv.config();
 
@@ -1242,9 +1250,10 @@ app.post('/api/stream/openrouter', async (req, res) => {
       stream: true,
     };
 
-    // Only apply data_collection deny if specifically requested for non-free models
-    if (zeroRetention && !cleanModel.endsWith(':free') && cleanModel !== 'openrouter/free') {
-      requestBody.provider = { data_collection: 'deny' };
+    // Rétention décidée par le serveur (policy.ts) : un secret impose ZDR, sans exemption ':free'.
+    const privacy = assessRequest({ text: messagesToText(formattedMessages), zeroRetentionPreference: zeroRetention });
+    if (privacy.zeroRetention) {
+      requestBody.provider = openRouterPrivacyProvider();
     }
 
     if (fallbackModels && fallbackModels.length > 0) {
@@ -1275,6 +1284,8 @@ app.post('/api/stream/openrouter', async (req, res) => {
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
       let errMsg = errJson.error?.message || `Erreur HTTP OpenRouter (${response.status})`;
+      const policyMsg = interpretOpenRouterPolicyError(response.status, JSON.stringify(errJson));
+      if (policyMsg) errMsg = policyMsg;
       if (response.status === 402 || errMsg.toLowerCase().includes('credit') || errMsg.toLowerCase().includes('payment')) {
         errMsg = `Crédit OpenRouter requis (Erreur 402) : OpenRouter exige un solde positif (> 0$), y compris pour les modèles gratuits. Rechargez sur https://openrouter.ai/credits ou utilisez Groq (Llama 3.3 70B) ou Gemini qui sont 100% gratuits sans dépôt.`;
       }
@@ -2273,7 +2284,8 @@ app.post('/api/pollinations/chat', async (req, res) => {
       promptParts.push(`${roleLabel}: ${m.content || ''}`);
     });
 
-    const fullPrompt = promptParts.join('\n\n');
+    // Tiers gratuit : masquage (ou refus si secret) AVANT tout envoi.
+    const fullPrompt = guardThirdPartyPrompt(promptParts.join('\n\n'));
     const safePrompt = encodeURIComponent(fullPrompt.slice(-3500));
 
     const controller = new AbortController();
@@ -2287,9 +2299,9 @@ app.post('/api/pollinations/chat', async (req, res) => {
         model: polModel,
         messages: formattedMessages.map((m: any) => ({
           role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content || '',
+          content: guardThirdPartyPrompt(String(m.content || '')),
         })),
-        ...(systemInstruction ? { system: systemInstruction } : {}),
+        ...(systemInstruction ? { system: guardThirdPartyPrompt(String(systemInstruction)) } : {}),
       }),
       signal: controller.signal,
     });
@@ -2316,6 +2328,9 @@ app.post('/api/pollinations/chat', async (req, res) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof PrivacyRefusalError) {
+      return res.status(422).json({ error: err.message, code: err.code });
+    }
     const msg = err instanceof Error ? err.message : 'Erreur Pollinations Free Tier';
     console.error('[API /api/pollinations/chat error]:', msg);
     res.status(500).json({ error: msg });
@@ -2475,7 +2490,7 @@ app.post('/api/gemini/chat', async (req, res) => {
         const lastUser = [...messages].reverse().find((m: any) => m.role === 'user')?.content || '';
         promptText += lastUser || 'Bonjour';
 
-        const safePrompt = encodeURIComponent(promptText.slice(-3000));
+        const safePrompt = encodeURIComponent(guardThirdPartyPrompt(promptText).slice(-3000));
         const polRes = await fetch(`https://text.pollinations.ai/${safePrompt}?model=openai-fast`);
         if (polRes.ok) {
           const fallbackText = await polRes.text();
@@ -2491,7 +2506,8 @@ app.post('/api/gemini/chat', async (req, res) => {
           }
         }
       } catch (polErr) {
-        console.warn('[Pollinations Failover error]:', polErr);
+        if (polErr instanceof PrivacyRefusalError) throw polErr; // refus explicite, pas de message générique
+        console.warn('[Pollinations Failover error]:', polErr instanceof Error ? polErr.name : 'erreur');
       }
 
       throw lastError || new Error('Impossible de joindre les moteurs IA disponibles.');
@@ -2619,7 +2635,7 @@ app.post('/api/chat', async (req, res) => {
       console.warn('[Chat Failover] Modèles Gemini indisponibles. Bascule sur Pollinations...');
       try {
         const lastUser = [...formattedMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
-        const safePrompt = encodeURIComponent((lastUser || 'Bonjour').slice(-2000));
+        const safePrompt = encodeURIComponent(guardThirdPartyPrompt(lastUser || 'Bonjour').slice(-2000));
         const polRes = await fetch(`https://text.pollinations.ai/${safePrompt}`);
         if (polRes.ok) {
           const fallbackText = await polRes.text();
@@ -2632,7 +2648,8 @@ app.post('/api/chat', async (req, res) => {
           }
         }
       } catch (polErr) {
-        console.warn('[Pollinations Chat Failover error]:', polErr);
+        if (polErr instanceof PrivacyRefusalError) throw polErr;
+        console.warn('[Pollinations Chat Failover error]:', polErr instanceof Error ? polErr.name : 'erreur');
       }
       throw lastError || new Error('No response');
     }
@@ -5755,8 +5772,9 @@ app.post('/api/openrouter/chat', async (req, res) => {
       temperature,
     };
 
-    if (req.body?.zeroRetention && !cleanModel.endsWith(':free') && cleanModel !== 'openrouter/free') {
-      requestBody.provider = { data_collection: 'deny' };
+    const privacy = assessRequest({ text: messagesToText(formattedMessages), zeroRetentionPreference: req.body?.zeroRetention });
+    if (privacy.zeroRetention) {
+      requestBody.provider = openRouterPrivacyProvider();
     }
 
     if (fallbackModels && fallbackModels.length > 0) {
@@ -5795,6 +5813,7 @@ app.post('/api/openrouter/chat', async (req, res) => {
 
     if (!upstream.ok) {
       let errMsg = data?.error?.message || data?.message || `Erreur OpenRouter HTTP ${upstream.status}`;
+      errMsg = interpretOpenRouterPolicyError(upstream.status, JSON.stringify(data)) || errMsg;
       if (upstream.status === 402 || errMsg.toLowerCase().includes('credit') || errMsg.toLowerCase().includes('payment')) {
         errMsg = `Crédit OpenRouter requis (Erreur 402) : OpenRouter exige désormais un solde de crédit positif (> 0$) même pour ses modèles gratuits. Rechargez votre compte sur https://openrouter.ai/credits ou utilisez Groq (Llama 3.3 70B) ou Gemini qui sont 100% gratuits sans dépôt.`;
       }
@@ -5864,9 +5883,10 @@ app.post('/api/proxy/chat', async (req, res) => {
       effectiveHeaders['X-Data-Collection'] = 'deny';
       effectiveHeaders['HTTP-Referer'] = 'https://cockpit.ia';
       effectiveHeaders['X-Title'] = 'Cockpit Multi-IA';
+      // Filtre imposé par le serveur : le corps client ne peut plus écraser data_collection / zdr.
       effectiveBody.provider = {
-        data_collection: 'deny',
         ...(effectiveBody.provider || {}),
+        ...openRouterPrivacyProvider(),
       };
     } else if (targetEp.includes('api.openai.com')) {
       effectiveBody.store = false; // Zero Retention OpenAI
@@ -6803,7 +6823,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // Fallback to high-res engine verified
       const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        enhancedPrompt
+        guardThirdPartyPrompt(enhancedPrompt)
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(pollUrl, 25000);
@@ -6883,7 +6903,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // Krea high-aesthetic fallback
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', krea aesthetic style, pristine 3D digital art, octane render 8k'
+        guardThirdPartyPrompt(cleanPrompt + ', krea aesthetic style, pristine 3D digital art, octane render 8k')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -6957,7 +6977,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // MiniMax photoreal fallback
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', minimax hailuo style, cinematic photorealism, award winning 8k'
+        guardThirdPartyPrompt(cleanPrompt + ', minimax hailuo style, cinematic photorealism, award winning 8k')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -7071,7 +7091,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     // 4. KLING H3 & CINEMATIC
     if (engine === 'h3' || engine === 'kling') {
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', Kling H3 cinema style, 70mm IMAX lens, anamorphic color grade, 8k masterpiece'
+        guardThirdPartyPrompt(cleanPrompt + ', Kling H3 cinema style, 70mm IMAX lens, anamorphic color grade, 8k masterpiece')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -7102,7 +7122,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     // 5. FLUX.1 PRO & SDXL TURBO (100% GRATUIT & ILLIMITÉ)
     const isTurbo = engine === 'turbo';
     const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      cleanPrompt
+      guardThirdPartyPrompt(cleanPrompt)
     )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
     const fetched = await fetchAndEncodeImage(imageUrl, 25000);
