@@ -227,6 +227,11 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   openrouter: 'zero', // uniquement avec provider.data_collection=deny + zdr=true (voir ci-dessous)
   gemini: 'paid-only',
   pollinations: 'collects',
+  // Déclarés « collects » par défaut : aucune rétention zéro n'est supposée sans vérification.
+  groq: 'collects',
+  mistral: 'collects',
+  cloudflare: 'collects',
+  fal: 'collects',
 };
 
 /** Filtre OpenRouter imposé : aucune exemption pour les modèles ':free'. */
@@ -273,6 +278,7 @@ export function assessRequest(input: {
   zeroRetentionPreference?: boolean | null;
   env?: NodeJS.ProcessEnv;
   allProviders?: string[];
+  paidProviders?: string[];
 }): PrivacyAssessment {
   const env = input.env ?? process.env;
   const { findings } = redactText(input.text || '');
@@ -292,11 +298,14 @@ export function assessRequest(input: {
   }
 
   const all = input.allProviders ?? Object.keys(PROVIDER_RETENTION);
+  const paid = input.paidProviders ?? paidProvidersFromEnv(env);
   const allowedProviders = all.filter((p) => {
     const cls = PROVIDER_RETENTION[p] ?? 'collects';
     if (!zeroRetention) return true;
-    if (level === 'secret') return cls === 'zero';
-    return cls !== 'collects';
+    if (cls === 'zero') return true;
+    // « paid-only » : rétention zéro seulement si l'opérateur déclare un palier payant.
+    if (cls === 'paid-only') return paid.includes(p);
+    return false; // « collects » ou inconnu : jamais quand la rétention zéro est exigée
   });
 
   return { level, zeroRetention, allowedProviders, reasons };
@@ -315,3 +324,17 @@ export function messagesToText(messages: unknown): string {
     })
     .join('\n');
 }
+
+/**
+ * Fournisseurs dont l'opérateur déclare un palier PAYANT (rétention zéro effective).
+ * AI_PAID_PROVIDERS=gemini,... — vide par défaut : un palier gratuit n'est jamais supposé payant.
+ */
+export function paidProvidersFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+  return String(env.AI_PAID_PROVIDERS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Décision transmise aux adaptateurs : ils ne lisent JAMAIS req.body.zeroRetention. */
+export type PrivacyDecision = PrivacyAssessment;
