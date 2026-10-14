@@ -321,7 +321,7 @@ export function legacyProxy() {
   };
 }
 
-export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): void {
+export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): AiRouteDeps {
   app.locals.aiDeps = deps;
 
   app.post('/api/ai/run', async (req: Request, res: Response) => {
@@ -350,6 +350,7 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
   app.post('/api/openrouter/chat', legacyJson('openrouter'));
   app.post('/api/chat', legacyJson(null));
   app.post('/api/proxy/chat', legacyProxy());
+  return deps;
 }
 
 export { messagesToText };

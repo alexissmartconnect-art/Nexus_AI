@@ -20,6 +20,7 @@ import {
   isServerAdminUser,
 } from './server/middleware/auth';
 import { registerAiRoutes } from './server/ai/routes';
+import { registerMediaRoutes } from './server/ai/media';
 import {
   assessRequest,
   guardThirdPartyPrompt,
@@ -419,7 +420,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Route IA unique (POST /api/ai/run) + alias @deprecated — voir server/ai/routes.ts
-registerAiRoutes(app);
+const aiDeps = registerAiRoutes(app);
+registerMediaRoutes(app, aiDeps);
 
 // Validation helper for Gemini API key
 function isValidGeminiApiKey(key?: string | null): boolean {
@@ -536,68 +538,6 @@ app.get('/api/health/system', (req, res) => {
   }
 });
 
-// OpenRouter Model Normalizer Helper: handles URLs like https://openrouter.ai/openrouter/free and official routers
-function cleanOpenRouterModelName(model?: string): string {
-  let m = (model || 'openrouter/free').trim();
-  if (m.startsWith('https://openrouter.ai/')) {
-    m = m.replace(/^https?:\/\/openrouter\.ai\//, '');
-  } else if (m.startsWith('http://openrouter.ai/')) {
-    m = m.replace(/^http:\/\/openrouter\.ai\//, '');
-  }
-  m = m.replace(/^\/+|\/+$/g, '');
-
-  // Strip all repeated openrouter/ prefixes
-  while (m.startsWith('openrouter/')) {
-    const stripped = m.replace(/^openrouter\//, '');
-    if (stripped === 'free' || stripped === 'auto') {
-      return `openrouter/${stripped}`;
-    }
-    m = stripped;
-  }
-
-  if (m === 'openrouter/free' || m === 'free') {
-    return 'openrouter/free';
-  }
-  if (m === 'openrouter/auto' || m === 'auto') {
-    return 'openrouter/auto';
-  }
-
-  // Aliases for discontinued, renamed or legacy model slugs to active models on OpenRouter
-  if (m.includes('claude-3.7-sonnet') || m.includes('claude-3.5-sonnet') || m.includes('claude-3-7-sonnet')) {
-    return 'anthropic/claude-sonnet-5.5';
-  }
-  if (m.includes('claude-3.5-haiku') || m.includes('claude-3-haiku') || m.includes('claude-haiku')) {
-    return 'anthropic/claude-fable-5.1';
-  }
-  if (m.includes('claude-3-opus') || m.includes('claude-3.5-opus')) {
-    return 'anthropic/claude-opus-5.5';
-  }
-  if (m.includes('gpt-4o') || m.includes('gpt-4.5') || m.includes('chatgpt-4o')) {
-    return 'openai/gpt-6.1-sol';
-  }
-  if (m.includes('o3-mini') || m.includes('o1-mini') || m.includes('o1-preview') || m.includes('o1')) {
-    return 'openai/gpt-6-luna';
-  }
-  if (m.includes('llama-3.3-70b-instruct:free') || m.includes('llama-3.1-70b:free') || m.includes('llama-3:free')) {
-    return 'openrouter/free';
-  }
-  if (m.includes('qwen3-coder-480b') || m.includes('qwen-2.5-coder-32b-instruct:free') || m.includes('qwen3-coder:free') || m.includes('qwen-2.5-coder-32b-instruct')) {
-    return 'qwen/qwen3.8-27b:free';
-  }
-  if (m.includes('deepseek-r1') || m.includes('deepseek-chat') || m.includes('deepseek-v3')) {
-    return 'openrouter/auto';
-  }
-  if (m.includes('nemotron-3-ultra:free') || m.includes('nemotron-3-ultra')) {
-    return 'nvidia/nemotron-3-ultra-550b-a55b:free';
-  }
-  if (m.includes('nemotron-3-nano-omni:free') || m.includes('nemotron-3-nano-omni')) {
-    return 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
-  }
-  if (m.includes('nemotron-3.5-lightning') || m.includes('nemotron-3')) {
-    return 'nvidia/nemotron-3.5-lightning:free';
-  }
-  return m;
-}
 
 // Provider Health Check Endpoint
 app.post('/api/health/provider', async (req, res) => {
@@ -1814,32 +1754,6 @@ function normalizeGeminiModel(model: string): string {
   return model;
 }
 
-// Helper to determine model cascade chain for Gemini
-function getGeminiModelCascade(requestedModel: string): string[] {
-  const normalized = normalizeGeminiModel(requestedModel);
-  const req = (requestedModel || '').toLowerCase();
-  const isPro = req.includes('pro') || req.includes('preview');
-  
-  const flashCascade = [
-    normalized,
-    'gemini-3.8-flash',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-3.1-pro-preview',
-  ];
-
-  const proCascade = [
-    normalized,
-    'gemini-3.1-pro-preview',
-    'gemini-3.8-flash',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
-  ];
-
-  const cascade = isPro ? proCascade : flashCascade;
-  // Deduplicate while preserving order
-  return Array.from(new Set(cascade.filter(Boolean)));
-}
 
 // Dedicated 100% Free Tier Pollinations Chat Endpoint
 app.post('/api/pollinations/chat', async (req, res) => {
