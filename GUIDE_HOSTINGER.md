@@ -138,6 +138,22 @@ Pour que la connexion Google et Email fonctionne sur votre nom de domaine Hostin
 
 ---
 
+## 🔒 Restreindre la clé Firebase (domaines autorisés + API limitées)
+
+La clé de configuration Firebase du client (`firebase-applet-config.json`) est publique par nature.
+Sa protection repose sur deux réglages à faire dans la console Google Cloud, **pas dans le code** :
+
+1. **Restriction par domaines** : dans *Google Cloud Console → APIs & Services → Identifiants*,
+   ouvrez la clé API utilisée par Firebase et ajoutez, dans « Restrictions d'application »
+   (référents HTTP), uniquement les domaines de production (ex. `https://votre-domaine.fr/*`).
+   Le blocage par domaine ne peut pas être appliqué depuis le code du projet.
+2. **API limitées** : dans la même clé, restreignez « Restrictions d'API » aux seules API utilisées
+   par l'application : **Firebase Auth** (Identity Toolkit) et **Cloud Firestore**. Refusez le reste.
+
+Vérifiez ensuite que l'application fonctionne (connexion, lecture et écriture Firestore) depuis le
+domaine autorisé, et qu'elle est refusée depuis un autre domaine. Ces vérifications ne peuvent pas
+être faites depuis l'environnement de développement : elles doivent être réalisées par l'exploitant.
+
 ## 🔄 Reconstruire le ZIP Tout-en-Un à tout moment
 
 Pour recompiler le frontend et le backend et générer l'archive complète à jour :

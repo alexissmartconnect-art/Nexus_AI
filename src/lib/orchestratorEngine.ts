@@ -274,14 +274,14 @@ async function callGemini(
     userEmail: activeEmail,
   });
 
-  const res = await fetch('/api/gemini/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...getZeroRetentionHeaders('gemini'),
       'x-user-email': activeEmail,
     },
-    body: JSON.stringify(geminiPayload),
+    body: JSON.stringify({ ...geminiPayload, provider: 'gemini' }),
     signal,
   });
 
@@ -420,7 +420,7 @@ async function callOpenRouter(
     },
   });
 
-  const res = await fetch('/api/openrouter/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -428,7 +428,7 @@ async function callOpenRouter(
       ...(apiKey ? { 'x-openrouter-key': apiKey } : {}),
       'x-user-email': getActiveUserEmail(userEmail),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, provider: 'openrouter' }),
     signal,
   });
 
@@ -505,7 +505,7 @@ async function callGroq(
       temperature: 0.7,
     });
 
-    const res = await fetch('/api/proxy/chat', {
+    const res = await fetch('/api/ai/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -572,7 +572,7 @@ async function callOpenAI(
     store: false,
   });
 
-  const res = await fetch('/api/proxy/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -624,7 +624,7 @@ async function callMistral(
     messages: standardMessages,
   });
 
-  const res = await fetch('/api/proxy/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -717,7 +717,7 @@ async function callAnthropic(
     messages: anthropicMessages,
   });
 
-  const res = await fetch('/api/proxy/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -767,7 +767,7 @@ async function callDeepSeek(
     messages: standardMessages,
   });
 
-  const res = await fetch('/api/proxy/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -873,7 +873,7 @@ async function callVenice(
     messages: standardMessages,
   });
 
-  const res = await fetch('/api/proxy/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -972,7 +972,7 @@ async function callAgnesAI(
     });
 
     const activeEmail = getActiveUserEmail(userEmail);
-    const res = await fetch('/api/proxy/chat', {
+    const res = await fetch('/api/ai/run', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1056,7 +1056,16 @@ export async function streamOrchestratedChat(
     normProv = 'anthropic';
   }
 
-  const endpoint = normProv === 'agnes'
+  // Gemini, OpenRouter, Groq et Mistral passent par la route unique ; les autres fournisseurs
+  // gardent leurs routes de streaming dédiées (pas encore migrées).
+  const runProvider = normProv.includes('openrouter')
+    ? 'openrouter'
+    : normProv === 'gemini' || normProv === 'groq' || normProv === 'mistral'
+    ? normProv
+    : null;
+  const endpoint = runProvider
+    ? '/api/ai/run'
+    : normProv === 'agnes'
     ? '/api/stream/agnes'
     : normProv === 'qwen'
     ? '/api/stream/qwen'
@@ -1092,6 +1101,7 @@ export async function streamOrchestratedChat(
         systemInstruction,
         apiKey,
         userEmail: activeEmail,
+        ...(runProvider ? { provider: runProvider, stream: true } : {}),
       }),
       signal,
     });

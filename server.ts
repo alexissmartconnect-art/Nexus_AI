@@ -19,6 +19,16 @@ import {
   enforceProductionSafety,
   isServerAdminUser,
 } from './server/middleware/auth';
+import { registerAiRoutes } from './server/ai/routes';
+import { registerMediaRoutes } from './server/ai/media';
+import {
+  assessRequest,
+  guardThirdPartyPrompt,
+  interpretOpenRouterPolicyError,
+  messagesToText,
+  openRouterPrivacyProvider,
+  PrivacyRefusalError,
+} from './server/ai/policy';
 
 dotenv.config();
 
@@ -409,6 +419,10 @@ function isSsrfSafeUrl(targetUrl: string): boolean {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+// Route IA unique (POST /api/ai/run) + alias @deprecated — voir server/ai/routes.ts
+const aiDeps = registerAiRoutes(app);
+registerMediaRoutes(app, aiDeps);
+
 // Validation helper for Gemini API key
 function isValidGeminiApiKey(key?: string | null): boolean {
   if (!key || typeof key !== 'string') return false;
@@ -524,68 +538,6 @@ app.get('/api/health/system', (req, res) => {
   }
 });
 
-// OpenRouter Model Normalizer Helper: handles URLs like https://openrouter.ai/openrouter/free and official routers
-function cleanOpenRouterModelName(model?: string): string {
-  let m = (model || 'openrouter/free').trim();
-  if (m.startsWith('https://openrouter.ai/')) {
-    m = m.replace(/^https?:\/\/openrouter\.ai\//, '');
-  } else if (m.startsWith('http://openrouter.ai/')) {
-    m = m.replace(/^http:\/\/openrouter\.ai\//, '');
-  }
-  m = m.replace(/^\/+|\/+$/g, '');
-
-  // Strip all repeated openrouter/ prefixes
-  while (m.startsWith('openrouter/')) {
-    const stripped = m.replace(/^openrouter\//, '');
-    if (stripped === 'free' || stripped === 'auto') {
-      return `openrouter/${stripped}`;
-    }
-    m = stripped;
-  }
-
-  if (m === 'openrouter/free' || m === 'free') {
-    return 'openrouter/free';
-  }
-  if (m === 'openrouter/auto' || m === 'auto') {
-    return 'openrouter/auto';
-  }
-
-  // Aliases for discontinued, renamed or legacy model slugs to active models on OpenRouter
-  if (m.includes('claude-3.7-sonnet') || m.includes('claude-3.5-sonnet') || m.includes('claude-3-7-sonnet')) {
-    return 'anthropic/claude-sonnet-5.5';
-  }
-  if (m.includes('claude-3.5-haiku') || m.includes('claude-3-haiku') || m.includes('claude-haiku')) {
-    return 'anthropic/claude-fable-5.1';
-  }
-  if (m.includes('claude-3-opus') || m.includes('claude-3.5-opus')) {
-    return 'anthropic/claude-opus-5.5';
-  }
-  if (m.includes('gpt-4o') || m.includes('gpt-4.5') || m.includes('chatgpt-4o')) {
-    return 'openai/gpt-6.1-sol';
-  }
-  if (m.includes('o3-mini') || m.includes('o1-mini') || m.includes('o1-preview') || m.includes('o1')) {
-    return 'openai/gpt-6-luna';
-  }
-  if (m.includes('llama-3.3-70b-instruct:free') || m.includes('llama-3.1-70b:free') || m.includes('llama-3:free')) {
-    return 'openrouter/free';
-  }
-  if (m.includes('qwen3-coder-480b') || m.includes('qwen-2.5-coder-32b-instruct:free') || m.includes('qwen3-coder:free') || m.includes('qwen-2.5-coder-32b-instruct')) {
-    return 'qwen/qwen3.8-27b:free';
-  }
-  if (m.includes('deepseek-r1') || m.includes('deepseek-chat') || m.includes('deepseek-v3')) {
-    return 'openrouter/auto';
-  }
-  if (m.includes('nemotron-3-ultra:free') || m.includes('nemotron-3-ultra')) {
-    return 'nvidia/nemotron-3-ultra-550b-a55b:free';
-  }
-  if (m.includes('nemotron-3-nano-omni:free') || m.includes('nemotron-3-nano-omni')) {
-    return 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
-  }
-  if (m.includes('nemotron-3.5-lightning') || m.includes('nemotron-3')) {
-    return 'nvidia/nemotron-3.5-lightning:free';
-  }
-  return m;
-}
 
 // Provider Health Check Endpoint
 app.post('/api/health/provider', async (req, res) => {
@@ -1120,242 +1072,6 @@ app.post('/api/health/provider', async (req, res) => {
   }
 });
 
-// SSE Streaming Route for Gemini
-app.post('/api/stream/gemini', async (req, res) => {
-  const { messages, model = 'gemini-3.8-flash', systemInstruction, apiKey } = req.body;
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  try {
-    const effectiveKey = resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-    const ai = getGenAI(effectiveKey, req);
-
-    const contents = (messages || []).map((m: any) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content || '' }],
-    }));
-
-    const config: Record<string, unknown> = {};
-    if (systemInstruction) config.systemInstruction = systemInstruction;
-
-    const cascade = getGeminiModelCascade(model);
-    let streamStarted = false;
-    let totalText = '';
-    let lastError: any = null;
-
-    for (let i = 0; i < cascade.length; i++) {
-      const targetModel = cascade[i];
-      try {
-        const responseStream = await ai.models.generateContentStream({
-          model: targetModel,
-          contents,
-          config,
-        });
-
-        for await (const chunk of responseStream) {
-          const text = chunk.text || '';
-          if (text) {
-            streamStarted = true;
-            totalText += text;
-            res.write(`data: ${JSON.stringify({ text, done: false, provider: 'gemini', model: targetModel })}\n\n`);
-          }
-        }
-
-        res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'gemini', model: targetModel, totalText })}\n\n`);
-        res.end();
-        return;
-      } catch (err: any) {
-        lastError = err;
-        // If stream already started outputting chunks, do not retry other model mid-stream
-        if (streamStarted) {
-          res.write(`data: ${JSON.stringify({ error: err.message || 'Stream interrupted', done: true })}\n\n`);
-          res.end();
-          return;
-        }
-        console.warn(`[Gemini Stream Cascade] Modèle ${targetModel} indisponible (${err.message}). Tentative avec le modèle suivant...`);
-      }
-    }
-
-    throw lastError || new Error('Impossible d’établir le flux de génération Gemini');
-  } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'Gemini stream error', done: true })}\n\n`);
-    res.end();
-  }
-});
-
-// SSE Streaming Route for OpenRouter
-app.post('/api/stream/openrouter', async (req, res) => {
-  const { messages, model = 'openrouter/free', systemInstruction, apiKey, serverTools, enableSubagent, enableWebSearch, zeroRetention } = req.body;
-  const streamStart = Date.now();
-  let ttftMs = 0;
-  let chunkCount = 0;
-  let estimatedTokens = 0;
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Privacy-Shield', 'Active');
-  res.setHeader('X-Client-Ip-Hidden', 'true');
-
-  try {
-    let key = sanitizeApiKey(apiKey);
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY) {
-      key = sanitizeApiKey(process.env.OPENROUTER_API_KEY);
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API OpenRouter manquante. Ajoutez votre clé dans l’API Vault ou rendez-vous sur https://openrouter.ai/keys', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = cleanOpenRouterModelName(model);
-    const fallbackModels = Array.isArray(req.body?.models)
-      ? req.body.models
-          .map((m: string) => cleanOpenRouterModelName(m))
-          .filter(Boolean)
-          .filter((m: string) => m !== cleanModel)
-          .slice(0, 2)
-      : undefined;
-
-    const sysMsg = systemInstruction ? [{ role: 'system', content: systemInstruction }] : [];
-    const formattedMessages = [...sysMsg, ...(messages || [])];
-
-    const toolsList: any[] = [];
-    if (Array.isArray(serverTools)) {
-      serverTools.forEach((toolName: string) => {
-        toolsList.push({ type: 'function', function: { name: toolName } });
-      });
-    }
-    if (enableSubagent) {
-      toolsList.push({ type: 'function', function: { name: 'openrouter:subagent' } });
-    }
-    if (enableWebSearch) {
-      toolsList.push({ type: 'function', function: { name: 'openrouter:web_search' } });
-    }
-
-    const requestBody: any = {
-      model: cleanModel,
-      messages: formattedMessages,
-      stream: true,
-    };
-
-    // Only apply data_collection deny if specifically requested for non-free models
-    if (zeroRetention && !cleanModel.endsWith(':free') && cleanModel !== 'openrouter/free') {
-      requestBody.provider = { data_collection: 'deny' };
-    }
-
-    if (fallbackModels && fallbackModels.length > 0) {
-      requestBody.models = fallbackModels;
-    }
-    if (toolsList.length > 0) {
-      requestBody.tools = toolsList;
-    }
-
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-
-    const orHeaders: Record<string, string> = {
-      'Authorization': `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://cockpit.ia',
-      'X-Title': 'Cockpit Multi-IA',
-    };
-
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: orHeaders,
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      const errJson = await response.json().catch(() => ({}));
-      let errMsg = errJson.error?.message || `Erreur HTTP OpenRouter (${response.status})`;
-      if (response.status === 402 || errMsg.toLowerCase().includes('credit') || errMsg.toLowerCase().includes('payment')) {
-        errMsg = `Crédit OpenRouter requis (Erreur 402) : OpenRouter exige un solde positif (> 0$), y compris pour les modèles gratuits. Rechargez sur https://openrouter.ai/credits ou utilisez Groq (Llama 3.3 70B) ou Gemini qui sont 100% gratuits sans dépôt.`;
-      }
-      res.write(`data: ${JSON.stringify({ error: errMsg, done: true, isCreditError: response.status === 402 })}\n\n`);
-      return res.end();
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) {
-      res.write(`data: ${JSON.stringify({ error: 'Flux OpenRouter indisponible', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('data: ')) {
-          const jsonStr = trimmed.slice(6);
-          if (jsonStr === '[DONE]') break;
-          try {
-            const data = JSON.parse(jsonStr);
-            const delta = data.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              if (!ttftMs) {
-                ttftMs = Date.now() - streamStart;
-              }
-              chunkCount++;
-              estimatedTokens += Math.max(1, Math.round(delta.length / 4));
-              res.write(`data: ${JSON.stringify({ text: delta, done: false, provider: 'openrouter', model })}\n\n`);
-            }
-          } catch {
-            // ignore chunk error
-          }
-        }
-      }
-    }
-
-    const totalDurationMs = Date.now() - streamStart;
-    const tokensPerSec = totalDurationMs > 0 && estimatedTokens > 0
-      ? Math.round((estimatedTokens / (totalDurationMs / 1000)) * 10) / 10
-      : undefined;
-
-    res.write(`data: ${JSON.stringify({
-      text: '',
-      done: true,
-      provider: 'openrouter',
-      model,
-      telemetry: {
-        latencyMs: totalDurationMs,
-        upstreamLatencyMs: totalDurationMs,
-        ttftMs: ttftMs || Math.min(totalDurationMs, 250),
-        totalDurationMs,
-        tokensEstimated: estimatedTokens,
-        tokensPerSec,
-        anonymityShield: {
-          shieldActive: true,
-          ipMasked: true,
-          zeroRetention: true,
-          dataCollection: 'deny',
-          serverRelay: 'Bouclier Relais Node.js (Zero-Leak)',
-          clientIpHidden: true,
-        },
-      },
-    })}\n\n`);
-    res.end();
-  } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'OpenRouter stream error', done: true })}\n\n`);
-    res.end();
-  }
-});
-
 // SSE Streaming Route for Anthropic (Claude) with Tool-Use & Reliable Fallback
 app.post('/api/stream/anthropic', async (req, res) => {
   const { messages, model = 'claude-3-7-sonnet-20250219', systemInstruction, apiKey, tools, tool_choice } = req.body;
@@ -1833,190 +1549,6 @@ app.post('/api/qwen/chat', async (req, res) => {
   }
 });
 
-// SSE Streaming Route for Groq LPU
-app.post('/api/stream/groq', async (req, res) => {
-  const { messages = [], model = 'llama-3.3-70b-versatile', systemInstruction, apiKey } = req.body;
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  try {
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.GROQ_API_KEY && isServerAdminUser(req)) {
-      key = process.env.GROQ_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API Groq manquante. Renseignez votre clé dans le Coffre API (https://console.groq.com/keys).', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = model.replace(/^groq\//, '') || 'llama-3.3-70b-versatile';
-    const formattedMessages: any[] = [];
-    if (systemInstruction) formattedMessages.push({ role: 'system', content: systemInstruction });
-    messages.forEach((m: any) => formattedMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content || '' }));
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-
-    const upstreamResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: cleanModel,
-        messages: formattedMessages,
-        stream: true,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!upstreamResponse.ok) {
-      const errData = await upstreamResponse.json().catch(() => ({}));
-      const msg = errData?.error?.message || `Erreur HTTP Groq (${upstreamResponse.status})`;
-      res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
-      return res.end();
-    }
-
-    const reader = upstreamResponse.body?.getReader();
-    if (!reader) {
-      res.write(`data: ${JSON.stringify({ error: 'Flux Groq indisponible', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed === 'data: [DONE]') {
-          res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'groq', model: cleanModel })}\n\n`);
-          return res.end();
-        }
-        if (trimmed.startsWith('data: ')) {
-          try {
-            const data = JSON.parse(trimmed.slice(6));
-            const delta = data.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              res.write(`data: ${JSON.stringify({ text: delta, done: false, provider: 'groq', model: cleanModel })}\n\n`);
-            }
-          } catch {}
-        }
-      }
-    }
-
-    res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'groq', model: cleanModel })}\n\n`);
-    res.end();
-  } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'Groq stream error', done: true })}\n\n`);
-    res.end();
-  }
-});
-
-// SSE Streaming Route for Mistral AI
-app.post('/api/stream/mistral', async (req, res) => {
-  const { messages = [], model = 'codestral-2501', systemInstruction, apiKey } = req.body;
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  try {
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.MISTRAL_API_KEY && isServerAdminUser(req)) {
-      key = process.env.MISTRAL_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API Mistral manquante. Renseignez votre clé dans le Coffre API (https://console.mistral.ai/api-keys).', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = model.replace(/^mistral\//, '') || 'codestral-2501';
-    const formattedMessages: any[] = [];
-    if (systemInstruction) formattedMessages.push({ role: 'system', content: systemInstruction });
-    messages.forEach((m: any) => formattedMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content || '' }));
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 40000);
-
-    const upstreamResponse = await fetch('https://api.mistral.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: cleanModel,
-        messages: formattedMessages,
-        stream: true,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!upstreamResponse.ok) {
-      const errData = await upstreamResponse.json().catch(() => ({}));
-      const msg = errData?.error?.message || `Erreur HTTP Mistral (${upstreamResponse.status})`;
-      res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
-      return res.end();
-    }
-
-    const reader = upstreamResponse.body?.getReader();
-    if (!reader) {
-      res.write(`data: ${JSON.stringify({ error: 'Flux Mistral indisponible', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed === 'data: [DONE]') {
-          res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'mistral', model: cleanModel })}\n\n`);
-          return res.end();
-        }
-        if (trimmed.startsWith('data: ')) {
-          try {
-            const data = JSON.parse(trimmed.slice(6));
-            const delta = data.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              res.write(`data: ${JSON.stringify({ text: delta, done: false, provider: 'mistral', model: cleanModel })}\n\n`);
-            }
-          } catch {}
-        }
-      }
-    }
-
-    res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'mistral', model: cleanModel })}\n\n`);
-    res.end();
-  } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'Mistral stream error', done: true })}\n\n`);
-    res.end();
-  }
-});
-
 // SSE Streaming Route for OpenAI
 app.post('/api/stream/openai', async (req, res) => {
   const { messages = [], model = 'gpt-4o', systemInstruction, apiKey } = req.body;
@@ -2222,32 +1754,6 @@ function normalizeGeminiModel(model: string): string {
   return model;
 }
 
-// Helper to determine model cascade chain for Gemini
-function getGeminiModelCascade(requestedModel: string): string[] {
-  const normalized = normalizeGeminiModel(requestedModel);
-  const req = (requestedModel || '').toLowerCase();
-  const isPro = req.includes('pro') || req.includes('preview');
-  
-  const flashCascade = [
-    normalized,
-    'gemini-3.8-flash',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-3.1-pro-preview',
-  ];
-
-  const proCascade = [
-    normalized,
-    'gemini-3.1-pro-preview',
-    'gemini-3.8-flash',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
-  ];
-
-  const cascade = isPro ? proCascade : flashCascade;
-  // Deduplicate while preserving order
-  return Array.from(new Set(cascade.filter(Boolean)));
-}
 
 // Dedicated 100% Free Tier Pollinations Chat Endpoint
 app.post('/api/pollinations/chat', async (req, res) => {
@@ -2273,7 +1779,8 @@ app.post('/api/pollinations/chat', async (req, res) => {
       promptParts.push(`${roleLabel}: ${m.content || ''}`);
     });
 
-    const fullPrompt = promptParts.join('\n\n');
+    // Tiers gratuit : masquage (ou refus si secret) AVANT tout envoi.
+    const fullPrompt = guardThirdPartyPrompt(promptParts.join('\n\n'));
     const safePrompt = encodeURIComponent(fullPrompt.slice(-3500));
 
     const controller = new AbortController();
@@ -2287,9 +1794,9 @@ app.post('/api/pollinations/chat', async (req, res) => {
         model: polModel,
         messages: formattedMessages.map((m: any) => ({
           role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content || '',
+          content: guardThirdPartyPrompt(String(m.content || '')),
         })),
-        ...(systemInstruction ? { system: systemInstruction } : {}),
+        ...(systemInstruction ? { system: guardThirdPartyPrompt(String(systemInstruction)) } : {}),
       }),
       signal: controller.signal,
     });
@@ -2316,341 +1823,16 @@ app.post('/api/pollinations/chat', async (req, res) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof PrivacyRefusalError) {
+      return res.status(422).json({ error: err.message, code: err.code });
+    }
     const msg = err instanceof Error ? err.message : 'Erreur Pollinations Free Tier';
     console.error('[API /api/pollinations/chat error]:', msg);
     res.status(500).json({ error: msg });
   }
 });
 
-// Gemini execution endpoint with automatic 503/429 fallback cascade & free-tier fallback
-app.post('/api/gemini/chat', async (req, res) => {
-  try {
-    const { apiKey, messages, model = 'gemini-3.8-flash', systemInstruction, temperature = 0.7, webSearch = false, attachments = [] } = req.body;
 
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: 'Messages array is required.' });
-    }
-
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Privacy-Data-Retention', 'zero');
-
-    let effectiveKey: string | null = null;
-    let ai: any = null;
-
-    try {
-      effectiveKey = resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-      ai = getGenAI(effectiveKey, req);
-    } catch (keyErr: unknown) {
-      console.warn('[Gemini Auth] Aucune clé Gemini valide trouvée ou accès refusé, bascule vers le moteur IA alternatif...');
-    }
-
-    // Map messages to Gemini contents structure
-    const contents = messages.map((m: { role: string; content: string }) => {
-      const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
-      if (m.content) {
-        parts.push({ text: m.content });
-      }
-      return {
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts,
-      };
-    });
-
-    // If there are attachments for the last user message, attach them
-    if (attachments && attachments.length > 0) {
-      const lastUserMsg = contents[contents.length - 1];
-      if (lastUserMsg && lastUserMsg.role === 'user') {
-        for (const att of attachments) {
-          if (att.frames && Array.isArray(att.frames) && att.frames.length > 0) {
-            for (const frameUrl of att.frames) {
-              if (typeof frameUrl === 'string' && frameUrl.includes(';base64,')) {
-                const [fHeader, fBase64] = frameUrl.split(';base64,');
-                const fMime = fHeader.replace('data:', '') || 'image/jpeg';
-                lastUserMsg.parts.push({
-                  inlineData: {
-                    mimeType: fMime,
-                    data: fBase64,
-                  },
-                });
-              }
-            }
-            lastUserMsg.parts.push({
-              text: `\n[Vidéo : ${att.name} - ${att.frames.length} images clés transmises pour analyse visuelle]\n`,
-            });
-          } else if (att.dataUrl && att.dataUrl.includes(';base64,')) {
-            const [header, base64Data] = att.dataUrl.split(';base64,');
-            const mimeType = header.replace('data:', '') || 'image/png';
-            lastUserMsg.parts.push({
-              inlineData: {
-                mimeType,
-                data: base64Data,
-              },
-            });
-          } else if (att.text) {
-            lastUserMsg.parts.push({
-              text: `\n[Pièce jointe : ${att.name}]\n${att.text}\n`,
-            });
-          }
-        }
-      }
-    }
-
-    const config: Record<string, unknown> = {
-      temperature,
-    };
-
-    if (systemInstruction) {
-      config.systemInstruction = systemInstruction;
-    }
-
-    if (webSearch) {
-      config.tools = [{ googleSearch: {} }];
-    }
-
-    let successfulResponse = null;
-    let successfulModel = model;
-    let lastError: Error | null = null;
-
-    // Only attempt Gemini if AI client was successfully initialized
-    if (ai && effectiveKey) {
-      // Cascade through Gemini models in case of 503 high demand or 429 rate limit
-      const modelCascade = getGeminiModelCascade(model);
-
-      for (let i = 0; i < modelCascade.length; i++) {
-        const targetModel = modelCascade[i];
-        try {
-          if (i > 0) {
-            console.warn(`[Gemini Cascade] Bascule de secours automatique vers ${targetModel} (tentative ${i + 1}/${modelCascade.length})...`);
-          }
-
-          const response = await ai.models.generateContent({
-            model: targetModel,
-            contents,
-            config,
-          });
-
-          successfulResponse = response;
-          successfulModel = targetModel;
-          break;
-        } catch (err: unknown) {
-          lastError = err instanceof Error ? err : new Error(String(err));
-          const errMsg = lastError.message || '';
-
-          // If custom API key was rejected as invalid, automatically fall back to server key ONLY if caller is admin
-          if (
-            ALLOW_SERVER_KEY_FALLBACK &&
-            (errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid')) &&
-            isServerAdminUser(req) &&
-            effectiveKey !== process.env.GEMINI_API_KEY &&
-            process.env.GEMINI_API_KEY
-          ) {
-            console.warn('[Gemini Auth] Clé API personnalisée invalide, repli automatique sur la clé GEMINI_API_KEY du serveur pour l\'administrateur...');
-            effectiveKey = process.env.GEMINI_API_KEY.trim();
-            ai = getGenAI(effectiveKey, req);
-            i--; // Retry current model with server key
-            continue;
-          }
-
-          const errLower = errMsg.toLowerCase();
-          if (i < modelCascade.length - 1) {
-            console.warn(`[Gemini Model ${targetModel}] Erreur rencontrée : ${errMsg.slice(0, 100)}. Poursuite de la cascade vers ${modelCascade[i + 1]}...`);
-            await new Promise((r) => setTimeout(r, 200));
-            continue;
-          }
-        }
-      }
-    }
-
-    // Ultimate server-level failover to free Pollinations if Gemini models fail or no key
-    if (!successfulResponse) {
-      console.warn('[Gemini Failover] Gemini indisponible ou sans crédit. Activation automatique du secours Free Tier...');
-      try {
-        let promptText = '';
-        if (systemInstruction) {
-          promptText += `[INSTRUCTION: ${systemInstruction}]\n\n`;
-        }
-        const lastUser = [...messages].reverse().find((m: any) => m.role === 'user')?.content || '';
-        promptText += lastUser || 'Bonjour';
-
-        const safePrompt = encodeURIComponent(promptText.slice(-3000));
-        const polRes = await fetch(`https://text.pollinations.ai/${safePrompt}?model=openai-fast`);
-        if (polRes.ok) {
-          const fallbackText = await polRes.text();
-          if (fallbackText && fallbackText.trim()) {
-            return res.json({
-              text: fallbackText.trim(),
-              model: 'pollinations/openai-fast',
-              requestedModel: model,
-              switched: true,
-              sources: [],
-              usage: { promptTokens: Math.round(promptText.length / 4), candidatesTokens: Math.round(fallbackText.length / 4), totalTokens: 0 },
-            });
-          }
-        }
-      } catch (polErr) {
-        console.warn('[Pollinations Failover error]:', polErr);
-      }
-
-      throw lastError || new Error('Impossible de joindre les moteurs IA disponibles.');
-    }
-
-    const text = successfulResponse.text || '';
-    
-    // Extract grounding search chunks if present
-    const searchChunks = successfulResponse.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const webSources = searchChunks
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .filter((c: any) => c.web?.uri)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .map((c: any) => ({
-        url: c.web.uri,
-        title: c.web.title || c.web.uri,
-      }));
-
-    const modelCascade = getGeminiModelCascade(model);
-    const primaryModel = modelCascade[0];
-    const isCascadeSwitched = successfulModel !== primaryModel;
-
-    res.json({
-      text,
-      model: successfulModel,
-      requestedModel: model,
-      switched: isCascadeSwitched,
-      sources: webSources,
-      usage: successfulResponse.usageMetadata ? {
-        promptTokens: successfulResponse.usageMetadata.promptTokenCount || 0,
-        candidatesTokens: successfulResponse.usageMetadata.candidatesTokenCount || 0,
-        totalTokens: successfulResponse.usageMetadata.totalTokenCount || 0,
-      } : null,
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Unknown Gemini error';
-    console.error('[API /api/gemini/chat error]:', message);
-    res.status(500).json({ error: message });
-  }
-});
-
-// Compatible unified /api/chat alias
-app.post('/api/chat', async (req, res) => {
-  try {
-    const { message, messages, model = 'gemini-3.8-flash', systemPrompt, systemInstruction, apiKey, temperature } = req.body;
-    let formattedMessages = messages;
-    if (!formattedMessages && message) {
-      formattedMessages = [{ role: 'user', content: message }];
-    }
-    if (!formattedMessages || !Array.isArray(formattedMessages) || formattedMessages.length === 0) {
-      return res.status(400).json({ error: 'Message or messages array is required.' });
-    }
-
-    let effectiveKey = resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-    let ai = getGenAI(effectiveKey, req);
-    const contents = formattedMessages.map((m: { role: string; content: string }) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content || '' }],
-    }));
-
-    const config: Record<string, unknown> = {
-      temperature: temperature ?? 0.7,
-    };
-    if (systemPrompt || systemInstruction) {
-      config.systemInstruction = systemPrompt || systemInstruction;
-    }
-
-    const modelCascade = getGeminiModelCascade(model);
-    let lastError: Error | null = null;
-    let successfulResponse = null;
-    let successfulModel = model;
-
-    for (let i = 0; i < modelCascade.length; i++) {
-      const targetModel = modelCascade[i];
-      try {
-        const response = await ai.models.generateContent({
-          model: targetModel,
-          contents,
-          config,
-        });
-        successfulResponse = response;
-        successfulModel = targetModel;
-        break;
-      } catch (err: unknown) {
-        lastError = err instanceof Error ? err : new Error(String(err));
-        const errMsg = lastError.message || '';
-
-        // If custom API key was rejected as invalid, automatically fall back to server key ONLY if caller is admin
-        if (
-          ALLOW_SERVER_KEY_FALLBACK &&
-          (errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid')) &&
-          isServerAdminUser(req) &&
-          effectiveKey !== process.env.GEMINI_API_KEY &&
-          process.env.GEMINI_API_KEY
-        ) {
-          console.warn('[Gemini Auth] Clé API invalide, repli sur GEMINI_API_KEY du serveur pour l\'administrateur...');
-          effectiveKey = process.env.GEMINI_API_KEY.trim();
-          ai = getGenAI(effectiveKey, req);
-          i--;
-          continue;
-        }
-
-        const isUnavailableOrThrottled =
-          errMsg.includes('503') ||
-          errMsg.includes('high demand') ||
-          errMsg.includes('UNAVAILABLE') ||
-          errMsg.includes('Resource has been exhausted') ||
-          errMsg.includes('RESOURCE_EXHAUSTED') ||
-          errMsg.includes('429') ||
-          errMsg.includes('404') ||
-          errMsg.includes('NOT_FOUND') ||
-          errMsg.includes('quota') ||
-          errMsg.includes('limit: 0');
-
-        if (isUnavailableOrThrottled && i < modelCascade.length - 1) {
-          await new Promise((r) => setTimeout(r, 250));
-          continue;
-        }
-
-        if (i === modelCascade.length - 1) throw lastError;
-      }
-    }
-
-    if (!successfulResponse) {
-      console.warn('[Chat Failover] Modèles Gemini indisponibles. Bascule sur Pollinations...');
-      try {
-        const lastUser = [...formattedMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
-        const safePrompt = encodeURIComponent((lastUser || 'Bonjour').slice(-2000));
-        const polRes = await fetch(`https://text.pollinations.ai/${safePrompt}`);
-        if (polRes.ok) {
-          const fallbackText = await polRes.text();
-          if (fallbackText && fallbackText.trim()) {
-            return res.json({
-              text: fallbackText.trim(),
-              model: 'pollinations/openai-fast',
-              usage: { promptTokens: 0, candidatesTokens: 0, totalTokens: 0 },
-            });
-          }
-        }
-      } catch (polErr) {
-        console.warn('[Pollinations Chat Failover error]:', polErr);
-      }
-      throw lastError || new Error('No response');
-    }
-
-    res.json({
-      text: successfulResponse.text || '',
-      model: successfulModel,
-      usage: successfulResponse.usageMetadata ? {
-        promptTokens: successfulResponse.usageMetadata.promptTokenCount || 0,
-        candidatesTokens: successfulResponse.usageMetadata.candidatesTokenCount || 0,
-        totalTokens: successfulResponse.usageMetadata.totalTokenCount || 0,
-      } : null,
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Unknown chat error';
-    res.status(500).json({ error: message });
-  }
-});
 
 // Universal Audio Transcription Route (Gemini Speech-to-Text for All Browsers)
 app.post('/api/transcribe-audio', async (req, res) => {
@@ -5696,299 +4878,7 @@ app.post('/api/openrouter/status', async (req, res) => {
   }
 });
 
-// Dedicated OpenRouter Unified Multi-Model Execution Route
-app.post('/api/openrouter/chat', async (req, res) => {
-  const reqStart = Date.now();
-  try {
-    const { apiKey, model = 'openrouter/free', messages = [], systemInstruction, temperature = 0.7, serverTools, enableSubagent, enableWebSearch } = req.body;
 
-    const effectiveKey = sanitizeApiKey(apiKey) ||
-      sanitizeApiKey(req.headers['x-openrouter-key']) ||
-      (ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY ? sanitizeApiKey(process.env.OPENROUTER_API_KEY) : undefined);
-
-    if (!effectiveKey) {
-      return res.status(400).json({
-        error: 'Clé API OpenRouter requise. Ajoutez votre clé dans l’API Vault ou configurez OPENROUTER_API_KEY. (https://openrouter.ai/keys)',
-      });
-    }
-
-    const cleanModel = cleanOpenRouterModelName(model);
-
-    const formattedMessages: any[] = [];
-    if (systemInstruction && typeof systemInstruction === 'string' && systemInstruction.trim()) {
-      formattedMessages.push({ role: 'system', content: systemInstruction.trim() });
-    }
-
-    if (Array.isArray(messages)) {
-      messages.forEach((m: any) => {
-        formattedMessages.push({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content || '',
-        });
-      });
-    }
-
-    const toolsList: any[] = [];
-    if (Array.isArray(serverTools)) {
-      serverTools.forEach((toolName: string) => {
-        toolsList.push({ type: 'function', function: { name: toolName } });
-      });
-    }
-    if (enableSubagent) {
-      toolsList.push({ type: 'function', function: { name: 'openrouter:subagent' } });
-    }
-    if (enableWebSearch) {
-      toolsList.push({ type: 'function', function: { name: 'openrouter:web_search' } });
-    }
-
-    const fallbackModels = Array.isArray(req.body?.models)
-      ? req.body.models
-          .map((m: string) => cleanOpenRouterModelName(m))
-          .filter(Boolean)
-          .filter((m: string) => m !== cleanModel)
-          .slice(0, 2)
-      : undefined;
-
-    const requestBody: any = {
-      model: cleanModel,
-      messages: formattedMessages,
-      temperature,
-    };
-
-    if (req.body?.zeroRetention && !cleanModel.endsWith(':free') && cleanModel !== 'openrouter/free') {
-      requestBody.provider = { data_collection: 'deny' };
-    }
-
-    if (fallbackModels && fallbackModels.length > 0) {
-      requestBody.models = fallbackModels;
-    }
-    if (toolsList.length > 0) {
-      requestBody.tools = toolsList;
-    }
-
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
-
-    const upstreamStart = Date.now();
-    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${effectiveKey}`,
-        'HTTP-Referer': 'https://cockpit.ai',
-        'X-Title': 'Cockpit Multi-IA Studio',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timer);
-    const upstreamLatencyMs = Date.now() - upstreamStart;
-    const totalDurationMs = Date.now() - reqStart;
-
-    const data: any = await upstream.json().catch(() => ({}));
-
-    if (!upstream.ok) {
-      let errMsg = data?.error?.message || data?.message || `Erreur OpenRouter HTTP ${upstream.status}`;
-      if (upstream.status === 402 || errMsg.toLowerCase().includes('credit') || errMsg.toLowerCase().includes('payment')) {
-        errMsg = `Crédit OpenRouter requis (Erreur 402) : OpenRouter exige désormais un solde de crédit positif (> 0$) même pour ses modèles gratuits. Rechargez votre compte sur https://openrouter.ai/credits ou utilisez Groq (Llama 3.3 70B) ou Gemini qui sont 100% gratuits sans dépôt.`;
-      }
-      return res.status(upstream.status).json({ error: errMsg, raw: data, isCreditError: upstream.status === 402 });
-    }
-
-    const replyText = data.choices?.[0]?.message?.content || '';
-    const candidatesTokens = data.usage?.completion_tokens || 0;
-    const tokensPerSec = upstreamLatencyMs > 0 && candidatesTokens > 0
-      ? Math.round((candidatesTokens / (upstreamLatencyMs / 1000)) * 10) / 10
-      : undefined;
-
-    res.setHeader('X-Response-Time-Ms', String(upstreamLatencyMs));
-
-    res.json({
-      text: replyText,
-      model: data.model || cleanModel,
-      provider: 'openrouter',
-      usage: {
-        promptTokens: data.usage?.prompt_tokens || 0,
-        candidatesTokens,
-        totalTokens: data.usage?.total_tokens || 0,
-      },
-      choices: data.choices,
-      telemetry: {
-        latencyMs: upstreamLatencyMs,
-        upstreamLatencyMs,
-        totalDurationMs,
-        tokensPerSec,
-        anonymityShield: {
-          shieldActive: true,
-          ipMasked: true,
-          zeroRetention: true,
-          dataCollection: 'deny',
-          serverRelay: 'Bouclier Relais Node.js (Zero-Leak)',
-          clientIpHidden: true,
-        },
-      },
-    });
-  } catch (err: unknown) {
-    const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.message.includes('aborted'));
-    const message = isTimeout ? 'Délai d’attente dépassé pour OpenRouter (Timeout 45s)' : err instanceof Error ? err.message : 'Erreur OpenRouter';
-    console.error('[API /api/openrouter/chat error]:', message);
-    res.status(500).json({ error: message });
-  }
-});
-
-// Proxy for other providers (OpenRouter, OpenAI, Groq, Mistral, Anthropic, Venice) to bypass browser CORS
-app.post('/api/proxy/chat', async (req, res) => {
-  try {
-    const { endpoint, headers = {}, body } = req.body;
-    if (!endpoint || !body) {
-      return res.status(400).json({ error: 'Endpoint and body are required.' });
-    }
-
-    // SSRF Allowlist Check
-    if (!isSsrfSafeUrl(endpoint)) {
-      return res.status(403).json({ error: 'Sécurité SSRF : Domaine ou IP cible non autorisé.' });
-    }
-
-    const effectiveHeaders: Record<string, string> = { ...headers };
-    const effectiveBody: any = (body && typeof body === 'object') ? { ...body } : {};
-    const targetEp = String(endpoint || '').toLowerCase();
-
-    // Bouclier Zéro Rétention & Confidentialité Maximale
-    if (targetEp.includes('openrouter.ai')) {
-      effectiveHeaders['X-Data-Collection'] = 'deny';
-      effectiveHeaders['HTTP-Referer'] = 'https://cockpit.ia';
-      effectiveHeaders['X-Title'] = 'Cockpit Multi-IA';
-      effectiveBody.provider = {
-        data_collection: 'deny',
-        ...(effectiveBody.provider || {}),
-      };
-    } else if (targetEp.includes('api.openai.com')) {
-      effectiveBody.store = false; // Zero Retention OpenAI
-      delete effectiveBody.user;
-    } else if (targetEp.includes('groq.com')) {
-      effectiveBody.user = 'anonymous';
-    } else if (targetEp.includes('agnes-ai.com')) {
-      effectiveHeaders['X-Data-Collection'] = 'deny';
-      effectiveHeaders['X-Anonymize'] = 'true';
-      effectiveHeaders['X-Client-Privacy'] = 'zero-retention';
-      effectiveBody.user = 'anonymous';
-      delete effectiveBody.metadata?.userId;
-      delete effectiveBody.metadata?.email;
-    }
-
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Privacy-Data-Retention', 'zero');
-
-    // Agnes AI API Key server fallback
-    if (typeof endpoint === 'string' && endpoint.includes('agnes-ai.com')) {
-      const currentAuth = effectiveHeaders.Authorization || effectiveHeaders.authorization || '';
-      if (!currentAuth || currentAuth === 'Bearer undefined' || currentAuth === 'Bearer ') {
-        const serverAgnesKey = (ALLOW_SERVER_KEY_FALLBACK && process.env.AGNES_API_KEY && (isServerAdminUser(req) || process.env.NODE_ENV !== 'production'))
-          ? process.env.AGNES_API_KEY.trim()
-          : '';
-        if (serverAgnesKey) {
-          effectiveHeaders['Authorization'] = `Bearer ${serverAgnesKey}`;
-        }
-      }
-    }
-
-    // Venice API Key server fallback
-    if (typeof endpoint === 'string' && endpoint.includes('api.venice.ai')) {
-      const currentAuth = effectiveHeaders.Authorization || effectiveHeaders.authorization || '';
-      if (
-        !currentAuth ||
-        currentAuth === 'Bearer undefined' ||
-        currentAuth === 'Bearer ' ||
-        currentAuth.includes('VENICE_INFERENCE_KEY')
-      ) {
-        const serverVeniceKey = '';
-        if (serverVeniceKey) {
-          effectiveHeaders['Authorization'] = `Bearer ${serverVeniceKey}`;
-        }
-      }
-    }
-
-    // OpenRouter server fallback
-    if (typeof endpoint === 'string' && endpoint.includes('openrouter.ai')) {
-      const currentAuth = effectiveHeaders.Authorization || effectiveHeaders.authorization || '';
-      if (!currentAuth || currentAuth === 'Bearer undefined' || currentAuth === 'Bearer ') {
-        if (ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY) {
-          effectiveHeaders['Authorization'] = `Bearer ${process.env.OPENROUTER_API_KEY.trim()}`;
-        }
-      }
-    }
-
-    const isGroq = typeof endpoint === 'string' && endpoint.includes('groq.com');
-    const timeoutMs = isGroq ? 12000 : 30000;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    const proxyStart = Date.now();
-    const upstreamResponse = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...effectiveHeaders,
-      },
-      body: JSON.stringify(effectiveBody),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    const latencyMs = Date.now() - proxyStart;
-
-    const data: any = await upstreamResponse.json().catch(() => ({}));
-    if (!upstreamResponse.ok) {
-      return res.status(upstreamResponse.status).json(data);
-    }
-
-    res.setHeader('X-Response-Time-Ms', String(latencyMs));
-    res.setHeader('X-Privacy-Shield', 'Active');
-    res.setHeader('X-Client-Ip-Hidden', 'true');
-
-    if (data && typeof data === 'object') {
-      const completionTokens = data.usage?.completion_tokens || 0;
-      const tokensPerSec = latencyMs > 0 && completionTokens > 0
-        ? Math.round((completionTokens / (latencyMs / 1000)) * 10) / 10
-        : undefined;
-
-      data.telemetry = {
-        latencyMs,
-        upstreamLatencyMs: latencyMs,
-        totalDurationMs: latencyMs,
-        tokensPerSec,
-        anonymityShield: {
-          shieldActive: true,
-          ipMasked: true,
-          zeroRetention: true,
-          dataCollection: 'deny',
-          serverRelay: 'Proxy Sécurisé Node.js',
-          clientIpHidden: true,
-        },
-      };
-    }
-
-    res.json(data);
-  } catch (error: unknown) {
-    const isTimeout = error instanceof Error && (error.name === 'AbortError' || error.message.includes('aborted'));
-    const message = isTimeout
-      ? 'Délai d’attente dépassé (timeout fournisseur) - bascule orchestrateur'
-      : error instanceof Error
-      ? error.message
-      : 'Proxy execution error';
-    console.error('[API /api/proxy/chat error]:', message);
-    res.status(isTimeout ? 504 : 500).json({ error: message });
-  }
-});
 
 // Provider API Key live test ping
 app.post('/api/proxy/ping', async (req, res) => {
@@ -6803,7 +5693,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // Fallback to high-res engine verified
       const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        enhancedPrompt
+        guardThirdPartyPrompt(enhancedPrompt)
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(pollUrl, 25000);
@@ -6883,7 +5773,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // Krea high-aesthetic fallback
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', krea aesthetic style, pristine 3D digital art, octane render 8k'
+        guardThirdPartyPrompt(cleanPrompt + ', krea aesthetic style, pristine 3D digital art, octane render 8k')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -6957,7 +5847,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
       // MiniMax photoreal fallback
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', minimax hailuo style, cinematic photorealism, award winning 8k'
+        guardThirdPartyPrompt(cleanPrompt + ', minimax hailuo style, cinematic photorealism, award winning 8k')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -7071,7 +5961,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     // 4. KLING H3 & CINEMATIC
     if (engine === 'h3' || engine === 'kling') {
       const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        cleanPrompt + ', Kling H3 cinema style, 70mm IMAX lens, anamorphic color grade, 8k masterpiece'
+        guardThirdPartyPrompt(cleanPrompt + ', Kling H3 cinema style, 70mm IMAX lens, anamorphic color grade, 8k masterpiece')
       )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
       const fetched = await fetchAndEncodeImage(imageUrl, 25000);
@@ -7102,7 +5992,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     // 5. FLUX.1 PRO & SDXL TURBO (100% GRATUIT & ILLIMITÉ)
     const isTurbo = engine === 'turbo';
     const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      cleanPrompt
+      guardThirdPartyPrompt(cleanPrompt)
     )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
 
     const fetched = await fetchAndEncodeImage(imageUrl, 25000);

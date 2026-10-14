@@ -344,6 +344,36 @@ Configurez les clés nécessaires dans votre fichier `.env` côté serveur. **Au
 
 ---
 
+## 🧭 Politique de confidentialité des requêtes IA
+
+Toutes les requêtes IA passent par **une seule route publique**, `POST /api/ai/run`
+(réponse JSON, ou flux SSE si l'en-tête `Accept: text/event-stream` est présent).
+Les anciennes routes `/api/stream/*`, `/api/chat`, `/api/gemini/chat`,
+`/api/openrouter/chat` et `/api/proxy/chat` restent disponibles comme **alias
+dépréciés** qui empruntent le même chemin serveur.
+
+- **Décision serveur** (`server/ai/policy.ts`) : le niveau (public, personnel, secret),
+  la rétention zéro et les fournisseurs autorisés sont calculés côté serveur. Le client
+  ne peut pas désactiver la protection pour un contenu sensible.
+- **Fournisseurs** : OpenRouter (filtre `data_collection: deny` + `zdr: true`, sans exemption
+  pour les modèles `:free`), Gemini (rétention « payant seulement », utilisable en mode ZDR
+  uniquement si `AI_PAID_PROVIDERS` le déclare), Groq, Mistral, Cloudflare (déclarés
+  « collecte » tant que leur rétention n'est pas vérifiée : exclus en mode ZDR).
+- **Refus** : un secret envoyé à un tiers gratuit ou dans une URL est refusé (HTTP 422, code
+  `PRIVACY_REFUSED`), jamais transmis.
+- **Quotas** : compteurs par utilisateur (uid vérifié) ou par IP, par fournisseur et par jour
+  (fuseau Europe/Paris), alimentés par l'usage **réel** renvoyé par le fournisseur. Les en-têtes
+  `Retry-After` et `x-ratelimit-remaining` sont respectés. Budget en euros par jour, uniquement
+  sur les modèles au tarif connu. Sans Firestore, les compteurs sont en mémoire et l'API
+  l'annonce (`quota.quotaSource: "memory"`).
+- **Images** : `POST /api/ai/image` (Cloudflare FLUX, puis Pollinations en secours avec prompt
+  masqué ; image vérifiée avant renvoi). **Vidéo** : `POST /api/ai/video` puis
+  `GET /api/ai/video/:taskId` (fal Kling, asynchrone).
+- **Diagnostic** : `GET /api/health/privacy` renvoie la configuration (booléens et noms, jamais
+  de valeur de clé ni de contenu).
+
+Détails, variables et limites connues : [`GUIDE_IA_PRIVACY.md`](GUIDE_IA_PRIVACY.md).
+
 ## 🐍 Moteur Vidéo & Animation Python
 
 Le module Nova Motion permet la génération programmatique d'animations vidéo exportables en MP4 :
