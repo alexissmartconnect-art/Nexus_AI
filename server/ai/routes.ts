@@ -8,7 +8,7 @@
  */
 import type { Express, Request, Response } from 'express';
 import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth';
-import { PrivacyRefusalError, messagesToText } from './policy';
+import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
 import { AiQuota, createAiQuotaFromEnv } from './quota';
 import { AiOrchestratorError, runOrchestrated, type OrchestratorInput } from './orchestrator';
 import { AiProviderError, type ChatMessage, type ChatRole, type ProviderId } from './types';
@@ -350,6 +350,22 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
   app.post('/api/openrouter/chat', legacyJson('openrouter'));
   app.post('/api/chat', legacyJson(null));
   app.post('/api/proxy/chat', legacyProxy());
+
+  // Diagnostic public : configuration uniquement. Aucun contenu utilisateur, aucune donnée personnelle,
+  // aucune valeur de clé (seulement « configurée : oui/non »).
+  app.get('/api/health/privacy', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      policyVersion: 'ai-policy-1',
+      zdrMode: readZdrMode(deps.env),
+      paidProviders: paidProvidersFromEnv(deps.env),
+      providerRetention: PROVIDER_RETENTION,
+      quotaStore: deps.quota.storeKind,
+      keysConfigured: Object.fromEntries(PROVIDERS.map((p) => [p, Boolean(deps.serverKeys[p])])),
+      cloudflareAccountConfigured: Boolean(deps.cloudflareAccountId),
+      generatedAt: new Date().toISOString(),
+    });
+  });
   return deps;
 }
 
