@@ -33,10 +33,21 @@ console.log('[1/3] Compilation complète du projet (Vite + esbuild Node.js)...')
 execSync('npm run build', { stdio: 'inherit' });
 
 // 2. Vérification et synchronisation des fichiers d'entrée serveur
-if (fs.existsSync(path.join('dist', 'server.cjs'))) {
-  fs.copyFileSync(path.join('dist', 'server.cjs'), 'server.cjs');
-  if (fs.existsSync(path.join('dist', 'server.cjs.map'))) {
-    fs.copyFileSync(path.join('dist', 'server.cjs.map'), 'server.cjs.map');
+//    Le bundle est construit dans build/ (jamais servi) ; on ne copie QUE le
+//    .cjs exécutable à la racine. Les source maps sont volontairement exclues :
+//    `sourcesContent` contient le code source complet du serveur et serait
+//    téléchargeable publiquement sur un Apache mutualisé.
+if (fs.existsSync(path.join('build', 'server.cjs'))) {
+  fs.copyFileSync(path.join('build', 'server.cjs'), 'server.cjs');
+  console.log(' -> server.cjs (entrée Node) synchronisé depuis build/');
+} else {
+  console.error(' !! build/server.cjs absent : `npm run build` a échoué ?');
+  process.exit(1);
+}
+for (const stale of [path.join('dist', 'server.cjs'), path.join('dist', 'server.cjs.map'), 'server.cjs.map']) {
+  if (fs.existsSync(stale)) {
+    fs.rmSync(stale, { force: true });
+    console.log(` -> supprimé ${stale} (ne doit jamais être déployé)`);
   }
 }
 
@@ -46,8 +57,8 @@ console.log('\n[2/3] Création de l\'archive unique tout-en-un avec tous les fic
 async function createMasterZip() {
   const zip = new JSZip();
 
-  const excludeDirs = new Set(['node_modules', '.git', 'dev-dist']);
-  const excludeExts = new Set(['.zip']);
+  const excludeDirs = new Set(['node_modules', '.git', 'dev-dist', 'build']);
+  const excludeExts = new Set(['.zip', '.map']);
 
   function walk(currentDir, rootFolder = '') {
     const items = fs.readdirSync(currentDir);
@@ -77,7 +88,8 @@ async function createMasterZip() {
   if (fs.existsSync('dist')) {
     const distItems = fs.readdirSync('dist');
     for (const item of distItems) {
-      if (item.endsWith('.zip')) continue;
+      if (item.endsWith('.zip') || item.endsWith('.map')) continue;
+      if (item === 'server.cjs') continue; // entrée serveur hors racine statique
       const fullPath = path.join('dist', item);
       const stat = fs.statSync(fullPath);
       if (stat.isFile()) {
@@ -86,6 +98,7 @@ async function createMasterZip() {
         const subItems = fs.readdirSync(fullPath);
         for (const sub of subItems) {
           const subFull = path.join(fullPath, sub);
+          if (sub.endsWith('.map') || sub.endsWith('.zip')) continue;
           if (fs.statSync(subFull).isFile()) {
             zip.file(`public_html/${item}/${sub}`, fs.readFileSync(subFull));
           }

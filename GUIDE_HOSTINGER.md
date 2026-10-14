@@ -19,7 +19,7 @@ Ce guide vous donne toutes les étapes pour déployer votre application **Cockpi
 👉 **`hostinger-complet.zip`** *(ou son miroir `hostinger-nodejs.zip`)*
 
 Cette archive contient **TOUT** le projet à jour :
-1. **Backend Node.js Sécurisé** : `server.cjs` (et `dist/server.cjs`), `package.json`, `ecosystem.config.cjs` (PM2) et le Dockerfile.
+1. **Backend Node.js Sécurisé** : `server.cjs` (et `build/server.cjs`), `package.json`, `ecosystem.config.cjs` (PM2) et le Dockerfile.
 2. **Application Frontend Compilée** : Le dossier `dist/` et `public_html/` avec le fichier `.htaccess` haute sécurité.
 3. **Fichier de configuration sécurisé** : `.env.example` pour définir vos variables sur le serveur sans les exposer.
 4. **Scripts Windows locaux** : `lancer-windows.bat` et `demarrer-console.bat`.
@@ -40,7 +40,7 @@ Cette archive contient **TOUT** le projet à jour :
    - Rendez-vous sur votre dépôt GitHub > **Settings > Webhooks > Add webhook**.
    - Collez l'URL et choisissez l'événement **Just the push event**.
 5. Dans la section **Node.js** du hPanel :
-   - **Fichier de démarrage** : `dist/server.cjs` (ou `server.cjs`)
+   - **Fichier de démarrage** : `build/server.cjs` (ou `server.cjs` à la racine)
    - Cliquez sur **Installer les dépendances** (`npm install --omit=dev`)
    - Cliquez sur **Démarrer**.
 
@@ -69,7 +69,10 @@ Pour l'activer, ajoutez ces **Secrets** dans votre dépôt GitHub (**Settings > 
    - **Version Node.js** : `22.x` ou `20.x` (LTS recommandée).
    - **Mode** : `Production`.
    - **Racine d'application** : `cockpit-ai` (ou la racine de votre domaine).
-   - **Fichier de démarrage (Application startup file)** : `dist/server.cjs` *(ou `server.cjs`)*.
+   - **Fichier de démarrage (Application startup file)** : `build/server.cjs` *(ou `server.cjs`)*.
+   > ⚠️ Ne désignez jamais `dist/` comme racine web si vous y placez le bundle : `dist/`
+   > est l'application cliente servie par Express. Le serveur vit dans `build/`, et les
+   > source maps (`.map`, qui contiennent le code source complet) n'y sont jamais copiées.
 3. Cliquez sur **Créer**.
 
 ### Étape 2 : Uploader et décompresser l'archive

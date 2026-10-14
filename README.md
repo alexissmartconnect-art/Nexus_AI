@@ -211,6 +211,8 @@ la composition, les préférences corrompues et les erreurs de stockage. Le harn
 dispatche les touches sur l'élément focalisé et sépare les interactions avec `act`.
 Les tests vidéo peuvent être explicitement ignorés si NumPy/Pillow ou FFmpeg sont absents ;
 `STRICT_VIDEO_DEPS=1` exige ces dépendances. Ces skips ne prouvent pas un rendu vidéo réussi.
+`tests/serverAuth.test.ts` verrouille le Zero Trust (signature exigée, forgérie refusée) et
+l'exposition du code serveur (racine statique, `.map`, packeur, `.htaccess`).
 
 ---
 
@@ -239,6 +241,11 @@ Conformément à la charte de transparence du projet :
 │       ├── deploy-hostinger.yml   # Workflow CI/CD automatique vers Hostinger (SSH/PM2)
 │       └── npm-publish.yml        # Workflow de publication de package
 ├── server.ts                      # Serveur backend Express & Proxy IA sécurisé
+├── server/
+│   └── middleware/
+│       └── auth.ts                  # Zero Trust : signature Firebase vérifiée, liste blanche, bouclier statique
+├── scripts/
+│   └── prune-server-artifacts.cjs   # Garantit qu'aucun artefact serveur ne traîne dans la racine servie
 ├── src/
 │   ├── components/                # Composants UI React 19 (Orb, Chat, Studio, Video)
 │   │   └── tools/                 # Atomes visuels partagés (keycaps, badges, accents par thème)
@@ -247,6 +254,7 @@ Conformément à la charte de transparence du projet :
 │   │   └── toolPreferences.ts     # Favoris, récents et préférences de disposition (localStorage)
 │   ├── types/                     # Définitions TypeScript strictes
 │   └── main.tsx                   # Point d'entrée de l'application
+├── build/                         # Bundle Node de production (`server.cjs`), HORS racine statique
 ├── tests/                         # Suite de tests automatisés (node:test + tsx)
 ├── public/                        # Actifs statiques, manifest PWA, robots, htaccess
 ├── Dockerfile                     # Conteneurisation de production
@@ -296,8 +304,22 @@ npm test
 
 ### 6. Compiler pour la production
 ```bash
-npm run build
+npm run build      # client Vite -> dist/ ; serveur Node -> build/server.cjs
+npm start          # NODE_ENV=production node build/server.cjs
 ```
+
+> `dist/` est la **seule** racine servie au navigateur. Le bundle serveur reste dans
+> `build/` : ni `server.cjs` ni sa source map ne sont donc téléchargeables. Un build
+> qui écrirait dans `dist/` est bloqué par `scripts/prune-server-artifacts.cjs`.
+
+### 7. Poids du client (code-splitting)
+
+Les 15 vues de studio sont importées par `React.lazy` et le `vite.config.ts` découpe
+les bibliothèques lourdes (`three`, `firebase`, `@google/genai`, `jspdf`, `motion`,
+`lucide-react`, `prismjs`, markdown) en chunks nommés. Le chunk d'entrée passe de
+**5 593 kB (1 494 kB gzip) à 729 kB (196 kB gzip)** ; chaque studio ne se télécharge
+qu'à son ouverture. Aucun `chunkSizeWarningLimit` n'est posé : le seuil d'alerte de
+500 kB reste visible pour que la régression reste mesurable.
 
 ---
 
@@ -314,6 +336,11 @@ Configurez les clés nécessaires dans votre fichier `.env` côté serveur. **Au
 | `DEEPSEEK_API_KEY` | Clé DeepSeek (V3, R1) | Optionnel |
 | `MISTRAL_API_KEY` | Clé Mistral AI (Codestral, Large 2) | Optionnel |
 | `GROQ_API_KEY` | Clé Groq LPU (Llama 3.3 70B ultra-rapide) | Optionnel |
+| `APP_API_KEY` | Clé d'application Zero Trust : sésame des clients de service et **verrou** des fonctions admin en production | **Requis en prod** |
+| `FIREBASE_PROJECT_ID` | Project id servant à vérifier la signature des ID Tokens admin | Requis si auth activée |
+| `ADMIN_EMAILS` | Emails admin additionnels (la liste du dépôt est déjà incluse) | Optionnel |
+| `FIREBASE_CERTS_URL` | Endpoint des certificats de signature Google (par défaut : Secure Token) | Optionnel |
+| `FIREBASE_FORCE_VERIFY` | En dev uniquement : force la vérification des tokens | Optionnel |
 
 ---
 
@@ -362,6 +389,47 @@ docker compose up -d --build
 ---
 
 ## 🛡️ Sécurité & Zero Trust
+
+### Vérification des droits administrateur (`server/middleware/auth.ts`)
+
+La décision d'accès vit dans **un seul module**, utilisé par `server.ts` (il n'en
+reporte plus de copie). Trois points d'entrée, par ordre de confiance :
+
+| Chemin | Preuve exigée | Disponible |
+|---|---|---|
+| Clé d'application | `x-app-key` (ou `Authorization: Bearer`) comparé à `APP_API_KEY`, **temps constant** | Partout |
+| Firebase ID Token | **Signature RS256 vérifiée** contre les certificats Google + `iss`/`aud`/`exp` + email dans la liste blanche | Partout |
+| Développement local | `NODE_ENV !== 'production'` (sans `APP_API_KEY`) | Dev seulement |
+
+Anti‑règressions verrouillées par 16 tests (`npm test` → `tests/serverAuth.test.ts`) :
+
+- un JWT `{ alg: "none" }` maison avec un email d'admin **ne donne plus rien** ;
+- la confusion d'algorithme (HS256 signé avec la clé publique) est refusée ;
+- `kid` inconnu, token expiré, mauvaise audience, compte **anonyme** → refusés ;
+- un token validement signé mais dont l'email est hors liste blanche → refusé ;
+- un **échec réseau** sur le chargement des certificats est un refus, jamais un succès.
+
+Côté client, `src/lib/serverIdentity.ts` (installé dans `main.tsx`) ajoute
+automatiquement `x-id-token` — le Firebase ID Token courant, rafraîchi et mis en
+cache 4 min — à **toutes** les requêtes `/api/*` de same-origin. Cet en-tête est
+distinct de `Authorization`, que le cockpit réserve déjà au transport de la clé
+API du fournisseur. Une requête hors session part sans en-tête : les routes
+publiques (`/api/health`, webhooks, proxy d'images) restent inchangées.
+
+### Le serveur ne peut plus exposer son propre code
+
+Le bundle Node et sa source map sont construits dans **`build/`** et non plus dans
+`dist/` (la racine statique servie au navigateur). Une source map `.map` contient
+`sourcesContent`, c'est-à-dire **le code source intégral** : servie, elle relançait
+la chaîne « lire le serveur → forger un jeton admin ». Trois garde-fous cumulés :
+
+1. `npm run build:server` écrit `build/server.cjs` avec `--sourcemap=external` ;
+2. `scripts/prune-server-artifacts.cjs` échoue si un artefact serveur traîne dans `dist/` ;
+3. `createStaticShieldMiddleware()` répond **404** (et non 200) à `/server.cjs*`, à tout
+   `*.map`, aux fichiers dot, à `package.json`, etc. — testé sur le build réel.
+
+Le `.htaccess` applique la même liste de refus côté Apache, et `pack-hostinger.cjs`
+n'embarque plus jamais de `.map`.
 
 1. **Aucun secret exposé** : Les clés API transitent exclusivement via des routes proxy serveur sécurisées (`/api/*`).
 2. **Fichiers sensibles exclus** : Le fichier `.gitignore` protège systématiquement les fichiers `.env*`, `cookies.txt`, sessions, bases de données et binaires locaux.

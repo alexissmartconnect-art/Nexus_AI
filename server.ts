@@ -13,7 +13,12 @@ import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { simpleParser } from 'mailparser';
-import { enforceProductionSafety } from './server/middleware/auth';
+import {
+  createAdminAuthContextMiddleware,
+  createStaticShieldMiddleware,
+  enforceProductionSafety,
+  isServerAdminUser,
+} from './server/middleware/auth';
 
 dotenv.config();
 
@@ -296,81 +301,10 @@ app.use((req, res, next) => {
   next();
 });
 
-// Admin whitelist for server-side resource access
-const ADMIN_EMAILS: string[] = [
-  'alexis.smartconnect@gmail.com',
-  ...((process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || '')
-    .split(',')
-    .map((e: string) => e.trim().toLowerCase())
-    .filter(Boolean)),
-];
 
-// Helper to verify if the incoming HTTP request is authenticated as an Admin
-export function isServerAdminUser(req?: express.Request): boolean {
-  if (!req) return false;
-
-  // 1. Explicit Application API Key verification (Zero Trust Service Secret)
-  if (APP_API_KEY) {
-    const authHeader = (req.headers['authorization'] as string) || '';
-    const headerKey = (req.headers['x-app-key'] as string) || '';
-    const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const candidate = headerKey || bearerKey;
-    if (candidate) {
-      const expectedBuf = Buffer.from(APP_API_KEY);
-      const candidateBuf = Buffer.from(candidate);
-      if (expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)) {
-        return true;
-      }
-    }
-  }
-
-  // 2. Firebase ID Token payload inspection if provided via Bearer token
-  const authHeader = (req.headers['authorization'] as string) || '';
-  if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    const parts = token.split('.');
-    if (parts.length === 3) {
-      try {
-        const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-        const payload = JSON.parse(payloadJson);
-        const expectedProjectId = 'project-441137dc-d838-4c7b-88c';
-        const nowSec = Math.floor(Date.now() / 1000);
-        if (
-          payload &&
-          payload.iss === `https://securetoken.google.com/${expectedProjectId}` &&
-          payload.aud === expectedProjectId &&
-          payload.exp > nowSec &&
-          payload.email &&
-          ADMIN_EMAILS.includes(payload.email.toLowerCase())
-        ) {
-          return true;
-        }
-      } catch {}
-    }
-  }
-
-  // 3. User email header/body inspection (matching admin emails)
-  // UNIQUEMENT si APP_API_KEY est absente (rétrocompatibilité locale) :
-  // ces en-têtes sont falsifiables par un client distant, ils ne doivent jamais
-  // accorder les droits administrateur sur une instance scellée par APP_API_KEY.
-  if (!APP_API_KEY) {
-    const headerEmail = (req.headers['x-user-email'] as string)?.trim()?.toLowerCase();
-    if (headerEmail && ADMIN_EMAILS.includes(headerEmail)) return true;
-
-    const bodyEmail = (req.body?.userEmail || req.body?.email || req.body?.currentUserEmail)?.trim()?.toLowerCase();
-    if (bodyEmail && ADMIN_EMAILS.includes(bodyEmail)) return true;
-
-    const queryEmail = (req.query?.userEmail as string)?.trim()?.toLowerCase();
-    if (queryEmail && ADMIN_EMAILS.includes(queryEmail)) return true;
-  }
-
-  // 4. Safe development fallback in development environment
-  if (process.env.NODE_ENV !== 'production') {
-    return true;
-  }
-
-  return false;
-}
+// Vérification asynchrone des ID Tokens Firebase (signature RS256) : elle doit
+// précéder toute lecture de isServerAdminUser(), y compris la gate /api/* ci-dessous.
+app.use(createAdminAuthContextMiddleware());
 
 // Authentication Middleware on /api/* when APP_API_KEY is configured
 app.use((req, res, next) => {
@@ -9570,15 +9504,19 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    let distPath = path.join(process.cwd(), 'dist');
-    if (!fs.existsSync(path.join(distPath, 'index.html'))) {
-      if (fs.existsSync(path.join(__dirname, 'index.html'))) {
-        distPath = __dirname;
-      } else if (fs.existsSync(path.join(process.cwd(), 'index.html'))) {
-        distPath = process.cwd();
-      }
-    }
-    app.use(express.static(distPath));
+    // Le bundle serveur vit dans build/ (hors racine statique) : on cherche donc
+    // le client dans dist/ relatif au cwd, puis relatif au dossier du bundle.
+    const staticCandidates = [
+      path.join(process.cwd(), 'dist'),
+      path.resolve(__dirname, '..', 'dist'),
+      path.join(process.cwd(), 'public'),
+      process.cwd(),
+    ];
+    const distPath = staticCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || staticCandidates[0];
+    // Le dossier servi ne doit jamais exposer le bundle serveur ni ses source maps
+    // (`server.cjs`, `server.cjs.map` contiendraient le code source complet).
+    app.use(createStaticShieldMiddleware());
+    app.use(express.static(distPath, { dotfiles: 'deny', index: 'index.html' }));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

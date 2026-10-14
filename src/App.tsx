@@ -1,17 +1,17 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CommandPalette } from './components/CommandPalette';
-import { OrchestratorView } from './components/OrchestratorView';
-import { ArenaView } from './components/ArenaView';
-import { AutonomousAgentView } from './components/AutonomousAgentView';
-import { ManusBrowserOperatorView } from './components/ManusBrowserOperatorView';
-import { ProjectAuditorView } from './components/ProjectAuditorView';
-import { CreativeStudioView } from './components/CreativeStudioView';
-import { VideoViralAnalyzerView } from './components/VideoViralAnalyzerView';
-import { ApiVaultView } from './components/ApiVaultView';
-import { BudgetAnalyticsView } from './components/BudgetAnalyticsView';
-import { PromptLibraryView } from './components/PromptLibraryView';
-import { NotesView } from './components/NotesView';
+
+
+
+
+
+
+
+
+
+
+
 import { ProfileModal } from './components/ProfileModal';
 import { ChangelogBlogModal } from './components/ChangelogBlogModal';
 import { MemoryManagerModal } from './components/MemoryManagerModal';
@@ -29,8 +29,8 @@ import { NexusVoiceOrbScreen } from './components/NexusVoiceOrbScreen';
 import { AudioTranscriberModal } from './components/AudioTranscriberModal';
 import { EnterpriseKnowledgeModal } from './components/EnterpriseKnowledgeModal';
 import { OriginalToolsHubModal } from './components/OriginalToolsHubModal';
-import { SkillsAcademyView } from './components/SkillsAcademyView';
-import { TechnicalAuditView } from './components/TechnicalAuditView';
+
+
 import { LaptekStudioNavigationDrawer } from './components/studio/LaptekStudioNavigationDrawer';
 import { LaptekMobileBottomBar } from './components/studio/LaptekMobileBottomBar';
 import {
@@ -38,8 +38,8 @@ import {
   StudioParametersState,
   DEFAULT_STUDIO_PARAMETERS,
 } from './components/studio/LaptekStudioParameterDrawer';
-import { GoogleStudioStructuredPromptView } from './components/studio/GoogleStudioStructuredPromptView';
-import { SunoAudioLtxStudioView } from './components/audioStudio/SunoAudioLtxStudioView';
+
+
 import { NexusTopBar } from './components/NexusTopBar';
 import { NexusOrbHomeView } from './components/NexusOrbHomeView';
 import { TokenEconomyView } from './components/TokenEconomyView';
@@ -83,6 +83,39 @@ import {
 // Clef de stockage localStorage strictement isolée par UID utilisateur
 // Empêche strictement tout partage de clés API ou de session entre différents comptes
 import { getUserStorageKey, getUserApiKeyStorageKey } from './lib/userStorageKeys';
+
+/* ------------------------------------------------------------------
+ * VUES D'ONGLET CHARGÉES À LA DEMANDE
+ * Chaque vue de studio (et ses dépendances lourdes : three, jspdf,
+ * pptxgenjs, html2canvas, @google/genai…) quitte le chunk d'entrée pour
+ * être téléchargée à la première ouverture de l'onglet. Le Hub (Alt + O),
+ * la palette (Ctrl + K) et la roue (Alt + R) restent statiques : les
+ * raccourcis doivent répondre instantanément.
+ * ------------------------------------------------------------------ */
+const OrchestratorView = React.lazy(() => import('./components/OrchestratorView').then((m) => ({ default: m.OrchestratorView })));
+const ArenaView = React.lazy(() => import('./components/ArenaView').then((m) => ({ default: m.ArenaView })));
+const AutonomousAgentView = React.lazy(() => import('./components/AutonomousAgentView').then((m) => ({ default: m.AutonomousAgentView })));
+const ManusBrowserOperatorView = React.lazy(() => import('./components/ManusBrowserOperatorView').then((m) => ({ default: m.ManusBrowserOperatorView })));
+const ProjectAuditorView = React.lazy(() => import('./components/ProjectAuditorView').then((m) => ({ default: m.ProjectAuditorView })));
+const CreativeStudioView = React.lazy(() => import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })));
+const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
+const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((m) => ({ default: m.ApiVaultView })));
+const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
+const PromptLibraryView = React.lazy(() => import('./components/PromptLibraryView').then((m) => ({ default: m.PromptLibraryView })));
+const NotesView = React.lazy(() => import('./components/NotesView').then((m) => ({ default: m.NotesView })));
+const SkillsAcademyView = React.lazy(() => import('./components/SkillsAcademyView').then((m) => ({ default: m.SkillsAcademyView })));
+const TechnicalAuditView = React.lazy(() => import('./components/TechnicalAuditView').then((m) => ({ default: m.TechnicalAuditView })));
+const GoogleStudioStructuredPromptView = React.lazy(() => import('./components/studio/GoogleStudioStructuredPromptView').then((m) => ({ default: m.GoogleStudioStructuredPromptView })));
+const SunoAudioLtxStudioView = React.lazy(() => import('./components/audioStudio/SunoAudioLtxStudioView').then((m) => ({ default: m.SunoAudioLtxStudioView })));
+
+/** Emplateur discret affiché pendant le téléchargement d'un studio. */
+const StudioChunkLoader: React.FC = () => (
+  <div className="flex h-full min-h-[320px] w-full items-center justify-center gap-3 p-8 text-center">
+    <span className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
+    <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-500">Chargement du studio…</span>
+  </div>
+);
+
 export { getUserStorageKey, getUserApiKeyStorageKey };
 
 export default function App() {
@@ -1427,6 +1460,7 @@ export default function App() {
                 : ''
             }`}
           >
+            <React.Suspense fallback={<StudioChunkLoader />}>
             {activeTab === 'home' && (
               <NexusOrbHomeView
                 conversation={currentConv}
@@ -1666,6 +1700,7 @@ export default function App() {
                 </button>
               </div>
             )}
+            </React.Suspense>
           </motion.div>
         </AnimatePresence>
       </div>

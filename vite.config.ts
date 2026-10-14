@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
+// Note: manualChunks ci-dessous est typé via (id: string) — Rollup accepte une fonction.
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
@@ -105,6 +106,32 @@ export default defineConfig(() => {
     },
     build: {
       target: 'es2022',
+      rollupOptions: {
+        output: {
+          /**
+           * Découpe honnête du bundle : les grosses bibliothèques sortent du
+           * chunk d'entrée unique (5,6 MB -> entrées parallèles et cache
+           * durable). Aucun `chunkSizeWarningLimit` n'est posé : le seuil
+           * d'alerte reste à 500 kB pour que la régression reste visible.
+           */
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            const p = id.replace(/\\/g, '/');
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(p)) return 'vendor-react';
+            if (/\/node_modules\/(three|@types\/three)\//.test(p)) return 'vendor-three';
+            if (/\/node_modules\/(firebase|@firebase)\//.test(p)) return 'vendor-firebase';
+            if (/\/node_modules\/@google\/genai\//.test(p)) return 'vendor-genai';
+            if (/\/node_modules\/(motion|framer-motion)\//.test(p)) return 'vendor-motion';
+            if (/\/node_modules\/lucide-react\//.test(p)) return 'vendor-icons';
+            if (/\/node_modules\/(jspdf|html2canvas|dompurify|canvg)\//.test(p)) return 'vendor-pdf';
+            if (/\/node_modules\/(pptxgenjs|jszip)\//.test(p)) return 'vendor-office';
+            if (/\/node_modules\/(prismjs|refractor|react-syntax-highlighter)\//.test(p)) return 'vendor-code';
+            if (/\/node_modules\/(react-markdown|remark\S*|micromark\S*|unified|unist\S*|mdast\S*|hast\S*|vfile\S*|character-entities\S*|decode-named-character-reference|property-information|space-separated-tokens|comma-separated-tokens|html-url-attributes|trim-lines|bail|is-plain-obj|zwitch|longest-streak)\//.test(p)) return 'vendor-markdown';
+            if (/\/node_modules\/(canvas-confetti|qs|zod)\//.test(p)) return 'vendor-misc';
+            return undefined;
+          },
+        },
+      },
     },
     server: {
       host: '0.0.0.0',

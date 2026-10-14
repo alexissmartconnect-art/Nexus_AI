@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { initSecurityShield } from './lib/securityShield';
+import { installServerIdentityFetch } from './lib/serverIdentity';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './lib/firebase';
 import { LaptekThemeProvider } from './context/LaptekThemeContext';
 import { TaskActivityProvider } from './context/TaskActivityContext';
 // Nettoyer les Service Workers en développement ou enregistrer en production
@@ -22,6 +25,14 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 
 // Activer le bouclier de sécurité anti-copie & anti-piratage
 initSecurityShield();
+
+// Le cockpit prouve son identité administrateur avec un Firebase ID Token signé
+// (le serveur vérifie la signature) : le jeton est ajouté à tous les /api/*.
+installServerIdentityFetch();
+onAuthStateChanged(auth, () => {
+  // Changement de session -> le cache de jeton doit être invalidé.
+  void import('./lib/serverIdentity').then((m) => m.clearServerIdTokenCache());
+});
 
 interface ErrorBoundaryProps {
   children: ReactNode;
