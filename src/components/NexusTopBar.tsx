@@ -1,3 +1,6 @@
+import { useToolLauncher } from '../hooks/useToolLauncher';
+import { describeToolError, ToolAction, ToolNavigation } from '../lib/toolLauncher';
+import { ToolFeedback } from './tools/ToolFeedback';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Sparkles,
@@ -44,7 +47,7 @@ import { ShortcutKey } from './tools/ToolVisualAtoms';
 
 export interface NexusTopBarProps {
   activeTab: string;
-  onNavigateTab: (tab: string) => void;
+  onNavigateTab: ToolNavigation;
   apiKeys: ApiKeyRecord[];
   isVaultLocked: boolean;
   onToggleVaultLock: () => void;
@@ -55,8 +58,8 @@ export interface NexusTopBarProps {
   onOpenSettings: () => void;
   onOpenCloudDiagnostic?: () => void;
   onOpenSidebar?: () => void;
-  onOpenTranscriber?: () => void;
-  onOpenJarvis?: () => void;
+  onOpenTranscriber?: ToolAction;
+  onOpenJarvis?: ToolAction;
   onOpenToolsHub?: () => void;
   isProcessing?: boolean;
   isImmersiveMode?: boolean;
@@ -93,6 +96,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   const [dropdownFunction, setDropdownFunction] = useState<ToolFunctionId | 'all'>('all');
   const [dropdownSearch, setDropdownSearch] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState<string | null>(null);
   const toolsDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -104,14 +108,17 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   }, []);
 
   const toggleFullscreen = async () => {
+    setFullscreenError(null);
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
       } else {
         await document.exitFullscreen();
       }
-    } catch {
-      setIsFullscreen((prev) => !prev);
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    } catch (cause) {
+      setFullscreenError(`Plein écran indisponible : ${describeToolError(cause)}`);
+      return;
     }
     if (onToggleImmersiveMode) onToggleImmersiveMode();
   };
@@ -157,19 +164,8 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
   const activeToolSpec = SYSTEM_TOOLS_CATALOG.find((t) => t.target === activeTab);
   const ActiveToolIcon = activeToolSpec ? activeToolSpec.icon : LayoutGrid;
 
-  const handleSelectTool = (tool: SystemToolRecord) => {
-    setIsToolsDropdownOpen(false);
-    toolPrefs.registerUsage(tool.id);
-    if (tool.actionType === 'modal') {
-      if (tool.target === 'orb_voice' && onOpenJarvis) {
-        onOpenJarvis();
-      } else if (tool.target === 'transcriber' && onOpenTranscriber) {
-        onOpenTranscriber();
-      }
-    } else {
-      onNavigateTab(tool.target);
-    }
-  };
+  const launcher = useToolLauncher({ onNavigate: onNavigateTab, onOpenJarvis, onOpenTranscriber }, () => setIsToolsDropdownOpen(false));
+  const handleSelectTool = (tool: SystemToolRecord) => launcher.launch(tool.id);
 
   /**
    * Ligne d'outil compacte du dropdown : icône thémée, nom, badge fonction,
@@ -237,6 +233,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
           : 'border-slate-200 bg-white/95 text-slate-800 shadow-xs'
       }`}
     >
+      <ToolFeedback error={fullscreenError} />
       <div className="mx-auto flex h-14 w-full items-center justify-between px-3 sm:px-6 max-w-7xl">
         {/* BRAND & LOGO */}
         <div className="flex items-center gap-2 sm:gap-3">
@@ -372,6 +369,7 @@ export const NexusTopBar: React.FC<NexusTopBarProps> = ({
                         : 'border-slate-200 bg-white/98 backdrop-blur-2xl shadow-slate-400/20 text-slate-800'
                     }`}
                   >
+                    <ToolFeedback error={launcher.error || toolPrefs.error} pending={launcher.pending} />
                     {/* Header */}
                     <div className={`flex items-center justify-between px-1 py-1 border-b pb-2 mb-2.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
                       <div className="flex items-center gap-2">

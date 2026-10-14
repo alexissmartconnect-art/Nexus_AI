@@ -131,7 +131,86 @@ supérieure affichent exactement les mêmes outils, les mêmes badges et les mê
 - **Antisèche raccourcis** : panneau dépliable listant les raccourcis globaux et les 16 lancements directs.
 - **Thème clair / sombre** : toutes ces surfaces suivent le thème Laptek actif (`Alt + T`).
 - **Navigation clavier complète** : `↑` `↓` pour parcourir, `Entrée` pour ouvrir, `Échap` pour fermer,
-  une lettre seule (Hub ouvert) ou `Alt + lettre` (partout) pour lancer l'outil.
+  une lettre seule (Hub ouvert) ou `Alt + lettre` (hors saisie) pour lancer l'outil.
+
+---
+
+## 🛠️ Fiabilité du lancement des outils
+
+Les raccourcis globaux, le Hub, la palette, la roue et le sélecteur de la barre supérieure
+utilisent le même lanceur : `src/lib/toolLauncher.ts` et `src/hooks/useToolLauncher.ts`.
+
+- **Aucun faux succès** : une destination inconnue, un gestionnaire absent, un refus ou
+  une exception affiche une erreur française avec sa cause, sans fermer le menu ni
+  ajouter l'outil aux récents. Aucun repli silencieux vers l'accueil.
+- **Asynchronisme réel** : la navigation est attendue avant l'historisation et la fermeture.
+  Les doubles clics pendant une ouverture sont ignorés sur la surface concernée.
+- **Portée du résultat** : ouvrir un studio signifie que son gestionnaire a accepté la
+  navigation, **pas** qu'une génération média ou une API distante a réussi.
+- **Historique indisponible** : si l'ouverture est acceptée mais le stockage échoue,
+  un avertissement distinct reste visible et le menu est conservé. Pas de récent fictif.
+- **Plein écran** : un refus de l'API navigateur conserve l'état réel et affiche sa cause ;
+  il ne déclenche pas artificiellement le mode immersif.
+
+### Contrat pour intégrer un outil
+
+```ts
+const result = await launchTool('arena', {
+  onNavigate: async (target) => {
+    // Effectuer la vraie navigation. Retourner false pour refuser,
+    // ou lever une erreur avec sa cause. Ne jamais simuler une ouverture.
+    await ouvrirDestination(target);
+  },
+});
+
+if (result.ok === false) afficherErreur(result.error);
+else if (result.warning) afficherAvertissement(result.warning);
+```
+
+Les gestionnaires acceptent `void` ou `true` (navigation acceptée), `false` (refus),
+ainsi que leurs promesses. Toute autre valeur est rejetée. Les identifiants et destinations
+sont résolus dans le catalogue canonique, jamais à partir d'une cible externe.
+
+### Garde-fous clavier
+
+`src/lib/toolKeyboard.ts` ignore les événements déjà consommés, les répétitions, la
+composition IME (dont le code 229), AltGraph et les combinaisons de modificateurs non prévues.
+Les raccourcis globaux respectent les champs de saisie, les sélecteurs, les éditeurs
+`contenteditable` et les champs ARIA, y compris dans un Shadow DOM ouvert. La touche
+logique du clavier est utilisée, sans repli sur la position physique `KeyX`.
+
+Dans le Hub et la palette, les flèches et Entrée naviguent depuis leur propre recherche.
+Les boutons, favoris, liens et autres champs conservent leur comportement natif.
+Les cartes du Hub sont accessibles par Tab puis Entrée/Espace. Échap ferme le menu
+sans interférer avec la composition. Les frappes clavier ne sont plus journalisées.
+
+### Préférences locales validées
+
+Les clés restent compatibles : `nexus_tools_favorites_v1`, `nexus_tools_recents_v1`,
+`nexus_tools_layout_v1`. Les lectures filtrent les types invalides, les identifiants inconnus
+et les doublons ; les récents sont bornés à six **à la lecture comme à l'écriture**.
+Les modes de regroupement, tri, densité et le booléen de l'antisèche sont validés.
+Un JSON corrompu ou un stockage illisible revient aux valeurs par défaut sans planter.
+Une écriture refusée affiche une erreur, sans afficher un favori prétendument enregistré.
+Les composants se synchronisent après persistance et via les événements `storage`.
+Le tri « catalogue » restaure l'ordre canonique, même après un filtrage alphabétique.
+
+### Vérification locale
+
+```bash
+npm install --no-audit --no-fund
+./node_modules/.bin/tsc --noEmit
+# Dans un autre terminal : npm run dev (serveur :3000 pour pythonVideoAgent)
+npm test
+npm run build
+```
+
+Les tests couvrent les 16 destinations dans les quatre menus DOM, leur résolution clavier,
+les gestionnaires absents/refusés, les erreurs synchrones et asynchrones, les doubles clics,
+la composition, les préférences corrompues et les erreurs de stockage. Le harnais jsdom
+dispatche les touches sur l'élément focalisé et sépare les interactions avec `act`.
+Les tests vidéo peuvent être explicitement ignorés si NumPy/Pillow ou FFmpeg sont absents ;
+`STRICT_VIDEO_DEPS=1` exige ces dépendances. Ces skips ne prouvent pas un rendu vidéo réussi.
 
 ---
 

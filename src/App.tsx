@@ -47,8 +47,9 @@ import { CloudSessionDiagnosticModal } from './components/CloudSessionDiagnostic
 import { LaptekLogoIcon } from './components/LaptekLogoIcon';
 import { getOrchestratorLeadModel, getStoredApiKeysFromStorage } from './lib/pricing';
 import { useLaptekTheme } from './context/LaptekThemeContext';
-import { findToolByShortcutKey, formatToolShortcut, SystemToolRecord } from './lib/toolsCatalog';
-import { pushRecentToolId } from './lib/toolPreferences';
+import { resolveGlobalToolShortcut } from './lib/toolKeyboard';
+import { useToolLauncher } from './hooks/useToolLauncher';
+import { ToolFeedback } from './components/tools/ToolFeedback';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   auth,
@@ -198,9 +199,15 @@ export default function App() {
     }
   }, []);
 
+  const [navigationError, setNavigationError] = useState<string | null>(null);
+
   // Centralized tab normalization & navigation handler
   const handleNavigateTab = useCallback((rawTab: string) => {
-    if (!rawTab) return;
+    setNavigationError(null);
+    if (!rawTab) {
+      setNavigationError('Navigation impossible : destination vide.');
+      return false;
+    }
     if (rawTab === 'live' || rawTab === 'preview') {
       setActiveTab('orchestrator');
       setTimeout(() => {
@@ -316,6 +323,8 @@ export default function App() {
       return;
     }
     if (rawTab === 'tools_hub' || rawTab === 'tools' || rawTab === 'hub') {
+      setIsCommandPaletteOpen(false);
+      setIsRadialWheelOpen(false);
       setIsToolsHubOpen(true);
       return;
     }
@@ -344,10 +353,14 @@ export default function App() {
       return;
     }
     if (rawTab === 'radial_wheel' || rawTab === 'radial') {
+      setIsToolsHubOpen(false);
+      setIsCommandPaletteOpen(false);
       setIsRadialWheelOpen(true);
       return;
     }
     if (rawTab === 'command_palette' || rawTab === 'palette') {
+      setIsToolsHubOpen(false);
+      setIsRadialWheelOpen(false);
       setIsCommandPaletteOpen(true);
       return;
     }
@@ -362,141 +375,81 @@ export default function App() {
     if (rawTab === 'admin_subscriptions' || rawTab === 'admin') {
       if (isUserAdmin(currentUser?.email)) {
         setIsAdminSubModalOpen(true);
+        return;
       }
-      return;
+      setNavigationError('Navigation refusée : droits administrateur requis.');
+      return false;
     }
     if (rawTab === 'knowledge' || rawTab === 'enterprise' || rawTab === 'laptek') {
       if (isUserAdmin(currentUser?.email)) {
         setIsKnowledgeModalOpen(true);
+        return;
       }
-      return;
+      setNavigationError('Navigation refusée : droits administrateur requis.');
+      return false;
     }
 
-    if (tabMap[rawTab]) {
+    if (Object.hasOwn(tabMap, rawTab)) {
       setActiveTab(tabMap[rawTab]);
       return;
     }
 
-    const resolved = tabMap[rawTab] || 'home';
-    setActiveTab(resolved);
+    setNavigationError(`Navigation impossible : destination inconnue « ${rawTab} ».`);
+    return false;
   }, [currentUser]);
 
-  /**
-   * Lanceur unique des outils du catalogue : utilisé par les raccourcis clavier
-   * globaux (Alt + lettre). Ferme les overlays, journalise l'usage réel dans
-   * « outils récents » et route vers l'onglet ou la modale cible.
-   */
-  const launchCatalogTool = useCallback((tool: SystemToolRecord) => {
+  const closeToolMenus = useCallback(() => {
     setIsCommandPaletteOpen(false);
     setIsRadialWheelOpen(false);
     setIsToolsHubOpen(false);
-    pushRecentToolId(tool.id);
+  }, []);
+  const catalogLauncher = useToolLauncher({
+    onNavigate: handleNavigateTab,
+    onOpenJarvis: () => setIsJarvisVoiceOpen(true),
+    onOpenTranscriber: () => setIsTranscriberOpen(true),
+  }, closeToolMenus);
 
-    if (tool.actionType === 'modal') {
-      if (tool.target === 'orb_voice') {
-        setIsJarvisVoiceOpen(true);
-      } else if (tool.target === 'transcriber') {
-        setIsTranscriberOpen(true);
-      }
-      return;
-    }
-    handleNavigateTab(tool.target);
-    console.log(
-      `%c⚡ [GlobalShortcuts] ${formatToolShortcut(tool)} -> ${tool.name}`,
-      'color: #22d3ee; font-weight: bold;'
-    );
-  }, [handleNavigateTab]);
-
-  // Global Keyboard Shortcuts (Ctrl+K palette, Alt+O hub, Alt+R roue, Alt+T thème, Alt+lettre outil)
+  // Un seul menu de lancement à la fois, aucune interception pendant la saisie.
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
-      const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
-      const target = e.target as HTMLElement | null;
-      const targetTag = target?.tagName || 'UNKNOWN';
-      const targetId = target?.id || target?.className?.toString().slice(0, 30) || 'none';
-
-      // Log detailed debugging information if any modifier is pressed
-      if (hasModifier || e.key === 'Escape') {
-        console.log(
-          `%c⌨️ [GlobalShortcuts Debug] Key: "${e.key}" | Code: "${e.code}" | Modifiers: [${[
-            e.ctrlKey ? 'Ctrl' : '',
-            e.metaKey ? 'Cmd/Meta' : '',
-            e.altKey ? 'Alt' : '',
-            e.shiftKey ? 'Shift' : '',
-          ].filter(Boolean).join('+') || 'None'}] | Target: <${targetTag}> (id/class: ${targetId})`,
-          'color: #38bdf8; font-weight: bold; background: #0f172a; padding: 2px 6px; border-radius: 4px;'
-        );
-      }
-
-      // 1. Cmd/Ctrl + K => Command Palette
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')) {
-        e.preventDefault();
-        e.stopPropagation();
-        console.log('%c✨ [GlobalShortcuts] Déclenchement: Cmd/Ctrl + K -> Bascule Command Palette', 'color: #10b981; font-weight: bold;');
-        setIsCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      // 2. Alt + R => Radial Action Wheel
-      if (e.altKey && (e.key === 'r' || e.key === 'R' || e.code === 'KeyR')) {
-        e.preventDefault();
-        e.stopPropagation();
-        console.log('%c🎡 [GlobalShortcuts] Déclenchement: Alt + R -> Bascule Roue Radiale', 'color: #f59e0b; font-weight: bold;');
-        setIsRadialWheelOpen((prev) => !prev);
-        return;
-      }
-
-      // 3. Alt + O => Original Tools Hub
-      if (e.altKey && (e.key === 'o' || e.key === 'O' || e.code === 'KeyO')) {
-        e.preventDefault();
-        e.stopPropagation();
-        console.log('%c⚡ [GlobalShortcuts] Déclenchement: Alt + O -> Bascule Hub Outils Originaux', 'color: #8b5cf6; font-weight: bold;');
-        setIsToolsHubOpen((prev) => !prev);
-        return;
-      }
-
-      // 4. Alt + T => Bascule du thème visuel (clair / sombre)
-      if (e.altKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) {
-        e.preventDefault();
-        e.stopPropagation();
-        console.log('%c🎨 [GlobalShortcuts] Déclenchement: Alt + T -> Bascule thème clair/sombre', 'color: #f59e0b; font-weight: bold;');
+      const shortcut = resolveGlobalToolShortcut(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (shortcut.kind === 'tool') {
+        void catalogLauncher.launch(shortcut.toolId);
+      } else if (shortcut.kind === 'theme') {
         toggleTheme();
-        return;
-      }
-
-      // 5. Alt + <lettre> => Lancement direct d'un outil du catalogue
-      //    (source de vérité : SYSTEM_TOOLS_CATALOG, aucun doublon codé en dur)
-      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[a-zA-Z]$/.test(e.key)) {
-        // Alt + O (hub) et Alt + R (roue radiale) sont déjà traités ci-dessus.
-        const matchedTool = findToolByShortcutKey(e.key);
-        if (matchedTool) {
-          e.preventDefault();
-          e.stopPropagation();
-          launchCatalogTool(matchedTool);
-          return;
-        }
-      }
-
-      // 6. Escape => Close any global modal if open
-      if (e.key === 'Escape') {
+      } else if (shortcut.kind === 'palette') {
+        setIsCommandPaletteOpen((prev) => !prev);
+        setIsRadialWheelOpen(false);
+        setIsToolsHubOpen(false);
+      } else if (shortcut.kind === 'hub') {
+        setIsToolsHubOpen((prev) => !prev);
         setIsCommandPaletteOpen(false);
         setIsRadialWheelOpen(false);
+      } else if (shortcut.kind === 'radial') {
+        setIsRadialWheelOpen((prev) => !prev);
+        setIsCommandPaletteOpen(false);
         setIsToolsHubOpen(false);
       }
     };
 
     const handleOpenCommandPaletteEvent = () => {
       console.log('%c✨ [Event] cockpit_open_command_palette reçu', 'color: #10b981;');
+      closeToolMenus();
       setIsCommandPaletteOpen(true);
     };
 
     const handleOpenRadialWheelEvent = () => {
       console.log('%c🎡 [Event] cockpit_open_radial_wheel reçu', 'color: #f59e0b;');
+      closeToolMenus();
       setIsRadialWheelOpen(true);
     };
 
     const handleOpenToolsHubEvent = () => {
       console.log('%c⚡ [Event] cockpit_open_tools_hub reçu', 'color: #8b5cf6;');
+      closeToolMenus();
       setIsToolsHubOpen(true);
     };
 
@@ -522,8 +475,7 @@ export default function App() {
       window.removeEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
       window.removeEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
     };
-    // toggleTheme & launchCatalogTool : dépendances réelles des raccourcis globaux
-  }, [toggleTheme, launchCatalogTool]);
+  }, [toggleTheme, catalogLauncher.launch, closeToolMenus, handleNavigateTab]);
 
   // Profiles State
   const [profiles, setProfiles] = useState<Profile[]>(() => {
@@ -1428,6 +1380,9 @@ export default function App() {
           : 'bg-slate-50 text-slate-900 selection:bg-amber-500/20 selection:text-amber-900'
       }`}
     >
+      <div className="fixed left-1/2 top-2 z-[100] w-full max-w-xl -translate-x-1/2">
+        <ToolFeedback error={catalogLauncher.error || navigationError} pending={catalogLauncher.pending} />
+      </div>
       {/* Nexus AI Focused TopBar */}
       <NexusTopBar
         activeTab={activeTab}
@@ -1444,7 +1399,7 @@ export default function App() {
         onOpenSidebar={() => setIsStudioNavOpen(true)}
         onOpenTranscriber={() => setIsTranscriberOpen(true)}
         onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
-        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
         isImmersiveMode={isImmersiveMode}
         onToggleImmersiveMode={() => setIsImmersiveMode((prev) => !prev)}
       />
@@ -1515,8 +1470,8 @@ export default function App() {
                 isAdmin={isAdmin}
                 userEmail={currentUser?.email || undefined}
                 onOpenOrb={() => handleNavigateTab('home')}
-                onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-                onOpenRadialWheel={() => setIsRadialWheelOpen(true)}
+                onOpenCommandPalette={() => { closeToolMenus(); setIsCommandPaletteOpen(true); }}
+                onOpenRadialWheel={() => { closeToolMenus(); setIsRadialWheelOpen(true); }}
               />
             )}
 
@@ -1784,7 +1739,7 @@ export default function App() {
         onSelectModel={(modelId) => handleInjectToOrchestrator('', modelId)}
         onOpenTranscriber={() => setIsTranscriberOpen(true)}
         onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
-        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
         isAdmin={isAdmin}
       />
 
@@ -1793,8 +1748,8 @@ export default function App() {
         isOpen={isRadialWheelOpen}
         onClose={() => setIsRadialWheelOpen(false)}
         onNavigate={handleNavigateTab}
-        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenCommandPalette={() => { closeToolMenus(); setIsCommandPaletteOpen(true); }}
+        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
         onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
         onOpenTranscriber={() => setIsTranscriberOpen(true)}
         onOpenKnowledge={() => setIsKnowledgeModalOpen(true)}
@@ -1956,7 +1911,7 @@ export default function App() {
         onOpenParamsDrawer={() => setIsStudioParamsOpen(true)}
         onOpenSidebar={() => setIsStudioNavOpen(true)}
         onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
-        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
       />
 
       {/* NEXUS AI 3D Holographic Fullscreen Immersive Voice Orb (Mobile-First) */}
@@ -1970,7 +1925,7 @@ export default function App() {
         selectedModel={studioParams.modelId}
         userEmail={currentUser?.email || undefined}
         onNavigateTab={handleNavigateTab}
-        onOpenToolsHub={() => setIsToolsHubOpen(true)}
+        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
       />
 
       {/* Hub Central de tous les Outils d'Origine (Raccourci Alt + O) */}

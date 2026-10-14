@@ -1,3 +1,7 @@
+import { useToolLauncher } from '../hooks/useToolLauncher';
+import { ToolAction, ToolNavigation } from '../lib/toolLauncher';
+import { ToolFeedback } from './tools/ToolFeedback';
+import { shouldIgnoreToolKey, hasToolKeyModifier } from '../lib/toolKeyboard';
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -30,13 +34,13 @@ import { useLaptekTheme } from '../context/LaptekThemeContext';
 interface RadialMenuModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onNavigate: (tab: string) => void;
+  onNavigate: ToolNavigation;
   onOpenCommandPalette: () => void;
   activeTab: string;
   isAdmin?: boolean;
   onOpenToolsHub?: () => void;
-  onOpenJarvis?: () => void;
-  onOpenTranscriber?: () => void;
+  onOpenJarvis?: ToolAction;
+  onOpenTranscriber?: ToolAction;
   onOpenKnowledge?: () => void;
 }
 
@@ -67,7 +71,10 @@ export const RadialActionWheelModal: React.FC<RadialMenuModalProps> = ({
   // Close on Escape
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) onClose();
+      if (!shouldIgnoreToolKey(e) && !hasToolKeyModifier(e) && e.key === 'Escape' && isOpen) {
+        e.preventDefault();
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
@@ -86,18 +93,8 @@ export const RadialActionWheelModal: React.FC<RadialMenuModalProps> = ({
     })).filter((section) => section.tools.length > 0);
   }, [filteredTools]);
 
-  const handleLaunch = (tool: SystemToolRecord) => {
-    prefs.registerUsage(tool.id);
-    onClose();
-    requestAnimationFrame(() => {
-      if (tool.actionType === 'modal') {
-        if (tool.target === 'orb_voice' && onOpenJarvis) onOpenJarvis();
-        else if (tool.target === 'transcriber' && onOpenTranscriber) onOpenTranscriber();
-        return;
-      }
-      onNavigate(tool.target);
-    });
-  };
+  const launcher = useToolLauncher({ onNavigate, onOpenJarvis, onOpenTranscriber }, onClose);
+  const handleLaunch = (tool: SystemToolRecord) => launcher.launch(tool.id);
 
   return (
     <AnimatePresence>
@@ -120,6 +117,7 @@ export const RadialActionWheelModal: React.FC<RadialMenuModalProps> = ({
             onClick={(e) => e.stopPropagation()}
             id="radialActionWheelModalCard"
           >
+            <ToolFeedback error={launcher.error || prefs.error} pending={launcher.pending} />
             {/* Header */}
             <div className={`mb-3 flex items-center justify-between border-b pb-3 sm:pb-4 ${surface.divider}`}>
               <div className="flex items-center gap-3">
