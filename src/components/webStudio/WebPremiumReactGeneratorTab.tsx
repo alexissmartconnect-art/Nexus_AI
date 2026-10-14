@@ -192,7 +192,11 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
       setGeneratedFiles(result.updatedFiles);
       if (result.updatedFiles.length > 0) {
-        setSelectedFilePath('src/App.tsx');
+        const entry =
+          result.updatedFiles.find((f) => /(^|\/)App\.(tsx|jsx|ts|js)$/.test(f.path)) ||
+          result.updatedFiles.find((f) => /(^|\/)main\.(tsx|jsx|ts|js)$/.test(f.path)) ||
+          result.updatedFiles[0];
+        setSelectedFilePath(entry.path);
       }
       setGenerationLogs((prev) => [...prev, '✅ Squelette de site web premium généré avec succès !']);
     } catch (err: any) {
@@ -834,10 +838,26 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                       sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
                       className="w-full h-full border-0 bg-[#07090e]"
                     />
-                  ) : (
+                  ) : isGenerating ? (
                     <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-500">
                       <RefreshCw className="h-8 w-8 animate-spin text-amber-500 mb-3" />
-                      <p className="text-xs">Chargement de l’aperçu interactif...</p>
+                      <p className="text-xs">Génération du projet en cours...</p>
+                    </div>
+                  ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-500">
+                      <Sparkles className="h-8 w-8 text-amber-500 mb-3" />
+                      <p className="text-xs mb-1 font-semibold text-slate-300">Aucun projet généré pour l’instant</p>
+                      <p className="text-[11px] mb-4 max-w-sm">
+                        Configurez votre site ci-dessus puis lancez la génération. En cas d’échec,
+                        le journal affiche l’erreur réelle — aucun contenu de remplacement n’est fabriqué.
+                      </p>
+                      <button
+                        onClick={handleStartGeneration}
+                        className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-black font-bold text-xs shadow-lg hover:scale-105 transition-all cursor-pointer"
+                      >
+                        <Rocket className="h-4 w-4" />
+                        Générer mon site React
+                      </button>
                     </div>
                   )}
                 </div>

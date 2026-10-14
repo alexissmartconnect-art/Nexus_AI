@@ -6,6 +6,7 @@ import {
   SpecializedAgentRole,
 } from './webStudioTypes';
 import { VisualSelection } from '../../lib/visualInspectorTypes';
+import { parseFilesFromAiResponse } from './webStudioParser';
 
 export interface MultiAgentExecutionResult {
   updatedFiles: WebProjectFile[];
@@ -328,77 +329,22 @@ Orchestre la production, intègre les modules haut de gamme demandés et génèr
 
   let responseText = aiResult.text || '';
 
-  // Parser helper
+  // Parseur partagé (webStudioParser) — délimiteurs END FILE lenients et replis robustes.
   const parseFilesFromResponse = (text: string) => {
-    const filesMap = new Map<string, string>();
-    const modPaths: string[] = [];
-
-    const cleanFileContent = (content: string) => {
-      return content
-        .replace(/^\s*=== FILE:\s*[^\n\r]+?\s*===\s*/i, '')
-        .replace(/\s*=== END FILE(?::\s*[^\n\r]+?)?\s*===\s*$/i, '')
-        .replace(/^\s*<!--\s*FILE:\s*[^\n\r]+?\s*-->\s*/i, '')
-        .replace(/^\s*\/\*\s*FILE:\s*[^\n\r]+?\s*\*\/\s*/i, '')
-        .trim();
-    };
-
-    const fileBlockRegex = /=== FILE:\s*([^\n\r]+?)\s*===([\s\S]*?)(?=(?:=== FILE:|$|=== END FILE|=== MOA PLAN|=== SUMMARY))/gi;
-    let fileMatch;
-    while ((fileMatch = fileBlockRegex.exec(text)) !== null) {
-      const rawPath = fileMatch[1].trim().replace(/^['"`\s]+|['"`\s]+$/g, '');
-      let content = cleanFileContent(fileMatch[2].trim());
-      if (rawPath && content) {
-        filesMap.set(rawPath, content);
-        if (!modPaths.includes(rawPath)) modPaths.push(rawPath);
-      }
-    }
-
-    if (filesMap.size === 0) {
-      const mdBlockRegex = /```(?:[a-zA-Z0-9_\-]+)?(?:\s*[:=]\s*|\s+filename=|\s+)?([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9]+)?\n([\s\S]*?)```/gi;
-      let mdMatch;
-      while ((mdMatch = mdBlockRegex.exec(text)) !== null) {
-        let blockPath = (mdMatch[1] || '').trim().replace(/^['"`\s]+|['"`\s]+$/g, '');
-        let blockContent = mdMatch[2].trim();
-
-        if (!blockPath) {
-          const commentFileMatch = blockContent.match(/^(?:<!--|\/\*|\/\/)\s*(?:FILE:\s*)?([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9]+)\s*(?:-->|\*\/)?/i);
-          if (commentFileMatch && commentFileMatch[1]) {
-            blockPath = commentFileMatch[1].trim();
-          }
-        }
-
-        if (!blockPath) {
-          if (blockContent.includes('<!DOCTYPE html>') || blockContent.includes('<html')) {
-            blockPath = 'index.html';
-          } else if (blockContent.includes('{') && (blockContent.includes('color:') || blockContent.includes('margin:') || blockContent.includes('@apply') || blockContent.includes('@tailwind'))) {
-            blockPath = 'style.css';
-          } else if (blockContent.includes('document.') || blockContent.includes('window.') || blockContent.includes('addEventListener') || blockContent.includes('function ') || blockContent.includes('const ')) {
-            blockPath = 'script.js';
-          }
-        }
-
-        blockContent = cleanFileContent(blockContent);
-        if (blockPath && blockContent) {
-          filesMap.set(blockPath, blockContent);
-          if (!modPaths.includes(blockPath)) modPaths.push(blockPath);
-        }
-      }
-    }
-
-    if (filesMap.size === 0 && text.includes('<!DOCTYPE html>')) {
-      const htmlStartIndex = text.indexOf('<!DOCTYPE html>');
-      const htmlEndIndex = text.lastIndexOf('</html>');
-      if (htmlStartIndex !== -1 && htmlEndIndex !== -1 && htmlEndIndex > htmlStartIndex) {
-        const rawHtml = text.substring(htmlStartIndex, htmlEndIndex + 7).trim();
-        filesMap.set('index.html', rawHtml);
-        modPaths.push('index.html');
-      }
-    }
-
-    return { filesMap, modPaths };
+    const { files, paths } = parseFilesFromAiResponse(text);
+    return { filesMap: files, modPaths: paths };
   };
 
   let { filesMap: updatedFilesMap, modPaths: modifiedPaths } = parseFilesFromResponse(responseText);
+
+  if (updatedFilesMap.size === 0) {
+    // Charte Zero-Mock : jamais de "projet validé" sans modification réelle.
+    throw new Error(
+      "L'IA n'a renvoyé aucun fichier exploitable pour cette demande. " +
+        'Aucune modification fictive n\'a été appliquée (politique zéro simulacre). ' +
+        'Reformulez la demande, ou vérifiez le modèle sélectionné et votre quota d\'API.'
+    );
+  }
 
   // Transition to Real Testing step
   currentSteps = currentSteps.map((s) => {
