@@ -9560,6 +9560,11 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        // Développement uniquement : l'application est servie derrière un hôte
+        // proxyé (aperçu navigateur, tunnel). `true` désactive la vérification
+        // d'hôte de Vite ; en production le build statique est servi
+        // directement par Express, sans middleware Vite.
+        allowedHosts: true,
       },
       appType: 'spa',
     });

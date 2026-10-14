@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { useLaptekTheme } from '../../context/LaptekThemeContext';
 import { LaptekLogoIcon } from '../LaptekLogoIcon';
+import { SYSTEM_TOOLS_CATALOG } from '../../lib/toolsCatalog';
+import { ShortcutKey } from '../tools/ToolVisualAtoms';
 
 interface NavItem {
   id: string;
@@ -158,6 +160,57 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
       description: 'Configuration globale, profils et gestion de session',
     },
   ];
+
+  /**
+   * Rendu unique d'une entrée du tiroir : libellé, badge, description et
+   * raccourci clavier récupéré depuis le catalogue (source de vérité).
+   */
+  const renderDrawerItem = (item: NavItem, iconColorClass: string) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    const toolSpec = SYSTEM_TOOLS_CATALOG.find((tool) => tool.target === item.id);
+    const tooltip = [item.description || toolSpec?.shortDescription, toolSpec?.themeLabel]
+      .filter(Boolean)
+      .join(' — ');
+
+    return (
+      <button
+        key={item.id}
+        onClick={() => handleSelectTab(item.id)}
+        title={tooltip || item.label}
+        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-all cursor-pointer ${
+          isActive
+            ? isDark
+              ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
+              : 'bg-amber-500 text-white font-bold shadow-xs'
+            : isDark
+            ? 'text-slate-300 hover:bg-white/5 hover:text-white'
+            : 'text-slate-700 hover:bg-slate-100'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Icon className={`h-4 w-4 shrink-0 ${iconColorClass}`} />
+          <span className="truncate">{item.label}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {toolSpec?.shortcut && <ShortcutKey shortcut={toolSpec.shortcut} isDark={isDark} />}
+          {item.badge && (
+            <span
+              className={`rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                isActive
+                  ? 'bg-white/20 text-white'
+                  : isDark
+                  ? 'bg-white/10 text-slate-400'
+                  : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {item.badge}
+            </span>
+          )}
+        </div>
+      </button>
+    );
+  };
 
   const handleSelectTab = (id: string) => {
     if (id === 'settings') {
@@ -303,43 +356,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
             <span className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Espace Principal
             </span>
-            {mainPromptItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectTab(item.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition-all cursor-pointer ${
-                    isActive
-                      ? isDark
-                        ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
-                        : 'bg-amber-500 text-white font-bold shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 text-amber-400" />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      className={`rounded px-1.5 py-0.2 text-[9px] font-bold ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : isDark
-                          ? 'bg-white/10 text-slate-400'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {mainPromptItems.map((item) => renderDrawerItem(item, 'text-amber-400'))}
           </div>
 
           {/* Section 2: Apps & Builder (Google Studio Apps Hub) */}
@@ -350,43 +367,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
               </span>
               <span className="text-[9px] text-amber-400 font-bold font-mono">/apps</span>
             </div>
-            {appItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectTab(item.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition-all cursor-pointer ${
-                    isActive
-                      ? isDark
-                        ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
-                        : 'bg-amber-500 text-white font-bold shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 truncate">
-                    <Icon className="h-4 w-4 text-emerald-400 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      className={`rounded px-1.5 py-0.2 text-[9px] font-bold shrink-0 ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : isDark
-                          ? 'bg-white/10 text-slate-400'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {appItems.map((item) => renderDrawerItem(item, 'text-emerald-400'))}
           </div>
 
           {/* Section 3: Ingénierie & Outils Avancés (Few-Shot, Arène, Agent, etc.) */}
@@ -394,43 +375,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
             <span className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Ingénierie &amp; Outils Avancés
             </span>
-            {advancedEngineeringItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectTab(item.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition-all cursor-pointer ${
-                    isActive
-                      ? isDark
-                        ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
-                        : 'bg-amber-500 text-white font-bold shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 truncate">
-                    <Icon className="h-4 w-4 text-indigo-400 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      className={`rounded px-1.5 py-0.2 text-[9px] font-bold shrink-0 ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : isDark
-                          ? 'bg-white/10 text-slate-400'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {advancedEngineeringItems.map((item) => renderDrawerItem(item, 'text-indigo-400'))}
           </div>
 
           {/* Section 4: Settings & Vault */}
@@ -438,43 +383,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
             <span className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Sécurité &amp; Clés
             </span>
-            {settingsItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectTab(item.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 transition-all cursor-pointer ${
-                    isActive
-                      ? isDark
-                        ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
-                        : 'bg-amber-500 text-white font-bold shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 text-amber-400" />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      className={`rounded px-1.5 py-0.2 text-[9px] font-bold ${
-                        isActive
-                          ? 'bg-white/20 text-white'
-                          : isDark
-                          ? 'bg-white/10 text-slate-400'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {settingsItems.map((item) => renderDrawerItem(item, 'text-amber-400'))}
           </div>
         </div>
 
@@ -505,6 +414,30 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
               {theme}
             </span>
           </button>
+
+          {/* Raccourcis de navigation — mêmes libellés que le Hub (source unique) */}
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 font-mono text-[10px] ${
+              isDark ? 'border-white/10 bg-black/30 text-slate-400' : 'border-slate-200 bg-white text-slate-500'
+            }`}
+          >
+            <span className="flex items-center gap-1">
+              <ShortcutKey shortcut="Alt + O" isDark={isDark} withModifier={false} title="Hub des Outils & Studios" />
+              Hub
+            </span>
+            <span className="flex items-center gap-1">
+              <ShortcutKey shortcut="Alt + R" isDark={isDark} withModifier={false} title="Roue radiale des studios" />
+              Roue
+            </span>
+            <span className="flex items-center gap-1">
+              <ShortcutKey shortcut="Ctrl + K" isDark={isDark} withModifier={false} title="Palette de commandes" />
+              Palette
+            </span>
+            <span className="flex items-center gap-1">
+              <ShortcutKey shortcut="Alt + T" isDark={isDark} withModifier={false} title="Basculer le thème clair / sombre" />
+              Thème
+            </span>
+          </div>
 
           {/* Guide & Support button */}
           {onOpenUsageGuide && (

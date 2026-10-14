@@ -17,14 +17,15 @@
 
 1. [Architecture & Principes Directeurs](#-architecture--principes-directeurs)
 2. [Fonctionnalités Clés](#-fonctionnalités-clés)
-3. [Matrice de Fiabilité & Statuts Réels](#-matrice-de-fiabilité--statuts-réels)
-4. [Structure du Dépôt](#-structure-du-dépôt)
-5. [Installation & Démarrage](#-installation--démarrage)
-6. [Variables d'Environnement](#-variables-denvironnement)
-7. [Moteur Vidéo & Animation Python](#-moteur-vidéo--animation-python)
-8. [Déploiement (Hostinger, Windows, Docker)](#-déploiement)
-9. [CI/CD & Workflows GitHub](#-cicd--workflows-github)
-10. [Sécurité & Zero Trust](#-sécurité--zero-trust)
+3. [Raccourcis Clavier & Disposition des Outils](#-raccourcis-clavier--disposition-des-outils)
+4. [Matrice de Fiabilité & Statuts Réels](#-matrice-de-fiabilité--statuts-réels)
+5. [Structure du Dépôt](#-structure-du-dépôt)
+6. [Installation & Démarrage](#-installation--démarrage)
+7. [Variables d'Environnement](#-variables-denvironnement)
+8. [Moteur Vidéo & Animation Python](#-moteur-vidéo--animation-python)
+9. [Déploiement (Hostinger, Windows, Docker)](#-déploiement)
+10. [CI/CD & Workflows GitHub](#-cicd--workflows-github)
+11. [Sécurité & Zero Trust](#-sécurité--zero-trust)
 
 ---
 
@@ -90,6 +91,50 @@
 
 ---
 
+## ⌨️ Raccourcis Clavier & Disposition des Outils
+
+Toute l'ergonomie de lancement repose sur **une source de vérité unique** : `src/lib/toolsCatalog.ts`.
+Le Hub (`Alt + O`), la palette (`Ctrl + K`), la roue radiale (`Alt + R`) et le sélecteur de la barre
+supérieure affichent exactement les mêmes outils, les mêmes badges et les mêmes raccourcis.
+
+| Raccourci | Outil | Univers | Fonction |
+| --- | --- | --- | --- |
+| `Ctrl + K` | **Palette de commandes** | Navigation globale | Recherche universelle : outils, modèles IA et prompts. |
+| `Alt + O` | **Hub des Outils & Studios** | Navigation globale | Ouvre le hub 360° regroupant les 16 outils par thème et fonction. |
+| `Alt + R` | **Roue radiale des studios** | Navigation globale | Grille de lancement rapide filtrable, orientée mobile. |
+| `Alt + T` | **Basculer le thème clair / sombre** | Navigation globale | Bascule instantanée du thème visuel Laptek. |
+| `Alt + W` | Usine Web 360 & Bac à Sable Live | Web & Code | Générer & Créer |
+| `Alt + M` | Navigateur Autonome (Manus Operator) | Web & Code | Exécuter & Automatiser |
+| `Alt + A` | Auditeur Technique, SecOps & Santé | Web & Code | Analyser & Auditer |
+| `Alt + V` | Studio Visuel & Asset Factory | Média & Audio | Générer & Créer |
+| `Alt + S` | Studio Audio Suno & Découpe LTX | Média & Audio | Générer & Créer |
+| `Alt + Y` | Analyseur Vidéo Viral & Reels/TikTok | Média & Audio | Analyser & Auditer |
+| `Alt + H` | Hologramme Vocal 3D & Live API | Média & Audio | Exécuter & Automatiser |
+| `Alt + N` | Transcripteur Vocal Gemini 3.5 | Média & Audio | Générer & Créer |
+| `Alt + C` | Chat Multi-IA & Orchestrateur KAI | Agents IA | Exécuter & Automatiser |
+| `Alt + I` | Agent Smith Autonome | Agents IA | Exécuter & Automatiser |
+| `Alt + D` | Arène de Débat & Consensus Multi-IA | Agents IA | Exécuter & Automatiser |
+| `Alt + F` | Prompt Structuré Few-Shot (Google Studio) | Prompts & Savoirs | Structurer & Apprendre |
+| `Alt + B` | Bibliothèque de Prompts & Bloc-Notes | Prompts & Savoirs | Structurer & Apprendre |
+| `Alt + E` | Académie des Compétences IA | Prompts & Savoirs | Structurer & Apprendre |
+| `Alt + K` | Coffre-Fort de Clés API | Sécurité & Coûts | Protéger & Contrôler |
+| `Alt + P` | Contrôleur de Coûts & Devis Factures | Sécurité & Coûts | Protéger & Contrôler |
+
+**Disposition & personnalisation du Hub (`Alt + O`)**
+
+- **Par thème** (5 univers) ou **par fonction** (Générer, Exécuter, Analyser, Structurer, Protéger) :
+  le regroupement est mémorisé entre les sessions.
+- **Tri** : ordre catalogue, alphabétique ou par touche de raccourci.
+- **Densité** : confortable (3 colonnes détaillées) ou compacte (4 colonnes, plus d'outils visibles).
+- **Favoris ★** épinglés en tête du Hub, de la roue radiale, du dropdown et de la palette.
+- **Récents** : les 6 derniers outils lancés, historisés localement (aucune donnée envoyée).
+- **Antisèche raccourcis** : panneau dépliable listant les raccourcis globaux et les 16 lancements directs.
+- **Thème clair / sombre** : toutes ces surfaces suivent le thème Laptek actif (`Alt + T`).
+- **Navigation clavier complète** : `↑` `↓` pour parcourir, `Entrée` pour ouvrir, `Échap` pour fermer,
+  une lettre seule (Hub ouvert) ou `Alt + lettre` (partout) pour lancer l'outil.
+
+---
+
 ## 📊 Matrice de Fiabilité & Statuts Réels
 
 Conformément à la charte de transparence du projet :
@@ -117,7 +162,10 @@ Conformément à la charte de transparence du projet :
 ├── server.ts                      # Serveur backend Express & Proxy IA sécurisé
 ├── src/
 │   ├── components/                # Composants UI React 19 (Orb, Chat, Studio, Video)
+│   │   └── tools/                 # Atomes visuels partagés (keycaps, badges, accents par thème)
 │   ├── lib/                       # Modules d'orchestration KAI, audio, catalogue d'outils
+│   │   ├── toolsCatalog.ts        # Source de vérité : outils, thèmes, fonctions, raccourcis, recherche
+│   │   └── toolPreferences.ts     # Favoris, récents et préférences de disposition (localStorage)
 │   ├── types/                     # Définitions TypeScript strictes
 │   └── main.tsx                   # Point d'entrée de l'application
 ├── tests/                         # Suite de tests automatisés (node:test + tsx)
