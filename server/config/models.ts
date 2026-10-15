@@ -5,9 +5,9 @@
 
 export const VERIFIED_MODELS = {
   gemini: {
-    flash: 'gemini-2.5-flash',
-    flashLite: 'gemini-2.5-flash-lite',
-    pro: 'gemini-2.5-pro',
+    flash: 'gemini-3.8-flash',
+    flashLite: 'gemini-3.1-flash-lite',
+    pro: 'gemini-3.1-pro-preview',
     flash2: 'gemini-2.0-flash',
     flash2Lite: 'gemini-2.0-flash-lite',
     live: 'gemini-live-2.5-flash-preview',
@@ -15,8 +15,8 @@ export const VERIFIED_MODELS = {
     imagen: 'imagen-4.0-generate-001',
     tts: 'gemini-2.5-flash-preview-tts',
     cascade: [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.1-flash-lite',
       'gemini-2.0-flash',
       'gemini-2.0-flash-lite',
     ],

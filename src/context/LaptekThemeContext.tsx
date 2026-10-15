@@ -55,11 +55,20 @@ export const LaptekThemeProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [theme]);
 
   const toggleTheme = () => {
-    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeState((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: { theme: next } }));
+      } catch {}
+      return next;
+    });
   };
 
   const setTheme = (t: StudioTheme) => {
     setThemeState(t);
+    try {
+      window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: { theme: t } }));
+    } catch {}
   };
 
   return (

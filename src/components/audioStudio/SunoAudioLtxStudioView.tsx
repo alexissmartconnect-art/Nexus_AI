@@ -161,7 +161,7 @@ export const SunoAudioLtxStudioView: React.FC<SunoAudioLtxStudioViewProps> = ({
   const [lyricsOrVocals, setLyricsOrVocals] = useState<string>(
     '[00:00] Vrombissement de réacteur et alarme sonore étouffée\n[00:20] Lancement du beat électro et voix métallique annonçant le verrouillage de cible\n[00:40] Refrain percutant avec synthés lead tranchants et voix saturée\n[01:00] Solo de guitare distordue et explosion de percussions\n[01:20] Décélération, sirènes lointaines et résonance de la pluie'
   );
-  const [selectedAiModel, setSelectedAiModel] = useState<string>('google/gemini-2.5-flash');
+  const [selectedAiModel, setSelectedAiModel] = useState<string>('google/gemini-3.8-flash');
   const [isAnalyzingWithAi, setIsAnalyzingWithAi] = useState<boolean>(false);
   const [aiStoryAnalysis, setAiStoryAnalysis] = useState<string | null>(null);
   const [analysisSuccessMsg, setAnalysisSuccessMsg] = useState<string | null>(null);
@@ -1314,7 +1314,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
                     onChange={(e) => setSelectedAiModel(e.target.value)}
                     className="w-full bg-[#121422] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400"
                   >
-                    <option value="google/gemini-2.5-flash">⚡ Gemini 2.5 Flash (Recommandé)</option>
+                    <option value="google/gemini-3.8-flash">⚡ Gemini 3.8 Flash (Recommandé)</option>
                     <option value="anthropic/claude-3.7-sonnet">🎬 Claude 3.7 Sonnet (Cinéma)</option>
                     <option value="deepseek/deepseek-chat">🔥 DeepSeek Chat (Dense)</option>
                     <option value="meta-llama/llama-3.3-70b-instruct:free">🆓 Llama 3.3 70B (Free)</option>

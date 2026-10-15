@@ -9,6 +9,7 @@
 import type { Express, Request, Response } from 'express';
 import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
+import { registerMcpRoutes } from '../mcp/routes';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
 import { AiQuota, createAiQuotaFromEnv } from './quota';
 import { AiOrchestratorError, runOrchestrated, type OrchestratorInput } from './orchestrator';
@@ -380,6 +381,8 @@ export function legacyProxy() {
 export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): AiRouteDeps {
   app.locals.aiDeps = deps;
   registerAccountRoutes(app);
+  // Connecteurs MCP par compte (découverte / exécution d'outils, coffre chiffré).
+  registerMcpRoutes(app);
 
   app.post('/api/ai/run', async (req: Request, res: Response) => {
     let input: OrchestratorInput & { stream: boolean };

@@ -73,7 +73,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Les meilleurs modèles polyvalents combinant précision, vitesse et contexte étendu.',
     cap: 'all',
     sort: 'recommended',
-    recommendedModelId: 'gemini-2.5-flash',
+    recommendedModelId: 'gemini-3.8-flash',
   },
   {
     id: 'speed',
@@ -90,7 +90,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     label: '💰 100% Gratuits & Économiques',
     emoji: '💰',
     tagline: 'Zéro coût ou tarif dérisoire',
-    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 2.5 Flash, Ollama, Pollinations.',
+    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 3.8 Flash, Ollama, Pollinations.',
     cap: 'all',
     sort: 'price_asc',
     recommendedModelId: 'openrouter/free',
@@ -103,7 +103,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Capacité d’ingérer des milliers de pages, des bilans complets ou des bases de code massives.',
     cap: 'long',
     sort: 'context_desc',
-    recommendedModelId: 'gemini-2.5-pro',
+    recommendedModelId: 'gemini-3.1-pro-preview',
   },
   {
     id: 'reasoning',
@@ -133,7 +133,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Lecture et compréhension avancée d’images, photos, diagrammes, PDF et captures.',
     cap: 'vision',
     sort: 'recommended',
-    recommendedModelId: 'gemini-2.5-flash',
+    recommendedModelId: 'gemini-3.8-flash',
   },
   {
     id: 'web',

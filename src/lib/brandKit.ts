@@ -32,6 +32,10 @@ export function saveStoredBrandKit(kit: BrandKit): void {
   try {
     localStorage.setItem(BRAND_KIT_STORAGE_KEY, JSON.stringify(kit));
   } catch {}
+  // Synchronisation des préférences du compte (Local + Coffre Serveur + Firestore)
+  try {
+    window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: { brandKit: kit } }));
+  } catch {}
 }
 
 // Convert Hex color to RGB tuple [R, G, B] for jsPDF

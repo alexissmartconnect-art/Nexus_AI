@@ -354,8 +354,8 @@ ${testPrompt}`;
                 <option value="groq/llama-3.3-70b-versatile" className="bg-[#121422] text-white">
                   ⚡ Groq Llama 3.3 (Ultra-rapide)
                 </option>
-                <option value="gemini-2.5-flash" className="bg-[#121422] text-white">
-                  ✨ Gemini 2.5 Flash
+                <option value="gemini-3.8-flash" className="bg-[#121422] text-white">
+                  ✨ Gemini 3.8 Flash
                 </option>
                 <option value="openrouter/qwen/qwen3.8-27b:free" className="bg-[#121422] text-white">
                   💻 Qwen 3.8 27B (Free)

@@ -13,6 +13,7 @@
  */
 
 import { GoogleGenAI } from '@google/genai';
+import { getStoredApiKeysFromStorage } from './pricing';
 
 export interface VoiceRecorderState {
   status: 'idle' | 'requesting' | 'recording' | 'transcribing' | 'error';
@@ -560,7 +561,9 @@ export class VoiceAudioRecorder {
   }
 
   /**
-   * Resolve effective Gemini API Key from multiple potential storage layers
+   * Resolve effective Gemini API Key from multiple potential storage layers.
+   * Isolation multi-comptes : passe par `getStoredApiKeysFromStorage()` qui ne lit
+   * que les partitions du compte actif (jamais celles d'un autre compte).
    */
   private resolveGeminiApiKey(): string | undefined {
     let resolvedApiKey: string | undefined = undefined;
@@ -568,29 +571,13 @@ export class VoiceAudioRecorder {
       if (this.callbacks.getApiKey) {
         resolvedApiKey = this.callbacks.getApiKey();
       }
-      if (!resolvedApiKey && typeof localStorage !== 'undefined') {
-        const allKeys: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith('cockpit_api_keys_') || k === 'nexus_api_vault_keys' || k === 'laptek_api_keys')) {
-            allKeys.push(k);
-          }
-        }
-        for (const storageKey of allKeys) {
-          const stored = localStorage.getItem(storageKey);
-          if (stored) {
-            try {
-              const parsed = JSON.parse(stored);
-              if (Array.isArray(parsed)) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const found = parsed.find((item: any) => (item.provider === 'google' || item.provider === 'gemini') && item.key?.trim());
-                if (found?.key) {
-                  resolvedApiKey = found.key.trim();
-                  break;
-                }
-              }
-            } catch {}
-          }
+      if (!resolvedApiKey) {
+        const keys = getStoredApiKeysFromStorage();
+        const found = keys.find(
+          (item) => (item.provider === 'google' || item.provider === 'gemini') && item.key?.trim()
+        );
+        if (found?.key) {
+          resolvedApiKey = found.key.trim();
         }
       }
     } catch {}

@@ -21,6 +21,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { getActiveUserEmail, executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { getStoredApiKeysFromStorage } from '../lib/pricing';
 
 interface PodcastStudioModalProps {
   isOpen: boolean;
@@ -145,27 +146,14 @@ export const PodcastStudioModal: React.FC<PodcastStudioModalProps> = ({
     }
   };
 
-  // Helper to extract API key from user storage
+  // Helper to extract API key from user storage (isolation multi-comptes stricte)
   const getStoredGeminiKey = (): string => {
     try {
-      // Check all possible storage keys
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && (key.startsWith('cockpit_api_keys_') || key === 'cockpit_guest_api_keys' || key.startsWith('smartconnect_api_keys'))) {
-          const saved = localStorage.getItem(key);
-          if (saved) {
-            try {
-              const keys = JSON.parse(saved);
-              if (Array.isArray(keys)) {
-                const match = keys.find((k: { provider?: string; key?: string }) =>
-                  (k.provider === 'gemini' || k.provider === 'google') && k.key && k.key.trim().length > 0 && !k.key.includes('serveur') && !k.key.includes('Intégré')
-                );
-                if (match?.key) return match.key.trim();
-              }
-            } catch {}
-          }
-        }
-      }
+      const keys = getStoredApiKeysFromStorage();
+      const match = keys.find((k) =>
+        (k.provider === 'gemini' || k.provider === 'google') && k.key && k.key.trim().length > 0 && !k.key.includes('serveur') && !k.key.includes('Intégré')
+      );
+      if (match?.key) return match.key.trim();
     } catch {}
     return '';
   };
@@ -248,7 +236,7 @@ Renvoie UNIQUEMENT le JSON valide.`;
               },
             ],
             provider: 'gemini',
-            model: 'gemini-2.5-flash',
+            model: 'gemini-3.8-flash',
             systemInstruction,
             temperature: 0.7,
             apiKey: apiKey || undefined,

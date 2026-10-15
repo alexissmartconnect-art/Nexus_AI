@@ -15,6 +15,12 @@ import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
 import { applyZeroRetentionToPayload, getZeroRetentionHeaders } from './zeroRetention';
 import { QualityGate } from './aiRouter';
+import {
+  buildActiveMcpToolsSystemPrompt,
+  executePendingMcpCallsInResponse,
+  formatMcpToolCallOutcomes,
+  type McpToolCallOutcome,
+} from './mcpConnectors';
 
 export interface OrchestratorResult {
   text: string;
@@ -40,6 +46,8 @@ export interface OrchestratorResult {
   tokensSavedOnLead?: number;
   qualityStatus?: 'PASS' | 'WARNING' | 'FAIL' | 'NOT_TESTED';
   qualityNotes?: string[];
+  /** Résultats des appels d'outils MCP (`<mcp_call>`) exécutés automatiquement. */
+  mcpResults?: McpToolCallOutcome[];
 }
 
 export interface OrchestratorOptions {
@@ -1057,6 +1065,14 @@ export async function streamOrchestratedChat(
   userEmail?: string,
   onTelemetry?: (telemetry: RequestTelemetry) => void
 ): Promise<void> {
+  // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA.
+  try {
+    const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
+    if (mcpToolsPrompt) {
+      systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
+    }
+  } catch {}
+
   let normModel = (model || '').trim();
   if (normModel.startsWith('https://openrouter.ai/')) {
     normModel = normModel.replace(/^https?:\/\/openrouter\.ai\//, '');
@@ -1191,6 +1207,7 @@ export async function streamOrchestratedChat(
     const decoder = new TextDecoder();
     let buffer = '';
     let receivedChunks = 0;
+    let fullText = '';
 
     while (true) {
       if (signal?.aborted) break;
@@ -1212,6 +1229,7 @@ export async function streamOrchestratedChat(
             }
             if (!data.done && data.text) {
               receivedChunks++;
+              fullText += data.text;
               onChunk?.(data.text);
             }
             if (data.done && data.telemetry) {
@@ -1246,6 +1264,13 @@ export async function streamOrchestratedChat(
       onError?.(emptyErr);
       throw new Error(emptyErr);
     }
+
+    // Connecteurs MCP : exécution automatique des balises <mcp_call> en fin de flux.
+    try {
+      const outcomes = await executePendingMcpCallsInResponse(fullText);
+      const appended = formatMcpToolCallOutcomes(outcomes);
+      if (appended) onChunk?.(`\n\n${appended}`);
+    } catch {}
   } catch (err: any) {
     if (signal?.aborted) return;
     const msg = err.message || 'Erreur lors de la lecture du flux SSE';
@@ -1262,7 +1287,7 @@ export async function executeOrchestratedChat(
     messages,
     selectedModel,
     apiKeys = [],
-    systemInstruction,
+    systemInstruction: baseSystemInstruction,
     webSearch,
     attachments,
     signal,
@@ -1271,6 +1296,15 @@ export async function executeOrchestratedChat(
   } = opts;
 
   const t0 = Date.now();
+
+  // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA.
+  let systemInstruction = baseSystemInstruction;
+  try {
+    const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
+    if (mcpToolsPrompt) {
+      systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
+    }
+  } catch {}
 
   let targetModel = selectedModel;
   let smartDecision: SmartRouteDecision | undefined = undefined;
@@ -1889,8 +1923,22 @@ export async function executeOrchestratedChat(
         result.text || ''
       );
 
+      // Exécution automatique des balises <mcp_call> (Connecteurs MCP) de la réponse.
+      let finalText = result.text;
+      let mcpResults: McpToolCallOutcome[] | undefined;
+      try {
+        const outcomes = await executePendingMcpCallsInResponse(result.text);
+        if (outcomes.length > 0) {
+          mcpResults = outcomes;
+          const appended = formatMcpToolCallOutcomes(outcomes);
+          if (appended) finalText = `${result.text}\n\n${appended}`;
+        }
+      } catch {}
+
       return {
         ...result,
+        text: finalText,
+        mcpResults,
         latency,
         switchedFrom: wasSwitched ? selectedModel : undefined,
         fallbackReason: wasSwitched

@@ -1,5 +1,5 @@
 import type { AIProviderId, ApiKeyRecord } from '../types';
-import { getUserApiKeyStorageKey, getUserStorageKey } from './userStorageKeys';
+import { getMcpServersStorageKey, getUserApiKeyStorageKey, getUserStorageKey } from './userStorageKeys';
 
 export const OFFICIAL_PROVIDER_IDS = [
   'gemini',
@@ -22,12 +22,16 @@ export interface UserAccountSettings {
   customPriorityOrder?: string[];
   zeroRetentionEnabled?: boolean;
   dlpScrubbingEnabled?: boolean;
+  privacyCloakEnabled?: boolean;
   dailyBudgetEur?: number;
   monthlyBudgetEur?: number;
+  budgetKillSwitchActive?: boolean;
+  budgetHardLimitEur?: number;
   aiTimeoutMs?: number;
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
   falApiKey?: string;
+  mainInternModel?: string;
   studioParams?: {
     temperature: number;
     topP: number;
@@ -36,6 +40,20 @@ export interface UserAccountSettings {
     modelId: string;
   };
   theme?: 'dark' | 'light';
+  /** Préférences Voice Orb (isolation par compte). */
+  voiceOrbEngineMode?: string;
+  voiceOrbLiveVoice?: string;
+  voiceOrbLiveThinking?: boolean;
+  voiceOrbVoiceTts?: boolean;
+  voiceOrbContinuous?: boolean;
+  /** Grosses structures JSON synchronisées telles quelles (Local + Coffre Serveur + Firestore). */
+  brandKit?: Record<string, unknown>;
+  enterpriseKnowledge?: unknown;
+  aiSkills?: unknown;
+  persistentMemories?: unknown;
+  toolFavorites?: unknown;
+  toolLayout?: unknown;
+  mcpServers?: unknown[];
   updatedAt?: number;
 }
 
@@ -268,6 +286,19 @@ export function loadLocalAccountSettings(uid?: string | null): UserAccountSettin
   }
 }
 
+export function getMcpServersSettingsKey(uid?: string | null): string {
+  return getMcpServersStorageKey(uid);
+}
+
+function parseJsonSetting(raw: string | null): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 export function collectRuntimeAccountSettings(uid?: string | null): UserAccountSettings {
   const existing = loadLocalAccountSettings(uid);
   try {
@@ -282,11 +313,29 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const priorityRaw = localStorage.getItem('cockpit_model_priority_order');
     const zdrRaw = localStorage.getItem('cockpit_zero_retention_enabled');
     const dlpRaw = localStorage.getItem('cockpit_dlp_scrubbing_enabled');
+    const cloakRaw = localStorage.getItem('cockpit_privacy_cloak_enabled');
     const monthlyRaw =
       localStorage.getItem(getUserStorageKey(uid, 'monthly_budget')) ||
       localStorage.getItem('cockpit_monthly_budget');
     const dailyRaw = localStorage.getItem(getUserStorageKey(uid, 'daily_budget_eur'));
-    const themeRaw = localStorage.getItem('nexus_theme_mode') as 'dark' | 'light' | null;
+    const killSwitchRaw = localStorage.getItem('cockpit_budget_killswitch_active');
+    const hardLimitRaw = localStorage.getItem('cockpit_budget_hard_limit');
+    const themeRaw = (localStorage.getItem('laptek_studio_theme') ||
+      localStorage.getItem('nexus_theme_mode')) as 'dark' | 'light' | null;
+    const mainInternRaw = localStorage.getItem('cockpit_main_intern_model_v1');
+    const studioParamsRaw = localStorage.getItem('laptek_studio_params');
+    const orbEngineRaw = localStorage.getItem('nexus_orb_engine_mode');
+    const orbVoiceRaw = localStorage.getItem('nexus_orb_live_voice');
+    const orbThinkingRaw = localStorage.getItem('nexus_orb_live_thinking');
+    const orbTtsRaw = localStorage.getItem('nexus_orb_voice_tts');
+    const orbContinuousRaw = localStorage.getItem('nexus_orb_continuous');
+    const brandKitRaw = localStorage.getItem('cockpit_brand_kit_v1');
+    const knowledgeRaw = localStorage.getItem('cockpit_laptek_knowledge_base');
+    const skillsRaw = localStorage.getItem('cockpit_ai_skills_v1');
+    const memoriesRaw = localStorage.getItem('cockpit_persistent_memories');
+    const favoritesRaw = localStorage.getItem('nexus_tools_favorites_v1');
+    const layoutRaw = localStorage.getItem('nexus_tools_layout_v1');
+    const mcpRaw = localStorage.getItem(getMcpServersStorageKey(uid));
 
     let customPriorityOrder = existing.customPriorityOrder;
     if (priorityRaw) {
@@ -295,6 +344,15 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
         if (Array.isArray(parsed)) customPriorityOrder = parsed;
       } catch {}
     }
+
+    const studioParamsParsed = parseJsonSetting(studioParamsRaw);
+    const brandKitParsed = parseJsonSetting(brandKitRaw);
+    const knowledgeParsed = parseJsonSetting(knowledgeRaw);
+    const skillsParsed = parseJsonSetting(skillsRaw);
+    const memoriesParsed = parseJsonSetting(memoriesRaw);
+    const favoritesParsed = parseJsonSetting(favoritesRaw);
+    const layoutParsed = parseJsonSetting(layoutRaw);
+    const mcpParsed = parseJsonSetting(mcpRaw);
 
     return {
       ...existing,
@@ -306,13 +364,44 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
         zdrRaw !== null ? zdrRaw !== 'false' : (existing.zeroRetentionEnabled ?? true),
       dlpScrubbingEnabled:
         dlpRaw !== null ? dlpRaw !== 'false' : (existing.dlpScrubbingEnabled ?? true),
+      ...(cloakRaw !== null
+        ? { privacyCloakEnabled: cloakRaw === 'true' }
+        : existing.privacyCloakEnabled !== undefined
+        ? { privacyCloakEnabled: existing.privacyCloakEnabled }
+        : {}),
       ...(monthlyRaw && !Number.isNaN(Number(monthlyRaw))
         ? { monthlyBudgetEur: Number(monthlyRaw) }
         : {}),
       ...(dailyRaw && !Number.isNaN(Number(dailyRaw))
         ? { dailyBudgetEur: Number(dailyRaw) }
         : {}),
+      ...(killSwitchRaw !== null
+        ? { budgetKillSwitchActive: killSwitchRaw === 'true' }
+        : existing.budgetKillSwitchActive !== undefined
+        ? { budgetKillSwitchActive: existing.budgetKillSwitchActive }
+        : {}),
+      ...(hardLimitRaw && !Number.isNaN(Number(hardLimitRaw))
+        ? { budgetHardLimitEur: Number(hardLimitRaw) }
+        : {}),
       ...(themeRaw === 'dark' || themeRaw === 'light' ? { theme: themeRaw } : {}),
+      ...(mainInternRaw ? { mainInternModel: mainInternRaw } : {}),
+      ...(studioParamsParsed && typeof studioParamsParsed === 'object'
+        ? { studioParams: studioParamsParsed as UserAccountSettings['studioParams'] }
+        : {}),
+      ...(orbEngineRaw ? { voiceOrbEngineMode: orbEngineRaw } : {}),
+      ...(orbVoiceRaw ? { voiceOrbLiveVoice: orbVoiceRaw } : {}),
+      ...(orbThinkingRaw !== null ? { voiceOrbLiveThinking: orbThinkingRaw === 'true' } : {}),
+      ...(orbTtsRaw !== null ? { voiceOrbVoiceTts: orbTtsRaw !== 'false' } : {}),
+      ...(orbContinuousRaw !== null ? { voiceOrbContinuous: orbContinuousRaw === 'true' } : {}),
+      ...(brandKitParsed && typeof brandKitParsed === 'object'
+        ? { brandKit: brandKitParsed as Record<string, unknown> }
+        : {}),
+      ...(knowledgeParsed !== undefined ? { enterpriseKnowledge: knowledgeParsed } : {}),
+      ...(skillsParsed !== undefined ? { aiSkills: skillsParsed } : {}),
+      ...(memoriesParsed !== undefined ? { persistentMemories: memoriesParsed } : {}),
+      ...(favoritesParsed !== undefined ? { toolFavorites: favoritesParsed } : {}),
+      ...(layoutParsed !== undefined ? { toolLayout: layoutParsed } : {}),
+      ...(Array.isArray(mcpParsed) ? { mcpServers: mcpParsed } : {}),
       updatedAt: existing.updatedAt || Date.now(),
     };
   } catch {
@@ -379,6 +468,12 @@ export function applyAccountSettingsToRuntime(
         settings.dlpScrubbingEnabled ? 'true' : 'false'
       );
     }
+    if (typeof settings.privacyCloakEnabled === 'boolean') {
+      localStorage.setItem(
+        'cockpit_privacy_cloak_enabled',
+        settings.privacyCloakEnabled ? 'true' : 'false'
+      );
+    }
     if (typeof settings.monthlyBudgetEur === 'number' && Number.isFinite(settings.monthlyBudgetEur)) {
       localStorage.setItem(
         getUserStorageKey(uid, 'monthly_budget'),
@@ -392,8 +487,60 @@ export function applyAccountSettingsToRuntime(
         String(settings.dailyBudgetEur)
       );
     }
+    if (typeof settings.budgetKillSwitchActive === 'boolean') {
+      localStorage.setItem(
+        'cockpit_budget_killswitch_active',
+        settings.budgetKillSwitchActive ? 'true' : 'false'
+      );
+    }
+    if (typeof settings.budgetHardLimitEur === 'number' && Number.isFinite(settings.budgetHardLimitEur)) {
+      localStorage.setItem('cockpit_budget_hard_limit', String(settings.budgetHardLimitEur));
+    }
     if (settings.theme === 'dark' || settings.theme === 'light') {
       localStorage.setItem('nexus_theme_mode', settings.theme);
+      localStorage.setItem('laptek_studio_theme', settings.theme);
+    }
+    if (typeof settings.mainInternModel === 'string' && settings.mainInternModel) {
+      localStorage.setItem('cockpit_main_intern_model_v1', settings.mainInternModel);
+    }
+    if (settings.studioParams && typeof settings.studioParams === 'object') {
+      localStorage.setItem('laptek_studio_params', JSON.stringify(settings.studioParams));
+    }
+    if (typeof settings.voiceOrbEngineMode === 'string' && settings.voiceOrbEngineMode) {
+      localStorage.setItem('nexus_orb_engine_mode', settings.voiceOrbEngineMode);
+    }
+    if (typeof settings.voiceOrbLiveVoice === 'string' && settings.voiceOrbLiveVoice) {
+      localStorage.setItem('nexus_orb_live_voice', settings.voiceOrbLiveVoice);
+    }
+    if (typeof settings.voiceOrbLiveThinking === 'boolean') {
+      localStorage.setItem('nexus_orb_live_thinking', String(settings.voiceOrbLiveThinking));
+    }
+    if (typeof settings.voiceOrbVoiceTts === 'boolean') {
+      localStorage.setItem('nexus_orb_voice_tts', String(settings.voiceOrbVoiceTts));
+    }
+    if (typeof settings.voiceOrbContinuous === 'boolean') {
+      localStorage.setItem('nexus_orb_continuous', String(settings.voiceOrbContinuous));
+    }
+    if (settings.brandKit && typeof settings.brandKit === 'object') {
+      localStorage.setItem('cockpit_brand_kit_v1', JSON.stringify(settings.brandKit));
+    }
+    if (settings.enterpriseKnowledge !== undefined) {
+      localStorage.setItem('cockpit_laptek_knowledge_base', JSON.stringify(settings.enterpriseKnowledge));
+    }
+    if (settings.aiSkills !== undefined) {
+      localStorage.setItem('cockpit_ai_skills_v1', JSON.stringify(settings.aiSkills));
+    }
+    if (settings.persistentMemories !== undefined) {
+      localStorage.setItem('cockpit_persistent_memories', JSON.stringify(settings.persistentMemories));
+    }
+    if (settings.toolFavorites !== undefined) {
+      localStorage.setItem('nexus_tools_favorites_v1', JSON.stringify(settings.toolFavorites));
+    }
+    if (settings.toolLayout !== undefined) {
+      localStorage.setItem('nexus_tools_layout_v1', JSON.stringify(settings.toolLayout));
+    }
+    if (Array.isArray(settings.mcpServers)) {
+      localStorage.setItem(getMcpServersStorageKey(uid), JSON.stringify(settings.mcpServers));
     }
     if (persistSnapshot) {
       const current = loadLocalAccountSettings(uid);

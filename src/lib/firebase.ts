@@ -28,9 +28,13 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isUserAdmin, UserSubscriptionData } from '../types/subscription';
 import {
+  applyAccountSettingsToRuntime,
   loadAccountStateFromServer,
+  loadLocalAccountSettings,
   normalizeAndMergeApiKeys,
+  saveLocalAccountSettings,
   syncAccountStateToServer,
+  type UserAccountSettings,
 } from './accountState';
 
 // Initialize Firebase App
@@ -589,6 +593,80 @@ export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | 
     console.error('Erreur globale récupération clés API Firestore:', error);
     return null;
   }
+};
+
+/**
+ * Synchronise TOUTES les préférences personnelles par compte sur les 3 couches :
+ * LocalStorage (`cockpit_account_settings*` + clés runtime), Coffre Serveur Chiffré
+ * (`/api/account/state`) et Cloud Firestore (`/users/{uid}/data/workspace`).
+ */
+export const saveUserAccountSettingsToCloud = async (
+  userId: string | null | undefined,
+  settings: Partial<UserAccountSettings>
+): Promise<UserAccountSettings | null> => {
+  if (!settings || typeof settings !== 'object') return null;
+  // 1. LocalStorage (instantané par compte + clés runtime du cockpit)
+  const merged = saveLocalAccountSettings(userId || null, settings);
+  if (!userId) return merged;
+  // 2. Coffre serveur chiffré du compte (/api/account/state)
+  void syncAccountStateToServer(userId, { settings: merged });
+  // 3. Cloud Firestore (multi-appareils)
+  try {
+    const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
+    await setDoc(
+      workspaceRef,
+      {
+        accountSettings: sanitizeForFirestore(merged),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('[Settings Sync] Firestore hors-ligne : préférences conservées localement + coffre serveur.');
+    } else {
+      console.error('Erreur sauvegarde des préférences du compte dans Firestore:', error);
+    }
+  }
+  return merged;
+};
+
+/**
+ * Charge les préférences personnelles du compte (Coffre Serveur + Firestore),
+ * fusionne avec l'instantané local et réapplique au runtime du cockpit.
+ */
+export const loadUserAccountSettingsFromCloud = async (
+  userId: string
+): Promise<UserAccountSettings | null> => {
+  if (!userId) return null;
+  const serverStatePromise = loadAccountStateFromServer(userId).catch(() => null);
+  let firestoreSettings: Partial<UserAccountSettings> | null = null;
+  try {
+    const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
+    const snap = await getDoc(workspaceRef);
+    if (snap.exists()) {
+      const data = snap.data() as { accountSettings?: Partial<UserAccountSettings> };
+      if (data?.accountSettings && typeof data.accountSettings === 'object') {
+        firestoreSettings = data.accountSettings;
+      }
+    }
+  } catch (error: any) {
+    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
+      console.warn('[Settings Sync] Firestore hors-ligne : lecture depuis le coffre serveur.');
+    } else {
+      console.error('Erreur chargement des préférences Firestore:', error);
+    }
+  }
+  const serverState = await serverStatePromise;
+  const localSettings = loadLocalAccountSettings(userId);
+  const merged: UserAccountSettings = {
+    ...localSettings,
+    ...((serverState?.settings as UserAccountSettings) || {}),
+    ...(firestoreSettings || {}),
+    updatedAt: Date.now(),
+  };
+  applyAccountSettingsToRuntime(userId, merged, true);
+  return merged;
 };
 
 export const loadUserDataFromCloud = async (userId: string): Promise<any | null> => {
