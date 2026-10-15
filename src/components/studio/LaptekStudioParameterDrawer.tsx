@@ -36,7 +36,7 @@ export interface StudioParametersState {
 }
 
 export const DEFAULT_STUDIO_PARAMETERS: StudioParametersState = {
-  modelId: 'gemini-2.5-flash',
+  modelId: 'gemini-3.8-flash',
   systemInstruction: 'Tu es un assistant IA expert et rigoureux, spécialisé dans l\'architecture logicielle, la rédaction de précision et l\'analyse technique.',
   temperature: 0.7,
   topP: 0.95,
@@ -108,8 +108,8 @@ export const LaptekStudioParameterDrawer: React.FC<LaptekStudioParameterDrawerPr
 
   // Filter curated models from MASTER_MODELS_CATALOG strictly aligned with the 5 official providers
   const curatedModelIds = [
-    'gemini-2.5-flash',
-    'gemini-2.5-pro',
+    'gemini-3.8-flash',
+    'gemini-3.1-pro-preview',
     'gemini-2.0-flash',
     'openrouter/free',
     'openrouter/auto',

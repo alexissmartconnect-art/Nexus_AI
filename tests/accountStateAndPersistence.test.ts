@@ -4,7 +4,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { INITIAL_API_KEYS } from '../src/data/defaultData';
-import { getOrchestratorLeadModel } from '../src/lib/pricing';
+import { getOrchestratorLeadModel, getStoredApiKeysFromStorage } from '../src/lib/pricing';
 import {
   normalizeAndMergeApiKeys,
   upsertApiKeyRecord,
@@ -15,6 +15,10 @@ import {
   applyAccountSettingsToRuntime,
   collectRuntimeAccountSettings,
 } from '../src/lib/accountState';
+import {
+  clearTransientStoragePreservingAccount,
+  isProtectedAccountStorageKey,
+} from '../src/lib/userStorageKeys';
 import { buildRouteDeps, registerAiRoutes } from '../server/ai/routes';
 
 class MemoryStorage implements Storage {
@@ -352,5 +356,207 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
         assert.ok(body.text.length > 0);
       }
     });
+  });
+});
+
+describe('Isolation stricte multi-comptes des clés API (getStoredApiKeysFromStorage)', () => {
+  beforeEach(() => {
+    (globalThis as any).localStorage = new MemoryStorage();
+  });
+
+  it('lit en priorité la partition du compte actif et ne scanne JAMAIS les clés d’un autre compte', () => {
+    const ls = (globalThis as any).localStorage as MemoryStorage;
+    ls.setItem(
+      'cockpit_api_keys_usr_uid-alice',
+      JSON.stringify([
+        { id: 'k_gemini', provider: 'gemini', service: 'Google AI Studio', key: 'AIzaAliceKey123456789' },
+      ])
+    );
+    ls.setItem(
+      'cockpit_api_keys_usr_uid-bob',
+      JSON.stringify([
+        { id: 'k_gemini', provider: 'gemini', service: 'Google AI Studio', key: 'AIzaBobKey987654321' },
+        { id: 'k_openai', provider: 'openai', service: 'OpenAI', key: 'sk-proj-BobSecretKey999' },
+      ])
+    );
+
+    // Compte actif = Alice : uniquement ses clés
+    ls.setItem('cockpit_active_user_uid', 'uid-alice');
+    let keys = getStoredApiKeysFromStorage();
+    const gemini = keys.find((k) => k.provider === 'gemini');
+    assert.equal(gemini?.key, 'AIzaAliceKey123456789');
+    assert.ok(!keys.some((k) => k.key?.includes('Bob')), 'fuite des clés de Bob !');
+
+    // Compte actif = Bob : uniquement ses clés
+    ls.setItem('cockpit_active_user_uid', 'uid-bob');
+    keys = getStoredApiKeysFromStorage();
+    assert.equal(keys.find((k) => k.provider === 'gemini')?.key, 'AIzaBobKey987654321');
+    assert.equal(keys.find((k) => k.provider === 'openai')?.key, 'sk-proj-BobSecretKey999');
+    assert.ok(!keys.some((k) => k.key?.includes('Alice')), 'fuite des clés d’Alice !');
+  });
+
+  it('utilise cockpit_last_active_uid en secours et ignore les partitions des autres comptes même vides', () => {
+    const ls = (globalThis as any).localStorage as MemoryStorage;
+    ls.setItem('cockpit_last_active_uid', 'uid-alice');
+    ls.setItem(
+      'cockpit_api_keys_usr_uid-alice',
+      JSON.stringify([{ id: 'k_anthropic', provider: 'anthropic', key: 'sk-ant-alice-key-0001' }])
+    );
+    ls.setItem(
+      'cockpit_api_keys_usr_uid-bob',
+      JSON.stringify([{ id: 'k_anthropic', provider: 'anthropic', key: 'sk-ant-bob-key-0002' }])
+    );
+    const keys = getStoredApiKeysFromStorage();
+    assert.equal(keys.find((k) => k.provider === 'anthropic')?.key, 'sk-ant-alice-key-0001');
+    assert.ok(!keys.some((k) => k.key === 'sk-ant-bob-key-0002'));
+
+    // Partition du compte actif vide -> fallback legacy SANS lire les partitions des autres
+    ls.setItem('cockpit_api_keys_usr_uid-alice', JSON.stringify([]));
+    ls.setItem('cockpit_api_keys', JSON.stringify([{ id: 'k_groq', provider: 'groq', key: 'gsk_legacy_shared_key' }]));
+    const fallback = getStoredApiKeysFromStorage();
+    assert.equal(fallback.find((k) => k.provider === 'groq')?.key, 'gsk_legacy_shared_key');
+    assert.ok(!fallback.some((k) => k.key === 'sk-ant-bob-key-0002'), 'fallback a scanné la partition de Bob !');
+    assert.ok(!fallback.some((k) => k.key === 'sk-ant-alice-key-0001'));
+  });
+
+  it('sans compte actif, aucune partition utilisateur n’est lue (session invité strictement isolée)', () => {
+    const ls = (globalThis as any).localStorage as MemoryStorage;
+    ls.setItem(
+      'cockpit_api_keys_usr_uid-alice',
+      JSON.stringify([{ id: 'k_gemini', provider: 'gemini', key: 'AIzaAliceKey123456789' }])
+    );
+    ls.setItem('cockpit_api_keys_unauth', JSON.stringify([{ id: 'k_mistral', provider: 'mistral', key: 'sk-invite-key-42' }]));
+    const keys = getStoredApiKeysFromStorage();
+    assert.equal(keys.find((k) => k.provider === 'mistral')?.key, 'sk-invite-key-42');
+    assert.ok(!keys.some((k) => k.key === 'AIzaAliceKey123456789'));
+  });
+});
+
+describe('Synchronisation complète des préférences personnelles par compte', () => {
+  beforeEach(() => {
+    (globalThis as any).localStorage = new MemoryStorage();
+  });
+
+  it('collectRuntimeAccountSettings / applyAccountSettingsToRuntime couvrent budget, privacy cloak, thème, studio, orb, brandKit, connaissances, skills, mémoires, outils et MCP', () => {
+    const settings = {
+      zeroRetentionEnabled: true,
+      dlpScrubbingEnabled: false,
+      privacyCloakEnabled: true,
+      dailyBudgetEur: 7,
+      monthlyBudgetEur: 77,
+      budgetKillSwitchActive: true,
+      budgetHardLimitEur: 55,
+      theme: 'light' as const,
+      mainInternModel: 'groq/llama-3.3-70b-versatile',
+      studioParams: {
+        temperature: 0.4,
+        topP: 0.9,
+        maxTokens: 2048,
+        systemPrompt: 'Précis et concis',
+        modelId: 'gemini-3.8-flash',
+      },
+      voiceOrbEngineMode: 'live_api',
+      voiceOrbLiveVoice: 'Zephyr',
+      voiceOrbLiveThinking: true,
+      voiceOrbVoiceTts: false,
+      voiceOrbContinuous: true,
+      brandKit: { brandName: 'Alice Corp', primaryColor: '#123456' },
+      enterpriseKnowledge: { docs: ['procédure interne'] },
+      aiSkills: { skills: ['audit'] },
+      persistentMemories: [{ id: 'm1', text: 'Préfère le français' }],
+      toolFavorites: ['studio', 'budget'],
+      toolLayout: { grid: 'compact' },
+      mcpServers: [
+        { id: 'mcp_gh', name: 'GitHub', url: 'https://mcp.github.com/mcp', enabled: true, authToken: 'tok-alice' },
+      ],
+    };
+
+    saveLocalAccountSettings('uid-alice', settings);
+
+    // Instantané par compte isolé
+    const aliceStored = loadLocalAccountSettings('uid-alice');
+    assert.equal(aliceStored.privacyCloakEnabled, true);
+    assert.equal(aliceStored.budgetKillSwitchActive, true);
+    assert.equal(aliceStored.budgetHardLimitEur, 55);
+    assert.equal(aliceStored.mainInternModel, 'groq/llama-3.3-70b-versatile');
+    assert.equal(aliceStored.voiceOrbEngineMode, 'live_api');
+    assert.equal(aliceStored.voiceOrbLiveVoice, 'Zephyr');
+    assert.equal(aliceStored.voiceOrbLiveThinking, true);
+    assert.equal(aliceStored.voiceOrbVoiceTts, false);
+    assert.equal(aliceStored.voiceOrbContinuous, true);
+    assert.equal((aliceStored.brandKit as any)?.brandName, 'Alice Corp');
+    assert.deepEqual(aliceStored.mcpServers, settings.mcpServers);
+
+    // Clés runtime synchronisées
+    const ls = (globalThis as any).localStorage as MemoryStorage;
+    assert.equal(ls.getItem('cockpit_privacy_cloak_enabled'), 'true');
+    assert.equal(ls.getItem('cockpit_budget_killswitch_active'), 'true');
+    assert.equal(ls.getItem('cockpit_budget_hard_limit'), '55');
+    assert.equal(ls.getItem('laptek_studio_theme'), 'light');
+    assert.equal(ls.getItem('nexus_theme_mode'), 'light');
+    assert.equal(ls.getItem('cockpit_main_intern_model_v1'), 'groq/llama-3.3-70b-versatile');
+    assert.equal(ls.getItem('nexus_orb_engine_mode'), 'live_api');
+    assert.equal(ls.getItem('nexus_orb_live_voice'), 'Zephyr');
+    assert.equal(ls.getItem('nexus_orb_live_thinking'), 'true');
+    assert.equal(ls.getItem('nexus_orb_voice_tts'), 'false');
+    assert.equal(ls.getItem('nexus_orb_continuous'), 'true');
+    assert.equal(ls.getItem('cockpit_brand_kit_v1'), JSON.stringify(settings.brandKit));
+    assert.ok(ls.getItem('cockpit_laptek_knowledge_base')?.includes('procédure interne'));
+    assert.ok(ls.getItem('cockpit_ai_skills_v1')?.includes('audit'));
+    assert.ok(ls.getItem('cockpit_persistent_memories')?.includes('Préfère le français'));
+    assert.ok(ls.getItem('nexus_tools_favorites_v1')?.includes('studio'));
+    assert.ok(ls.getItem('nexus_tools_layout_v1')?.includes('compact'));
+    // MCP isolé par compte
+    assert.ok(ls.getItem('cockpit_mcp_servers_usr_uid-alice')?.includes('mcp_gh'));
+    assert.equal(ls.getItem('cockpit_mcp_servers_usr_uid-bob'), null);
+
+    // Roundtrip collect -> apply -> collect
+    const collected = collectRuntimeAccountSettings('uid-alice');
+    assert.equal(collected.privacyCloakEnabled, true);
+    assert.equal(collected.budgetHardLimitEur, 55);
+    assert.equal(collected.theme, 'light');
+    assert.equal(collected.voiceOrbContinuous, true);
+    assert.equal((collected.brandKit as any)?.brandName, 'Alice Corp');
+    assert.equal(collected.studioParams?.modelId, 'gemini-3.8-flash');
+
+    // Bob ne récupère aucune préférence d'Alice
+    const bobStored = loadLocalAccountSettings('uid-bob');
+    assert.equal(bobStored.brandKit, undefined);
+    assert.equal(bobStored.mcpServers, undefined);
+    assert.equal(bobStored.budgetHardLimitEur, undefined);
+    assert.equal(bobStored.voiceOrbEngineMode, undefined);
+  });
+
+  it('le reset d’interface (ErrorBoundary) ne supprime jamais clés API, sessions auth ni préférences de compte', () => {
+    const ls = (globalThis as any).localStorage as MemoryStorage;
+    // Données protégées
+    ls.setItem('cockpit_api_keys_usr_uid-alice', JSON.stringify([{ id: 'k_gemini', provider: 'gemini', key: 'AIzaKeepMe' }]));
+    ls.setItem('cockpit_api_keys_unauth', JSON.stringify([]));
+    ls.setItem('cockpit_account_settings_legacy', JSON.stringify({ keep: true }));
+    ls.setItem('cockpit_usr_uid-alice_account_settings', JSON.stringify({ keep: true }));
+    ls.setItem('firebase:authUser:AIzaXYZ:DEFAULT', JSON.stringify({ uid: 'uid-alice' }));
+    ls.setItem('cockpit_active_user_uid', 'uid-alice');
+    ls.setItem('cockpit_last_active_uid', 'uid-alice');
+    // Cache transitoire supprimable
+    ls.setItem('nexus_ui_cache_xyz', 'temp');
+    ls.setItem('some_transient_flag', '1');
+
+    clearTransientStoragePreservingAccount(ls);
+
+    assert.ok(ls.getItem('cockpit_api_keys_usr_uid-alice'));
+    assert.ok(ls.getItem('cockpit_api_keys_unauth'));
+    assert.ok(ls.getItem('cockpit_account_settings_legacy'));
+    assert.ok(ls.getItem('cockpit_usr_uid-alice_account_settings'));
+    assert.ok(ls.getItem('firebase:authUser:AIzaXYZ:DEFAULT'));
+    assert.ok(ls.getItem('cockpit_active_user_uid'));
+    assert.ok(ls.getItem('cockpit_last_active_uid'));
+    assert.equal(ls.getItem('nexus_ui_cache_xyz'), null);
+    assert.equal(ls.getItem('some_transient_flag'), null);
+
+    // Le prédicat de protection est explicite
+    assert.equal(isProtectedAccountStorageKey('cockpit_api_keys_usr_uid-bob'), true);
+    assert.equal(isProtectedAccountStorageKey('firebase:authUser:x:y'), true);
+    assert.equal(isProtectedAccountStorageKey('cockpit_account_settings'), true);
+    assert.equal(isProtectedAccountStorageKey('theme_cache'), false);
   });
 });

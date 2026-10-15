@@ -73,6 +73,12 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
     (totalSpentThisMonth / monthlyBudgetTarget) * 100
   );
 
+  const emitAccountSettingsChanged = () => {
+    try {
+      window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed'));
+    } catch {}
+  };
+
   const toggleKillSwitch = () => {
     const next = !killSwitchEnabled;
     setKillSwitchEnabled(next);
@@ -81,6 +87,7 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
     } catch (e) {
       console.error(e);
     }
+    emitAccountSettingsChanged();
   };
 
   const handleUpdateHardLimit = (val: number) => {
@@ -90,6 +97,7 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
     } catch (e) {
       console.error(e);
     }
+    emitAccountSettingsChanged();
   };
 
   // Subscription Arbitrage:
@@ -104,6 +112,7 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
     const val = parseFloat(newTargetInput);
     if (!isNaN(val) && val > 0) {
       onUpdateBudget(val);
+      emitAccountSettingsChanged();
     }
   };
 

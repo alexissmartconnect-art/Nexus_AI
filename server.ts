@@ -1722,8 +1722,12 @@ function normalizeGeminiModel(model: string): string {
   if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-3.1-flash-lite') {
     return 'gemini-3.1-flash-lite';
   }
-  if (m === 'gemini-2.5-flash') {
-    return 'gemini-2.5-flash';
+  if (m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite' || m === 'gemini-2.5-pro') {
+    // gemini-2.5-flash n'est plus disponible pour les nouveaux comptes Google :
+    // redirection vers la génération actuelle (404 "models/gemini-2.5-flash").
+    if (m === 'gemini-2.5-flash') return 'gemini-3.8-flash';
+    if (m === 'gemini-2.5-flash-lite') return 'gemini-3.1-flash-lite';
+    return 'gemini-3.1-pro-preview';
   }
   return model;
 }
@@ -4306,22 +4310,6 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
           isFreeTier: false,
           isOfficial: true,
           priorityOrder: 3,
-        },
-        {
-          id: 'gemini-2.5-flash',
-          name: 'Gemini 2.5 Flash',
-          provider: 'gemini',
-          tagline: 'Stabilité & vitesse pour tâches quotidiennes',
-          description: 'Idéal pour le traitement de texte, la synthèse et les requêtes interactives rapides.',
-          maxTokens: 1048576,
-          capabilities: ['text', 'vision', 'fast', 'code'],
-          inputCostEur: 0.07,
-          outputCostEur: 0.28,
-          speedScore: 100,
-          qualityScore: 94,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 4,
         },
         {
           id: 'gemini-3.1-flash-lite',

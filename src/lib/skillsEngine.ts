@@ -164,7 +164,7 @@ Le JSON doit OBLIGATOIREMENT respecter ce schéma exact :
   "rules": ["Règle d'or 1", "Règle d'or 2", "Règle d'or 3", "Règle d'or 4"],
   "workflow": ["Étape 1...", "Étape 2...", "Étape 3...", "Étape 4..."],
   "pitfallsToAvoid": ["Piège 1 à éviter", "Piège 2 à éviter"],
-  "suggestedInternModel": "openrouter/free" ou "groq/llama-3.3-70b-versatile" ou "gemini-2.5-flash",
+  "suggestedInternModel": "openrouter/free" ou "groq/llama-3.3-70b-versatile" ou "gemini-3.8-flash",
   "costEfficiency": "Estimation scannable de l'économie réalisée (ex: 'Économise 98% vs Claude')",
   "tags": ["tag1", "tag2", "tag3"]
 }

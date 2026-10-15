@@ -126,8 +126,8 @@ const DEFAULT_LEADERBOARD: LeaderboardEntry[] = [
     badge: '🧠 Open Source Leader',
   },
   {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash',
     provider: 'Google',
     elo: 1290,
     winRate: 66.8,

@@ -255,7 +255,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               // Automatic switch to a supported default (e.g. Gemini 2.5 flash or Groq 70b)
               const fallback = storedModel.startsWith('groq/')
                 ? 'groq/llama-3.3-70b-versatile'
-                : 'gemini-2.5-flash';
+                : 'gemini-3.8-flash';
               localStorage.setItem('orchestrator_selected_model', fallback);
               window.dispatchEvent(new CustomEvent('cockpit-model-switched', { detail: { from: storedModel, to: fallback } }));
               showToast(`ℹ️ Le modèle ${storedModel} n'est plus actif. Bascule automatique vers ${fallback}`);
@@ -1525,7 +1525,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Une seule clé OpenRouter débloque l'accès à <strong>300+ modèles IA</strong> (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Gemini 2.5 Flash, Llama 3.3, Mistral, Qwen) avec bascule automatique instantanée en cas de saturation ou de panne de quota.
+              Une seule clé OpenRouter débloque l'accès à <strong>300+ modèles IA</strong> (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Gemini 3.8 Flash, Llama 3.3, Mistral, Qwen) avec bascule automatique instantanée en cas de saturation ou de panne de quota.
             </p>
           </div>
 

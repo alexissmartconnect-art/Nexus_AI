@@ -1180,10 +1180,16 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
 
 /**
  * Reads all stored API keys across partitions to detect possessed credentials.
- * Consolidates all partitions and merges non-empty credentials so no key is missed.
+ * Consolidates ALL partitions of the ACTIVE account only and merges non-empty
+ * credentials so no key is missed.
+ *
+ * ISOLATION MULTI-COMPTES STRICTE : lorsqu'un compte actif est connecté
+ * (`cockpit_active_user_uid` / `cockpit_last_active_uid`), les clés
+ * `cockpit_api_keys_usr_<activeUid>` sont lues EN PRIORITÉ et les clés
+ * `cockpit_api_keys_usr_<autreUid>` d'un autre compte ne sont JAMAIS scannées.
  */
 export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
-  if (typeof window === 'undefined') return [];
+  if (typeof localStorage === 'undefined') return [];
   const merged: ApiKeyRecord[] = [];
   const ingestArray = (parsed: unknown) => {
     if (!Array.isArray(parsed)) return;
@@ -1202,7 +1208,9 @@ export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
     }
   };
   try {
-    const activeUid = localStorage.getItem('cockpit_active_user_uid');
+    const activeUid =
+      localStorage.getItem('cockpit_active_user_uid') ||
+      localStorage.getItem('cockpit_last_active_uid');
     if (activeUid) {
       const userRaw = localStorage.getItem(`cockpit_api_keys_usr_${activeUid}`);
       if (userRaw) {
@@ -1214,12 +1222,20 @@ export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
     }
     for (let i = 0; i < localStorage.length; i++) {
       const storageKey = localStorage.key(i);
-      if (
-        storageKey &&
-        (storageKey.startsWith('cockpit_api_keys') ||
-          storageKey === 'nexus_api_vault_keys' ||
-          storageKey === 'laptek_api_keys')
-      ) {
+      if (!storageKey) continue;
+      // JAMAIS de lecture des partitions `cockpit_api_keys_usr_<autreUid>` d'un autre compte.
+      const isUserScopedKey = storageKey.startsWith('cockpit_api_keys_usr_');
+      if (isUserScopedKey && (!activeUid || storageKey !== `cockpit_api_keys_usr_${activeUid}`)) {
+        continue;
+      }
+      const isLegacySharedKey =
+        storageKey === 'cockpit_api_keys' ||
+        storageKey === 'cockpit_api_keys_unauth' ||
+        storageKey === 'nexus_api_vault_keys' ||
+        storageKey === 'laptek_api_keys' ||
+        storageKey === 'cockpit_guest_api_keys' ||
+        storageKey.startsWith('smartconnect_api_keys');
+      if (isUserScopedKey || isLegacySharedKey) {
         const val = localStorage.getItem(storageKey);
         if (val) {
           try {

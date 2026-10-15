@@ -8,6 +8,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import { LaptekThemeProvider } from './context/LaptekThemeContext';
 import { TaskActivityProvider } from './context/TaskActivityContext';
+import { clearTransientStoragePreservingAccount } from './lib/userStorageKeys';
 // Nettoyer les Service Workers en développement ou enregistrer en production
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   if (!import.meta.env.PROD) {
@@ -63,7 +64,10 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
 
   handleHardReset = () => {
     try {
-      localStorage.clear();
+      // Reset d'interface : purge UNIQUEMENT le cache transitoire.
+      // Ne supprime jamais les clés API (cockpit_api_keys*), les sessions auth
+      // (firebase:auth*) ni les préférences de compte (cockpit_account_settings*).
+      clearTransientStoragePreservingAccount();
       sessionStorage.clear();
     } catch {}
     window.location.reload();

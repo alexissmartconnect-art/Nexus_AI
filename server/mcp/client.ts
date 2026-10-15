@@ -1,0 +1,390 @@
+/**
+ * Client MCP (Model Context Protocol) — JSON-RPC 2.0 / Streamable HTTP.
+ *
+ * Supporte les réponses `application/json` ET `text/event-stream` (SSE).
+ * Protocole : `initialize` -> `notifications/initialized` -> `tools/list` | `tools/call`.
+ *
+ * Sécurité (Zero Trust) : toute URL est validée par `validateMcpServerUrl` qui bloque
+ * localhost, les IP privées RFC1918 (10.x, 172.16-31.x, 192.168.x), les IP de boucle
+ * locale (127.x) et les IP de métadonnées cloud (169.254.169.254) — anti-SSRF strict.
+ */
+
+export interface McpToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface McpServerInfo {
+  name?: string;
+  version?: string;
+  protocolVersion?: string;
+}
+
+export interface McpDiscoverResult {
+  serverInfo: McpServerInfo;
+  tools: McpToolDefinition[];
+}
+
+export interface McpToolCallResult {
+  tool: string;
+  content: unknown;
+  isError: boolean;
+  raw: unknown;
+}
+
+export class McpError extends Error {
+  readonly code: string;
+  constructor(message: string, code = 'MCP_ERROR') {
+    super(message);
+    this.name = 'McpError';
+    this.code = code;
+  }
+}
+
+export class McpSsrfError extends McpError {
+  constructor(message: string) {
+    super(message, 'MCP_SSRF_BLOCKED');
+    this.name = 'McpSsrfError';
+  }
+}
+
+const LOOPBACK_V4 = /^127\./;
+const PRIVATE_10 = /^10\./;
+const PRIVATE_192_168 = /^192\.168\./;
+const PRIVATE_172 = /^172\.(1[6-9]|2\d|3[01])\./;
+const LINK_LOCAL_METADATA = /^169\.254\./;
+const ANY_V4 = /^0\.0\.0\.0$/;
+
+function isBlockedIpv4(host: string): boolean {
+  return (
+    LOOPBACK_V4.test(host) ||
+    PRIVATE_10.test(host) ||
+    PRIVATE_192_168.test(host) ||
+    PRIVATE_172.test(host) ||
+    LINK_LOCAL_METADATA.test(host) ||
+    ANY_V4.test(host) ||
+    host === '255.255.255.255'
+  );
+}
+
+function ipv4FromInt(n: number): string | null {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) return null;
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+
+function isBlockedIpv6(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (h === '::1' || h === '::' || h === '0:0:0:0:0:0:0:0' || h === '0:0:0:0:0:0:0:1') return true;
+  // IPv4-mapped (::ffff:127.0.0.1, ::ffff:10.0.0.1, ...)
+  const mapped = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return isBlockedIpv4(mapped[1]);
+  // Unique-local fc00::/7, link-local fe80::/10
+  if (/^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
+  return false;
+}
+
+/**
+ * Valide une URL de serveur MCP et bloque toute destination SSRF.
+ * Retourne l'URL normalisée ou lève `McpSsrfError`.
+ */
+export function validateMcpServerUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    throw new McpSsrfError('URL du serveur MCP requise.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new McpSsrfError(`URL du serveur MCP invalide : ${trimmed.slice(0, 120)}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new McpSsrfError(`Protocole interdit (${parsed.protocol}) : seuls http(s) sont autorisés.`);
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === 'localhost.localdomain' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    throw new McpSsrfError(`Hôte local/interne interdit : ${host}`);
+  }
+  if (isBlockedIpv4(host) || isBlockedIpv6(host)) {
+    throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
+  }
+  // Formes alternatives d'IP (décimale, hexadécimale) utilisées pour contourner les filtres.
+  if (/^\d+$/.test(host)) {
+    const asV4 = ipv4FromInt(Number(host));
+    if (asV4 && isBlockedIpv4(asV4)) {
+      throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
+    }
+  }
+  const hex = host.match(/^0x([0-9a-f]+)$/i);
+  if (hex) {
+    const asV4 = ipv4FromInt(parseInt(hex[1], 16));
+    if (asV4 && isBlockedIpv4(asV4)) {
+      throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
+    }
+  }
+  return parsed.toString();
+}
+
+export const MCP_PROTOCOL_VERSION = '2025-03-26';
+const DEFAULT_TIMEOUT_MS = 20_000;
+
+interface JsonRpcResponse {
+  jsonrpc?: string;
+  id?: number | string | null;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+function parseSsePayload(rawBody: string): JsonRpcResponse[] {
+  const out: JsonRpcResponse[] = [];
+  for (const line of rawBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      out.push(JSON.parse(payload) as JsonRpcResponse);
+    } catch {
+      // Événement SSE non JSON : ignoré (ex: ping, event: message)
+    }
+  }
+  return out;
+}
+
+function parseJsonRpcPayload(rawBody: string, contentType: string): JsonRpcResponse[] {
+  if (contentType.includes('text/event-stream')) {
+    return parseSsePayload(rawBody);
+  }
+  const trimmed = rawBody.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed as JsonRpcResponse[];
+    return [parsed as JsonRpcResponse];
+  } catch {
+    // Certains serveurs renvoient du SSE sans content-type explicite.
+    return parseSsePayload(rawBody);
+  }
+}
+
+interface McpTransportOptions {
+  url: string;
+  authToken?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  sessionId?: string;
+}
+
+interface McpTransportOutcome {
+  response: JsonRpcResponse | null;
+  sessionId?: string;
+}
+
+let rpcIdCounter = 1;
+
+async function rpcCall(
+  method: string,
+  params: Record<string, unknown> | undefined,
+  opts: McpTransportOptions
+): Promise<McpTransportOutcome> {
+  const url = validateMcpServerUrl(opts.url);
+  const fetchImpl = opts.fetchImpl || fetch;
+  const id = rpcIdCounter++;
+  const body: Record<string, unknown> = { jsonrpc: '2.0', id, method };
+  if (params !== undefined) body.params = params;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+  };
+  const token = (opts.authToken || '').trim();
+  if (token) {
+    headers.Authorization = token.toLowerCase().startsWith('bearer ') ? token : `Bearer ${token}`;
+  }
+  if (opts.sessionId) headers['Mcp-Session-Id'] = opts.sessionId;
+
+  const controller = new AbortController();
+  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    throw new McpError(
+      `Impossible de joindre le serveur MCP (${err?.name === 'AbortError' ? 'délai dépassé' : err?.message || 'erreur réseau'}).`,
+      'MCP_UNREACHABLE'
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawBody = await res.text();
+  const sessionId = res.headers?.get?.('mcp-session-id') || opts.sessionId;
+  if (!res.ok) {
+    throw new McpError(
+      `Le serveur MCP a répondu HTTP ${res.status} : ${rawBody.slice(0, 300)}`,
+      'MCP_HTTP_ERROR'
+    );
+  }
+
+  const messages = parseJsonRpcPayload(rawBody, res.headers?.get?.('content-type') || '');
+  const matched =
+    messages.find((m) => m && m.id === id) ||
+    messages.find((m) => m && (m.result !== undefined || m.error !== undefined)) ||
+    null;
+
+  if (matched?.error) {
+    throw new McpError(
+      `Erreur JSON-RPC du serveur MCP (${matched.error.code ?? 'n/a'}) : ${matched.error.message || 'erreur inconnue'}`,
+      'MCP_RPC_ERROR'
+    );
+  }
+  return { response: matched, sessionId };
+}
+
+async function rpcNotify(
+  method: string,
+  params: Record<string, unknown> | undefined,
+  opts: McpTransportOptions
+): Promise<void> {
+  const url = validateMcpServerUrl(opts.url);
+  const fetchImpl = opts.fetchImpl || fetch;
+  const body: Record<string, unknown> = { jsonrpc: '2.0', method };
+  if (params !== undefined) body.params = params;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+  };
+  const token = (opts.authToken || '').trim();
+  if (token) {
+    headers.Authorization = token.toLowerCase().startsWith('bearer ') ? token : `Bearer ${token}`;
+  }
+  if (opts.sessionId) headers['Mcp-Session-Id'] = opts.sessionId;
+  try {
+    await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch {
+    // Notification best-effort : l'initialisation reste valide côté client.
+  }
+}
+
+/** Handshake MCP (`initialize`) et ouverture de session. */
+async function initializeSession(opts: McpTransportOptions): Promise<{
+  serverInfo: McpServerInfo;
+  sessionId?: string;
+}> {
+  const init = await rpcCall(
+    'initialize',
+    {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: 'Nexus-III', version: '1.0.0' },
+    },
+    opts
+  );
+  const result = (init.response?.result || {}) as {
+    serverInfo?: McpServerInfo;
+    protocolVersion?: string;
+  };
+  await rpcNotify('notifications/initialized', undefined, { ...opts, sessionId: init.sessionId });
+  return {
+    serverInfo: {
+      name: result.serverInfo?.name,
+      version: result.serverInfo?.version,
+      protocolVersion: result.protocolVersion || MCP_PROTOCOL_VERSION,
+    },
+    sessionId: init.sessionId,
+  };
+}
+
+function normalizeTools(rawTools: unknown): McpToolDefinition[] {
+  if (!Array.isArray(rawTools)) return [];
+  const tools: McpToolDefinition[] = [];
+  for (const raw of rawTools) {
+    if (!raw || typeof raw !== 'object') continue;
+    const t = raw as { name?: unknown; description?: unknown; inputSchema?: unknown };
+    if (typeof t.name !== 'string' || !t.name.trim()) continue;
+    tools.push({
+      name: t.name.trim(),
+      description: typeof t.description === 'string' ? t.description : undefined,
+      inputSchema:
+        t.inputSchema && typeof t.inputSchema === 'object'
+          ? (t.inputSchema as Record<string, unknown>)
+          : undefined,
+    });
+  }
+  return tools;
+}
+
+/**
+ * Découvre un serveur MCP : `initialize` puis `tools/list` (`discoverMcpServer`).
+ */
+export async function discoverMcpServer(opts: {
+  url: string;
+  authToken?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<McpDiscoverResult> {
+  const base: McpTransportOptions = {
+    url: opts.url,
+    authToken: opts.authToken,
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs,
+  };
+  const { serverInfo, sessionId } = await initializeSession(base);
+  const list = await rpcCall('tools/list', {}, { ...base, sessionId });
+  const result = (list.response?.result || {}) as { tools?: unknown };
+  return {
+    serverInfo,
+    tools: normalizeTools(result.tools),
+  };
+}
+
+/**
+ * Exécute un outil MCP (`tools/call`) après handshake `initialize`.
+ */
+export async function callMcpTool(opts: {
+  url: string;
+  authToken?: string;
+  tool: string;
+  args?: Record<string, unknown>;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<McpToolCallResult> {
+  const toolName = String(opts.tool || '').trim();
+  if (!toolName) {
+    throw new McpError('Nom d’outil MCP requis.', 'MCP_INVALID_TOOL');
+  }
+  const base: McpTransportOptions = {
+    url: opts.url,
+    authToken: opts.authToken,
+    fetchImpl: opts.fetchImpl,
+    timeoutMs: opts.timeoutMs,
+  };
+  const { sessionId } = await initializeSession(base);
+  const call = await rpcCall(
+    'tools/call',
+    { name: toolName, arguments: opts.args && typeof opts.args === 'object' ? opts.args : {} },
+    { ...base, sessionId }
+  );
+  const result = (call.response?.result || {}) as { content?: unknown; isError?: unknown };
+  return {
+    tool: toolName,
+    content: result.content ?? call.response?.result ?? null,
+    isError: result.isError === true,
+    raw: call.response?.result ?? null,
+  };
+}

@@ -40,7 +40,7 @@ export const TEXT_PROVIDERS: ProviderId[] = [
 
 function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
   switch (provider) {
-    case 'gemini': return env.AI_MODEL_GEMINI_FLASH || 'gemini-2.5-flash';
+    case 'gemini': return env.AI_MODEL_GEMINI_FLASH || 'gemini-3.8-flash';
     case 'openrouter': return 'openrouter/auto';
     case 'groq': return env.AI_MODEL_GROQ || 'llama-3.3-70b-versatile';
     case 'mistral': return env.AI_MODEL_MISTRAL || 'mistral-small-latest';
@@ -61,9 +61,9 @@ export interface Candidate {
 
 /** Ordre de bascule par stratégie. Les modèles par défaut sont surchargeables par env. */
 export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv = process.env): Candidate[] {
-  const geminiFlash = env.AI_MODEL_GEMINI_FLASH || 'gemini-2.5-flash';
-  const geminiLite = env.AI_MODEL_GEMINI_LITE || 'gemini-2.5-flash-lite';
-  const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-2.5-pro';
+  const geminiFlash = env.AI_MODEL_GEMINI_FLASH || 'gemini-3.8-flash';
+  const geminiLite = env.AI_MODEL_GEMINI_LITE || 'gemini-3.1-flash-lite';
+  const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || 'llama-3.3-70b-versatile';
   const mistralModel = env.AI_MODEL_MISTRAL || 'mistral-small-latest';
   const cfModel = env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
