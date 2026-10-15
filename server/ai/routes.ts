@@ -8,13 +8,26 @@
  */
 import type { Express, Request, Response } from 'express';
 import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth';
+import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
 import { AiQuota, createAiQuotaFromEnv } from './quota';
 import { AiOrchestratorError, runOrchestrated, type OrchestratorInput } from './orchestrator';
 import { AiProviderError, type ChatMessage, type ChatRole, type ProviderId } from './types';
 import { contentToText } from './adapters/common';
 
-const PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare', 'fal'];
+const PROVIDERS: ProviderId[] = [
+  'openrouter',
+  'gemini',
+  'groq',
+  'mistral',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'qwen',
+  'agnes',
+  'cloudflare',
+  'fal',
+];
 const STRATEGIES = ['FREE', 'ECO', 'BALANCED', 'MAX_QUALITY'] as const;
 const ROLES: ChatRole[] = ['system', 'user', 'assistant'];
 const MAX_MESSAGES = 100;
@@ -38,6 +51,11 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
       gemini: env.GEMINI_API_KEY,
       groq: env.GROQ_API_KEY,
       mistral: env.MISTRAL_API_KEY,
+      openai: env.OPENAI_API_KEY,
+      anthropic: env.ANTHROPIC_API_KEY,
+      deepseek: env.DEEPSEEK_API_KEY,
+      qwen: env.QWEN_API_KEY,
+      agnes: env.AGNES_API_KEY,
       cloudflare: env.CLOUDFLARE_API_TOKEN,
       fal: env.FAL_KEY,
     };
@@ -140,15 +158,19 @@ export function normalizeEnvelope(body: any): any {
     throw new BadRequest('endpoint invalide.');
   }
   const hit = ENDPOINT_HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`));
-  if (!hit) throw new BadRequest('Fournisseur non pris en charge par cette route (liste blanche : OpenRouter, Groq, Mistral, Gemini).');
+  if (!hit) throw new BadRequest('Fournisseur non pris en charge par cette route (liste blanche : OpenRouter, Groq, Mistral, Gemini, OpenAI, Anthropic, DeepSeek, Qwen, Agnes).');
   const headers = body.headers || {};
   const auth = String(headers.Authorization || headers.authorization || '');
+  const xApiKey = String(headers['x-api-key'] || headers['X-Api-Key'] || '').trim();
+  const bearerKey = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   const inner = body.body || {};
   return {
     messages: Array.isArray(inner.messages) ? inner.messages : [{ role: 'user', content: String(inner.prompt || '') }],
+    systemInstruction: typeof inner.system === 'string' ? inner.system : body.systemInstruction,
     model: inner.model,
     provider: hit[1],
-    apiKey: auth.startsWith('Bearer ') ? auth.slice(7).trim() : undefined,
+    apiKey: bearerKey || xApiKey || undefined,
+    apiKeys: body.apiKeys,
     temperature: inner.temperature,
     maxOutputTokens: inner.max_tokens ?? inner.maxOutputTokens,
     zeroRetention: body.zeroRetention,
@@ -181,8 +203,30 @@ function sendError(res: Response, err: unknown): void {
 export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, input: OrchestratorInput & { stream: boolean }): Promise<void> {
   const wantsSse = String(req.headers.accept || '').includes('text/event-stream') || input.stream;
   try {
-    const subject = await quotaSubjectOf(req);
-    const out = await runOrchestrated({ ...input, subject }, deps);
+    const [subject, accountCtx] = await Promise.all([
+      quotaSubjectOf(req),
+      resolveRequestAccountContext(req),
+    ]);
+    const mergedApiKeys: Partial<Record<ProviderId, string>> = {
+      ...(accountCtx.apiKeys as Partial<Record<ProviderId, string>>),
+      ...(input.apiKeys || {}),
+    };
+    const effectiveZeroRetention =
+      input.zeroRetentionPreference !== undefined
+        ? input.zeroRetentionPreference
+        : typeof accountCtx.settings.zeroRetentionEnabled === 'boolean'
+        ? accountCtx.settings.zeroRetentionEnabled
+        : undefined;
+    const effectiveSubject = accountCtx.uid ? `uid:${accountCtx.uid}` : subject;
+    const out = await runOrchestrated(
+      {
+        ...input,
+        apiKeys: mergedApiKeys,
+        zeroRetentionPreference: effectiveZeroRetention,
+        subject: effectiveSubject,
+      },
+      deps
+    );
     if (!wantsSse) {
       res.json(withCompat(out));
       return;
@@ -218,8 +262,13 @@ export function inferProviderFromModel(model: string | undefined): ProviderId {
   const m = String(model || '').toLowerCase();
   if (m.startsWith('@cf/')) return 'cloudflare';
   if (m.startsWith('gemini')) return 'gemini';
+  if (m.startsWith('claude')) return 'anthropic';
+  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai';
+  if (m.startsWith('deepseek')) return 'deepseek';
+  if (m.startsWith('qwen')) return 'qwen';
+  if (m.startsWith('agnes')) return 'agnes';
   if (m.startsWith('openrouter/') || m.includes(':free') || m.includes('/')) return 'openrouter';
-  if (/^(mistral|open-mistral|codestral|ministral)/.test(m)) return 'mistral';
+  if (/^(mistral|open-mistral|codestral|ministral|pixtral)/.test(m)) return 'mistral';
   return 'groq';
 }
 
@@ -228,6 +277,13 @@ const ENDPOINT_HOSTS: Array<[string, ProviderId]> = [
   ['api.groq.com', 'groq'],
   ['api.mistral.ai', 'mistral'],
   ['generativelanguage.googleapis.com', 'gemini'],
+  ['api.openai.com', 'openai'],
+  ['api.anthropic.com', 'anthropic'],
+  ['api.deepseek.com', 'deepseek'],
+  ['dashscope-intl.aliyuncs.com', 'qwen'],
+  ['dashscope.aliyuncs.com', 'qwen'],
+  ['apihub.agnes-ai.com', 'agnes'],
+  ['api.agnes-ai.com', 'agnes'],
 ];
 
 /** Alias /api/stream/<fournisseur>. @deprecated — utiliser POST /api/ai/run. */
@@ -323,6 +379,7 @@ export function legacyProxy() {
 
 export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): AiRouteDeps {
   app.locals.aiDeps = deps;
+  registerAccountRoutes(app);
 
   app.post('/api/ai/run', async (req: Request, res: Response) => {
     let input: OrchestratorInput & { stream: boolean };

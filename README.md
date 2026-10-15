@@ -285,11 +285,8 @@ cd nexus-kai-os
 npm install
 ```
 
-### 3. Configurer l'environnement
-Copiez le fichier `.env.example` vers `.env` et renseignez au moins une clé API (Gemini recommandé) :
-```bash
-cp .env.example .env
-```
+### 3. Configuration (Zéro variable `.env` requise)
+Aucun fichier `.env` n'est nécessaire pour utiliser NEXUS. Une fois connecté à votre compte personnel dans l'application, ouvrez **Paramètres** ou le **Coffre d'API** pour renseigner vos propres clés API (Gemini, OpenRouter, Claude, OpenAI, DeepSeek, Mistral, Groq, Qwen, Agnes) et vos préférences (Zéro Rétention, DLP, Budget, Clés Média Cloudflare / fal.ai). Tout est automatiquement mémorisé avec votre compte (LocalStorage + Coffre Serveur chiffré AES-256-GCM + Cloud Firestore).
 
 ### 4. Lancer le serveur de développement
 ```bash
@@ -323,24 +320,26 @@ qu'à son ouverture. Aucun `chunkSizeWarningLimit` n'est posé : le seuil d'aler
 
 ---
 
-## 🔐 Variables d'Environnement
+## 🔐 Configuration par Compte & Variables d'Environnement (Optionnelles)
 
-Configurez les clés nécessaires dans votre fichier `.env` côté serveur. **Aucune clé n'est exposée au navigateur.**
+**Toutes les clés API et tous les paramètres IA (Routeur, Zéro Rétention, DLP, Budget, Médias) se configurent directement dans l'interface une fois connecté à votre compte personnel.** Chaque compte dispose de son propre coffre chiffré (LocalStorage + Coffre Serveur AES-256-GCM `/api/account/state` + Cloud Firestore).
+
+Les variables `.env` côté serveur sont **100 % facultatives** et ne servent que de clés de secours pour les comptes administrateurs :
 
 | Variable | Description | Obligatoire |
 |---|---|---|
-| `GEMINI_API_KEY` | Clé Google AI Studio (recommandée) | Recommandé |
-| `OPENROUTER_API_KEY` | Passerelle OpenRouter (300+ modèles) | Optionnel |
-| `ANTHROPIC_API_KEY` | Clé Anthropic Claude (3.7 Sonnet / Haiku) | Optionnel |
-| `OPENAI_API_KEY` | Clé OpenAI (GPT-4o, o3-mini) | Optionnel |
-| `DEEPSEEK_API_KEY` | Clé DeepSeek (V3, R1) | Optionnel |
-| `MISTRAL_API_KEY` | Clé Mistral AI (Codestral, Large 2) | Optionnel |
-| `GROQ_API_KEY` | Clé Groq LPU (Llama 3.3 70B ultra-rapide) | Optionnel |
-| `APP_API_KEY` | Clé d'application Zero Trust : sésame des clients de service et **verrou** des fonctions admin en production | **Requis en prod** |
-| `FIREBASE_PROJECT_ID` | Project id servant à vérifier la signature des ID Tokens admin | Requis si auth activée |
-| `ADMIN_EMAILS` | Emails admin additionnels (la liste du dépôt est déjà incluse) | Optionnel |
-| `FIREBASE_CERTS_URL` | Endpoint des certificats de signature Google (par défaut : Secure Token) | Optionnel |
-| `FIREBASE_FORCE_VERIFY` | En dev uniquement : force la vérification des tokens | Optionnel |
+| `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
+| `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte (auto-générée si absente) | Optionnel |
+| `GEMINI_API_KEY` | Clé Google AI Studio de secours (réservée admin) | Optionnel |
+| `OPENROUTER_API_KEY` | Clé OpenRouter de secours (réservée admin) | Optionnel |
+| `ANTHROPIC_API_KEY` | Clé Anthropic Claude de secours | Optionnel |
+| `OPENAI_API_KEY` | Clé OpenAI de secours | Optionnel |
+| `DEEPSEEK_API_KEY` | Clé DeepSeek de secours | Optionnel |
+| `MISTRAL_API_KEY` | Clé Mistral AI de secours | Optionnel |
+| `GROQ_API_KEY` | Clé Groq LPU de secours | Optionnel |
+| `QWEN_API_KEY` | Clé Qwen / DashScope de secours | Optionnel |
+| `AGNES_API_KEY` | Clé Agnes AI de secours | Optionnel |
+| `APP_API_KEY` | Clé d'application Zero Trust pour scripts CI / fonctions admin | Optionnel |
 
 ---
 

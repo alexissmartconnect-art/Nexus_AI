@@ -8,6 +8,7 @@ import {
   getOrchestratorLeadModel,
   isChefDelegationModeEnabled,
   getChefFallbackModel,
+  getStoredApiKeysFromStorage,
 } from './pricing';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
@@ -74,17 +75,39 @@ export function getActiveUserEmail(explicitEmail?: string): string {
   return '';
 }
 
-// Find key in user vault
+// Find key in user vault (always preferring non-empty keys and falling back to active storage)
 export function findApiKey(
   apiKeys: ApiKeyRecord[],
   provider: AIProviderId | string
 ): string | undefined {
   const prov = (provider || '').toLowerCase().trim();
-  if (!apiKeys || apiKeys.length === 0) {
+  const pool: ApiKeyRecord[] = [
+    ...(Array.isArray(apiKeys) ? apiKeys : []),
+    ...getStoredApiKeysFromStorage(),
+  ];
+  if (pool.length === 0) {
     return undefined;
   }
 
-  const match = apiKeys.find((k) => {
+  const isValidKeyForProvider = (k: ApiKeyRecord): boolean => {
+    const kKey = (k?.key || '').trim();
+    if (!kKey) return false;
+    if (
+      kKey.includes('serveur') ||
+      kKey.includes('Intégré') ||
+      kKey.includes('Studio') ||
+      kKey.includes('placeholder')
+    ) {
+      return false;
+    }
+    if ((prov === 'gemini' || prov === 'google') && (kKey.length < 15 || kKey.includes(' '))) {
+      return false;
+    }
+    return true;
+  };
+
+  const match = pool.find((k) => {
+    if (!isValidKeyForProvider(k)) return false;
     const kProv = (k.provider || '').toLowerCase().trim();
     const kServ = (k.service || '').toLowerCase().trim();
     const kKey = (k.key || '').trim();
@@ -531,15 +554,15 @@ async function callGroq(
       throw new Error(errorDetail);
     }
 
-    const text = data.choices?.[0]?.message?.content || '';
+    const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
     return {
       text,
       model: groqModel,
       provider: 'groq',
       usage: {
-        promptTokens: data.usage?.prompt_tokens || 0,
-        candidatesTokens: data.usage?.completion_tokens || 0,
-        totalTokens: data.usage?.total_tokens || 0,
+        promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+        candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+        totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
       },
     };
   } finally {
@@ -591,15 +614,15 @@ async function callOpenAI(
     throw new Error(msg);
   }
 
-  const text = data.choices?.[0]?.message?.content || '';
+  const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
   return {
     text,
     model: openaiModel,
     provider: 'openai',
     usage: {
-      promptTokens: data.usage?.prompt_tokens || 0,
-      candidatesTokens: data.usage?.completion_tokens || 0,
-      totalTokens: data.usage?.total_tokens || 0,
+      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+      candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
     },
   };
 }
@@ -643,15 +666,15 @@ async function callMistral(
     throw new Error(msg);
   }
 
-  const text = data.choices?.[0]?.message?.content || '';
+  const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
   return {
     text,
     model: mistralModel,
     provider: 'mistral',
     usage: {
-      promptTokens: data.usage?.prompt_tokens || 0,
-      candidatesTokens: data.usage?.completion_tokens || 0,
-      totalTokens: data.usage?.total_tokens || 0,
+      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+      candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
     },
   };
 }
@@ -738,15 +761,20 @@ async function callAnthropic(
   }
 
   const text =
-    data.content?.map((c: any) => c.text).join('') || '';
+    (typeof data.text === 'string' && data.text) ||
+    data.content?.map((c: any) => c.text).join('') ||
+    data.choices?.[0]?.message?.content ||
+    '';
+  const promptTok = data.usage?.promptTokens ?? data.usage?.input_tokens ?? 0;
+  const complTok = data.usage?.completionTokens ?? data.usage?.output_tokens ?? 0;
   return {
     text,
     model: data.model || claudeModel,
     provider: 'anthropic',
     usage: {
-      promptTokens: data.usage?.input_tokens || 0,
-      candidatesTokens: data.usage?.output_tokens || 0,
-      totalTokens: (data.usage?.input_tokens || 0) + (data.usage?.output_tokens || 0),
+      promptTokens: promptTok,
+      candidatesTokens: complTok,
+      totalTokens: data.usage?.totalTokens ?? promptTok + complTok,
     },
   };
 }
@@ -786,15 +814,15 @@ async function callDeepSeek(
     throw new Error(msg);
   }
 
-  const text = data.choices?.[0]?.message?.content || '';
+  const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
   return {
     text,
     model: data.model || cleanModel,
     provider: 'deepseek',
     usage: {
-      promptTokens: data.usage?.prompt_tokens || 0,
-      candidatesTokens: data.usage?.completion_tokens || 0,
-      totalTokens: data.usage?.total_tokens || 0,
+      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+      candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
     },
   };
 }
@@ -996,15 +1024,15 @@ async function callAgnesAI(
       throw new Error(errorDetail);
     }
 
-    const text = data.choices?.[0]?.message?.content || '';
+    const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
     return {
       text,
       model: agnesModel,
       provider: 'agnes',
       usage: {
-        promptTokens: data.usage?.prompt_tokens || 0,
-        candidatesTokens: data.usage?.completion_tokens || 0,
-        totalTokens: data.usage?.total_tokens || 0,
+        promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+        candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+        totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
       },
     };
   } finally {

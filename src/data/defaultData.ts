@@ -611,11 +611,11 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
 
 export const INITIAL_API_KEYS: ApiKeyRecord[] = [
   {
-    id: 'k_gemini_server',
+    id: 'k_gemini',
     provider: 'gemini',
-    service: 'Google Gemini (Serveur ou Clé Perso)',
+    service: 'Google Gemini API',
     key: '',
-    notes: 'Prêt à l’emploi via le backend natif de l’application ou renseignez votre propre clé Gemini (Gemini 2.5 Flash, 2.5 Pro, Flash Thinking).',
+    notes: 'Clé API Google AI Studio personnelle (Gemini 2.5 Flash, 2.5 Pro, Flash Thinking).',
     date: '01/09/2026',
   },
   {
@@ -624,6 +624,30 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     service: 'OpenRouter (Catalogue Multi-IA)',
     key: '',
     notes: 'Accès unifié à tous les modèles mondiaux (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Qwen 2.5 Coder...) via une seule clé sans abonnement.',
+    date: '01/09/2026',
+  },
+  {
+    id: 'k_anthropic',
+    provider: 'anthropic',
+    service: 'Anthropic Claude Direct',
+    key: '',
+    notes: 'API officielle Anthropic (Claude 3.7 Sonnet, Claude 3.5 Haiku, Opus).',
+    date: '01/09/2026',
+  },
+  {
+    id: 'k_openai',
+    provider: 'openai',
+    service: 'OpenAI Direct (GPT-4o / o3)',
+    key: '',
+    notes: 'API officielle OpenAI (GPT-4o, o3-mini, GPT-4.5).',
+    date: '01/09/2026',
+  },
+  {
+    id: 'k_deepseek',
+    provider: 'deepseek',
+    service: 'DeepSeek V3 / R1 API',
+    key: '',
+    notes: 'API officielle DeepSeek (DeepSeek-V3 Chat & DeepSeek-R1 Reasoner).',
     date: '01/09/2026',
   },
   {
@@ -640,6 +664,14 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     service: 'Groq Cloud (Llama 3.3 70B & Mixtral)',
     key: '',
     notes: 'Ultra haute vitesse d’inférence temps réel LPU (>500 tokens/s avec Llama 3.3 70B & Mixtral).',
+    date: '01/09/2026',
+  },
+  {
+    id: 'k_qwen',
+    provider: 'qwen',
+    service: 'Qwen / Alibaba DashScope',
+    key: '',
+    notes: 'API internationale Alibaba Cloud Model Studio (Qwen-Max, Qwen-Plus, Qwen 2.5 Coder).',
     date: '01/09/2026',
   },
   {

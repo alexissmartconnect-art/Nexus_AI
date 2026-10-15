@@ -1185,7 +1185,33 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
 export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
   if (typeof window === 'undefined') return [];
   const merged: ApiKeyRecord[] = [];
+  const ingestArray = (parsed: unknown) => {
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (item && item.key && typeof item.key === 'string' && item.key.trim().length > 0) {
+        const prov = item.provider === 'google' || item.id === 'k_gemini_server' ? 'gemini' : item.provider;
+        const existingIdx = merged.findIndex(
+          (m) => m.provider === prov || m.id === item.id
+        );
+        if (existingIdx >= 0) {
+          merged[existingIdx] = { ...merged[existingIdx], ...item, provider: prov, key: item.key.trim() };
+        } else {
+          merged.push({ ...item, provider: prov, key: item.key.trim() });
+        }
+      }
+    }
+  };
   try {
+    const activeUid = localStorage.getItem('cockpit_active_user_uid');
+    if (activeUid) {
+      const userRaw = localStorage.getItem(`cockpit_api_keys_usr_${activeUid}`);
+      if (userRaw) {
+        try {
+          ingestArray(JSON.parse(userRaw));
+        } catch {}
+      }
+      if (merged.length > 0) return merged;
+    }
     for (let i = 0; i < localStorage.length; i++) {
       const storageKey = localStorage.key(i);
       if (
@@ -1197,21 +1223,7 @@ export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
         const val = localStorage.getItem(storageKey);
         if (val) {
           try {
-            const parsed = JSON.parse(val);
-            if (Array.isArray(parsed)) {
-              for (const item of parsed) {
-                if (item && item.key && typeof item.key === 'string' && item.key.trim().length > 0) {
-                  const existingIdx = merged.findIndex(
-                    (m) => m.provider === item.provider || m.id === item.id
-                  );
-                  if (existingIdx >= 0) {
-                    merged[existingIdx] = { ...merged[existingIdx], ...item };
-                  } else {
-                    merged.push(item);
-                  }
-                }
-              }
-            }
+            ingestArray(JSON.parse(val));
           } catch {}
         }
       }
@@ -1329,6 +1341,13 @@ export function setChefFallbackModel(modelId: string): void {
     const clean = (modelId || '').trim();
     if (clean) {
       localStorage.setItem('cockpit_chef_fallback_model', clean);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('cockpit_account_settings_changed', {
+            detail: { chefFallbackModel: clean },
+          })
+        );
+      }
     }
   } catch {}
 }
@@ -1351,6 +1370,13 @@ export function getCustomModelPriorityOrder(): string[] {
 export function saveCustomModelPriorityOrder(order: string[]): void {
   try {
     localStorage.setItem('cockpit_model_priority_order', JSON.stringify(order));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('cockpit_account_settings_changed', {
+          detail: { customPriorityOrder: order },
+        })
+      );
+    }
   } catch (err) {
     // ignore
   }

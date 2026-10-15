@@ -41,6 +41,26 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     id: 'mistral', label: 'Mistral', freeTier: true, retention: PROVIDER_RETENTION.mistral,
     modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'MISTRAL_API_KEY',
   },
+  openai: {
+    id: 'openai', label: 'OpenAI', freeTier: false, retention: PROVIDER_RETENTION.openai,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 128_000, keyEnv: 'OPENAI_API_KEY',
+  },
+  anthropic: {
+    id: 'anthropic', label: 'Anthropic Claude', freeTier: false, retention: PROVIDER_RETENTION.anthropic,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 200_000, keyEnv: 'ANTHROPIC_API_KEY',
+  },
+  deepseek: {
+    id: 'deepseek', label: 'DeepSeek', freeTier: false, retention: PROVIDER_RETENTION.deepseek,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 128_000, keyEnv: 'DEEPSEEK_API_KEY',
+  },
+  qwen: {
+    id: 'qwen', label: 'Qwen / DashScope', freeTier: false, retention: PROVIDER_RETENTION.qwen,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'QWEN_API_KEY',
+  },
+  agnes: {
+    id: 'agnes', label: 'Agnes AI', freeTier: false, retention: PROVIDER_RETENTION.agnes,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 512_000, keyEnv: 'AGNES_API_KEY',
+  },
   cloudflare: {
     id: 'cloudflare', label: 'Cloudflare Workers AI', freeTier: true, retention: PROVIDER_RETENTION.cloudflare,
     modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: null, keyEnv: 'CLOUDFLARE_API_TOKEN',
