@@ -5,7 +5,18 @@
  */
 import type { PrivacyDecision } from './policy';
 
-export type ProviderId = 'openrouter' | 'gemini' | 'groq' | 'mistral' | 'cloudflare' | 'fal';
+export type ProviderId =
+  | 'openrouter'
+  | 'gemini'
+  | 'groq'
+  | 'mistral'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'qwen'
+  | 'agnes'
+  | 'cloudflare'
+  | 'fal';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
 export interface ChatMessage {

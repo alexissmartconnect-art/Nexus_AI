@@ -121,12 +121,12 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
       // Find matching custom key if available
       const customKey =
         imageEngine === 'agnes'
-          ? apiKeys.find((k) => k.service.toLowerCase().includes('agnes') || k.provider === 'agnes')?.key
+          ? apiKeys.find((k) => (k.service.toLowerCase().includes('agnes') || k.provider === 'agnes') && k.key?.trim())?.key
           : imageEngine === 'krea'
-          ? apiKeys.find((k) => k.service.toLowerCase().includes('krea') || k.provider === 'krea')?.key
+          ? apiKeys.find((k) => (k.service.toLowerCase().includes('krea') || k.provider === 'krea') && k.key?.trim())?.key
           : imageEngine === 'minimax'
-          ? apiKeys.find((k) => k.service.toLowerCase().includes('minimax') || k.provider === 'minimax')?.key
-          : apiKeys.find((k) => k.provider === 'gemini' || k.provider === 'google')?.key;
+          ? apiKeys.find((k) => (k.service.toLowerCase().includes('minimax') || k.provider === 'minimax') && k.key?.trim())?.key
+          : apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key;
 
       const fullPrompt =
         imageStyle !== 'none'
@@ -183,10 +183,10 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
     try {
       const customKey =
         videoEngine === 'agnes-video' || videoEngine === 'agnes'
-          ? apiKeys.find((k) => k.service.toLowerCase().includes('agnes') || k.provider === 'agnes')?.key
+          ? apiKeys.find((k) => (k.service.toLowerCase().includes('agnes') || k.provider === 'agnes') && k.key?.trim())?.key
           : videoEngine === 'minimax-video' || videoEngine === 'hailuo'
-          ? apiKeys.find((k) => k.service.toLowerCase().includes('minimax') || k.provider === 'minimax')?.key
-          : apiKeys.find((k) => k.provider === 'gemini' || k.provider === 'google')?.key;
+          ? apiKeys.find((k) => (k.service.toLowerCase().includes('minimax') || k.provider === 'minimax') && k.key?.trim())?.key
+          : apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key;
 
       // If MiniMax Video engine with real API key
       if ((videoEngine === 'minimax-video' || videoEngine === 'hailuo') && customKey) {

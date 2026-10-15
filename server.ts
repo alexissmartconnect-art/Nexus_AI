@@ -21,14 +21,8 @@ import {
 } from './server/middleware/auth';
 import { registerAiRoutes } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
-import {
-  assessRequest,
-  guardThirdPartyPrompt,
-  interpretOpenRouterPolicyError,
-  messagesToText,
-  openRouterPrivacyProvider,
-  PrivacyRefusalError,
-} from './server/ai/policy';
+import { resolveRequestAccountKeysSync } from './server/account/store';
+import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 dotenv.config();
 
@@ -442,51 +436,29 @@ function isValidGeminiApiKey(key?: string | null): boolean {
   return true;
 }
 
-// Resolve active Gemini key: prefer valid custom key, then header, then server env var ONLY for admin accounts
-function resolveGeminiApiKey(
-  customKey?: string,
-  headerKey?: string,
-  req?: express.Request,
-  allowServerFallback = ALLOW_SERVER_KEY_FALLBACK
-): string {
-  // 1. Valid custom key provided by any user/requester
+// Resolve active Gemini key: prefer valid custom key, then header, then user account vault, then server env var ONLY for admin accounts
+function resolveGeminiApiKey(customKey?: string, headerKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): string {
   if (isValidGeminiApiKey(customKey)) return customKey!.trim();
   if (isValidGeminiApiKey(headerKey)) return headerKey!.trim();
+  const vaultGemini = resolveRequestAccountKeysSync(req).gemini;
+  if (isValidGeminiApiKey(vaultGemini)) return vaultGemini.trim();
 
-  // 2. Server-side GEMINI_API_KEY fallback is strictly reserved for Admin accounts
   if (allowServerFallback && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-    if (isServerAdminUser(req)) {
-      return process.env.GEMINI_API_KEY!.trim();
-    }
-    throw new Error(
-      'L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez renseigner votre propre clé API Gemini dans le Coffre d\'API ou vos paramètres.'
-    );
+    if (isServerAdminUser(req)) return process.env.GEMINI_API_KEY!.trim();
+    throw new Error('L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez renseigner votre propre clé API Gemini dans le Coffre d\'API ou vos paramètres.');
   }
-
-  throw new Error(
-    'Clé API Gemini manquante. Veuillez configurer votre clé API Gemini personnelle dans le Coffre d\'API ou vous connecter avec un compte administrateur.'
-  );
+  throw new Error('Clé API Gemini manquante. Veuillez configurer votre clé API Gemini personnelle dans le Coffre d\'API ou vous connecter avec un compte administrateur.');
 }
 
-// Lazy Google GenAI initialization with admin-only server fallback
-function getGenAI(
-  customKey?: string,
-  req?: express.Request,
-  allowServerFallback = ALLOW_SERVER_KEY_FALLBACK
-): GoogleGenAI {
-  let key = isValidGeminiApiKey(customKey) ? customKey!.trim() : undefined;
+// Lazy Google GenAI initialization with account vault + admin-only server fallback
+function getGenAI(customKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): GoogleGenAI {
+  const vaultGemini = resolveRequestAccountKeysSync(req).gemini;
+  let key = isValidGeminiApiKey(customKey) ? customKey!.trim() : isValidGeminiApiKey(vaultGemini) ? vaultGemini.trim() : undefined;
   if (!key && allowServerFallback && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-    if (isServerAdminUser(req)) {
-      key = process.env.GEMINI_API_KEY!.trim();
-    } else {
-      throw new Error(
-        'L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez configurer votre clé API Gemini personnelle dans l\'interface.'
-      );
-    }
+    if (isServerAdminUser(req)) key = process.env.GEMINI_API_KEY!.trim();
+    else throw new Error('L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez configurer votre clé API Gemini personnelle dans l\'interface.');
   }
-  if (!key) {
-    throw new Error('Clé API requise. Veuillez configurer votre clé dans l\'interface.');
-  }
+  if (!key) throw new Error('Clé API requise. Veuillez configurer votre clé dans l\'interface.');
   return new GoogleGenAI({ apiKey: key.trim() });
 }
 
@@ -541,7 +513,9 @@ app.get('/api/health/system', (req, res) => {
 
 // Provider Health Check Endpoint
 app.post('/api/health/provider', async (req, res) => {
-  const { provider, apiKey } = req.body;
+  const vaultKeys = resolveRequestAccountKeysSync(req);
+  const { provider } = req.body;
+  const apiKey = req.body.apiKey || vaultKeys[provider === 'google' ? 'gemini' : provider];
   try {
     if (provider === 'gemini' || provider === 'google') {
       let key = isValidGeminiApiKey(apiKey) ? apiKey.trim() : undefined;
@@ -4789,7 +4763,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
 // OpenRouter Status & Key Verification Endpoint
 app.post('/api/openrouter/status', async (req, res) => {
   try {
-    const rawApiKey = req.body?.apiKey;
+    const rawApiKey = req.body?.apiKey || resolveRequestAccountKeysSync(req).openrouter;
     let apiKey = sanitizeApiKey(rawApiKey);
     let isServerKey = false;
     if (!apiKey && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY) {

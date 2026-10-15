@@ -35,6 +35,14 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 export const FIREBASE_PROJECT_ID =
   (process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim() || 'project-441137dc-d838-4c7b-88c');
 
+const ALLOWED_FIREBASE_PROJECT_IDS = new Set(
+  [
+    FIREBASE_PROJECT_ID,
+    'project-441137dc-d838-4c7b-88c',
+    'gen-lang-client-0700027566',
+  ].filter(Boolean),
+);
+
 /**
  * Endpoint des certificats publics signataires des ID Tokens Firebase
  * (même source que le Admin SDK). Surchargeable en test/Ci.
@@ -233,12 +241,23 @@ export async function verifyFirebaseIdToken(rawToken: string, options: VerifyOpt
   const claims = decodeSegment<FirebaseClaims>(payloadB64);
   if (!claims || typeof claims !== 'object') return null;
 
-  const projectId = (options.projectId || FIREBASE_PROJECT_ID).trim();
+  const explicitProjectId = (
+    options.projectId ||
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    ''
+  ).trim();
   const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
   const skew = options.clockSkewSec ?? 30;
 
-  if (claims.iss !== `https://securetoken.google.com/${projectId}`) return null;
-  if (claims.aud !== projectId) return null;
+  if (typeof claims.aud !== 'string' || !claims.aud) return null;
+  if (explicitProjectId) {
+    if (claims.aud !== explicitProjectId) return null;
+    if (claims.iss !== `https://securetoken.google.com/${explicitProjectId}`) return null;
+  } else {
+    if (!ALLOWED_FIREBASE_PROJECT_IDS.has(claims.aud)) return null;
+    if (claims.iss !== `https://securetoken.google.com/${claims.aud}`) return null;
+  }
   if (typeof claims.exp !== 'number' || claims.exp <= nowSec) return null;
   if (typeof claims.iat === 'number' && claims.iat > nowSec + skew) return null;
   if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) return null;

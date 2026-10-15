@@ -1185,7 +1185,33 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
 export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
   if (typeof window === 'undefined') return [];
   const merged: ApiKeyRecord[] = [];
+  const ingestArray = (parsed: unknown) => {
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (item && item.key && typeof item.key === 'string' && item.key.trim().length > 0) {
+        const prov = item.provider === 'google' || item.id === 'k_gemini_server' ? 'gemini' : item.provider;
+        const existingIdx = merged.findIndex(
+          (m) => m.provider === prov || m.id === item.id
+        );
+        if (existingIdx >= 0) {
+          merged[existingIdx] = { ...merged[existingIdx], ...item, provider: prov, key: item.key.trim() };
+        } else {
+          merged.push({ ...item, provider: prov, key: item.key.trim() });
+        }
+      }
+    }
+  };
   try {
+    const activeUid = localStorage.getItem('cockpit_active_user_uid');
+    if (activeUid) {
+      const userRaw = localStorage.getItem(`cockpit_api_keys_usr_${activeUid}`);
+      if (userRaw) {
+        try {
+          ingestArray(JSON.parse(userRaw));
+        } catch {}
+      }
+      if (merged.length > 0) return merged;
+    }
     for (let i = 0; i < localStorage.length; i++) {
       const storageKey = localStorage.key(i);
       if (
@@ -1197,21 +1223,7 @@ export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
         const val = localStorage.getItem(storageKey);
         if (val) {
           try {
-            const parsed = JSON.parse(val);
-            if (Array.isArray(parsed)) {
-              for (const item of parsed) {
-                if (item && item.key && typeof item.key === 'string' && item.key.trim().length > 0) {
-                  const existingIdx = merged.findIndex(
-                    (m) => m.provider === item.provider || m.id === item.id
-                  );
-                  if (existingIdx >= 0) {
-                    merged[existingIdx] = { ...merged[existingIdx], ...item };
-                  } else {
-                    merged.push(item);
-                  }
-                }
-              }
-            }
+            ingestArray(JSON.parse(val));
           } catch {}
         }
       }
@@ -1235,15 +1247,23 @@ export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
   const hasOpenRouterKey = keys.some(
     (k) => k.provider === 'openrouter' && k.key?.trim()
   );
+  const hasAnthropicKey = keys.some((k) => k.provider === 'anthropic' && k.key?.trim());
+  const hasOpenAIKey = keys.some((k) => k.provider === 'openai' && k.key?.trim());
+  const hasDeepSeekKey = keys.some((k) => k.provider === 'deepseek' && k.key?.trim());
   const hasGroqKey = keys.some((k) => k.provider === 'groq' && k.key?.trim());
   const hasMistralKey = keys.some((k) => k.provider === 'mistral' && k.key?.trim());
+  const hasQwenKey = keys.some((k) => k.provider === 'qwen' && k.key?.trim());
   const hasAgnesKey = keys.some((k) => k.provider === 'agnes' && k.key?.trim());
 
   // Helper pour désigner le meilleur chef alternatif si Gemini n'a pas de clé
   const getBestAlternativeLead = (): string => {
     if (hasOpenRouterKey) return 'openrouter/auto';
+    if (hasAnthropicKey) return 'claude-3-7-sonnet-20250219';
+    if (hasOpenAIKey) return 'gpt-4o';
+    if (hasDeepSeekKey) return 'deepseek-chat';
     if (hasGroqKey) return 'groq/llama-3.3-70b-versatile';
     if (hasMistralKey) return 'mistral/codestral-latest';
+    if (hasQwenKey) return 'qwen/qwen3.8-max';
     if (hasAgnesKey) return 'agnes/agnes-2.5-flash';
     return 'openrouter/free';
   };
@@ -1329,6 +1349,13 @@ export function setChefFallbackModel(modelId: string): void {
     const clean = (modelId || '').trim();
     if (clean) {
       localStorage.setItem('cockpit_chef_fallback_model', clean);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('cockpit_account_settings_changed', {
+            detail: { chefFallbackModel: clean },
+          })
+        );
+      }
     }
   } catch {}
 }
@@ -1351,6 +1378,13 @@ export function getCustomModelPriorityOrder(): string[] {
 export function saveCustomModelPriorityOrder(order: string[]): void {
   try {
     localStorage.setItem('cockpit_model_priority_order', JSON.stringify(order));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('cockpit_account_settings_changed', {
+          detail: { customPriorityOrder: order },
+        })
+      );
+    }
   } catch (err) {
     // ignore
   }
@@ -1431,6 +1465,8 @@ export function determineSmartAutoRoute(
   const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
   const hasMistral = apiKeys.some((k) => k.provider === 'mistral' && k.key?.trim());
   const hasDeepSeek = apiKeys.some((k) => k.provider === 'deepseek' && k.key?.trim());
+  const hasAnthropic = apiKeys.some((k) => k.provider === 'anthropic' && k.key?.trim());
+  const hasOpenAI = apiKeys.some((k) => k.provider === 'openai' && k.key?.trim());
   const hasQwen = apiKeys.some((k) => (k.provider === 'qwen' || (k.service || '').toLowerCase().includes('qwen') || (k.service || '').toLowerCase().includes('dashscope')) && k.key?.trim());
 
   // Fast helper for worker selection - respects available keys to avoid failover loops
@@ -1438,7 +1474,9 @@ export function determineSmartAutoRoute(
     if (!isDelegationActive) return activeLead;
     if (preferCode) {
       if (hasOpenRouter) return 'openrouter/auto';
+      if (hasAnthropic) return 'claude-3-7-sonnet-20250219';
       if (hasDeepSeek) return 'deepseek/deepseek-chat';
+      if (hasOpenAI) return 'gpt-4o';
       if (hasMistral) return 'mistral/codestral-2501';
       if (hasGroq) return 'groq/llama-3.3-70b-versatile';
       if (hasQwen) return 'qwen/qwen3.8-max';
@@ -1447,12 +1485,15 @@ export function determineSmartAutoRoute(
     if (preferSpeed) {
       if (hasGroq) return 'groq/llama-3.3-70b-versatile';
       if (hasOpenRouter) return 'openrouter/auto';
+      if (hasOpenAI) return 'gpt-4o-mini';
       return activeLead;
     }
     // General / balanced
     if (hasOpenRouter) return 'openrouter/auto';
     if (hasGroq) return 'groq/llama-3.3-70b-versatile';
     if (hasDeepSeek) return 'deepseek/deepseek-chat';
+    if (hasOpenAI) return 'gpt-4o';
+    if (hasAnthropic) return 'claude-3-7-sonnet-20250219';
     if (hasMistral) return 'mistral/codestral-2501';
     return activeLead;
   };

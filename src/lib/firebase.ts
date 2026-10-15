@@ -27,6 +27,11 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isUserAdmin, UserSubscriptionData } from '../types/subscription';
+import {
+  loadAccountStateFromServer,
+  normalizeAndMergeApiKeys,
+  syncAccountStateToServer,
+} from './accountState';
 
 // Initialize Firebase App
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -91,11 +96,13 @@ export const syncUserProfileAfterAuth = async (user: User): Promise<void> => {
 
   if (!userExists) {
     baseData.createdAt = new Date().toISOString();
-    baseData.planName = isAdmin ? 'Admin Illimité' : 'Pro Mensuel';
-    baseData.status = isAdmin ? 'active' : 'pending';
-    const now = new Date();
-    now.setDate(now.getDate() + (isAdmin ? 365 : 30));
-    baseData.validUntil = isAdmin ? now.toISOString() : null;
+    if (isAdmin) {
+      baseData.planName = 'Admin Illimité';
+      baseData.status = 'active';
+      const now = new Date();
+      now.setDate(now.getDate() + 365);
+      baseData.validUntil = now.toISOString();
+    }
   } else if (isAdmin) {
     baseData.status = 'active';
     baseData.planName = 'Admin Illimité';
@@ -299,6 +306,9 @@ export const getUserSubscription = async (
       if (isAdmin && data.status !== 'active') {
         data.status = 'active';
         data.planName = 'Admin Illimité';
+      } else if (!data.status) {
+        data.status = 'active';
+        data.planName = data.planName || 'Compte Personnel (Clés Propres)';
       }
       return data;
     }
@@ -408,6 +418,14 @@ export const updateUserSubscriptionByAdmin = async (
 // Sync User Cloud Data (conversations, notes, custom prompts, settings, apiKeys)
 export const saveUserDataToCloud = async (userId: string, data: any): Promise<void> => {
   if (!userId) return;
+  if (data && typeof data === 'object') {
+    void syncAccountStateToServer(userId, {
+      ...(Array.isArray(data.apiKeys) ? { apiKeys: data.apiKeys } : {}),
+      ...(data.accountSettings && typeof data.accountSettings === 'object'
+        ? { settings: data.accountSettings }
+        : {}),
+    });
+  }
   try {
     const cleanData = sanitizeForFirestore(data);
     await setDoc(
@@ -450,6 +468,12 @@ export const saveUserApiKeysToCloud = async (
     console.warn('[Cloud Sync] Ignoré : tentative de sauvegarde de clés vides ou non configurées.');
     return;
   }
+
+  // Toujours persister dans le coffre serveur du compte personnel en parallèle de Firestore
+  void syncAccountStateToServer(userId, {
+    apiKeys,
+    replaceKeys: isExplicitDelete,
+  });
 
   try {
     const cleanKeys = sanitizeForFirestore(apiKeys || []);
@@ -499,10 +523,13 @@ export const saveUserApiKeysToCloud = async (
   }
 };
 
-// Dedicated loader for user API keys across all cloud locations
+// Dedicated loader for user API keys across all cloud locations + server account vault
 export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | null> => {
   if (!userId) return null;
   try {
+    const serverStatePromise = loadAccountStateFromServer(userId).catch(() => null);
+    let firestoreKeys: any[] | null = null;
+
     // 1. Emplacement ultra-rapide dédié /users/{userId}/apiKeys/vault
     try {
       const vaultRef = doc(db, 'users', userId, 'apiKeys', 'vault');
@@ -510,7 +537,7 @@ export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | 
       if (vaultSnap.exists()) {
         const data = vaultSnap.data();
         if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
-          return data.apiKeys;
+          firestoreKeys = data.apiKeys;
         }
       }
     } catch (e) {
@@ -518,34 +545,46 @@ export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | 
     }
 
     // 2. Emplacement de secours /users/{userId}/apiKeys/backup
-    try {
-      const backupRef = doc(db, 'users', userId, 'apiKeys', 'backup');
-      const backupSnap = await getDoc(backupRef);
-      if (backupSnap.exists()) {
-        const data = backupSnap.data();
-        if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
-          return data.apiKeys;
+    if (!firestoreKeys) {
+      try {
+        const backupRef = doc(db, 'users', userId, 'apiKeys', 'backup');
+        const backupSnap = await getDoc(backupRef);
+        if (backupSnap.exists()) {
+          const data = backupSnap.data();
+          if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
+            firestoreKeys = data.apiKeys;
+          }
         }
+      } catch (e) {
+        console.warn('Lecture cloud /apiKeys/backup différée ou hors-ligne:', e);
       }
-    } catch (e) {
-      console.warn('Lecture cloud /apiKeys/backup différée ou hors-ligne:', e);
     }
 
     // 3. Emplacement de repli /users/{userId}/data/workspace
-    try {
-      const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
-      const workspaceSnap = await getDoc(workspaceRef);
-      if (workspaceSnap.exists()) {
-        const data = workspaceSnap.data();
-        if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
-          return data.apiKeys;
+    if (!firestoreKeys) {
+      try {
+        const workspaceRef = doc(db, 'users', userId, 'data', 'workspace');
+        const workspaceSnap = await getDoc(workspaceRef);
+        if (workspaceSnap.exists()) {
+          const data = workspaceSnap.data();
+          if (data?.apiKeys && Array.isArray(data.apiKeys) && hasConfiguredApiKeySecret(data.apiKeys)) {
+            firestoreKeys = data.apiKeys;
+          }
         }
+      } catch (e) {
+        console.warn('Lecture cloud /data/workspace différée ou hors-ligne:', e);
       }
-    } catch (e) {
-      console.warn('Lecture cloud /data/workspace différée ou hors-ligne:', e);
     }
 
-    return null;
+    const serverState = await serverStatePromise;
+    const serverKeys = Array.isArray(serverState?.apiKeys) && hasConfiguredApiKeySecret(serverState!.apiKeys)
+      ? serverState!.apiKeys
+      : null;
+
+    if (firestoreKeys && serverKeys) {
+      return normalizeAndMergeApiKeys([], serverKeys, firestoreKeys);
+    }
+    return firestoreKeys || serverKeys || null;
   } catch (error: any) {
     console.error('Erreur globale récupération clés API Firestore:', error);
     return null;
@@ -554,21 +593,35 @@ export const loadUserApiKeysFromCloud = async (userId: string): Promise<any[] | 
 
 export const loadUserDataFromCloud = async (userId: string): Promise<any | null> => {
   if (!userId) return null;
+  const serverStatePromise = loadAccountStateFromServer(userId).catch(() => null);
+  let firestoreData: any | null = null;
   try {
     const docRef = doc(db, 'users', userId, 'data', 'workspace');
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) {
-      return docSnap.data();
+      firestoreData = docSnap.data();
     }
-    return null;
   } catch (error: any) {
     if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
-      console.warn('Firestore est actuellement inaccessible ou hors-ligne. Utilisation des données locales.');
+      console.warn('Firestore est actuellement inaccessible ou hors-ligne. Utilisation des données locales/serveur.');
     } else {
       console.error('Erreur chargement cloud Firestore:', error);
     }
-    return null;
   }
+  const serverState = await serverStatePromise;
+  if (!firestoreData && !serverState) return null;
+  return {
+    ...(firestoreData || {}),
+    accountSettings: {
+      ...(serverState?.settings || {}),
+      ...(firestoreData?.accountSettings || {}),
+    },
+    apiKeys: normalizeAndMergeApiKeys(
+      [],
+      serverState?.apiKeys,
+      Array.isArray(firestoreData?.apiKeys) ? firestoreData.apiKeys : undefined
+    ),
+  };
 };
 
 // RGPD Article 17 - Right to Erasure / Account & Data Deletion

@@ -53,6 +53,7 @@ import {
 } from '../lib/googleDriveSync';
 import { signInWithGoogle } from '../lib/firebase';
 import { OFFICIAL_PROVIDERS } from './SettingsModal';
+import { findProviderKeyRecord, isOfficialProvider } from '../lib/accountState';
 import { isUserAdmin } from '../types/subscription';
 import { markProviderHealth } from '../lib/providerHealth';
 import {
@@ -865,9 +866,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
   };
 
   const handleOpenProviderAdd = (providerId: AIProviderId) => {
-    const existing = apiKeys.find(
-      (k) => k.provider === providerId || (providerId === 'gemini' && k.provider === 'google')
-    );
+    const existing = findProviderKeyRecord(apiKeys, providerId);
     if (existing) {
       handleOpenEdit(existing);
       return;
@@ -910,9 +909,10 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
   const handleSaveModal = () => {
     const sanitizedKey = cleanInputKey(newKeyValue);
+    const canonicalId = isOfficialProvider(newProvider) ? `k_${newProvider}` : editId || `k_${Date.now()}`;
 
     const record: ApiKeyRecord = {
-      id: editId || `k_${Date.now()}`,
+      id: canonicalId,
       provider: newProvider,
       service: newService || PROVIDER_METADATA[newProvider]?.label || 'API Key',
       providerUrl: newProviderUrl.trim() || PROVIDER_METADATA[newProvider]?.keyUrl || undefined,
@@ -1786,7 +1786,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           </div>
           <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-300 self-start sm:self-auto">
             {OFFICIAL_PROVIDERS.filter((p) => {
-              const rec = apiKeys.find((k) => k.provider === p.id || (p.id === 'gemini' && k.provider === 'google'));
+              const rec = findProviderKeyRecord(apiKeys, p.id);
               return rec && rec.key && rec.key.trim().length > 0;
             }).length} / {OFFICIAL_PROVIDERS.length} configurés
           </span>
@@ -1794,9 +1794,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {OFFICIAL_PROVIDERS.map((prov) => {
-            const existing = apiKeys.find(
-              (k) => k.provider === prov.id || (prov.id === 'gemini' && k.provider === 'google')
-            );
+            const existing = findProviderKeyRecord(apiKeys, prov.id);
             const hasKey = Boolean(existing && existing.key && existing.key.trim().length > 0);
             const ping = existing ? pingResults[existing.id] : undefined;
             const isPinging = Boolean(ping?.checking);

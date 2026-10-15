@@ -226,10 +226,14 @@ export function guardThirdPartyPrompt(prompt: string): string {
 export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   openrouter: 'zero', // uniquement avec provider.data_collection=deny + zdr=true (voir ci-dessous)
   gemini: 'paid-only',
+  openai: 'paid-only',
+  anthropic: 'paid-only',
+  deepseek: 'paid-only',
+  mistral: 'paid-only',
+  groq: 'paid-only',
+  qwen: 'paid-only',
+  agnes: 'paid-only',
   pollinations: 'collects',
-  // Déclarés « collects » par défaut : aucune rétention zéro n'est supposée sans vérification.
-  groq: 'collects',
-  mistral: 'collects',
   cloudflare: 'collects',
   fal: 'collects',
 };

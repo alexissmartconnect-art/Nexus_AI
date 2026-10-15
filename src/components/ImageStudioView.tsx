@@ -455,22 +455,21 @@ Directives de composition :
       const engineToUse = selectedEngine;
       const customKey =
         engineToUse === 'agnes'
-          ? apiKeys.find((k) => k.provider === 'agnes' || k.service.toLowerCase().includes('agnes'))?.key
+          ? apiKeys.find((k) => (k.provider === 'agnes' || k.service.toLowerCase().includes('agnes')) && k.key?.trim())?.key
           : engineToUse === 'banana'
-          ? apiKeys.find((k) => k.provider === 'gemini' || k.provider === 'google')?.key
+          ? apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key
           : engineToUse === 'krea'
           ? inputKreaToken || kreaKeyRecord?.key
           : engineToUse === 'minimax'
           ? inputMinimaxKey || minimaxKeyRecord?.key
           : undefined;
 
+      const geminiHeaderKey = apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key;
       const res = await fetch('/api/media/generate-image', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKeys.find((k) => k.provider === 'gemini')?.key
-            ? { 'x-gemini-api-key': apiKeys.find((k) => k.provider === 'gemini')!.key }
-            : {}),
+          ...(geminiHeaderKey ? { 'x-gemini-api-key': geminiHeaderKey } : {}),
         },
         body: JSON.stringify({
           prompt: enrichedPrompt,

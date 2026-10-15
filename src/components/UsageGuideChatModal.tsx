@@ -562,9 +562,9 @@ export const UsageGuideChatModal: React.FC<UsageGuideChatModalProps> = ({
     dlpShieldActive: boolean;
   }>({
     proxyPing: 'idle',
-    vaultKeysCount: apiKeys.length,
-    hasGeminiKey: apiKeys.some((k) => k.provider === 'gemini'),
-    hasOpenRouterKey: apiKeys.some((k) => k.provider === 'openrouter'),
+    vaultKeysCount: apiKeys.filter((k) => Boolean(k.key?.trim())).length,
+    hasGeminiKey: apiKeys.some((k) => (k.provider === 'gemini' || k.provider === 'google') && Boolean(k.key?.trim())),
+    hasOpenRouterKey: apiKeys.some((k) => k.provider === 'openrouter' && Boolean(k.key?.trim())),
     ssrfProtected: true,
     dlpShieldActive: true,
   });

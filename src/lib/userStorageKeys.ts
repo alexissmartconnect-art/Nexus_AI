@@ -3,6 +3,8 @@
  * Empêche tout partage ou fuite de sessions / clés API entre utilisateurs ou sessions invités.
  */
 
+export const ACTIVE_USER_UID_STORAGE_KEY = 'cockpit_active_user_uid';
+
 export const getUserStorageKey = (userId: string | null | undefined, key: string): string => {
   if (!userId) return `cockpit_session_unauth_${key}`;
   return `cockpit_usr_${userId}_${key}`;

@@ -21,6 +21,9 @@ import { CircuitBreaker } from './circuitBreaker';
 import { CostController } from './costController';
 import { QualityGate } from './qualityGate';
 import { ApiKeyRecord } from '../../types';
+import { getStoredApiKeysFromStorage } from '../pricing';
+import { apiKeyRecordsToMap, findProviderKeyRecord } from '../accountState';
+import { isZeroRetentionActive } from '../zeroRetention';
 
 // Task timeout configuration
 function getTimeoutForIntent(classification: TaskClassification): number {
@@ -305,10 +308,13 @@ export class RouterEngine {
     onChunk?: (chunk: string) => void
   ): Promise<string> {
     // Seule route publique IA : POST /api/ai/run. Fournisseurs servis par l'orchestrateur serveur.
-    const SERVED = ['gemini', 'openrouter', 'groq', 'mistral'];
+    const SERVED = ['gemini', 'openrouter', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek', 'qwen', 'agnes'];
     if (!SERVED.includes(model.provider)) {
       throw new Error(`Le fournisseur « ${model.provider} » n'est pas encore servi par la route IA unifiée (/api/ai/run).`);
     }
+    const storedKeys = getStoredApiKeysFromStorage();
+    const apiKeysMap = apiKeyRecordsToMap(storedKeys);
+    const providerKey = findProviderKeyRecord(storedKeys, model.provider)?.key?.trim() || apiKeysMap[model.provider];
     const payload = {
       provider: model.provider,
       model: model.id,
@@ -316,6 +322,9 @@ export class RouterEngine {
       systemInstruction: req.systemInstruction,
       temperature: req.temperature,
       maxOutputTokens: req.maxTokens || model.maxOutputTokens,
+      apiKeys: apiKeysMap,
+      ...(providerKey ? { apiKey: providerKey } : {}),
+      zeroRetention: isZeroRetentionActive(),
       stream: Boolean(onChunk),
     };
 

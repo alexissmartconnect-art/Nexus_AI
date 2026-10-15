@@ -82,7 +82,22 @@ import {
 
 // Clef de stockage localStorage strictement isolée par UID utilisateur
 // Empêche strictement tout partage de clés API ou de session entre différents comptes
-import { getUserStorageKey, getUserApiKeyStorageKey } from './lib/userStorageKeys';
+import {
+  ACTIVE_USER_UID_STORAGE_KEY,
+  getUserStorageKey,
+  getUserApiKeyStorageKey,
+} from './lib/userStorageKeys';
+import {
+  applyAccountSettingsToRuntime,
+  collectRuntimeAccountSettings,
+  isPlaceholderSecret,
+  loadAccountStateFromServer,
+  loadLocalAccountSettings,
+  normalizeAndMergeApiKeys,
+  persistUserApiKeysEverywhere,
+  syncAccountStateToServer,
+  upsertApiKeyRecord,
+} from './lib/accountState';
 
 /* ------------------------------------------------------------------
  * VUES D'ONGLET CHARGÉES À LA DEMANDE
@@ -160,7 +175,10 @@ export default function App() {
   const [legalModalTab, setLegalModalTab] = useState<LegalTabId>('cgu');
   const [isPasscodeVerified, setIsPasscodeVerified] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem('laptek_passcode_verified') === 'true';
+      return (
+        sessionStorage.getItem('laptek_passcode_verified') === 'true' ||
+        localStorage.getItem('laptek_passcode_verified') === 'true'
+      );
     } catch {
       return false;
     }
@@ -202,6 +220,7 @@ export default function App() {
   const [isAdminSubModalOpen, setIsAdminSubModalOpen] = useState<boolean>(false);
   const [isSubscriptionLoading, setIsSubscriptionLoading] = useState<boolean>(false);
   const isCloudDataLoadedRef = useRef<boolean>(false);
+  const hydratedAccountKeyRef = useRef<string | null>(null);
 
   // Load and refresh user subscription status
   const refreshSubscription = useCallback(async (user: User) => {
@@ -560,53 +579,26 @@ export default function App() {
   // API Keys State - Strictement persistant & conservé dans le navigateur jusqu'à suppression manuelle
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>(() => {
     try {
-      // 1. Chercher la clé de la session active de l'utilisateur
-      const lastActiveUid = localStorage.getItem('cockpit_last_active_uid');
+      const lastActiveUid =
+        localStorage.getItem(ACTIVE_USER_UID_STORAGE_KEY) ||
+        localStorage.getItem('cockpit_last_active_uid');
       const targetStorageKey = getUserApiKeyStorageKey(lastActiveUid);
       const saved = localStorage.getItem(targetStorageKey);
-      let parsed: ApiKeyRecord[] = [];
+      let userParsed: ApiKeyRecord[] = [];
       if (saved) {
-        parsed = JSON.parse(saved);
+        try {
+          userParsed = JSON.parse(saved);
+        } catch {}
       }
-
-      // 2. Si aucune clé dans la partition active, chercher dans le stockage local unauth
-      if (!parsed || parsed.length === 0 || !parsed.some((k) => k.key && k.key.trim().length > 0)) {
-        const unauthSaved = localStorage.getItem('cockpit_api_keys_unauth');
-        if (unauthSaved) {
-          try {
-            parsed = JSON.parse(unauthSaved);
-          } catch {}
-        }
+      let unauthParsed: ApiKeyRecord[] = [];
+      const unauthSaved = localStorage.getItem('cockpit_api_keys_unauth');
+      if (unauthSaved) {
+        try {
+          unauthParsed = JSON.parse(unauthSaved);
+        } catch {}
       }
-
-      // 3. Scanner l'ensemble des partitions de clés enregistrées dans le navigateur
-      if (!parsed || parsed.length === 0 || !parsed.some((k) => k.key && k.key.trim().length > 0)) {
-        const stored = getStoredApiKeysFromStorage();
-        if (stored && stored.length > 0) {
-          const map = new Map<string, ApiKeyRecord>();
-          INITIAL_API_KEYS.forEach((k) => map.set(k.id, { ...k }));
-          stored.forEach((s) => {
-            if (s && s.id) {
-              const existing = map.get(s.id);
-              map.set(s.id, existing ? { ...existing, ...s } : s);
-            }
-          });
-          parsed = Array.from(map.values());
-        }
-      }
-
-      if (parsed && parsed.length > 0) {
-        parsed = parsed.map((k) => {
-          if (
-            (k.provider === 'gemini' || k.provider === 'google' || k.id === 'k_gemini_server') &&
-            (k.key === 'Intégré au serveur AI Studio' || (k.key && (k.key.includes('serveur') || k.key.includes('Intégré'))))
-          ) {
-            return { ...k, key: '' };
-          }
-          return k;
-        });
-        return parsed;
-      }
+      const stored = getStoredApiKeysFromStorage();
+      return normalizeAndMergeApiKeys(INITIAL_API_KEYS, stored, unauthParsed, userParsed);
     } catch {
       // ignore
     }
@@ -689,40 +681,77 @@ export default function App() {
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       clearTimeout(authSafetyTimer);
-      setCurrentUser(user);
       setIsAuthChecking(false);
       if (user) {
-        // Enregistre l'UID actif pour restauration instantanée lors des futurs rechargements (F5)
+        // Bloquer l'auto-sync montant jusqu'à ce que l'hydratation locale + Cloud soit terminée
+        isCloudDataLoadedRef.current = false;
+
+        // 1. HYDRATATION LOCALE SYNCHRONE AVANT TOUT RENDU (empêche tout écrasement du localStorage)
+        const userStorageKey = getUserApiKeyStorageKey(user.uid);
+        let localUserKeys: ApiKeyRecord[] = [];
         try {
-          localStorage.setItem('cockpit_last_active_uid', user.uid);
+          const saved = localStorage.getItem(userStorageKey);
+          if (saved) localUserKeys = JSON.parse(saved);
         } catch {}
 
-        // Bloquer l'auto-sync montant jusqu'à ce que le Cloud soit intégralement chargé
-        isCloudDataLoadedRef.current = false;
+        let unauthLocalKeys: ApiKeyRecord[] = [];
+        try {
+          const savedUnauth = localStorage.getItem('cockpit_api_keys_unauth');
+          if (savedUnauth) unauthLocalKeys = JSON.parse(savedUnauth);
+        } catch {}
+
+        const initialUserKeys = normalizeAndMergeApiKeys(
+          INITIAL_API_KEYS,
+          unauthLocalKeys,
+          localUserKeys
+        );
+
+        const localSettings = loadLocalAccountSettings(user.uid);
+        applyAccountSettingsToRuntime(user.uid, localSettings, false);
+        if (typeof localSettings.monthlyBudgetEur === 'number') {
+          setMonthlyBudget(localSettings.monthlyBudgetEur);
+        } else {
+          try {
+            const mb = localStorage.getItem(getUserStorageKey(user.uid, 'monthly_budget'));
+            if (mb && !Number.isNaN(Number(mb))) setMonthlyBudget(Number(mb));
+          } catch {}
+        }
+        if (localSettings.studioParams) {
+          setStudioParams((prev) => ({ ...prev, ...localSettings.studioParams }));
+        }
+
+        try {
+          localStorage.setItem(ACTIVE_USER_UID_STORAGE_KEY, user.uid);
+          localStorage.setItem('cockpit_last_active_uid', user.uid);
+          localStorage.setItem(userStorageKey, JSON.stringify(initialUserKeys));
+          sessionStorage.setItem('laptek_passcode_verified', 'true');
+          localStorage.setItem('laptek_passcode_verified', 'true');
+        } catch {}
+
+        hydratedAccountKeyRef.current = user.uid;
+        setIsPasscodeVerified(true);
+        setApiKeys(initialUserKeys);
+        setCurrentUser(user);
 
         // Fetch subscription state
         refreshSubscription(user);
 
-        // Clés de stockage locales partitionnées
-        const userStorageKey = getUserApiKeyStorageKey(user.uid);
-
-        // Load cloud state from Firestore in parallel (Keys, Workspace Data, Individual Sessions)
+        // 2. CHARGEMENT PARALLÈLE CLOUD FIRESTORE + COFFRE SERVEUR DU COMPTE
         try {
-          const [cloudKeysRaw, cloudData, cloudConvs] = await Promise.all([
+          const [cloudKeysRaw, cloudData, cloudConvs, serverAccountState] = await Promise.all([
             loadUserApiKeysFromCloud(user.uid),
             loadUserDataFromCloud(user.uid),
             loadConversationsFromCloud(user.uid),
+            loadAccountStateFromServer(user.uid),
           ]);
 
-          // 1. ISOLATION STRICTE DES SESSIONS / CONVERSATIONS PAR UTILISATEUR
-          // Priorité : Sous-collection Cloud dédiée > Conteneur Workspace > Cache local de cet UID > Session vierge
+          // Sessions / Conversations par utilisateur
           let userConversations: Conversation[] = [];
           if (Array.isArray(cloudConvs) && cloudConvs.length > 0) {
             userConversations = cloudConvs;
           } else if (cloudData?.conversations && Array.isArray(cloudData.conversations) && cloudData.conversations.length > 0) {
             userConversations = cloudData.conversations;
           } else {
-            // Lecture du cache local strictement partitionné par cet UID et profil
             try {
               const userLocalKey = `cockpit_usr_${user.uid}_${currentProfile.id}_conversations`;
               const localSaved = localStorage.getItem(userLocalKey);
@@ -739,7 +768,6 @@ export default function App() {
             setConversations(userConversations);
             setActiveConvId(userConversations[0].id);
           } else {
-            // Utilisateur sans session préalable : initialisation d'une session vierge propre et hermétique
             const freshConv: Conversation = {
               id: `conv_${Date.now()}`,
               title: 'Session Principale',
@@ -750,97 +778,61 @@ export default function App() {
             };
             setConversations([freshConv]);
             setActiveConvId(freshConv.id);
-            // Sauvegarde Cloud immédiate pour ce compte
             saveConversationToCloud(user.uid, freshConv).catch(() => {});
           }
 
-          // 2. Autres données de travail (Notes, Prompts, Dépenses, Profils)
+          // Autres données de travail (Notes, Prompts, Dépenses, Profils)
           if (cloudData) {
-            if (cloudData.notes?.length) {
-              setNotes(cloudData.notes);
-            }
-            if (cloudData.prompts?.length) {
-              setPrompts(cloudData.prompts);
-            }
-            if (cloudData.expenses?.length) {
-              setExpenses(cloudData.expenses);
-            }
-            if (cloudData.profiles?.length) {
-              setProfiles(cloudData.profiles);
-            }
+            if (cloudData.notes?.length) setNotes(cloudData.notes);
+            if (cloudData.prompts?.length) setPrompts(cloudData.prompts);
+            if (cloudData.expenses?.length) setExpenses(cloudData.expenses);
+            if (cloudData.profiles?.length) setProfiles(cloudData.profiles);
           }
 
-          // 3. ISOLATION STRICTE DU COFFRE DE CLÉS API PAR UTILISATEUR
-          // AUCUN partage de clés invité ou inter-session. Uniquement les clés Cloud et locales de cet UID.
-          const cloudKeys: ApiKeyRecord[] = (cloudKeysRaw && cloudKeysRaw.length > 0)
-            ? cloudKeysRaw
-            : (cloudData?.apiKeys && Array.isArray(cloudData.apiKeys) ? cloudData.apiKeys : []);
-
-          let localUserKeys: ApiKeyRecord[] = [];
-          try {
-            const saved = localStorage.getItem(userStorageKey);
-            if (saved) localUserKeys = JSON.parse(saved);
-          } catch {}
-
-          const baseTemplate = [...INITIAL_API_KEYS];
-
-          const isValidSecret = (record?: ApiKeyRecord): boolean => {
-            if (!record || typeof record.key !== 'string') return false;
-            const k = record.key.trim();
-            if (!k) return false;
-            if (k.includes('serveur') || k.includes('Intégré')) return false;
-            return true;
+          // Paramètres personnels du compte (Routeur, ZDR, DLP, Budget, Studio)
+          const mergedSettings = {
+            ...localSettings,
+            ...(serverAccountState?.settings || {}),
+            ...(cloudData?.accountSettings || {}),
           };
+          applyAccountSettingsToRuntime(user.uid, mergedSettings, true);
+          if (typeof mergedSettings.monthlyBudgetEur === 'number') {
+            setMonthlyBudget(mergedSettings.monthlyBudgetEur);
+          }
+          if (mergedSettings.studioParams) {
+            setStudioParams((prev) => ({ ...prev, ...mergedSettings.studioParams }));
+          }
 
-          const mergedMap = new Map<string, ApiKeyRecord>();
-          baseTemplate.forEach((item) => mergedMap.set(item.id, { ...item }));
+          // Consolidation des Clés API du compte (Local + Coffre Serveur + Cloud Firestore)
+          const cloudKeys: ApiKeyRecord[] =
+            cloudKeysRaw && cloudKeysRaw.length > 0
+              ? cloudKeysRaw
+              : cloudData?.apiKeys && Array.isArray(cloudData.apiKeys)
+              ? cloudData.apiKeys
+              : [];
 
-          const mergeCandidateList = (candidates: ApiKeyRecord[], isHighPriorityCloud = false) => {
-            if (!Array.isArray(candidates)) return;
-            for (const cand of candidates) {
-              if (!cand || !cand.id) continue;
-              const sanitized = { ...cand };
-              if (
-                (sanitized.provider === 'gemini' || sanitized.provider === 'google' || sanitized.id === 'k_gemini_server') &&
-                (!sanitized.key || sanitized.key.includes('serveur') || sanitized.key.includes('Intégré'))
-              ) {
-                sanitized.key = '';
-              }
-
-              const existing = mergedMap.get(sanitized.id);
-              if (!existing) {
-                mergedMap.set(sanitized.id, sanitized);
-              } else {
-                if (isHighPriorityCloud) {
-                  if (isValidSecret(sanitized) || !isValidSecret(existing)) {
-                    mergedMap.set(sanitized.id, { ...existing, ...sanitized });
-                  }
-                } else {
-                  if (!isValidSecret(existing) && isValidSecret(sanitized)) {
-                    mergedMap.set(sanitized.id, { ...existing, ...sanitized });
-                  }
-                }
-              }
-            }
-          };
-
-          // Fusionner UNIQUEMENT le cache local de cet UID et les clés Cloud de cet UID
-          mergeCandidateList(localUserKeys, false);
-          mergeCandidateList(cloudKeys, true);
-
-          const finalKeys = Array.from(mergedMap.values());
+          const finalKeys = normalizeAndMergeApiKeys(
+            INITIAL_API_KEYS,
+            initialUserKeys,
+            serverAccountState?.apiKeys,
+            cloudKeys
+          );
 
           setApiKeys(finalKeys);
           localStorage.setItem(userStorageKey, JSON.stringify(finalKeys));
+          localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(finalKeys));
 
-          const hasAnyValid = finalKeys.some((k) => isValidSecret(k));
-          if (hasAnyValid && (!cloudKeys || cloudKeys.length === 0 || finalKeys.length > cloudKeys.length)) {
+          const hasAnyValid = finalKeys.some((k) => !isPlaceholderSecret(k.key));
+          if (hasAnyValid) {
             saveUserApiKeysToCloud(user.uid, finalKeys).catch((e) =>
               console.warn('Initial cloud sync clés API:', e)
             );
           }
+          void syncAccountStateToServer(user.uid, {
+            apiKeys: finalKeys,
+            settings: collectRuntimeAccountSettings(user.uid),
+          });
 
-          // Débloquer l'auto-sync maintenant que les données sont consolidées
           isCloudDataLoadedRef.current = true;
         } catch (err) {
           console.error('Erreur chargement cloud Firestore:', err);
@@ -848,26 +840,14 @@ export default function App() {
         }
       } else {
         isCloudDataLoadedRef.current = false;
+        hydratedAccountKeyRef.current = 'unauth';
+        setCurrentUser(null);
         setUserSubscription(null);
-        setIsPasscodeVerified(false);
         try {
-          sessionStorage.removeItem('laptek_passcode_verified');
-          // NE JAMAIS PURGER LES CLÉS API LORS D'UN RAFRAÎCHISSEMENT OU D'UNE SESSION HORS-LIGNE
-          // Récupérer et préserver les clés locales enregistrées par l'utilisateur
           const storedLocalKeys = getStoredApiKeysFromStorage();
-          if (storedLocalKeys && storedLocalKeys.length > 0) {
-            const baseMap = new Map<string, ApiKeyRecord>();
-            INITIAL_API_KEYS.forEach((k) => baseMap.set(k.id, { ...k }));
-            storedLocalKeys.forEach((k) => {
-              if (k && k.id) {
-                const existing = baseMap.get(k.id);
-                baseMap.set(k.id, existing ? { ...existing, ...k } : k);
-              }
-            });
-            const restored = Array.from(baseMap.values());
-            setApiKeys(restored);
-            localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
-          }
+          const restored = normalizeAndMergeApiKeys(INITIAL_API_KEYS, storedLocalKeys);
+          setApiKeys(restored);
+          localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
           setConversations([]);
           setActiveConvId('');
           setNotes([]);
@@ -878,6 +858,31 @@ export default function App() {
 
     return () => unsubscribe();
   }, [refreshSubscription]);
+
+  // Synchronisation automatique des paramètres personnels du compte (Routeur, ZDR, DLP, Budget)
+  useEffect(() => {
+    const syncSettings = () => {
+      const uid = currentUser?.uid;
+      const snapshot = collectRuntimeAccountSettings(uid);
+      applyAccountSettingsToRuntime(uid, snapshot, true);
+      if (uid && isCloudDataLoadedRef.current) {
+        void syncAccountStateToServer(uid, { settings: snapshot });
+        void saveUserDataToCloud(uid, { accountSettings: snapshot });
+      }
+    };
+    window.addEventListener('cockpit_account_settings_changed', syncSettings);
+    window.addEventListener('cockpit_zero_retention_changed', syncSettings);
+    window.addEventListener('cockpit_dlp_scrubbing_changed', syncSettings);
+    window.addEventListener('cockpit_orchestrator_lead_changed', syncSettings);
+    window.addEventListener('cockpit_chef_delegation_changed', syncSettings);
+    return () => {
+      window.removeEventListener('cockpit_account_settings_changed', syncSettings);
+      window.removeEventListener('cockpit_zero_retention_changed', syncSettings);
+      window.removeEventListener('cockpit_dlp_scrubbing_changed', syncSettings);
+      window.removeEventListener('cockpit_orchestrator_lead_changed', syncSettings);
+      window.removeEventListener('cockpit_chef_delegation_changed', syncSettings);
+    };
+  }, [currentUser]);
 
   const handleOpenLegal = (tab: LegalTabId = 'cgu') => {
     setLegalModalTab(tab);
@@ -891,6 +896,11 @@ export default function App() {
       return;
     }
     const timer = setTimeout(() => {
+      const accountSettings = {
+        ...collectRuntimeAccountSettings(currentUser.uid),
+        monthlyBudgetEur: monthlyBudget,
+        studioParams,
+      };
       saveUserDataToCloud(currentUser.uid, {
         conversations,
         notes,
@@ -898,19 +908,23 @@ export default function App() {
         expenses,
         profiles,
         apiKeys,
+        accountSettings,
       });
-      // Synchronisation redondante du coffre-fort de clés API
       saveUserApiKeysToCloud(currentUser.uid, apiKeys).catch(() => {});
     }, 1200);
     return () => clearTimeout(timer);
-  }, [conversations, notes, prompts, expenses, profiles, apiKeys, currentUser]);
+  }, [conversations, notes, prompts, expenses, profiles, apiKeys, monthlyBudget, studioParams, currentUser]);
 
-  // Save changes to LocalStorage
+  // Save changes to LocalStorage (uniquement une fois la partition du compte hydratée)
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(getUserStorageKey(currentUser?.uid, 'profiles'), JSON.stringify(profiles));
   }, [profiles, currentUser]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(
       getStorageKey('conversations'),
       JSON.stringify(conversations)
@@ -918,29 +932,39 @@ export default function App() {
   }, [conversations, currentProfile.id, currentUser, getStorageKey]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
     localStorage.setItem(storageKey, JSON.stringify(apiKeys));
-    // Persistance absolue : Sauvegarder également dans la clé hors-ligne universelle
     localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(apiKeys));
     if (currentUser?.uid) {
+      localStorage.setItem(ACTIVE_USER_UID_STORAGE_KEY, currentUser.uid);
       localStorage.setItem('cockpit_last_active_uid', currentUser.uid);
     }
     window.dispatchEvent(new CustomEvent('cockpit-apikeys-updated', { detail: apiKeys }));
   }, [apiKeys, currentUser]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(getStorageKey('expenses'), JSON.stringify(expenses));
   }, [expenses, currentProfile.id, currentUser, getStorageKey]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(getUserStorageKey(currentUser?.uid, 'monthly_budget'), monthlyBudget.toString());
   }, [monthlyBudget, currentUser]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(getUserStorageKey(currentUser?.uid, 'prompts'), JSON.stringify(prompts));
   }, [prompts, currentUser]);
 
   useEffect(() => {
+    const activeKey = currentUser?.uid || 'unauth';
+    if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     localStorage.setItem(getStorageKey('notes'), JSON.stringify(notes));
   }, [notes, currentProfile.id, currentUser, getStorageKey]);
 
@@ -1092,24 +1116,12 @@ export default function App() {
   // API Keys Handlers with real-time multi-device cloud persistence (strict isolation per user)
   const handleSaveKey = (keyRecord: ApiKeyRecord) => {
     setApiKeys((prev) => {
-      const exists = prev.findIndex(
-        (k) =>
-          k.id === keyRecord.id ||
-          (k.provider === keyRecord.provider && keyRecord.provider !== 'other') ||
-          (keyRecord.provider === 'gemini' && k.provider === 'google')
-      );
-      let updated: ApiKeyRecord[];
-      if (exists > -1) {
-        const copy = [...prev];
-        copy[exists] = { ...copy[exists], ...keyRecord };
-        updated = copy;
-      } else {
-        updated = [keyRecord, ...prev];
-      }
-      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      const updated = upsertApiKeyRecord(prev, keyRecord);
+      const isClearing = !keyRecord.key || !keyRecord.key.trim();
+      persistUserApiKeysEverywhere(currentUser?.uid, updated, { replaceKeys: isClearing });
+      localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(updated));
       if (currentUser) {
-        saveUserApiKeysToCloud(currentUser.uid, updated).catch((err) =>
+        saveUserApiKeysToCloud(currentUser.uid, updated, isClearing).catch((err) =>
           console.error('Erreur sync cloud API keys:', err)
         );
       }
@@ -1120,10 +1132,9 @@ export default function App() {
   const handleDeleteKey = (id: string) => {
     setApiKeys((prev) => {
       const updated = prev.filter((k) => k.id !== id);
-      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      persistUserApiKeysEverywhere(currentUser?.uid, updated, { replaceKeys: true });
+      localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(updated));
       if (currentUser) {
-        // SECURITY: isExplicitDelete=true permet de propager la suppression au Cloud même si le tableau devient vide
         saveUserApiKeysToCloud(currentUser.uid, updated, true).catch((err) =>
           console.error('Erreur sync cloud API keys:', err)
         );
@@ -1135,8 +1146,7 @@ export default function App() {
   const handleClearAllKeys = () => {
     const emptyKeys = INITIAL_API_KEYS.map((k) => ({ ...k, key: '' }));
     setApiKeys(emptyKeys);
-    const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
-    localStorage.setItem(storageKey, JSON.stringify(emptyKeys));
+    persistUserApiKeysEverywhere(currentUser?.uid, emptyKeys, { replaceKeys: true });
     localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(emptyKeys));
     localStorage.setItem('cockpit_synced_models_v1', JSON.stringify([]));
     try {
@@ -1158,48 +1168,39 @@ export default function App() {
 
   const handleForceSyncApiKeys = async () => {
     if (!currentUser) return;
-    await saveUserApiKeysToCloud(currentUser.uid, apiKeys);
+    await Promise.all([
+      saveUserApiKeysToCloud(currentUser.uid, apiKeys),
+      syncAccountStateToServer(currentUser.uid, {
+        apiKeys,
+        settings: collectRuntimeAccountSettings(currentUser.uid),
+      }),
+    ]);
   };
 
   const handleForceRestoreApiKeys = async () => {
     if (!currentUser) return;
     try {
-      const [cloudKeysRaw, cloudData] = await Promise.all([
+      const [cloudKeysRaw, cloudData, serverState] = await Promise.all([
         loadUserApiKeysFromCloud(currentUser.uid),
         loadUserDataFromCloud(currentUser.uid),
+        loadAccountStateFromServer(currentUser.uid),
       ]);
-      const cloudKeys: ApiKeyRecord[] = (cloudKeysRaw && cloudKeysRaw.length > 0)
-        ? cloudKeysRaw
-        : (cloudData?.apiKeys && Array.isArray(cloudData.apiKeys) ? cloudData.apiKeys : []);
+      const cloudKeys: ApiKeyRecord[] =
+        cloudKeysRaw && cloudKeysRaw.length > 0
+          ? cloudKeysRaw
+          : cloudData?.apiKeys && Array.isArray(cloudData.apiKeys)
+          ? cloudData.apiKeys
+          : [];
 
-      if (cloudKeys && cloudKeys.length > 0) {
-        const baseTemplate = [...INITIAL_API_KEYS];
-
-        const map = new Map<string, ApiKeyRecord>();
-        baseTemplate.forEach((k) => map.set(k.id, { ...k }));
-
-        cloudKeys.forEach((cand) => {
-          if (!cand?.id) return;
-          const sanitized = { ...cand };
-          if (
-            (sanitized.provider === 'gemini' || sanitized.provider === 'google' || sanitized.id === 'k_gemini_server') &&
-            (!sanitized.key || sanitized.key.includes('serveur') || sanitized.key.includes('Intégré'))
-          ) {
-            sanitized.key = '';
-          }
-          const existing = map.get(sanitized.id);
-          if (!existing) {
-            map.set(sanitized.id, sanitized);
-          } else {
-            map.set(sanitized.id, { ...existing, ...sanitized });
-          }
-        });
-
-        const restored = Array.from(map.values());
-        setApiKeys(restored);
-        const storageKey = getUserApiKeyStorageKey(currentUser.uid);
-        localStorage.setItem(storageKey, JSON.stringify(restored));
-      }
+      const restored = normalizeAndMergeApiKeys(
+        INITIAL_API_KEYS,
+        apiKeys,
+        serverState?.apiKeys,
+        cloudKeys
+      );
+      setApiKeys(restored);
+      persistUserApiKeysEverywhere(currentUser.uid, restored);
+      localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
     } catch (e) {
       console.error('Erreur restauration cloud manuelle:', e);
       throw e;
@@ -1208,22 +1209,11 @@ export default function App() {
 
   const handleImportKeys = (importedKeys: ApiKeyRecord[], replace: boolean) => {
     setApiKeys((prev) => {
-      let updated: ApiKeyRecord[];
-      if (replace) {
-        updated = importedKeys;
-      } else {
-        const map = new Map<string, ApiKeyRecord>();
-        prev.forEach((k) => map.set(k.id, k));
-        importedKeys.forEach((k) => {
-          if (k?.id) {
-            const existing = map.get(k.id);
-            map.set(k.id, existing ? { ...existing, ...k } : k);
-          }
-        });
-        updated = Array.from(map.values());
-      }
-      const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      const updated = replace
+        ? normalizeAndMergeApiKeys(INITIAL_API_KEYS, importedKeys)
+        : normalizeAndMergeApiKeys(INITIAL_API_KEYS, prev, importedKeys);
+      persistUserApiKeysEverywhere(currentUser?.uid, updated, { replaceKeys: replace });
+      localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(updated));
       if (currentUser) {
         saveUserApiKeysToCloud(currentUser.uid, updated, replace).catch((err) =>
           console.error('Erreur sync cloud import:', err)
@@ -1282,11 +1272,12 @@ export default function App() {
     );
   }
 
-  // Check if current user is an admin or has an active subscription
+  // Check if current user is an admin or has an active personal account (unless explicitly blocked)
   const isAdmin = isUserAdmin(currentUser?.email);
   const isSubscriptionActive =
     isAdmin ||
-    (userSubscription?.status === 'active' &&
+    userSubscription === null ||
+    (userSubscription.status !== 'blocked' &&
       (!userSubscription.validUntil ||
         new Date(userSubscription.validUntil).getTime() >= Date.now()));
 
@@ -1385,8 +1376,8 @@ export default function App() {
     );
   }
 
-  // Mandatory Gate: Requires registration/account + Admin Passcode "LaptekAI"
-  const isAccessUnlocked = Boolean(currentUser) && (isUserAdmin(currentUser?.email) || isPasscodeVerified);
+  // Tout compte connecté accède directement à son espace personnel et à ses clés/paramètres
+  const isAccessUnlocked = Boolean(currentUser) || isPasscodeVerified;
 
   if (!isAccessUnlocked) {
     return (
@@ -1395,6 +1386,7 @@ export default function App() {
           setIsPasscodeVerified(true);
           try {
             sessionStorage.setItem('laptek_passcode_verified', 'true');
+            localStorage.setItem('laptek_passcode_verified', 'true');
           } catch {}
         }}
         onOpenLegal={handleOpenLegal}

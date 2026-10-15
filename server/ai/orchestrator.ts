@@ -17,10 +17,42 @@ import * as gemini from './adapters/gemini';
 import * as openrouter from './adapters/openrouter';
 import * as groq from './adapters/groq';
 import * as mistral from './adapters/mistral';
+import * as openai from './adapters/openai';
+import * as anthropic from './adapters/anthropic';
+import * as deepseek from './adapters/deepseek';
+import * as qwen from './adapters/qwen';
+import * as agnes from './adapters/agnes';
 import * as cloudflare from './adapters/cloudflare';
 import { AiProviderError, type AiAdapterContext, type AiProviderResult, type AiRunRequest, type AiUsage, type ChatMessage, type ProviderId } from './types';
 
-export const TEXT_PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare'];
+export const TEXT_PROVIDERS: ProviderId[] = [
+  'openrouter',
+  'gemini',
+  'groq',
+  'mistral',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'qwen',
+  'agnes',
+  'cloudflare',
+];
+
+function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
+  switch (provider) {
+    case 'gemini': return env.AI_MODEL_GEMINI_FLASH || 'gemini-2.5-flash';
+    case 'openrouter': return 'openrouter/auto';
+    case 'groq': return env.AI_MODEL_GROQ || 'llama-3.3-70b-versatile';
+    case 'mistral': return env.AI_MODEL_MISTRAL || 'mistral-small-latest';
+    case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
+    case 'anthropic': return env.AI_MODEL_ANTHROPIC || 'claude-3-7-sonnet-20250219';
+    case 'deepseek': return env.AI_MODEL_DEEPSEEK || 'deepseek-chat';
+    case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
+    case 'agnes': return env.AI_MODEL_AGNES || 'agnes-2.5-flash';
+    case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
+    default: return 'openrouter/auto';
+  }
+}
 
 export interface Candidate {
   provider: ProviderId;
@@ -152,6 +184,11 @@ export async function dispatchText(req: AiRunRequest, ctx: AiAdapterContext): Pr
     case 'gemini': return gemini.run(req, ctx);
     case 'groq': return groq.run(req, ctx);
     case 'mistral': return mistral.run(req, ctx);
+    case 'openai': return openai.run(req, ctx);
+    case 'anthropic': return anthropic.run(req, ctx);
+    case 'deepseek': return deepseek.run(req, ctx);
+    case 'qwen': return qwen.run(req, ctx);
+    case 'agnes': return agnes.run(req, ctx);
     case 'cloudflare': return cloudflare.run(req, ctx);
     default:
       throw new AiProviderError(req.provider, 'unsupported', `${req.provider} ne sert pas de texte.`);
@@ -183,12 +220,19 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const fullText = messagesToText(input.messages) + (input.systemInstruction ? `\n${input.systemInstruction}` : '');
 
   // 1. POLITIQUE — décidée ici, une seule fois.
+  // Toute clé fournie directement par l'utilisateur depuis son compte personnel (input.apiKeys)
+  // est reconnue comme offre personnelle autorisée sans exiger AI_PAID_PROVIDERS dans .env.
+  const personalProviders = Object.entries(input.apiKeys || {})
+    .filter(([, k]) => typeof k === 'string' && k.trim().length > 0)
+    .map(([p]) => p.toLowerCase());
+  const paidProviders = Array.from(new Set([...paidProvidersFromEnv(env), ...personalProviders]));
+
   const assessment = assessRequest({
     text: fullText,
     zeroRetentionPreference: input.zeroRetentionPreference,
     env,
     allProviders: TEXT_PROVIDERS,
-    paidProviders: paidProvidersFromEnv(env),
+    paidProviders,
   });
 
   // 2. CLASSIFICATION (réutilise le classifieur du client).
@@ -197,12 +241,24 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 
   // 3. ORDRE DES CANDIDATS.
   let candidates = candidatesFor(strategy, env);
+  // Si l'utilisateur dispose de clés personnelles pour d'autres fournisseurs (ex. openai, anthropic, deepseek, qwen, agnes, mistral),
+  // les ajouter en candidats de secours s'ils n'y figurent pas encore.
+  for (const p of personalProviders as ProviderId[]) {
+    if (TEXT_PROVIDERS.includes(p) && !candidates.some((c) => c.provider === p)) {
+      candidates.push({ provider: p, model: defaultModelFor(p, env) });
+    }
+  }
   if (input.provider) {
-    candidates = [...candidates.filter((c) => c.provider === input.provider), ...candidates.filter((c) => c.provider !== input.provider)];
+    const hasPreferred = candidates.some((c) => c.provider === input.provider);
+    if (!hasPreferred) {
+      candidates = [{ provider: input.provider, model: input.model || defaultModelFor(input.provider, env) }, ...candidates];
+    } else {
+      candidates = [...candidates.filter((c) => c.provider === input.provider), ...candidates.filter((c) => c.provider !== input.provider)];
+    }
   }
   if (input.model) {
     const provider = input.provider ?? inferProvider(input.model);
-    candidates = [{ provider, model: input.model }, ...candidates];
+    candidates = [{ provider, model: input.model }, ...candidates.filter((c) => !(c.provider === provider && c.model === input.model))];
   }
 
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
@@ -317,8 +373,15 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 }
 
 function inferProvider(model: string): ProviderId {
-  if (model.startsWith('openrouter/') || model.includes(':free') || model.includes('/')) return 'openrouter';
-  if (model.startsWith('gemini')) return 'gemini';
-  if (model.startsWith('@cf/')) return 'cloudflare';
+  const m = model.toLowerCase();
+  if (m.startsWith('openrouter/') || m.includes(':free') || m.includes('/')) return 'openrouter';
+  if (m.startsWith('gemini')) return 'gemini';
+  if (m.startsWith('claude')) return 'anthropic';
+  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai';
+  if (m.startsWith('deepseek')) return 'deepseek';
+  if (m.startsWith('qwen')) return 'qwen';
+  if (m.startsWith('agnes')) return 'agnes';
+  if (/^(mistral|open-mistral|codestral|ministral|pixtral)/.test(m)) return 'mistral';
+  if (m.startsWith('@cf/')) return 'cloudflare';
   return 'groq';
 }

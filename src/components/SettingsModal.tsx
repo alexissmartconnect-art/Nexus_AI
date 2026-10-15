@@ -59,6 +59,18 @@ import {
   setChefFallbackModel,
 } from '../lib/pricing';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
+import {
+  findProviderKeyRecord,
+  loadLocalAccountSettings,
+  saveLocalAccountSettings,
+  syncAccountStateToServer,
+} from '../lib/accountState';
+import {
+  isZeroRetentionActive,
+  setZeroRetentionActive,
+  isDlpScrubbingActive,
+  setDlpScrubbingActive,
+} from '../lib/zeroRetention';
 
 export interface OfficialProviderItem {
   id: AIProviderId;
@@ -259,7 +271,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>(() => {
     const drafts: Record<string, string> = {};
     OFFICIAL_PROVIDERS.forEach((p) => {
-      const rec = apiKeys.find((k) => k.provider === p.id || (p.id === 'gemini' && k.provider === 'google'));
+      const rec = findProviderKeyRecord(apiKeys, p.id);
       drafts[p.id] = rec?.key || '';
     });
     return drafts;
@@ -284,14 +296,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [saveFeedback, setSaveFeedback] = useState<Record<string, boolean>>({});
   const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
 
+  // Personal Account Settings (Privacy, Budget, Optional Media Keys)
+  const [zeroRetention, setZeroRetention] = useState<boolean>(() => isZeroRetentionActive());
+  const [dlpScrubbing, setDlpScrubbing] = useState<boolean>(() => isDlpScrubbingActive());
+  const [dailyBudgetEur, setDailyBudgetEur] = useState<number>(() => {
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    return typeof s.dailyBudgetEur === 'number' ? s.dailyBudgetEur : 10;
+  });
+  const [monthlyBudgetEur, setMonthlyBudgetEur] = useState<number>(() => {
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    return typeof s.monthlyBudgetEur === 'number' ? s.monthlyBudgetEur : 20;
+  });
+  const [cloudflareAccountId, setCloudflareAccountId] = useState<string>(() => {
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    return s.cloudflareAccountId || '';
+  });
+  const [cloudflareApiToken, setCloudflareApiToken] = useState<string>(() => {
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    return s.cloudflareApiToken || '';
+  });
+  const [falApiKey, setFalApiKey] = useState<string>(() => {
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    return s.falApiKey || '';
+  });
+  const [accountSettingsSaved, setAccountSettingsSaved] = useState(false);
+
   useEffect(() => {
     const drafts: Record<string, string> = {};
     OFFICIAL_PROVIDERS.forEach((p) => {
-      const rec = apiKeys.find((k) => k.provider === p.id || (p.id === 'gemini' && k.provider === 'google'));
+      const rec = findProviderKeyRecord(apiKeys, p.id);
       drafts[p.id] = rec?.key || '';
     });
     setKeyDrafts(drafts);
-  }, [apiKeys, isOpen]);
+    const s = loadLocalAccountSettings(currentUser?.uid);
+    setZeroRetention(typeof s.zeroRetentionEnabled === 'boolean' ? s.zeroRetentionEnabled : isZeroRetentionActive());
+    setDlpScrubbing(typeof s.dlpScrubbingEnabled === 'boolean' ? s.dlpScrubbingEnabled : isDlpScrubbingActive());
+    if (typeof s.dailyBudgetEur === 'number') setDailyBudgetEur(s.dailyBudgetEur);
+    if (typeof s.monthlyBudgetEur === 'number') setMonthlyBudgetEur(s.monthlyBudgetEur);
+    setCloudflareAccountId(s.cloudflareAccountId || '');
+    setCloudflareApiToken(s.cloudflareApiToken || '');
+    setFalApiKey(s.falApiKey || '');
+  }, [apiKeys, isOpen, currentUser?.uid]);
 
   const cleanKeyInput = (val: string): string => {
     let clean = (val || '').trim();
@@ -310,6 +355,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleTestKey = async (providerId: string) => {
     const rawKey = (keyDrafts[providerId] || '').trim();
     const apiKey = cleanKeyInput(rawKey);
+    if (apiKey) {
+      handleSaveProviderKey(providerId);
+    }
     setTestingProvider(providerId);
     try {
       const res = await fetch('/api/health/provider', {
@@ -358,10 +406,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveProviderKey = (providerId: string) => {
     const draft = cleanKeyInput(keyDrafts[providerId] || '');
-    const existing = apiKeys.find((k) => k.provider === providerId || (providerId === 'gemini' && k.provider === 'google'));
+    const existing = findProviderKeyRecord(apiKeys, providerId);
     const meta = OFFICIAL_PROVIDERS.find((p) => p.id === providerId);
     const rec: ApiKeyRecord = {
-      id: existing?.id || `k_${providerId}`,
+      id: `k_${providerId}`,
       provider: providerId as any,
       service: existing?.service || meta?.name || providerId,
       key: draft,
@@ -376,16 +424,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }, 2000);
   };
 
+  const handleSaveAllModifiedKeys = () => {
+    OFFICIAL_PROVIDERS.forEach((p) => {
+      const draft = cleanKeyInput(keyDrafts[p.id] || '');
+      const existing = findProviderKeyRecord(apiKeys, p.id);
+      const savedKey = (existing?.key || '').trim();
+      if (draft && draft !== savedKey) {
+        handleSaveProviderKey(p.id);
+      }
+    });
+  };
+
+  const handleSaveAccountPersonalSettings = () => {
+    setZeroRetentionActive(zeroRetention);
+    setDlpScrubbingActive(dlpScrubbing);
+    const updated = saveLocalAccountSettings(currentUser?.uid, {
+      zeroRetentionEnabled: zeroRetention,
+      dlpScrubbingEnabled: dlpScrubbing,
+      dailyBudgetEur: Number(dailyBudgetEur) || 10,
+      monthlyBudgetEur: Number(monthlyBudgetEur) || 20,
+      cloudflareAccountId: cloudflareAccountId.trim(),
+      cloudflareApiToken: cleanKeyInput(cloudflareApiToken),
+      falApiKey: cleanKeyInput(falApiKey),
+    });
+    if (currentUser?.uid) {
+      void syncAccountStateToServer(currentUser.uid, { settings: updated });
+    }
+    window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: updated }));
+    setAccountSettingsSaved(true);
+    setTimeout(() => setAccountSettingsSaved(false), 2000);
+  };
+
+  const handleCloseModal = () => {
+    handleSaveAllModifiedKeys();
+    onClose();
+  };
+
   const handleClearProviderKey = (providerId: string) => {
     setKeyDrafts((prev) => ({ ...prev, [providerId]: '' }));
-    const existing = apiKeys.find((k) => k.provider === providerId || (providerId === 'gemini' && k.provider === 'google'));
-    if (existing) {
-      const rec: ApiKeyRecord = {
-        ...existing,
-        key: '',
-      };
-      onSaveKey?.(rec);
-    }
+    const existing = findProviderKeyRecord(apiKeys, providerId);
+    const meta = OFFICIAL_PROVIDERS.find((p) => p.id === providerId);
+    const rec: ApiKeyRecord = {
+      id: `k_${providerId}`,
+      provider: providerId as any,
+      service: existing?.service || meta?.name || providerId,
+      key: '',
+      notes: existing?.notes || meta?.tagline,
+      date: new Date().toLocaleDateString('fr-FR'),
+      providerUrl: existing?.providerUrl || meta?.keyUrl,
+    };
+    onSaveKey?.(rec);
     setTestResults((prev) => {
       const next = { ...prev };
       delete next[providerId];
@@ -520,7 +608,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </button>
             <button
-              onClick={onClose}
+              onClick={handleCloseModal}
               className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
                 isDark
                   ? 'bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
@@ -1382,6 +1470,108 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
+              {/* Paramètres Personnels du Compte (Confidentialité, Budget & Médias) */}
+              <div className="p-4 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/20 via-black/40 to-indigo-950/20 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="h-5 w-5 text-emerald-400" />
+                    <div>
+                      <h4 className="text-sm font-bold text-white">
+                        Paramètres Personnels du Compte (Sans fichier .env)
+                      </h4>
+                      <p className="text-[11px] text-zinc-400">
+                        Mémorisés automatiquement avec votre compte sur le serveur et dans le Cloud
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveAccountPersonalSettings}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold text-white transition-all cursor-pointer ${
+                      accountSettingsSaved ? 'bg-emerald-600' : 'bg-violet-600 hover:bg-violet-500'
+                    }`}
+                  >
+                    {accountSettingsSaved ? 'Enregistré !' : 'Enregistrer mes paramètres'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 p-2.5 text-xs cursor-pointer">
+                    <span className="text-zinc-200 font-medium">Bouclier Zéro Rétention</span>
+                    <input
+                      type="checkbox"
+                      checked={zeroRetention}
+                      onChange={(e) => setZeroRetention(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 p-2.5 text-xs cursor-pointer">
+                    <span className="text-zinc-200 font-medium">Filtrage DLP (Anti-fuite PII)</span>
+                    <input
+                      type="checkbox"
+                      checked={dlpScrubbing}
+                      onChange={(e) => setDlpScrubbing(e.target.checked)}
+                      className="h-4 w-4 accent-cyan-500"
+                    />
+                  </label>
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-2.5 space-y-1">
+                    <label className="block text-[11px] text-zinc-400">Budget Quotidien IA (€/jour)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={dailyBudgetEur}
+                      onChange={(e) => setDailyBudgetEur(Number(e.target.value))}
+                      className="w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-1 text-xs text-white font-mono"
+                    />
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-2.5 space-y-1">
+                    <label className="block text-[11px] text-zinc-400">Plafond Mensuel (€/mois)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={monthlyBudgetEur}
+                      onChange={(e) => setMonthlyBudgetEur(Number(e.target.value))}
+                      className="w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-1 text-xs text-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="space-y-1">
+                    <label className="block text-[10px] text-zinc-400">Cloudflare Account ID (Images)</label>
+                    <input
+                      type="text"
+                      value={cloudflareAccountId}
+                      onChange={(e) => setCloudflareAccountId(e.target.value)}
+                      placeholder="Optionnel..."
+                      className="w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] text-zinc-400">Cloudflare API Token (Images)</label>
+                    <input
+                      type="password"
+                      value={cloudflareApiToken}
+                      onChange={(e) => setCloudflareApiToken(e.target.value)}
+                      placeholder="Optionnel..."
+                      className="w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] text-zinc-400">Clé API fal.ai (Vidéo Kling)</label>
+                    <input
+                      type="password"
+                      value={falApiKey}
+                      onChange={(e) => setFalApiKey(e.target.value)}
+                      placeholder="Optionnel..."
+                      className="w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Cloud Firestore Sessions Isolation & Diagnostic */}
               <div className="p-4 rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-cyan-950/20 via-black/40 to-violet-950/20 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -1545,9 +1735,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Modal Footer */}
         <div className="border-t border-white/10 bg-black/40 px-5 py-3 flex items-center justify-between text-xs text-zinc-400">
-          <span>Cockpit Multi-IA v2.4</span>
+          <span>Cockpit Multi-IA v2.4 • Sauvegarde automatique par compte</span>
           <button
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 px-4 py-1.5 text-xs font-semibold text-white transition-all"
           >
             Fermer

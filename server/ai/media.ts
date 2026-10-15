@@ -10,6 +10,7 @@
 import type { Express, Request, Response } from 'express';
 import { guardThirdPartyPrompt, assessRequest, PrivacyRefusalError } from './policy';
 import { quotaSubjectOf, type AiRouteDeps } from './routes';
+import { resolveRequestAccountContext } from '../account/store';
 import * as cloudflare from './adapters/cloudflare';
 import * as fal from './adapters/fal';
 import { AiProviderError, type AiAdapterContext } from './types';
@@ -76,14 +77,27 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       return res.status(422).json({ error: 'Contenu sensible détecté dans le prompt : image non générée, rien n’a été envoyé.', code: 'PRIVACY_REFUSED', blocked: true });
     }
 
-    const subject = await quotaSubjectOf(req);
+    const [subject, accountCtx] = await Promise.all([
+      quotaSubjectOf(req),
+      resolveRequestAccountContext(req),
+    ]);
     const fallbacks: Array<{ provider: string; reason: string }> = [];
     await deps.quota.prime(subject, ['cloudflare', 'pollinations']);
 
-    // 1. Cloudflare FLUX
-    const cfKey = deps.serverKeys.cloudflare;
-    if (!cfKey || !deps.cloudflareAccountId) {
-      fallbacks.push({ provider: 'cloudflare', reason: 'CLOUDFLARE_API_TOKEN ou CLOUDFLARE_ACCOUNT_ID non configuré.' });
+    // 1. Cloudflare FLUX (clé du compte utilisateur ou clé serveur)
+    const userCfToken =
+      (typeof req.body?.cloudflareApiToken === 'string' && req.body.cloudflareApiToken.trim()) ||
+      (typeof accountCtx.settings.cloudflareApiToken === 'string' && accountCtx.settings.cloudflareApiToken.trim()) ||
+      accountCtx.apiKeys.cloudflare ||
+      '';
+    const userCfAccount =
+      (typeof req.body?.cloudflareAccountId === 'string' && req.body.cloudflareAccountId.trim()) ||
+      (typeof accountCtx.settings.cloudflareAccountId === 'string' && accountCtx.settings.cloudflareAccountId.trim()) ||
+      '';
+    const cfKey = userCfToken || deps.serverKeys.cloudflare;
+    const cfAccountId = userCfAccount || deps.cloudflareAccountId;
+    if (!cfKey || !cfAccountId) {
+      fallbacks.push({ provider: 'cloudflare', reason: 'Token ou Account ID Cloudflare non configuré dans le compte.' });
     } else {
       const q = deps.quota.peek(subject, 'cloudflare');
       if (q.allowed === false) {
@@ -95,7 +109,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
             apiKey: cfKey,
             fetchImpl: deps.fetchImpl,
             timeoutMs: deps.timeoutMs,
-            cloudflareAccountId: deps.cloudflareAccountId,
+            cloudflareAccountId: cfAccountId,
           };
           const img = await cloudflare.generateImage(guardThirdPartyPrompt(prompt), '@cf/black-forest-labs/flux-1-schnell', ctx);
           const ev = evaluateImage(img.bytes, img.mime);
@@ -164,8 +178,15 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
     if (assessment.level === 'secret') {
       return res.status(422).json({ error: 'Contenu sensible détecté dans le prompt : vidéo non lancée, rien n’a été envoyé.', code: 'PRIVACY_REFUSED', blocked: true });
     }
-    const key = deps.serverKeys.fal || (typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '');
-    if (!key) return res.status(503).json({ error: 'FAL_KEY non configurée côté serveur : génération vidéo indisponible.', code: 'CONFIG' });
+    const accountCtx = await resolveRequestAccountContext(req);
+    const key =
+      (typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()) ||
+      (typeof req.body?.falApiKey === 'string' && req.body.falApiKey.trim()) ||
+      (typeof accountCtx.settings.falApiKey === 'string' && accountCtx.settings.falApiKey.trim()) ||
+      accountCtx.apiKeys.fal ||
+      deps.serverKeys.fal ||
+      '';
+    if (!key) return res.status(503).json({ error: 'Clé fal.ai non configurée dans votre compte.', code: 'CONFIG' });
     try {
       const ctx: AiAdapterContext = { decision: assessment, apiKey: key, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs };
       const task = await fal.submitVideo(guardThirdPartyPrompt(prompt), model, ctx);
@@ -178,8 +199,13 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
   });
 
   app.get('/api/ai/video/:taskId', async (req: Request, res: Response) => {
-    const key = deps.serverKeys.fal;
-    if (!key) return res.status(503).json({ error: 'FAL_KEY non configurée côté serveur.', code: 'CONFIG' });
+    const accountCtx = await resolveRequestAccountContext(req);
+    const key =
+      (typeof accountCtx.settings.falApiKey === 'string' && accountCtx.settings.falApiKey.trim()) ||
+      accountCtx.apiKeys.fal ||
+      deps.serverKeys.fal ||
+      '';
+    if (!key) return res.status(503).json({ error: 'Clé fal.ai non configurée dans votre compte.', code: 'CONFIG' });
     try {
       const ctx: AiAdapterContext = { decision: assessRequest({ text: '', env: deps.env, allProviders: ['fal'] }), apiKey: key, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs };
       const st = await fal.getVideoStatus(String(req.params.taskId || ''), ctx);

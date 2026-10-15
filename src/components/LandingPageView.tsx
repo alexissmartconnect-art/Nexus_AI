@@ -115,24 +115,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     setOrbState(mode === 'speaking' ? 'speaking' : mode === 'thinking' ? 'thinking' : mode === 'listening' ? 'listening' : 'idle');
   };
 
-  // Google SSO with Passcode Check
+  // Google SSO
   const handleGoogleAuth = async () => {
     setError(null);
     setIsGoogleSigningIn(true);
     try {
       const user = await signInWithGoogle();
-      const isAdmin = isUserAdmin(user.email);
-      
-      // Verification of the mandatory "LaptekAI" passcode
-      const cleanPass = passcode.trim();
-      if (!isAdmin && cleanPass !== 'LaptekAI') {
-        setError("Mot de passe de sécurité 'LaptekAI' requis pour déverrouiller l'accès complet à la plateforme.");
-        setIsGoogleSigningIn(false);
-        return;
-      }
 
       try {
         sessionStorage.setItem('laptek_passcode_verified', 'true');
+        localStorage.setItem('laptek_passcode_verified', 'true');
       } catch {}
 
       setSuccessMsg(`Connexion réussie ! Bienvenue ${user.displayName || user.email}.`);
@@ -150,18 +142,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     }
   };
 
-  // Email / Password Authentication with Passcode Check
+  // Email / Password Authentication
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    const cleanPass = passcode.trim();
-    const isAdmin = isUserAdmin(email.trim());
-
-    if (!isAdmin && cleanPass !== 'LaptekAI') {
-      setError("Code de sécurité requis : Veuillez renseigner le mot de passe admin 'LaptekAI'.");
-      return;
-    }
 
     if (!email.trim() || !password) {
       setError('Veuillez renseigner votre email et mot de passe.');
@@ -189,6 +173,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
       try {
         sessionStorage.setItem('laptek_passcode_verified', 'true');
+        localStorage.setItem('laptek_passcode_verified', 'true');
       } catch {}
 
       setSuccessMsg('Authentification validée. Accès débloqué avec succès !');
