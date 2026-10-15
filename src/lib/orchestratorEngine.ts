@@ -840,7 +840,8 @@ async function callQwenDashscope(
   const qwenModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
   const activeEmail = getActiveUserEmail(userEmail);
 
-  const qwenPayload = applyZeroRetentionToPayload('qwen', '/api/qwen/chat', {
+  const qwenPayload = applyZeroRetentionToPayload('qwen', '/api/ai/run', {
+    provider: 'qwen',
     model: qwenModel,
     messages,
     systemInstruction,
@@ -849,7 +850,7 @@ async function callQwenDashscope(
     userEmail: activeEmail,
   });
 
-  const res = await fetch('/api/qwen/chat', {
+  const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -872,9 +873,9 @@ async function callQwenDashscope(
     model: data.model || `qwen/${qwenModel}`,
     provider: 'qwen',
     usage: {
-      promptTokens: data.usage?.promptTokens || data.usage?.prompt_tokens || 0,
-      candidatesTokens: data.usage?.candidatesTokens || data.usage?.completion_tokens || 0,
-      totalTokens: data.usage?.totalTokens || data.usage?.total_tokens || 0,
+      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+      candidatesTokens: data.usage?.candidatesTokens ?? data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
     },
   };
 }

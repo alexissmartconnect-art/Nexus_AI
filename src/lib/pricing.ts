@@ -1247,15 +1247,23 @@ export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
   const hasOpenRouterKey = keys.some(
     (k) => k.provider === 'openrouter' && k.key?.trim()
   );
+  const hasAnthropicKey = keys.some((k) => k.provider === 'anthropic' && k.key?.trim());
+  const hasOpenAIKey = keys.some((k) => k.provider === 'openai' && k.key?.trim());
+  const hasDeepSeekKey = keys.some((k) => k.provider === 'deepseek' && k.key?.trim());
   const hasGroqKey = keys.some((k) => k.provider === 'groq' && k.key?.trim());
   const hasMistralKey = keys.some((k) => k.provider === 'mistral' && k.key?.trim());
+  const hasQwenKey = keys.some((k) => k.provider === 'qwen' && k.key?.trim());
   const hasAgnesKey = keys.some((k) => k.provider === 'agnes' && k.key?.trim());
 
   // Helper pour désigner le meilleur chef alternatif si Gemini n'a pas de clé
   const getBestAlternativeLead = (): string => {
     if (hasOpenRouterKey) return 'openrouter/auto';
+    if (hasAnthropicKey) return 'claude-3-7-sonnet-20250219';
+    if (hasOpenAIKey) return 'gpt-4o';
+    if (hasDeepSeekKey) return 'deepseek-chat';
     if (hasGroqKey) return 'groq/llama-3.3-70b-versatile';
     if (hasMistralKey) return 'mistral/codestral-latest';
+    if (hasQwenKey) return 'qwen/qwen3.8-max';
     if (hasAgnesKey) return 'agnes/agnes-2.5-flash';
     return 'openrouter/free';
   };
@@ -1457,6 +1465,8 @@ export function determineSmartAutoRoute(
   const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
   const hasMistral = apiKeys.some((k) => k.provider === 'mistral' && k.key?.trim());
   const hasDeepSeek = apiKeys.some((k) => k.provider === 'deepseek' && k.key?.trim());
+  const hasAnthropic = apiKeys.some((k) => k.provider === 'anthropic' && k.key?.trim());
+  const hasOpenAI = apiKeys.some((k) => k.provider === 'openai' && k.key?.trim());
   const hasQwen = apiKeys.some((k) => (k.provider === 'qwen' || (k.service || '').toLowerCase().includes('qwen') || (k.service || '').toLowerCase().includes('dashscope')) && k.key?.trim());
 
   // Fast helper for worker selection - respects available keys to avoid failover loops
@@ -1464,7 +1474,9 @@ export function determineSmartAutoRoute(
     if (!isDelegationActive) return activeLead;
     if (preferCode) {
       if (hasOpenRouter) return 'openrouter/auto';
+      if (hasAnthropic) return 'claude-3-7-sonnet-20250219';
       if (hasDeepSeek) return 'deepseek/deepseek-chat';
+      if (hasOpenAI) return 'gpt-4o';
       if (hasMistral) return 'mistral/codestral-2501';
       if (hasGroq) return 'groq/llama-3.3-70b-versatile';
       if (hasQwen) return 'qwen/qwen3.8-max';
@@ -1473,12 +1485,15 @@ export function determineSmartAutoRoute(
     if (preferSpeed) {
       if (hasGroq) return 'groq/llama-3.3-70b-versatile';
       if (hasOpenRouter) return 'openrouter/auto';
+      if (hasOpenAI) return 'gpt-4o-mini';
       return activeLead;
     }
     // General / balanced
     if (hasOpenRouter) return 'openrouter/auto';
     if (hasGroq) return 'groq/llama-3.3-70b-versatile';
     if (hasDeepSeek) return 'deepseek/deepseek-chat';
+    if (hasOpenAI) return 'gpt-4o';
+    if (hasAnthropic) return 'claude-3-7-sonnet-20250219';
     if (hasMistral) return 'mistral/codestral-2501';
     return activeLead;
   };

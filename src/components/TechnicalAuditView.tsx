@@ -149,9 +149,10 @@ export const TechnicalAuditView: React.FC<TechnicalAuditViewProps> = ({
     // Find custom user key in vault
     const userKeyRecord = apiKeys.find(
       (k) =>
-        (k.provider as string) === prov.providerKey ||
-        k.service.toLowerCase().includes(prov.providerKey) ||
-        (prov.id === 'qwen' && ((k.provider as string) === 'dashscope' || k.service.toLowerCase().includes('dashscope')))
+        Boolean(k.key?.trim()) &&
+        ((k.provider as string) === prov.providerKey ||
+          k.service.toLowerCase().includes(prov.providerKey) ||
+          (prov.id === 'qwen' && ((k.provider as string) === 'dashscope' || k.service.toLowerCase().includes('dashscope'))))
     );
     const userKey = userKeyRecord?.key?.trim();
 

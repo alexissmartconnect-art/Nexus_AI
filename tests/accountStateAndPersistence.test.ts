@@ -4,6 +4,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { INITIAL_API_KEYS } from '../src/data/defaultData';
+import { getOrchestratorLeadModel } from '../src/lib/pricing';
 import {
   normalizeAndMergeApiKeys,
   upsertApiKeyRecord,
@@ -284,6 +285,72 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
         },
         body: JSON.stringify({ uid }),
       });
+    });
+  });
+
+  it('supporte les 9 fournisseurs officiels (dont OpenAI, Anthropic, Qwen, Agnes) avec les clés du compte et sélectionne dynamiquement le Chef d’Orchestre', async () => {
+    // Si l'utilisateur n'a renseigné qu'une clé Anthropic, getOrchestratorLeadModel sélectionne Claude automatiquement
+    const anthropicOnlyKeys = upsertApiKeyRecord(INITIAL_API_KEYS, {
+      id: 'k_anthropic',
+      provider: 'anthropic',
+      service: 'Anthropic Claude',
+      key: 'sk-ant-api03-personal-key',
+      date: '15/10/2026',
+    });
+    assert.equal(getOrchestratorLeadModel(anthropicOnlyKeys), 'claude-3-7-sonnet-20250219');
+
+    // Si l'utilisateur n'a renseigné qu'une clé OpenAI, getOrchestratorLeadModel sélectionne GPT-4o automatiquement
+    const openaiOnlyKeys = upsertApiKeyRecord(INITIAL_API_KEYS, {
+      id: 'k_openai',
+      provider: 'openai',
+      service: 'OpenAI',
+      key: 'sk-proj-personal-key',
+      date: '15/10/2026',
+    });
+    assert.equal(getOrchestratorLeadModel(openaiOnlyKeys), 'gpt-4o');
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('api.anthropic.com')) {
+        return new Response(
+          JSON.stringify({
+            model: 'claude-3-7-sonnet-20250219',
+            content: [{ type: 'text', text: 'Réponse Claude personnelle' }],
+            usage: { input_tokens: 10, output_tokens: 5 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          model: 'gpt-4o-mini',
+          choices: [{ message: { content: `Réponse ${url}` } }],
+          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const app = express();
+    app.use(express.json());
+    registerAiRoutes(app, buildRouteDeps({}, fakeFetch));
+
+    await withServer(app, async (base) => {
+      for (const prov of ['anthropic', 'openai', 'qwen', 'agnes'] as const) {
+        const res = await fetch(`${base}/api/ai/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: prov,
+            messages: [{ role: 'user', content: `Test ${prov}` }],
+            apiKeys: { [prov]: `key-for-${prov}-123456789` },
+          }),
+        });
+        assert.equal(res.status, 200, `Attendu 200 pour ${prov}`);
+        const body = await res.json();
+        assert.equal(body.provider, prov);
+        assert.ok(body.text.length > 0);
+      }
     });
   });
 });

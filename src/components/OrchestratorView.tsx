@@ -485,7 +485,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
     setGeneratingMissingImageId(msgId);
     try {
-      const customKey = apiKeys.find((k) => k.provider === 'gemini' || k.provider === 'google')?.key;
+      const customKey = apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key;
       const cleanPrompt = prompt.trim();
       const isVertical = targetMsg.content.includes('9:16') || cleanPrompt.includes('9:16');
       const isHorizontal = targetMsg.content.includes('16:9') || cleanPrompt.includes('16:9');
@@ -1425,10 +1425,10 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
         const customKey =
           chosenEngine === 'krea'
-            ? apiKeys.find((k) => k.service.toLowerCase().includes('krea') || k.provider === 'krea')?.key
+            ? apiKeys.find((k) => (k.service.toLowerCase().includes('krea') || k.provider === 'krea') && k.key?.trim())?.key
             : chosenEngine === 'minimax'
-            ? apiKeys.find((k) => k.service.toLowerCase().includes('minimax') || k.provider === 'minimax')?.key
-            : apiKeys.find((k) => k.provider === 'gemini' || k.provider === 'google')?.key;
+            ? apiKeys.find((k) => (k.service.toLowerCase().includes('minimax') || k.provider === 'minimax') && k.key?.trim())?.key
+            : apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key;
 
         const imgRes = await generateMediaImage(
           {
