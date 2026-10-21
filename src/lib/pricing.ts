@@ -1798,6 +1798,81 @@ export function autoDetectTaskProfile(
  * - Google Gemini (Gemini 3.8 Flash, Pro, etc.)
  * - Mistral AI (Mistral Large 2, Codestral, Ministral...)
  */
+const LIVE_MODEL_CAPABILITIES: ModelCapability[] = [
+  'text', 'vision', 'pdf', 'audio', 'video', 'imagegen', 'web', 'long', 'fast', 'reasoning', 'code',
+  'streaming', 'toolCalling', 'structuredOutput', 'imageGeneration', 'imageEditing', 'videoGeneration',
+];
+const LIVE_MODEL_PROVIDERS: AIProviderId[] = [
+  'gemini', 'google', 'openrouter', 'mistral', 'groq', 'agnes', 'pollinations', 'krea', 'minimax',
+  'anthropic', 'openai', 'deepseek', 'qwen', 'venice', 'other',
+];
+
+/** Normalize the server's provider-specific discovery payload to the ModelSpec UI contract. */
+export function normalizeLiveModelSpec(raw: any): ModelSpec | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  const id = raw.id.trim();
+  const label = String(raw.label || raw.name || id).trim();
+  const provider = LIVE_MODEL_PROVIDERS.includes(raw.provider) ? raw.provider : 'other';
+  const rawCaps = Array.isArray(raw.caps) ? raw.caps : Array.isArray(raw.capabilities) ? raw.capabilities : [];
+  const caps = rawCaps
+    .filter((cap: unknown): cap is string => typeof cap === 'string')
+    .map((cap: string) => LIVE_MODEL_CAPABILITIES.find((known) => known.toLowerCase() === cap.toLowerCase()))
+    .filter((cap: ModelCapability | undefined): cap is ModelCapability => Boolean(cap));
+  if (!caps.includes('text') && !caps.includes('imagegen') && !caps.includes('imageGeneration')) caps.push('text');
+
+  const inputPrice = finiteNonNegative(raw.pricing?.promptPerM ?? raw.inputCostEur ?? raw.inputPriceEurPerM);
+  const outputPrice = finiteNonNegative(raw.pricing?.completionPerM ?? raw.outputCostEur ?? raw.outputPriceEurPerM);
+  const isFree = Boolean(raw.freeTier || raw.isFreeTier || raw.cost === 'free');
+  const contextWindowNum = positiveInteger(raw.contextWindowNum ?? raw.maxTokens);
+  const contextWindow = typeof raw.contextWindow === 'string'
+    ? raw.contextWindow
+    : contextWindowNum
+    ? `${contextWindowNum.toLocaleString('fr-FR')} tokens`
+    : 'Non précisé';
+  const numericTier = Number(raw.tier);
+  const tier: ModelSpec['tier'] = numericTier >= 1 && numericTier <= 4
+    ? (numericTier as ModelSpec['tier'])
+    : isFree ? 1 : 2;
+  const cost = raw.cost === 'free' || raw.cost === 'cheap' || raw.cost === 'paid'
+    ? raw.cost
+    : isFree ? 'free' : inputPrice !== undefined && inputPrice <= 0.5 ? 'cheap' : 'paid';
+  const pricing = inputPrice !== undefined && outputPrice !== undefined
+    ? { promptPerM: inputPrice, completionPerM: outputPrice }
+    : undefined;
+
+  return {
+    ...raw,
+    id,
+    label,
+    name: label,
+    provider,
+    caps,
+    tier,
+    cost,
+    costStatus: raw.costStatus === 'known' || raw.costStatus === 'unknown'
+      ? raw.costStatus
+      : pricing ? 'known' : 'unknown',
+    contextWindow,
+    ...(contextWindowNum ? { contextWindowNum } : {}),
+    maxOutputTokens: positiveInteger(raw.maxOutputTokens ?? raw.outputTokenLimit),
+    description: String(raw.description || raw.tagline || label),
+    isLive: raw.isLive ?? true,
+    status: raw.status === 'limited' || raw.status === 'unavailable' ? raw.status : 'available',
+    freeTier: isFree,
+    ...(pricing ? { pricing } : {}),
+  };
+}
+
+function finiteNonNegative(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
 export async function syncLiveModelsCatalog(
   apiKeys: ApiKeyRecord[] = [],
   forceRefresh: boolean = false
@@ -1839,7 +1914,9 @@ export async function syncLiveModelsCatalog(
     }
 
     const data = await res.json();
-    let returnedModels: ModelSpec[] = Array.isArray(data.models) ? data.models : [];
+    let returnedModels: ModelSpec[] = Array.isArray(data.models)
+      ? data.models.map(normalizeLiveModelSpec).filter((model: ModelSpec | null): model is ModelSpec => model !== null)
+      : [];
 
     // Fallback to MASTER_MODELS_CATALOG if returned empty
     if (returnedModels.length === 0) {

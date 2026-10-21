@@ -109,23 +109,16 @@ export function cleanOpenRouterModelName(model?: string): string {
 
 export function normalizeGeminiModel(model?: string): string {
   if (!model) return VERIFIED_MODELS.gemini.flash;
-  const m = model.toLowerCase().trim().replace(/^models\//, '');
-  if (m === 'gemini-flash' || m === 'gemini-flash-latest' || m === 'gemini-2.5-flash' || m === 'gemini-3.8-flash' || m === 'gemini-3.7-flash') {
-    return VERIFIED_MODELS.gemini.flash;
-  }
-  if (m === 'gemini-pro' || m === 'gemini-2.5-pro' || m === 'gemini-3.1-pro' || m === 'gemini-3.1-pro-preview') {
-    return VERIFIED_MODELS.gemini.pro;
-  }
-  if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-2.5-flash-lite' || m === 'gemini-3.1-flash-lite') {
+  const requested = model.trim().replace(/^models\//i, '');
+  const m = requested.toLowerCase();
+  // Resolve generic UI aliases, but preserve explicit API model IDs so any model
+  // returned by Google's compatible-model listing can be selected and called.
+  if (m === 'gemini-flash' || m === 'gemini-flash-latest') return VERIFIED_MODELS.gemini.flash;
+  if (m === 'gemini-pro' || m === 'gemini-pro-latest') return VERIFIED_MODELS.gemini.pro;
+  if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-flash-lite-latest') {
     return VERIFIED_MODELS.gemini.flashLite;
   }
-  if (m === 'gemini-2.0-flash') {
-    return VERIFIED_MODELS.gemini.flash2;
-  }
-  if (m === 'gemini-2.0-flash-lite') {
-    return VERIFIED_MODELS.gemini.flash2Lite;
-  }
-  return model;
+  return requested;
 }
 
 export function getGeminiModelCascade(requested: string): string[] {

@@ -34,7 +34,13 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 const OK_OR = { model: 'openrouter/auto', choices: [{ message: { content: 'Bonjour de OpenRouter' } }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } };
-const OK_GEM = { candidates: [{ content: { parts: [{ text: 'Bonjour de Gemini' }] } }], usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 3, totalTokenCount: 7 } };
+const OK_GEM = {
+  output_text: 'Bonjour de Gemini',
+  steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Bonjour de Gemini' }] }],
+  usage: { total_input_tokens: 4, total_output_tokens: 3, total_tokens: 7 },
+  candidates: [{ content: { parts: [{ text: 'Bonjour de Gemini' }] } }],
+  usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 3, totalTokenCount: 7 },
+};
 
 const PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare'];
 function resetBreakers() {
@@ -161,14 +167,26 @@ describe('bascule de fournisseur sans perte de politique', () => {
     assert.equal(out.fallbacks[0].provider, 'openrouter');
   });
 
-  it('la route IA remplace un ancien ID Gemini avant l’appel fournisseur', async () => {
-    const f = fakeFetch(() => json(200, OK_GEM));
+  it('la route IA retente un ancien ID Gemini avec le modèle actuel via Interactions API', async () => {
+    let interactionCalls = 0;
+    const f = fakeFetch((url) => {
+      if (url.endsWith('/interactions') && interactionCalls++ === 0) {
+        return json(404, { error: { message: 'model not available' } });
+      }
+      if (url.includes('/models/gemini-2.5-flash:generateContent')) {
+        return json(404, { error: { message: 'model not available' } });
+      }
+      return json(200, OK_GEM);
+    });
     const out = await runOrchestrated(
       input('bonjour', { provider: 'gemini', model: 'gemini-2.5-flash' }),
       makeDeps(f.impl, { env: { AI_ZDR_MODE: 'strict', AI_PAID_PROVIDERS: 'gemini' } })
     );
     assert.equal(out.model, 'gemini-3.8-flash');
-    assert.match(f.calls[0].url, /\/models\/gemini-3\.8-flash:generateContent$/);
+    assert.equal(f.calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+    assert.match(f.calls[1].url, /\/models\/gemini-2\.5-flash:generateContent$/);
+    assert.equal(f.calls[2].url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+    assert.equal(f.calls[2].body.model, 'gemini-3.8-flash');
   });
 });
 
@@ -216,14 +234,32 @@ describe('erreurs honnêtes (aucune réponse simulée)', () => {
     await assert.rejects(gemini.run({ ...req, provider: 'gemini' }, ctx(f)), (e: any) => e.kind === 'empty');
   });
 
-  it('remappe le modèle Gemini 2.5 Flash obsolète avant l’appel à Google', async () => {
+  it('utilise Interactions API pour les modèles récents et garde les modèles compatibles', async () => {
+    const compatibleModel = 'gemini-4.2-flash-preview';
     const f = fakeFetch(() => json(200, OK_GEM));
     const result = await gemini.run(
-      { ...req, provider: 'gemini', model: 'gemini-2.5-flash' },
+      { ...req, provider: 'gemini', model: compatibleModel },
       ctx(f.impl)
     );
-    assert.match(f.calls[0].url, /\/models\/gemini-3\.8-flash:generateContent$/);
-    assert.equal(result.model, 'gemini-3.8-flash');
+    assert.equal(f.calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+    assert.equal(f.calls[0].body.model, compatibleModel);
+    assert.equal(result.model, compatibleModel);
+    assert.equal(result.text, 'Bonjour de Gemini');
+  });
+
+  it('retombe sur generateContent quand un modèle compatible ne gère pas Interactions', async () => {
+    const compatibleModel = 'gemini-2.0-flash';
+    const f = fakeFetch((url) => url.endsWith('/interactions')
+      ? json(404, { error: { message: 'Interactions not supported for this model' } })
+      : json(200, OK_GEM));
+    const result = await gemini.run(
+      { ...req, provider: 'gemini', model: compatibleModel },
+      ctx(f.impl)
+    );
+    assert.equal(f.calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+    assert.match(f.calls[1].url, /\/models\/gemini-2\.0-flash:generateContent$/);
+    assert.equal(result.model, compatibleModel);
+    assert.equal(result.text, 'Bonjour de Gemini');
   });
 
   it('Cloudflare 403 : kind = auth avec indication de permission Workers AI', async () => {
