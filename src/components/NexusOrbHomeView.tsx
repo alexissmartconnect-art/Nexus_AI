@@ -11,6 +11,7 @@ import {
   AlertCircle,
   MessageSquare,
   ArrowRight,
+  ChevronDown,
   BrainCircuit,
   Lock,
   Activity,
@@ -29,7 +30,6 @@ import {
   Palette,
   ExternalLink,
   Sliders,
-  Play,
 } from 'lucide-react';
 import { NexusHolographicOrb3D, NexusOrbState } from './NexusHolographicOrb3D';
 import { orbMachineReducer, INITIAL_ORB_MACHINE_STATE } from '../lib/nexusOrbStateMachine';
@@ -44,8 +44,8 @@ import { getOrchestratorLeadModel, MASTER_MODELS_CATALOG } from '../lib/pricing'
 import { getCacheStats } from '../lib/semanticCache';
 import { useTaskTracker } from '../context/TaskActivityContext';
 import { User } from 'firebase/auth';
-import { isUserAdmin, ADMIN_EMAILS } from '../types/subscription';
-import { Shield, UserCheck, Mail, Loader2, Cloud, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { isUserAdmin } from '../types/subscription';
+import { Shield, Mail, Loader2, Cloud, CheckCircle2 } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import {
@@ -112,8 +112,30 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState<boolean>(false);
+  const [isOrbOptionsOpen, setIsOrbOptionsOpen] = useState<boolean>(false);
+  const orbOptionsRef = useRef<HTMLDivElement>(null);
   const [collaborationMode, setCollaborationMode] = useState<OrbCollaborationMode>('smart');
   const [isWebSearchActive, setIsWebSearchActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOrbOptionsOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (orbOptionsRef.current && !orbOptionsRef.current.contains(event.target as Node)) {
+        setIsOrbOptionsOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOrbOptionsOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOrbOptionsOpen]);
 
   // Settings
   const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useState<boolean>(() => {
@@ -694,6 +716,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   const currentLeadModelId = selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys);
   const currentModelSpec = MASTER_MODELS_CATALOG.find((m) => m.id === currentLeadModelId);
   const currentModelLabel = currentModelSpec?.label || (currentLeadModelId.includes('openrouter') ? 'OpenRouter Auto' : currentLeadModelId);
+  const activeKeysCount = apiKeys.filter((key) => Boolean(key.key?.trim())).length;
 
   const totalTokensSession = (conversation.messages || []).reduce(
     (acc, m) => acc + (m.tokens?.total || 0),
@@ -713,29 +736,85 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full bg-radial from-cyan-600/8 via-indigo-600/3 to-transparent blur-3xl opacity-50" />
       </div>
 
-      {/* SUBTLE SETTINGS ACCESS (Discreet) */}
-      <div className="absolute top-6 right-6 z-30 flex items-center gap-2 opacity-20 hover:opacity-100 transition-opacity">
+      {/* Orb options are grouped in one clearly labelled menu */}
+      <div className="absolute right-4 top-4 z-30 sm:right-6 sm:top-6" ref={orbOptionsRef}>
         <button
-          onClick={() => setIsModelSelectorOpen(true)}
-          className="p-2 rounded-full hover:bg-white/10 text-zinc-400 transition-colors cursor-pointer"
-          title="Modèle d'IA"
+          type="button"
+          onClick={() => setIsOrbOptionsOpen((open) => !open)}
+          aria-haspopup="menu"
+          aria-expanded={isOrbOptionsOpen}
+          aria-controls="orb-options-menu"
+          className="flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-white/10 bg-black/45 px-3 py-2 text-xs text-zinc-300 shadow-lg shadow-black/20 backdrop-blur-xl transition-colors hover:border-white/20 hover:bg-black/65 hover:text-white sm:max-w-[18rem]"
+          title="Réglages de l’Orbe"
         >
-          <Sparkles className="h-4 w-4" />
+          <Sliders className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+          <span className="shrink-0 font-semibold">Réglages</span>
+          <span className="hidden max-w-32 truncate border-l border-white/10 pl-2 text-[10px] text-zinc-500 sm:inline">{currentModelLabel}</span>
+          <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-zinc-500 transition-transform ${isOrbOptionsOpen ? 'rotate-180' : ''}`} />
         </button>
-        <button
-          onClick={() => setIsDiagnosticsOpen(true)}
-          className="p-2 rounded-full hover:bg-white/10 text-zinc-400 transition-colors cursor-pointer"
-          title="Diagnostics Audio"
-        >
-          <Activity className="h-4 w-4" />
-        </button>
-        <button
-          onClick={onOpenVault}
-          className="p-2 rounded-full hover:bg-white/10 text-zinc-400 transition-colors cursor-pointer"
-          title="Coffre API"
-        >
-          <KeyRound className="h-4 w-4" />
-        </button>
+
+        {isOrbOptionsOpen && (
+          <div
+            id="orb-options-menu"
+            role="menu"
+            aria-label="Réglages de l’Orbe"
+            className="absolute right-0 top-full mt-2 w-[min(18rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-[#0b1019]/95 p-2.5 text-left shadow-2xl shadow-black/50 backdrop-blur-2xl"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest('button')) setIsOrbOptionsOpen(false);
+            }}
+          >
+            <div className="px-2 pb-2">
+              <p className="text-xs font-bold text-white">Personnaliser l’Orbe</p>
+              <p className="mt-0.5 text-[10px] text-zinc-500">Modèle, audio et clés personnelles</p>
+            </div>
+
+            <div className="border-t border-white/10 pt-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setIsModelSelectorOpen(true)}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[.06]"
+                title="Choisir le modèle qui répondra dans l’Orbe"
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-violet-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-semibold text-zinc-100">Modèle d’IA</span>
+                  <span className="block truncate text-[10px] text-zinc-500">{currentModelLabel}</span>
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-zinc-600" />
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setIsDiagnosticsOpen(true)}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[.06]"
+              >
+                <Activity className="h-4 w-4 shrink-0 text-cyan-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-semibold text-zinc-100">Diagnostic audio</span>
+                  <span className="block text-[10px] text-zinc-500">Microphone et lecture vocale</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={onOpenVault}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[.06]"
+                title="Gérer vos clés API personnelles"
+              >
+                <KeyRound className="h-4 w-4 shrink-0 text-amber-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-semibold text-zinc-100">Mes clés API</span>
+                  <span className="block text-[10px] text-zinc-500">
+                    {activeKeysCount > 0 ? `${activeKeysCount} clé(s) personnelle(s) configurée(s)` : 'Ajouter vos clés personnelles'}
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* CENTERPIECE: IMMERSIVE 3D HOLOGRAPHIC ORB */}
@@ -970,27 +1049,26 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         /* MINIMAL FLOATING INPUT CAPSULE WHEN LOGGED IN */
         <div className="relative z-20 w-full max-w-xl mb-8 flex flex-col items-center gap-3">
           {/* User Session & Multi-Tenant Privacy Banner */}
-          <div className="w-full flex items-center justify-between px-3 text-xs">
-            <div className="flex items-center gap-2 text-zinc-400 text-[11px]">
-              <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                Session Privée : <strong className="text-zinc-200">{currentUser?.displayName || currentUser?.email || userEmail}</strong>
+          <div className="flex w-full items-center justify-between gap-3 px-3 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-400">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="shrink-0 font-semibold text-emerald-400">Espace privé</span>
+              <span className="max-w-[10rem] truncate font-medium text-zinc-200 sm:max-w-[16rem]" title={currentUser?.email || userEmail}>
+                {currentUser?.displayName || currentUser?.email || userEmail}
               </span>
-              <span className="hidden sm:inline text-zinc-600">•</span>
-              <span className="hidden sm:inline text-zinc-400">Cloud Personnel Hermétique</span>
+              <span className="hidden shrink-0 text-zinc-600 sm:inline">· Cloud personnel</span>
             </div>
 
-            {/* Super Admin Access for alexis.smartconnect@gmail.com */}
             {isUserAdmin(currentUser?.email || userEmail) && (
               <button
                 type="button"
                 onClick={onOpenAdminModal}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-[11px] shadow-lg shadow-amber-950/30 transition-all cursor-pointer"
-                title="Panneau Super Admin (Gestion globale des utilisateurs & abonnements)"
+                className="flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[10px] font-bold text-amber-300 transition-colors hover:bg-amber-500/20"
+                title="Ouvrir l’administration"
                 id="orbAdminBtn"
               >
-                <Shield className="w-3.5 h-3.5 text-amber-400" />
-                <span>Admin ({ADMIN_EMAILS[0]})</span>
+                <Shield className="h-3.5 w-3.5 text-amber-400" />
+                <span>Admin</span>
               </button>
             )}
           </div>

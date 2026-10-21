@@ -4,9 +4,9 @@ import React from 'react';
 import { JSDOM } from 'jsdom';
 
 /**
- * Tests d'intégration DOM du Hub des Outils, de la palette ⌘K et de la roue
- * radiale : affichage des raccourcis, disposition par thème, favoris,
- * historiques et lancement clavier réel.
+ * Tests d'intégration DOM du Hub des Outils, de la palette ⌘K, de la roue
+ * radiale et de la navigation principale : affichage des raccourcis,
+ * disposition par thème, favoris, historique et lancement clavier réel.
  */
 
 type Win = any;
@@ -427,9 +427,6 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
       apiKeys: [], isVaultLocked: false, onToggleVaultLock: () => {}, onOpenSettings: () => {},
       ...props,
     })));
-    if (surface === 'barre') {
-      await actFn(async () => click(findButton((button) => (button.title || '').startsWith('Accéder aux Studios'))));
-    }
     return root;
   }
   function toolNode(id: string): Element {
@@ -442,7 +439,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     return node;
   }
 
-  for (const surface of ['hub', 'palette', 'roue', 'barre']) {
+  for (const surface of ['hub', 'palette', 'roue']) {
     test(`${surface} : les 16 destinations passent par le lanceur commun`, async () => {
       for (const tool of catalog.SYSTEM_TOOLS_CATALOG) {
         win.localStorage.clear();
@@ -511,6 +508,45 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     });
   }
 
+  test('Barre : destinations principales claires et accès direct au coffre API', async () => {
+    const navigated: string[] = [];
+    const root = await mountSurface('barre', { onNavigateTab: (tab: string) => { navigated.push(tab); } });
+    try {
+      await actFn(async () => click(findButton((button) => button.title === 'Aller à l’Orbe NEXUS')));
+      await actFn(async () => click(findButton((button) => button.title === 'Chat multi-IA')));
+      await actFn(async () => click(findButton((button) => button.title === 'Usine Web')));
+      await actFn(async () => click(findButton((button) => button.title === 'Ajouter vos clés API personnelles')));
+      assert.deepEqual(navigated, ['home', 'orchestrator', 'project_auditor', 'api_vault']);
+    } finally { await actFn(async () => root.unmount()); }
+  });
+
+  test('Barre : un seul accès Outils ouvre le Hub organisé', async () => {
+    let opened = 0;
+    const root = await mountSurface('barre', { onOpenToolsHub: () => { opened++; } });
+    try {
+      await actFn(async () => click(findButton((button) => button.title === 'Explorer tous les studios et outils')));
+      assert.equal(opened, 1);
+    } finally { await actFn(async () => root.unmount()); }
+  });
+
+  test('Barre : un refus plein écran ne simule pas un état actif', async () => {
+    let toggled = 0;
+    win.document.documentElement.requestFullscreen = async () => { throw new Error('Permission refusée'); };
+    const root = await mountSurface('barre', { onToggleImmersiveMode: () => { toggled++; } });
+    try {
+      await actFn(async () => click(container.querySelector('[aria-label="Ouvrir les réglages et raccourcis"]')));
+      await actFn(async () => click(findButton((button) => button.getAttribute('role') === 'menuitem' && button.textContent?.includes('Mode plein écran'))));
+      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Plein écran indisponible.*Permission refusée/);
+      assert.equal(toggled, 0);
+
+      await actFn(async () => click(container.querySelector('[aria-label="Ouvrir les réglages et raccourcis"]')));
+      assert.ok(findButton((button) => button.getAttribute('role') === 'menuitem' && button.textContent?.includes('Mode plein écran')));
+    } finally {
+      delete win.document.documentElement.requestFullscreen;
+      await actFn(async () => root.unmount());
+    }
+  });
+
   test('Hub : lettres ignorées pendant la saisie, Entrée sur un favori non détournée', async () => {
     win.localStorage.clear();
     let calls = 0;
@@ -552,21 +588,6 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
       assert.equal(calls, 1);
       assert.deepEqual(prefs.getRecentToolIds(), ['budget']);
     } finally { await actFn(async () => root.unmount()); }
-  });
-
-  test('Barre : un refus plein écran ne simule pas un état actif', async () => {
-    let toggled = 0;
-    win.document.documentElement.requestFullscreen = async () => { throw new Error('Permission refusée'); };
-    const root = await mountSurface('barre', { onToggleImmersiveMode: () => { toggled++; } });
-    try {
-      await actFn(async () => click(container.querySelector('[aria-label="Mode plein écran immersif"]')));
-      assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Plein écran indisponible.*Permission refusée/);
-      assert.equal(toggled, 0);
-      assert.match(container.querySelector('[aria-label="Mode plein écran immersif"]')!.getAttribute('title')!, /Basculer/);
-    } finally {
-      delete win.document.documentElement.requestFullscreen;
-      await actFn(async () => root.unmount());
-    }
   });
 
 

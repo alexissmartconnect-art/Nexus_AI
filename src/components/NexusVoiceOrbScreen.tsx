@@ -1004,21 +1004,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
           {/* Right Action Controls: Audio Toggle & Quick Settings */}
           <div className="flex items-center gap-2">
-            {/* Web Audio API Diagnostic Button */}
-            <button
-              onClick={() => setIsDiagnosticsOpen(true)}
-              className={`p-2 rounded-full border backdrop-blur-md transition-all cursor-pointer active:scale-95 ${
-                isDiagnosticsOpen
-                  ? 'border-cyan-400 bg-cyan-500/25 text-cyan-300 shadow-md shadow-cyan-500/30'
-                  : hasDiagnosticAlert
-                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-300 animate-pulse shadow-md shadow-amber-500/20'
-                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10'
-              }`}
-              title="Diagnostic Web Audio API & Microphone"
-            >
-              <Activity className="h-4 w-4" />
-            </button>
-
             <button
               onClick={handleToggleVoiceOutput}
               className={`p-2 rounded-full border backdrop-blur-md transition-all cursor-pointer active:scale-95 ${
@@ -1032,11 +1017,19 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-              className="p-2 rounded-full border border-white/10 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all cursor-pointer backdrop-blur-md"
-              title="Options et réglages vocaux"
+              aria-expanded={isSettingsOpen}
+              className={`relative rounded-full border p-2 backdrop-blur-md transition-all active:scale-95 ${
+                isSettingsOpen
+                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                  : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+              }`}
+              title="Réglages vocaux et diagnostic audio"
+              aria-label="Ouvrir les réglages vocaux"
             >
               <Sliders className="h-4 w-4" />
+              {hasDiagnosticAlert && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-[#060810] bg-amber-400" />}
             </button>
           </div>
         </header>
@@ -1101,7 +1094,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="absolute top-14 right-4 z-40 w-80 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 shadow-2xl backdrop-blur-2xl text-xs space-y-3"
+              className="absolute right-4 top-14 z-40 w-[min(20rem,calc(100vw-2rem))] space-y-3 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 text-xs shadow-2xl backdrop-blur-2xl"
             >
               <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold text-white">
                 <span>Paramètres Vocaux & Live API</span>
