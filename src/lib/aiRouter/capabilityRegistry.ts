@@ -57,23 +57,6 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     tokensPerSec: 75,
     status: 'active',
   },
-  'gemini-2.5-flash': {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    provider: 'gemini',
-    capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'TOOLS', 'STRUCTURED_OUTPUT', 'WEB'],
-    contextWindow: 1048576,
-    maxOutputTokens: 8192,
-    pricing: {
-      promptPerMillionEur: 0.07,
-      completionPerMillionEur: 0.28,
-      isVerifiedFree: true,
-    },
-    latencyScoreMs: 290,
-    tokensPerSec: 160,
-    status: 'active',
-  },
-
   // OpenRouter Free Models
   'openrouter/meta-llama/llama-3.3-70b-instruct:free': {
     id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',

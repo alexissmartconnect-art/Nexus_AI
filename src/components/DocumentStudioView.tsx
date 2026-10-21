@@ -482,7 +482,7 @@ Renvoie UNIQUEMENT le JSON strict au même format exact :
                   isActive={isOptimizingCv}
                   variant="overlay"
                   label="Optimisation du CV par l'IA"
-                  modelName="Gemini 2.5 Flash"
+                  modelName="Gemini 3.8 Flash"
                   steps={[
                     'Analyse de la cohérence du parcours & compétences',
                     'Reformulation orientée impact, chiffres & résultats',

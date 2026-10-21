@@ -1,11 +1,112 @@
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
+import { normalizeGeminiModel, VERIFIED_MODELS } from '../../config/models';
 import { callJson, requireText } from './common';
 
+type GeminiContent = { type: 'text'; text: string };
+type GeminiInputStep = { type: 'user_input' | 'model_output'; content: GeminiContent[] };
+
+const LEGACY_MODEL_FALLBACKS: Record<string, string> = {
+  'gemini-2.5-flash': VERIFIED_MODELS.gemini.flash,
+  'gemini-2.5-flash-lite': VERIFIED_MODELS.gemini.flashLite,
+  'gemini-2.5-pro': VERIFIED_MODELS.gemini.pro,
+  'gemini-3.7-flash': VERIFIED_MODELS.gemini.flash,
+};
+
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
+  const requestedModel = normalizeGeminiModel(req.model);
+  const fallbackModel = LEGACY_MODEL_FALLBACKS[requestedModel.toLowerCase()];
+  const modelCandidates = fallbackModel && fallbackModel !== requestedModel
+    ? [requestedModel, fallbackModel]
+    : [requestedModel];
+  const messages = req.messages.filter((message) => message.role !== 'system');
+  const systemInstruction = [
+    req.systemInstruction,
+    ...req.messages.filter((message) => message.role === 'system').map((message) => message.content),
+  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join('\n\n');
+  const input: GeminiInputStep[] = messages.map((message) => ({
+    type: message.role === 'assistant' ? 'model_output' : 'user_input',
+    content: [{ type: 'text', text: message.content }],
+  }));
+
+  let lastCompatibilityError: unknown;
+  for (let index = 0; index < modelCandidates.length; index += 1) {
+    const model = modelCandidates[index];
+    try {
+      // Prefer the Interactions API (required by newer Gemini models such as 3.8 Flash).
+      return await runInteractions(model, input, systemInstruction, req, ctx);
+    } catch (err) {
+      if (!isApiCompatibilityError(err)) throw err;
+      try {
+        // Keep older and third-party API-listed models working if they only expose generateContent.
+        return await runGenerateContent(model, req, systemInstruction, ctx);
+      } catch (generateContentError) {
+        if (index < modelCandidates.length - 1 && isApiCompatibilityError(generateContentError)) {
+          lastCompatibilityError = generateContentError;
+          continue;
+        }
+        throw generateContentError;
+      }
+    }
+  }
+
+  throw lastCompatibilityError instanceof Error
+    ? lastCompatibilityError
+    : new AiProviderError('gemini', 'http', 'Aucun modèle Gemini compatible n’a répondu.');
+}
+
+async function runInteractions(
+  model: string,
+  input: GeminiInputStep[],
+  systemInstruction: string,
+  req: AiRunRequest,
+  ctx: AiAdapterContext
+): Promise<AiProviderResult> {
+  const generationConfig = {
+    ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
+    ...(req.maxOutputTokens !== undefined ? { max_output_tokens: req.maxOutputTokens } : {}),
+  };
+  const body: Record<string, unknown> = { model, input };
+  if (systemInstruction) body.system_instruction = systemInstruction;
+  if (Object.keys(generationConfig).length > 0) body.generation_config = generationConfig;
+
+  const { json } = await callJson(ctx, {
+    provider: 'gemini',
+    url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+    headers: { 'x-goog-api-key': ctx.apiKey },
+    body,
+  });
+
+  const text = requireText('gemini', interactionOutputText(json), model);
+  const usage = json?.usage;
+  return {
+    text,
+    provider: 'gemini',
+    model,
+    usage: {
+      promptTokens: num(usage?.total_input_tokens),
+      completionTokens: num(usage?.total_output_tokens),
+      totalTokens: num(usage?.total_tokens),
+      measured:
+        typeof usage?.total_tokens === 'number' ||
+        typeof usage?.total_input_tokens === 'number' ||
+        typeof usage?.total_output_tokens === 'number',
+    },
+  };
+}
+
+async function runGenerateContent(
+  model: string,
+  req: AiRunRequest,
+  systemInstruction: string,
+  ctx: AiAdapterContext
+): Promise<AiProviderResult> {
   const contents = req.messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+    .filter((message) => message.role !== 'system')
+    .map((message) => ({
+      role: message.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: message.content }],
+    }));
   const body: Record<string, unknown> = {
     contents,
     generationConfig: {
@@ -13,9 +114,9 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
       ...(req.maxOutputTokens !== undefined ? { maxOutputTokens: req.maxOutputTokens } : {}),
     },
   };
-  if (req.systemInstruction) body.systemInstruction = { parts: [{ text: req.systemInstruction }] };
+  if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const { json } = await callJson(ctx, {
     provider: 'gemini',
     url,
@@ -28,22 +129,40 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
     throw new AiProviderError('gemini', 'empty', `Gemini a bloqué la requête (${blockReason}) : aucune réponse produite.`);
   }
   const parts: unknown[] = json?.candidates?.[0]?.content?.parts ?? [];
-  const joined = parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
-  const text = requireText('gemini', joined, req.model);
-  const u = json?.usageMetadata;
+  const joined = parts.map((part: any) => (typeof part?.text === 'string' ? part.text : '')).join('');
+  const text = requireText('gemini', joined, model);
+  const usage = json?.usageMetadata;
   return {
     text,
     provider: 'gemini',
-    model: req.model,
+    model,
     usage: {
-      promptTokens: num(u?.promptTokenCount),
-      completionTokens: num(u?.candidatesTokenCount),
-      totalTokens: num(u?.totalTokenCount),
-      measured: typeof u?.totalTokenCount === 'number',
+      promptTokens: num(usage?.promptTokenCount),
+      completionTokens: num(usage?.candidatesTokenCount),
+      totalTokens: num(usage?.totalTokenCount),
+      measured: typeof usage?.totalTokenCount === 'number',
     },
   };
 }
 
-function num(v: unknown): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+function interactionOutputText(response: any): string {
+  if (typeof response?.output_text === 'string' && response.output_text.trim()) return response.output_text;
+  const steps: any[] = Array.isArray(response?.steps) ? response.steps : [];
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step?.type === 'user_input') break;
+    if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+    return step.content
+      .map((part: any) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+      .join('');
+  }
+  return '';
+}
+
+function isApiCompatibilityError(error: unknown): boolean {
+  return error instanceof AiProviderError && [400, 404, 405, 501].includes(error.status ?? 0);
+}
+
+function num(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }

@@ -273,7 +273,7 @@ const MODULE_GUIDES: Record<
     securityInfo:
       'Les commandes sont exécutées dans un bac à sable restreint. Les connexions WebSockets au serveur local sont chiffrées.',
     prerequisites: [
-      'Clé API avec quotas suffisants (Gemini 2.5 Flash ou Claude 3.7 recommandés).',
+      'Clé API avec quotas suffisants (Gemini 3.8 Flash ou Claude 3.7 recommandés).',
       'Script d\'agent local optionnel pour la prise de contrôle système.',
     ],
     steps: [

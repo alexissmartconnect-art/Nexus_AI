@@ -28,6 +28,7 @@ import { registerMediaRoutes } from './server/ai/media';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
+import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -1927,7 +1928,7 @@ app.post('/api/gemini/tts', async (req, res) => {
     const validVoices = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir'];
     const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Zephyr';
 
-    const ttsCandidateModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+    const ttsCandidateModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash'];
     let audioData: string | undefined;
     let successfulModel = '';
 
@@ -3246,7 +3247,7 @@ ${filterFillers ? '- Nettoyage audio : supprime les hésitations parasites ("euh
     };
 
     // Use stable high-performance Gemini models with fallback cascade
-    const modelCascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+    const modelCascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
     let rawSrtResult = '';
     let usedModel = 'gemini-3.8-flash';
     let lastErr: Error | null = null;
@@ -4129,7 +4130,7 @@ ${antiHallucinationDirectives}`;
 
     // Use stable high-performance Gemini models with fallback cascade
     // When URL is provided without direct binary video, include googleSearch tool for real-time web verification
-    const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+    const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
     let rawResult = '';
     let usedModel = 'gemini-3.8-flash';
     let lastErr: Error | null = null;
@@ -4267,147 +4268,37 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && isValidGeminiApiKey(process.env.GEMINI_API_KEY) ? process.env.GEMINI_API_KEY!.trim() : undefined);
 
     if (effectiveGeminiKey) {
-      const baseGeminiModels = [
-        {
-          id: 'gemini-3.7-flash',
-          name: 'Gemini 3.7 Flash',
-          provider: 'gemini',
-          tagline: 'Modèle vedette hybride rapide et raisonnement adaptatif',
-          description: 'Le modèle multimodal le plus polyvalent de Google avec pensée configurable, vision, audio et code.',
-          maxTokens: 1048576,
-          capabilities: ['text', 'vision', 'pdf', 'video', 'audio', 'code', 'reasoning', 'web', 'fast', 'long'],
-          inputCostEur: 0.14,
-          outputCostEur: 0.55,
-          speedScore: 98,
-          qualityScore: 97,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 1,
-        },
-        {
-          id: 'gemini-3.8-flash',
-          name: 'Gemini 3.8 Flash',
-          provider: 'gemini',
-          tagline: 'Vitesse extrême & analyse multimodale de pointe',
-          description: 'Haute fréquence d’échantillonnage, débit ultra-rapide et faible latence pour chat et vision.',
-          maxTokens: 1048576,
-          capabilities: ['text', 'vision', 'pdf', 'video', 'code', 'fast', 'long', 'web'],
-          inputCostEur: 0.14,
-          outputCostEur: 0.55,
-          speedScore: 99,
-          qualityScore: 96,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 2,
-        },
-        {
-          id: 'gemini-3.1-pro-preview',
-          name: 'Gemini 3.1 Pro (Preview)',
-          provider: 'gemini',
-          tagline: 'Raisonnement scientifique et analyse documentaire 2M tokens',
-          description: 'Excellence pour les contextes massifs, architectures logicielles complexes et raisonnement approfondi.',
-          maxTokens: 2097152,
-          capabilities: ['text', 'vision', 'pdf', 'video', 'code', 'reasoning', 'long', 'web'],
-          inputCostEur: 1.15,
-          outputCostEur: 4.60,
-          speedScore: 82,
-          qualityScore: 99,
-          isFreeTier: false,
-          isOfficial: true,
-          priorityOrder: 3,
-        },
-        {
-          id: 'gemini-3.1-flash-lite',
-          name: 'Gemini 3.1 Flash-Lite',
-          provider: 'gemini',
-          tagline: 'Ultra-léger & économique pour micro-tâches instantanées',
-          description: 'Parfait pour classifications, extractions et réponses simples sans latence.',
-          maxTokens: 1048576,
-          capabilities: ['text', 'vision', 'fast', 'code'],
-          inputCostEur: 0.07,
-          outputCostEur: 0.28,
-          speedScore: 100,
-          qualityScore: 91,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 5,
-        },
-        {
-          id: 'gemini-3.8-live',
-          name: 'Gemini 3.8 Live (Voix Temps Réel)',
-          provider: 'gemini',
-          tagline: 'Discussion bidirectionnelle full-duplex temps réel',
-          description: 'Flux audio interactif avec interruption naturelle (barge-in) et synthèse vocale haute fidélité.',
-          maxTokens: 128000,
-          capabilities: ['audio', 'text', 'fast', 'streaming'],
-          inputCostEur: 0.18,
-          outputCostEur: 0.70,
-          speedScore: 99,
-          qualityScore: 98,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 6,
-        },
-        {
-          id: 'gemini-3.5-transcribe',
-          name: 'Gemini 3.5 Transcribe (STT Pro)',
-          provider: 'gemini',
-          tagline: 'Transcription vocale haute fidélité & dictée',
-          description: 'Reconnaissance vocale précise multilingue pour dictée micro et fichiers audio.',
-          maxTokens: 128000,
-          capabilities: ['audio', 'fast'],
-          inputCostEur: 0.10,
-          outputCostEur: 0.30,
-          speedScore: 99,
-          qualityScore: 98,
-          isFreeTier: true,
-          isOfficial: true,
-          priorityOrder: 7,
-        },
-      ];
-
-      baseGeminiModels.forEach((m) => {
-        seenIds.add(m.id);
-        modelsList.push(m);
-      });
-
+      const gemController = new AbortController();
+      const gemTimer = setTimeout(() => gemController.abort(), 6000);
       try {
-        const gemController = new AbortController();
-        const gemTimer = setTimeout(() => gemController.abort(), 6000);
-        const gemRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(effectiveGeminiKey)}`, {
-          signal: gemController.signal,
-        });
-        clearTimeout(gemTimer);
-        if (gemRes.ok) {
+        let pageToken = '';
+        for (let page = 0; page < 5; page += 1) {
+          const modelsUrl = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+          modelsUrl.searchParams.set('pageSize', '100');
+          if (pageToken) modelsUrl.searchParams.set('pageToken', pageToken);
+          const gemRes = await fetch(modelsUrl.toString(), {
+            headers: { 'x-goog-api-key': effectiveGeminiKey },
+            signal: gemController.signal,
+          });
+          if (!gemRes.ok) break;
           const gemData = await gemRes.json();
           if (Array.isArray(gemData.models)) {
-            for (const m of gemData.models) {
-              const name = m.name?.replace('models/', '') || '';
-              if (name && (name.includes('gemini') || name.includes('learnlm') || name.includes('gemma')) && !seenIds.has(name)) {
-                seenIds.add(name);
-                const isPro = name.includes('pro');
-                const isFlash = name.includes('flash');
-                modelsList.push({
-                  id: name,
-                  name: m.displayName || `Google ${name}`,
-                  provider: 'gemini',
-                  tagline: isPro ? 'Raisonnement poussé & contexte 2M' : 'Inférence ultra-rapide DeepMind',
-                  description: m.description || `Modèle officiel Google DeepMind (${name})`,
-                  maxTokens: m.inputTokenLimit || 1000000,
-                  capabilities: ['text', 'vision', 'pdf', 'audio', 'video', 'code', 'reasoning', 'long'],
-                  inputCostEur: isPro ? 1.15 : 0.07,
-                  outputCostEur: isPro ? 4.60 : 0.28,
-                  speedScore: isFlash ? 99 : 85,
-                  qualityScore: isPro ? 99 : 94,
-                  isFreeTier: true,
-                  isOfficial: true,
-                });
+            for (const rawModel of gemData.models) {
+              const model = mapGeminiApiModel(rawModel);
+              if (model && !seenIds.has(model.id)) {
+                seenIds.add(model.id);
+                modelsList.push(model);
               }
             }
           }
+          const nextPageToken = typeof gemData.nextPageToken === 'string' ? gemData.nextPageToken : '';
+          if (!nextPageToken || nextPageToken === pageToken) break;
+          pageToken = nextPageToken;
         }
       } catch (e) {
         console.warn('[Live Catalog] Gemini fetch notice:', e);
+      } finally {
+        clearTimeout(gemTimer);
       }
     }
 

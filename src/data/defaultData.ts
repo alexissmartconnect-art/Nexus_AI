@@ -503,7 +503,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 3 : Synthèse & Feuille de Route Actionnable',
         description: 'Plan d’action par trimestre, jalons clés et matrice de priorisation (ROI vs Effort).',
-        modelSpecialty: 'Mistral Large / Gemini 2.5 Flash / OpenRouter',
+        modelSpecialty: 'Mistral Large / Gemini 3.8 Flash / OpenRouter',
         provider: 'mistral',
         modelId: 'mistral/mistral-small-latest',
         webSearch: false,
@@ -615,7 +615,7 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     provider: 'gemini',
     service: 'Google Gemini API',
     key: '',
-    notes: 'Clé API Google AI Studio personnelle (Gemini 2.5 Flash, 2.5 Pro, Flash Thinking).',
+    notes: 'Clé API Google AI Studio personnelle (Gemini 3.8 Flash, 3.1 Pro).',
     date: '01/09/2026',
   },
   {
