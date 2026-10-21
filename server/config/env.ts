@@ -5,7 +5,7 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   APP_API_KEY: z.string().min(16).optional(),
   ENABLE_DEV_BYPASS: z.enum(['true', 'false']).default('false'),
-  ALLOW_SERVER_KEY_FALLBACK: z.enum(['true', 'false']).default('true'),
+  ALLOW_SERVER_KEY_FALLBACK: z.enum(['true', 'false']).default('false'),
   ALLOWED_ORIGINS: z.string().optional(),
   JSON_LIMIT: z.string().default('2mb'),
   MEDIA_JSON_LIMIT: z.string().default('30mb'),

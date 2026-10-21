@@ -96,6 +96,49 @@ export function idTokenCandidateOf(req?: Request): string {
   return bearer.split('.').length === 3 ? bearer : '';
 }
 
+/** Les clés serveur sont désactivées par défaut en production et opt-in explicite. */
+export function isServerKeyFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ALLOW_SERVER_KEY_FALLBACK === 'true' ||
+    (env.NODE_ENV !== 'production' && env.ALLOW_SERVER_KEY_FALLBACK !== 'false');
+}
+
+/** Reconnaît les clés personnelles envoyées par les clients historiques et actuels. */
+export function hasUserProvidedApiKey(req?: Request): boolean {
+  if (!req) return false;
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const keyFields = [
+    'apiKey', 'customKey', 'customApiKey', 'falApiKey', 'cloudflareApiToken',
+    'openRouterKey', 'openrouterKey', 'groqKey', 'mistralKey', 'deepseekKey',
+    'qwenKey', 'geminiKey', 'openaiKey', 'anthropicKey', 'kreaApiKey', 'minimaxApiKey', 'agnesApiKey',
+  ];
+  if (keyFields.some((field) => typeof body[field] === 'string' && (body[field] as string).trim())) return true;
+
+  const apiKeys = body.apiKeys;
+  const entries = Array.isArray(apiKeys)
+    ? apiKeys
+    : apiKeys && typeof apiKeys === 'object'
+      ? Object.values(apiKeys as Record<string, unknown>)
+      : [];
+  if (entries.some((entry) => {
+    if (typeof entry === 'string') return Boolean(entry.trim());
+    if (!entry || typeof entry !== 'object') return false;
+    const key = (entry as { key?: unknown }).key;
+    return typeof key === 'string' && Boolean(key.trim());
+  })) return true;
+
+  const keyHeaders = [
+    'x-api-key', 'x-gemini-key', 'x-gemini-api-key', 'x-openrouter-key', 'x-openrouter-api-key',
+    'x-anthropic-key', 'x-anthropic-api-key', 'x-groq-key', 'x-groq-api-key',
+    'x-mistral-key', 'x-mistral-api-key', 'x-openai-key', 'x-openai-api-key',
+    'x-minimax-api-key', 'x-krea-api-key', 'x-agnes-api-key', 'x-fal-api-key',
+    'x-cloudflare-api-token',
+  ];
+  return keyHeaders.some((header) => {
+    const value = req.headers?.[header];
+    return typeof value === 'string' && Boolean(value.trim());
+  });
+}
+
 /** La clé d'application est-elle présentée et correcte ? */
 export function hasValidAppKey(req?: Request): boolean {
   if (!APP_API_KEY || !req) return false;
@@ -397,22 +440,23 @@ export function createStaticShieldMiddleware(): RequestHandler {
 
 /**
  * Contrôle de cohérence au démarrage. En production, l'absence de clé
- * d'application n'est plus un sésame : aucun chemin « email dans un en-tête »
- * n'existe plus, donc l'instance démarre en refusant l'admin plutôt qu'en
- * l'offrant.
+ * d'application désactive la barrière partagée x-app-key, mais ne désactive pas
+ * la vérification des ID Tokens Firebase. Les droits admin continuent d'exiger
+ * un token signé et une adresse e-mail dans la liste blanche.
  */
 export function enforceProductionSafety(): void {
   const hasAppKey = Boolean(APP_API_KEY);
 
   if (IS_PRODUCTION && !hasAppKey) {
     console.warn(
-      '\n[SECURITY] APP_API_KEY absente en production : les endpoints /api/* ne sont plus' +
-        ' scellés et AUCUN accès administrateur (clé serveur Gemini/OpenAI, coffre, budgets)' +
-        " ne sera accordé. Générer une clé : node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n",
+      '\n[SECURITY] APP_API_KEY absente : la barrière partagée x-app-key est désactivée.' +
+        ' Les droits administrateur Firebase restent vérifiés cryptographiquement ;' +
+        ' vérifiez aussi que chaque route sensible a son propre contrôle d’accès.' +
+        " Générer une clé : node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n",
     );
   }
-  if (IS_PRODUCTION && process.env.ALLOW_SERVER_KEY_FALLBACK !== 'false') {
-    console.warn("[SECURITY] ALLOW_SERVER_KEY_FALLBACK actif en prod : réservé aux comptes admin vérifiés.");
+  if (IS_PRODUCTION && process.env.ALLOW_SERVER_KEY_FALLBACK === 'true') {
+    console.warn('[SECURITY] ALLOW_SERVER_KEY_FALLBACK=true : les clés serveur restent réservées aux comptes administrateurs vérifiés.');
   }
   if (IS_PRODUCTION && process.env.ENABLE_DEV_BYPASS === 'true') {
     console.warn('[SECURITY] ENABLE_DEV_BYPASS=true est ignoré en production.');

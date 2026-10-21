@@ -7,7 +7,7 @@
  * Aucun contenu de prompt n'est journalisé.
  */
 import type { Express, Request, Response } from 'express';
-import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth';
+import { idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { registerMcpRoutes } from '../mcp/routes';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
@@ -43,8 +43,13 @@ export interface AiRouteDeps {
   env: NodeJS.ProcessEnv;
 }
 
+/** In production, server-owned provider credentials require a verified admin or the application key. */
+export function aiDepsForRequest(req: Request, deps: AiRouteDeps): AiRouteDeps {
+  return isServerAdminUser(req) ? deps : { ...deps, serverKeys: {} };
+}
+
 export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, quota?: AiQuota): AiRouteDeps {
-  const fallbackAllowed = env.ALLOW_SERVER_KEY_FALLBACK !== 'false';
+  const fallbackAllowed = isServerKeyFallbackEnabled(env);
   const serverKeys: Partial<Record<ProviderId, string>> = {};
   if (fallbackAllowed) {
     const map: Record<ProviderId, string | undefined> = {
@@ -226,7 +231,7 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
         zeroRetentionPreference: effectiveZeroRetention,
         subject: effectiveSubject,
       },
-      deps
+      aiDepsForRequest(req, deps)
     );
     if (!wantsSse) {
       res.json(withCompat(out));
@@ -310,7 +315,7 @@ export function legacyStream(provider: ProviderId | null) {
     res.setHeader('Connection', 'keep-alive');
     try {
       const subject = await quotaSubjectOf(req);
-      const out = await runOrchestrated({ ...input, subject }, deps);
+      const out = await runOrchestrated({ ...input, subject }, aiDepsForRequest(req, deps));
       res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
       res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota })}\n\n`);
       res.write('data: [DONE]\n\n');
@@ -369,7 +374,7 @@ export function legacyProxy() {
     }
     try {
       const subject = await quotaSubjectOf(req);
-      const out = await runOrchestrated({ ...input, subject }, deps);
+      const out = await runOrchestrated({ ...input, subject }, aiDepsForRequest(req, deps));
       // Forme compatible OpenAI pour les anciens appelants, plus les champs normalisés.
       res.json({ ...out, choices: [{ message: { role: 'assistant', content: out.text } }] });
     } catch (err) {

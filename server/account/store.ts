@@ -314,34 +314,14 @@ export function getAccountApiKeysMap(uid: string): Record<string, string> {
   return map;
 }
 
-export function resolveRequestAccountKeysSync(req?: Request): Record<string, string> {
+/**
+ * Resolve account keys only after the account identity has been verified.
+ * In production, never select a vault record from an unverified JWT payload.
+ */
+export async function resolveRequestAccountKeys(req?: Request): Promise<Record<string, string>> {
   if (!req) return {};
-  const token = idTokenCandidateOf(req);
-  let uid: string | null = null;
-  if (token) {
-    const parts = token.split('.');
-    if (parts.length === 3) {
-      try {
-        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-          sub?: string;
-          user_id?: string;
-        };
-        uid = sanitizeUid(claims?.sub || claims?.user_id);
-      } catch {}
-    }
-  }
-  if (!uid) {
-    const isProd = process.env.NODE_ENV === 'production';
-    const forceVerify = process.env.FIREBASE_FORCE_VERIFY === 'true';
-    if (!isProd && !forceVerify) {
-      uid =
-        sanitizeUid(req.headers?.['x-account-uid'] ?? req.headers?.['x-user-uid']) ||
-        sanitizeUid((req.body as Record<string, unknown> | undefined)?.uid) ||
-        sanitizeUid((req.query as Record<string, unknown> | undefined)?.uid);
-    }
-  }
-  if (!uid) return {};
-  return getAccountApiKeysMap(uid);
+  const uid = await resolveAuthenticatedUid(req);
+  return uid ? getAccountApiKeysMap(uid) : {};
 }
 
 export async function resolveRequestAccountContext(req: Request): Promise<{

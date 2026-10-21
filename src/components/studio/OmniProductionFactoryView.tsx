@@ -326,6 +326,9 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
           renderedPhotos.map(async (photoItem: any, index: number) => {
             try {
               photoItem.isLoading = true;
+              const agnesApiKey = apiKeys.find(
+                (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+              )?.key?.trim();
               const res = await fetch('/api/media/generate-image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -334,6 +337,7 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
                   engine: 'agnes',
                   model: 'agnes-image-2.0-flash',
                   aspectRatio: photoItem.aspectRatio || '16:9',
+                  customApiKey: agnesApiKey,
                 }),
               });
               if (res.ok) {
@@ -407,12 +411,16 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
     setProductionResult({ ...productionResult });
 
     try {
+      const agnesApiKey = apiKeys.find(
+        (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+      )?.key?.trim();
       const res = await fetch('/api/videos/create-task', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: shot.videoPrompt,
           model: 'agnes-video-2.5',
+          customApiKey: agnesApiKey,
           duration: shot.durationSec || 5,
           resolution: '720p',
           aspect_ratio: '16:9',

@@ -7,6 +7,7 @@
  * - Instant Barge-In / Interruption handling (automatic response cutoff when user speaks)
  * - Live bidirectional transcription tracking (user & model)
  */
+import { getServerIdToken } from './serverIdentity';
 
 export interface LiveApiClientConfig {
   model?: 'gemini-3.8-live' | 'gemini-3.8-live-extended-thinking';
@@ -156,10 +157,12 @@ export class LiveApiClient {
 
       this.ws = new WebSocket(wsUrl);
 
-      this.ws.onopen = () => {
+      this.ws.onopen = async () => {
         this.setState('connected');
-        // Send session initialization message
-        this.ws?.send(
+        // Keep the ID token out of the URL; production transports it over WSS.
+        const idToken = await getServerIdToken();
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        this.ws.send(
           JSON.stringify({
             type: 'init',
             model: this.config.model || 'gemini-3.8-live',
@@ -168,6 +171,7 @@ export class LiveApiClient {
               this.config.systemInstruction ||
               "Tu es l'assistant vocal Nexus IA en temps réel. Tu es ultra-réactif, concis, chaleureux et direct. Réponds en français fluide.",
             apiKey: this.config.apiKey,
+            idToken,
             userEmail: this.config.userEmail,
           })
         );

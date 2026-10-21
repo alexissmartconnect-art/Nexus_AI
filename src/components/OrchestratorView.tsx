@@ -1507,12 +1507,16 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
           cleanPrompt = userText.replace(/^(génère|genere|crée|generate an?)\s+(une\s+)?(vidéo|video|clip)?\s+(de|d'|of)?\s*/i, '').trim();
         }
 
+        const videoApiKey = apiKeys.find(
+          (key) => (key.provider === 'minimax' || key.service.toLowerCase().includes('minimax')) && key.key?.trim(),
+        )?.key?.trim();
         const vidRes = await generateMediaVideo(
           {
             prompt: cleanPrompt || 'Cinematic drone movement 4k',
             engine: chosenEngine,
             duration: '5s',
             aspectRatio: '16:9',
+            customApiKey: videoApiKey,
           },
           abortControllerRef.current.signal
         );

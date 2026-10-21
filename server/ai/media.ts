@@ -10,6 +10,7 @@
 import type { Express, Request, Response } from 'express';
 import { guardThirdPartyPrompt, assessRequest, PrivacyRefusalError } from './policy';
 import { quotaSubjectOf, type AiRouteDeps } from './routes';
+import { isServerAdminUser } from '../middleware/auth';
 import { resolveRequestAccountContext } from '../account/store';
 import * as cloudflare from './adapters/cloudflare';
 import * as fal from './adapters/fal';
@@ -94,7 +95,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       (typeof req.body?.cloudflareAccountId === 'string' && req.body.cloudflareAccountId.trim()) ||
       (typeof accountCtx.settings.cloudflareAccountId === 'string' && accountCtx.settings.cloudflareAccountId.trim()) ||
       '';
-    const cfKey = userCfToken || deps.serverKeys.cloudflare;
+    const cfKey = userCfToken || (isServerAdminUser(req) ? deps.serverKeys.cloudflare : undefined);
     const cfAccountId = userCfAccount || deps.cloudflareAccountId;
     if (!cfKey || !cfAccountId) {
       fallbacks.push({ provider: 'cloudflare', reason: 'Token ou Account ID Cloudflare non configuré dans le compte.' });
@@ -184,7 +185,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       (typeof req.body?.falApiKey === 'string' && req.body.falApiKey.trim()) ||
       (typeof accountCtx.settings.falApiKey === 'string' && accountCtx.settings.falApiKey.trim()) ||
       accountCtx.apiKeys.fal ||
-      deps.serverKeys.fal ||
+      (isServerAdminUser(req) ? deps.serverKeys.fal : undefined) ||
       '';
     if (!key) return res.status(503).json({ error: 'Clé fal.ai non configurée dans votre compte.', code: 'CONFIG' });
     try {
@@ -203,7 +204,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
     const key =
       (typeof accountCtx.settings.falApiKey === 'string' && accountCtx.settings.falApiKey.trim()) ||
       accountCtx.apiKeys.fal ||
-      deps.serverKeys.fal ||
+      (isServerAdminUser(req) ? deps.serverKeys.fal : undefined) ||
       '';
     if (!key) return res.status(503).json({ error: 'Clé fal.ai non configurée dans votre compte.', code: 'CONFIG' });
     try {
