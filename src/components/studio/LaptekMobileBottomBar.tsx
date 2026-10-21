@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
   MessageSquare,
-  Layers,
   KeyRound,
   Coins,
   Loader2,
@@ -15,17 +14,13 @@ import { useTaskActivity } from '../../context/TaskActivityContext';
 interface LaptekMobileBottomBarProps {
   activeTab: string;
   onNavigateTab: (tabId: string) => void;
-  onOpenParamsDrawer?: () => void;
-  onOpenSidebar?: () => void;
-  onOpenJarvis?: () => void;
-  onOpenToolsHub?: () => void;
+  onOpenToolsHub: () => void;
 }
 
 export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
   activeTab,
   onNavigateTab,
   onOpenToolsHub,
-  onOpenSidebar,
 }) => {
   const { isDark } = useLaptekTheme();
   const { isProcessing, primaryTask, isTabBusy } = useTaskActivity();
@@ -33,13 +28,13 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
   const navItems = [
     {
       id: 'home',
-      label: 'Accueil',
+      label: 'Orbe',
       icon: Sparkles,
       activeColor: 'text-cyan-400',
     },
     {
       id: 'orchestrator',
-      label: 'Chat Studio',
+      label: 'Chat',
       icon: MessageSquare,
       activeColor: 'text-violet-400',
     },
@@ -48,17 +43,17 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
       label: 'Outils',
       icon: LayoutGrid,
       activeColor: 'text-cyan-400',
-      action: onOpenToolsHub || onOpenSidebar,
+      action: onOpenToolsHub,
     },
     {
       id: 'api_vault',
-      label: 'Coffre API',
+      label: 'Clés API',
       icon: KeyRound,
       activeColor: 'text-amber-400',
     },
     {
       id: 'budget',
-      label: 'Tokens',
+      label: 'Coûts',
       icon: Coins,
       activeColor: 'text-emerald-400',
     },
@@ -106,8 +101,10 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive =
-            activeTab === item.id ||
-            (item.id === 'home' && (activeTab === 'home' || activeTab === 'orb'));
+            item.id === 'tools_hub'
+              ? !['home', 'orb', 'orchestrator', 'api_vault', 'budget'].includes(activeTab)
+              : activeTab === item.id ||
+                (item.id === 'home' && (activeTab === 'home' || activeTab === 'orb'));
           const hasActiveTask = isTabBusy(item.id);
           return (
             <motion.button

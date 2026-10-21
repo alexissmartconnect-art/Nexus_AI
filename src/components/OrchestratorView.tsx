@@ -349,7 +349,28 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   };
   const [autoRouteReason, setAutoRouteReason] = useState<string | null>(null);
   const [isMobileHistoryOpen, setIsMobileHistoryOpen] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isChatOptionsMenuOpen, setIsChatOptionsMenuOpen] = useState(false);
+  const chatOptionsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isChatOptionsMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (chatOptionsMenuRef.current && !chatOptionsMenuRef.current.contains(event.target as Node)) {
+        setIsChatOptionsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsChatOptionsMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isChatOptionsMenuOpen]);
 
   // Team Squad & Multi-API Collaboration State
   const [chatExecutionMode, setChatExecutionMode] = useState<ChatExecutionMode>(() => {
@@ -566,8 +587,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const [isInputExpanded, setIsInputExpanded] = useState(false);
 
-  // Quick theme selector dropdown & voice input & scroll to bottom state
-  const [isQuickThemeOpen, setIsQuickThemeOpen] = useState(false);
+  // Composer status and voice input state
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceRecorderState>({
     status: 'idle',
@@ -581,15 +601,16 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const initialInputTextRef = useRef<string>('');
 
   const QUICK_THEMES = [
-    { id: 'gemini', label: '⭐ Google Gemini 3.8 Flash (Chef Vision)', modelId: 'gemini-3.8-flash', emoji: '⭐' },
-    { id: 'free', label: '🆓 100% Gratuit (OpenRouter Free)', modelId: 'openrouter/free', emoji: '🆓' },
-    { id: 'fast', label: '🚀 Ultra-Rapide (Groq Llama 3.3)', modelId: 'groq/llama-3.3-70b-versatile', emoji: '🚀' },
-    { id: 'code', label: '⚡ Code & Dev (Codestral)', modelId: 'mistral/codestral-latest', emoji: '⚡' },
-    { id: 'mistral_large', label: '🇪🇺 Mistral Large 2 (Souverain)', modelId: 'mistral/mistral-large-latest', emoji: '🇪🇺' },
-    { id: 'gemini_pro', label: '📚 Gemini 3.1 Pro (2M Tokens & Raisonnement)', modelId: 'gemini-3.1-pro-preview', emoji: '📚' },
-    { id: 'groq_mixtral', label: '⚡ Groq Mixtral 8x7B (LPU)', modelId: 'groq/mixtral-8x7b-32768', emoji: '⚡' },
-    { id: 'reasoning', label: '🧠 Raisonnement (Claude 3.7)', modelId: 'openrouter/anthropic/claude-3.7-sonnet', emoji: '🧠' },
-    { id: 'agnes', label: '🌸 Agnes 2.5 Flash (Zéro Rétention)', modelId: 'agnes/agnes-2.5-flash', emoji: '🌸' },
+    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.8-flash', emoji: '⭐' },
+    { id: 'free', label: 'Gratuit', description: 'OpenRouter · modèles libres', modelId: 'openrouter/free', emoji: '🆓' },
+    { id: 'fast', label: 'Rapide', description: 'Llama 3.3 via Groq', modelId: 'groq/llama-3.3-70b-versatile', emoji: '🚀' },
+    { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-3.5-haiku', emoji: '⚖️' },
+    { id: 'code', label: 'Code', description: 'Mistral Codestral', modelId: 'mistral/codestral-latest', emoji: '⚡' },
+    { id: 'mistral_large', label: 'Souverain', description: 'Mistral Large · Europe', modelId: 'mistral/mistral-large-latest', emoji: '🇪🇺' },
+    { id: 'gemini_pro', label: 'Gemini Pro', description: 'Contexte étendu', modelId: 'gemini-3.1-pro-preview', emoji: '📚' },
+    { id: 'groq_mixtral', label: 'Mixtral', description: 'Groq · multi-expert', modelId: 'groq/mixtral-8x7b-32768', emoji: '⚡' },
+    { id: 'reasoning', label: 'Raisonnement', description: 'Claude Sonnet', modelId: 'openrouter/anthropic/claude-3.7-sonnet', emoji: '🧠' },
+    { id: 'agnes', label: 'Confidentiel', description: 'Agnes · zéro rétention', modelId: 'agnes/agnes-2.5-flash', emoji: '🌸' },
   ];
 
   const CHEF_PRESETS = [
@@ -615,7 +636,20 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const handleApplyQuickTheme = (theme: typeof QUICK_THEMES[0]) => {
     setIsAutoRouting(false);
     setSelectedModel(theme.modelId);
-    setIsQuickThemeOpen(false);
+    setIsChatOptionsMenuOpen(false);
+  };
+
+  const handleToggleLivePreviewFromMenu = () => {
+    if (window.matchMedia('(max-width: 767px)').matches) {
+      if (isLivePreviewOpen && activeMobileWorkspaceTab === 'preview') {
+        setActiveMobileWorkspaceTab('chat');
+      } else {
+        setIsLivePreviewOpen(true);
+        setActiveMobileWorkspaceTab('preview');
+      }
+    } else {
+      setIsLivePreviewOpen((current) => !current);
+    }
   };
 
   const getGeminiKey = () => {
@@ -892,6 +926,16 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     customCatalog.find((m) => m.id === selectedModel) ||
     MASTER_MODELS_CATALOG.find((m) => m.id === selectedModel) ||
     MASTER_MODELS_CATALOG[0];
+  const chatExecutionModeLabel = chatExecutionMode === 'squad_relay'
+    ? 'Relais'
+    : chatExecutionMode === 'consensus'
+    ? 'Conseil'
+    : chatExecutionMode === 'arena_compare'
+    ? 'Arène'
+    : 'Équipe';
+  const isMobileViewport = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 767px)').matches;
+  const isLivePreviewSelected = isLivePreviewOpen && (!isMobileViewport || activeMobileWorkspaceTab === 'preview');
 
   // Sync models in real-time from all configured independent APIs
   const handleSyncLiveCatalog = async (silent = false) => {
@@ -2415,587 +2459,272 @@ ${transcript}`,
           </div>
         )}
 
-        {/* MOBILE DEDICATED HEADER (ChatGPT / Gemini Style) */}
-        <div className="flex md:hidden items-center justify-between px-3 py-2 border-b border-white/10 bg-[#0e101d] sticky top-0 z-20">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {/* Open Mobile Drawer with Hamburger Menu Icon */}
+        {/* Chat toolbar: model first, controls grouped by purpose */}
+        <div className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-white/10 bg-[#0e101d] px-3 py-2 md:px-4">
+          <div className="flex min-w-0 items-center gap-2">
             <button
+              type="button"
               onClick={() => setIsMobileHistoryOpen(true)}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 border border-white/10 text-zinc-200 hover:text-white active:scale-95 transition-all"
-              title="Menu & Historique"
+              aria-label="Ouvrir l’historique des conversations"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-200 transition-colors hover:bg-white/10 hover:text-white md:hidden"
+              title="Historique et conversations"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
             </button>
 
-            {/* Model Selector Capsule Pill */}
             <button
+              type="button"
               onClick={() => setIsModelModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-full border border-white/15 bg-[#171929] px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm active:scale-95 transition-all min-w-0"
-              title="Sélectionner un modèle"
+              className="group flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-[#141624] px-2.5 py-2 text-left text-xs font-semibold text-white shadow-sm transition-colors hover:border-violet-500/40 hover:bg-[#191b2a] md:px-3"
+              title="Choisir un modèle d’IA"
+              aria-label={`Modèle actif : ${activeModelSpec.label}. Choisir un autre modèle.`}
+              id="openModelModalBtn"
             >
-              <span className="text-sm">{PROVIDER_METADATA[activeModelSpec.provider]?.emoji || '🤖'}</span>
-              <span className="max-w-[85px] truncate font-bold text-white">
-                {isAutoRouting ? `Auto : ${activeModelSpec.label}` : activeModelSpec.label}
+              <span className="shrink-0 text-sm">{PROVIDER_METADATA[activeModelSpec.provider]?.emoji || '🤖'}</span>
+              {isAutoRouting && (
+                <span className="hidden shrink-0 rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-bold text-violet-300 sm:inline">
+                  AUTO
+                </span>
+              )}
+              <span className="max-w-[42vw] truncate font-bold group-hover:text-violet-200 md:max-w-[220px]">
+                {activeModelSpec.label}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             </button>
-
-            {/* Mobile Chef d'Orchestre Pill */}
-            <button
-              onClick={() => setIsChefMenuOpen(true)}
-              className={`flex items-center gap-1 rounded-full border px-2 py-1.5 text-[11px] font-bold active:scale-95 transition-all ${
-                orchestratorLeadModel === 'openrouter/free'
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-              }`}
-              title="Configurer le Chef d'Orchestre & la Délégation Ouvrière"
-            >
-              <Crown className="h-3 w-3 text-amber-400" />
-              <span className="hidden xs:inline">Chef</span>
-              {isChefDelegationActive && (
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" title="Forfait Chef protégé" />
-              )}
-            </button>
-
-            {/* Mobile Quick Theme Dropdown Pill */}
-            <div className="relative">
-              <button
-                onClick={() => setIsQuickThemeOpen(!isQuickThemeOpen)}
-                className="flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-600/15 px-2 py-1.5 text-[11px] font-bold text-violet-200 active:scale-95 transition-all"
-                title="Changer de thème (Rapide, Gratuit, Raisonnement, Code...)"
-              >
-                <span>{QUICK_THEMES.find((t) => t.modelId === selectedModel)?.emoji || '🎯'}</span>
-                <span className="hidden xs:inline">Thème</span>
-                <ChevronDown className="h-3 w-3 text-violet-400" />
-              </button>
-
-              {isQuickThemeOpen && (
-                <div
-                  className="absolute left-0 top-full mt-2 w-64 rounded-2xl border border-white/15 bg-[#121424] p-1.5 shadow-2xl backdrop-blur-xl z-40 animate-in fade-in zoom-in-95 duration-150"
-                  onClick={() => setIsQuickThemeOpen(false)}
-                >
-                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400 border-b border-white/10 mb-1">
-                    🎯 Thèmes d'IA rapides
-                  </div>
-                  {QUICK_THEMES.map((theme) => (
-                    <button
-                      key={theme.id}
-                      onClick={() => handleApplyQuickTheme(theme)}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-zinc-200 hover:bg-violet-600/20 hover:text-white transition-all text-left"
-                    >
-                      <span className="text-base shrink-0">{theme.emoji}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-semibold truncate text-white">{theme.label}</div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
 
-          <div className="flex items-center gap-1">
-            {/* Auto-Route Mobile Toggle */}
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
-              onClick={() => setIsAutoRouting(!isAutoRouting)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all ${
+              type="button"
+              onClick={() => setIsAutoRouting((current) => !current)}
+              aria-pressed={isAutoRouting}
+              className={`hidden h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors md:flex ${
                 isAutoRouting
-                  ? 'border-violet-500/50 bg-violet-600/20 text-violet-300 shadow-sm'
-                  : 'border-white/10 bg-white/5 text-zinc-400'
+                  ? 'border-violet-500/40 bg-violet-500/15 text-violet-200'
+                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
               }`}
-              title={isAutoRouting ? 'Auto-Routeur Actif (cliquez pour figer un modèle)' : 'Activer Auto-Routeur'}
+              title="Choisir automatiquement le modèle adapté à votre demande"
+              id="autoRouteToggle"
             >
-              <Compass className={`h-4 w-4 ${isAutoRouting ? 'text-violet-400 animate-spin-slow' : ''}`} />
-            </button>
-
-            {/* Web Search Toggle */}
-            <button
-              onClick={() => setIsWebSearch(!isWebSearch)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all ${
-                isWebSearch
-                  ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-300'
-                  : 'border-white/10 bg-white/5 text-zinc-400'
-              }`}
-              title={isWebSearch ? 'Recherche Web Active' : 'Activer Recherche Web'}
-            >
-              <Globe className="h-4 w-4" />
-            </button>
-
-            {/* Team Multi-AI Mobile Button */}
-            <button
-              onClick={() => setIsTeamModalOpen(true)}
-              className={`flex h-9 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
-                chatExecutionMode !== 'solo'
-                  ? 'border-violet-500 bg-gradient-to-r from-violet-600/40 to-indigo-600/40 text-violet-200 shadow-md ring-1 ring-violet-500/50'
-                  : 'border-white/10 bg-white/5 text-zinc-300'
-              }`}
-              title="Configurer l'équipe Multi-IA (Avengers, Consensus, Arène)"
-            >
-              <Users className="h-3.5 w-3.5 text-violet-400" />
-              <span>
-                {chatExecutionMode === 'squad_relay'
-                  ? '⚡ Relais'
-                  : chatExecutionMode === 'consensus'
-                  ? '⚖️ Conseil'
-                  : chatExecutionMode === 'arena_compare'
-                  ? '🥊 Arène'
-                  : 'Équipe'}
+              <Compass className={`h-3.5 w-3.5 ${isAutoRouting ? 'text-violet-400' : ''}`} />
+              <span>Auto</span>
+              <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[9px] font-mono uppercase">
+                {isAutoRouting ? 'Actif' : 'Manuel'}
               </span>
             </button>
 
-            {/* Mode Orb 3D Holographique Mobile Button */}
-            {onOpenOrb && (
-              <button
-                onClick={onOpenOrb}
-                className="flex h-9 items-center gap-1 rounded-full border border-cyan-500/50 bg-gradient-to-r from-cyan-600/30 to-blue-600/30 px-2.5 py-1 text-xs font-bold text-cyan-200 shadow-md shadow-cyan-500/20 active:scale-95 transition-all cursor-pointer"
-                title="Basculer vers l'Orb 3D Holographique immersif"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Orb 3D</span>
-              </button>
-            )}
-
-            {/* Mobile Shield Status Button */}
             <button
-              onClick={() => {
-                setInspectedMessage(null);
-                setIsAnonymityModalOpen(true);
-              }}
-              className="flex h-9 items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-950/40 px-2.5 py-1 text-xs font-bold text-cyan-300 shadow-sm"
-              title="Bouclier d'anonymat actif (IP masquée, zéro rétention)"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="hidden xs:inline">Protégé</span>
-            </button>
-
-            {/* Mobile Live Preview Button */}
-            <button
-              onClick={() => {
-                setIsLivePreviewOpen(true);
-                setActiveMobileWorkspaceTab(activeMobileWorkspaceTab === 'preview' ? 'chat' : 'preview');
-              }}
-              className={`flex h-9 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
-                isLivePreviewOpen && activeMobileWorkspaceTab === 'preview'
-                  ? 'border-amber-400 bg-amber-400 text-black shadow-md'
-                  : livePreviewFiles.length > 0
-                  ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
-                  : 'border-white/10 bg-white/5 text-zinc-300'
+              type="button"
+              onClick={() => setIsTeamModalOpen(true)}
+              aria-pressed={chatExecutionMode !== 'solo'}
+              className={`hidden h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors md:flex ${
+                chatExecutionMode !== 'solo'
+                  ? 'border-violet-500/40 bg-violet-500/15 text-violet-200'
+                  : 'border-white/10 bg-white/5 text-zinc-300 hover:border-violet-500/30 hover:text-white'
               }`}
-              title="Aperçu Live Direct"
+              title="Configurer le mode équipe multi-IA"
+              id="chatTeamModeBtn"
             >
-              <MonitorPlay className="h-3.5 w-3.5" />
-              <span>Live</span>
+              <Users className="h-3.5 w-3.5 text-violet-400" />
+              <span>{chatExecutionMode === 'solo' ? 'Équipe' : chatExecutionModeLabel}</span>
+              {chatExecutionMode !== 'solo' && (
+                <span className="rounded-full bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-bold text-violet-200">Actif</span>
+              )}
             </button>
 
-            {/* New Chat Button */}
             <button
+              type="button"
               onClick={onNewConversation}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-md shadow-violet-600/30 active:scale-95 transition-all"
-              title="Nouvelle discussion"
+              aria-label="Nouvelle conversation"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-sm shadow-violet-950/30 transition-colors hover:bg-violet-500 md:hidden"
+              title="Nouvelle conversation"
             >
               <Plus className="h-4 w-4" />
             </button>
 
-            {/* Mobile Actions Dropdown Menu */}
-            <div className="relative">
+            <div className="relative" ref={chatOptionsMenuRef}>
               <button
-                onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-300 hover:text-white transition-all"
-                title="Options"
+                type="button"
+                onClick={() => setIsChatOptionsMenuOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={isChatOptionsMenuOpen}
+                aria-label="Options du Chat"
+                className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white sm:px-2.5"
+                title="Options et modes du Chat"
               >
                 <MoreHorizontal className="h-4 w-4" />
+                <span className="hidden text-xs font-semibold sm:inline">Options</span>
+                <ChevronDown className={`hidden h-3 w-3 transition-transform sm:block ${isChatOptionsMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
-              {isMobileMenuOpen && (
+              {isChatOptionsMenuOpen && (
                 <div
-                  className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-white/15 bg-[#121424] p-1.5 shadow-2xl backdrop-blur-xl z-30 animate-in fade-in zoom-in-95 duration-150"
-                  onClick={() => setIsMobileMenuOpen(false)}
+                  role="menu"
+                  aria-label="Options du Chat"
+                  className="absolute right-0 top-full z-50 mt-2 max-h-[70dvh] w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#11141f]/[.98] p-2.5 text-zinc-100 shadow-2xl shadow-black/50 backdrop-blur-2xl"
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest('button')) setIsChatOptionsMenuOpen(false);
+                  }}
                 >
-                  <button
-                    onClick={() => {
-                      setInspectedMessage(null);
-                      setIsAnonymityModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-cyan-200 hover:bg-cyan-500/10"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>Bouclier Anonymat & Métriques</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      handleSyncLiveCatalog();
-                    }}
-                    disabled={isSyncingModels}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/5"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 text-violet-400 ${isSyncingModels ? 'animate-spin' : ''}`} />
-                    <span>Synchroniser modèles</span>
-                  </button>
-
-                  <button
-                    onClick={() => importFileRef.current?.click()}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/5"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>Importer historique</span>
-                  </button>
-
-                  <button
-                    onClick={() => setShowExportModal(true)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/5"
-                  >
-                    <Download className="h-3.5 w-3.5 text-violet-400" />
-                    <span>Exporter (PDF, JSON)</span>
-                  </button>
-
-                  <button
-                    onClick={() => setShowSystemConfig(!showSystemConfig)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/5"
-                  >
-                    <Bot className="h-3.5 w-3.5 text-violet-400" />
-                    <span>Instructions système</span>
-                  </button>
-
-                  <div className="border-t border-white/10 my-1" />
-
-                  <button
-                    onClick={() => setShowClearConfirm(true)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-red-300 hover:bg-red-500/10"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                    <span>Vider les messages</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* DESKTOP HEADER TOOLBAR */}
-        <div className="hidden md:flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-4 py-3">
-          {/* Model Selector & Auto-Router */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Model Hub Trigger Button */}
-            <button
-              onClick={() => setIsModelModalOpen(true)}
-              className="group flex h-9 items-center gap-2 rounded-xl border border-white/15 bg-[#141624] px-3 text-xs font-semibold text-white shadow-sm hover:border-violet-500/50 hover:bg-[#1a1c30] transition-all"
-              title="Ouvrir le catalogue des modèles, trier par capacités (Images, PDF, Vidéo, Code)"
-              id="openModelModalBtn"
-            >
-              <div className="flex items-center gap-1.5">
-                <span>{PROVIDER_METADATA[activeModelSpec.provider]?.emoji || '🤖'}</span>
-                <span className="max-w-[130px] sm:max-w-[170px] truncate font-bold text-white group-hover:text-violet-300">
-                  {isAutoRouting ? `🧠 Auto (${activeModelSpec.label})` : activeModelSpec.label}
-                </span>
-              </div>
-
-              {/* Mini capability chips */}
-              <div className="hidden lg:flex items-center gap-1">
-                {activeModelSpec.caps.slice(0, 2).map((c) => {
-                  const capMeta = CAPABILITY_METADATA[c];
-                  if (!capMeta) return null;
-                  return (
-                    <span
-                      key={c}
-                      className="rounded bg-black/40 px-1.5 py-0.2 text-[9px] text-zinc-300 border border-white/5"
-                    >
-                      {capMeta.icon}
-                    </span>
-                  );
-                })}
-              </div>
-
-              <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-white transition-transform group-hover:translate-y-0.5" />
-            </button>
-
-            {/* Desktop Quick Theme Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => setIsQuickThemeOpen(!isQuickThemeOpen)}
-                className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-500/30 bg-violet-600/10 px-3 text-xs font-semibold text-violet-200 hover:bg-violet-600/20 transition-all"
-                title="Choisir instantanément un thème d'IA (Vitesse, Gratuit, Raisonnement, Code)"
-              >
-                <span>{QUICK_THEMES.find((t) => t.modelId === selectedModel)?.emoji || '🎯'}</span>
-                <span>Thème IA</span>
-                <ChevronDown className="h-3 w-3 text-violet-400" />
-              </button>
-
-              {isQuickThemeOpen && (
-                <div
-                  className="absolute left-0 top-full mt-2 w-72 rounded-2xl border border-white/15 bg-[#121424] p-1.5 shadow-2xl backdrop-blur-xl z-40 animate-in fade-in zoom-in-95 duration-150"
-                  onClick={() => setIsQuickThemeOpen(false)}
-                >
-                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400 border-b border-white/10 mb-1">
-                    🎯 Thèmes d'IA recommandés
-                  </div>
-                  {QUICK_THEMES.map((theme) => (
+                  <div className="flex items-start justify-between gap-3 px-1 pb-2">
+                    <div>
+                      <h3 className="text-xs font-bold text-white">Options du Chat</h3>
+                      <p className="mt-0.5 text-[10px] text-zinc-500">Modèle, modes et outils de session</p>
+                    </div>
                     <button
-                      key={theme.id}
-                      onClick={() => handleApplyQuickTheme(theme)}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-zinc-200 hover:bg-violet-600/20 hover:text-white transition-all text-left"
+                      type="button"
+                      aria-label="Fermer les options"
+                      className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-white/10 hover:text-white"
                     >
-                      <span className="text-base shrink-0">{theme.emoji}</span>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-white">{theme.label}</div>
-                      </div>
+                      <X className="h-3.5 w-3.5" />
                     </button>
-                  ))}
+                  </div>
+
+                  <section className="border-t border-white/10 py-2" aria-label="Modes de réponse">
+                    <div className="mb-1.5 flex items-center justify-between px-1">
+                      <h4 className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">Mode de réponse</h4>
+                      <span className="text-[9px] text-zinc-600">Choix rapide</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {QUICK_THEMES.map((theme) => {
+                        const isSelected = selectedModel === theme.modelId && !isAutoRouting;
+                        return (
+                          <button
+                            key={theme.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isSelected}
+                            onClick={() => handleApplyQuickTheme(theme)}
+                            className={`flex min-h-14 items-start gap-2 rounded-xl border p-2 text-left transition-colors ${
+                              isSelected
+                                ? 'border-violet-500/40 bg-violet-500/15'
+                                : 'border-white/[.06] bg-white/[.025] hover:border-white/15 hover:bg-white/[.06]'
+                            }`}
+                            title={theme.description}
+                          >
+                            <span className="mt-0.5 shrink-0 text-sm">{theme.emoji}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-[11px] font-semibold text-zinc-100">{theme.label}</span>
+                              <span className="mt-0.5 block truncate text-[9px] text-zinc-500">{theme.description}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setIsChefMenuOpen(true)}
+                        className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[.06] px-2.5 py-2 text-left text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/10"
+                        title="Configurer le modèle chef et la délégation"
+                      >
+                        <Crown className="h-4 w-4 shrink-0 text-amber-400" />
+                        <span className="min-w-0 flex-1 truncate">Chef d’orchestre</span>
+                        {isChefDelegationActive && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setIsTeamModalOpen(true)}
+                        className="flex items-center gap-2 rounded-xl border border-violet-500/20 bg-violet-500/[.06] px-2.5 py-2 text-left text-[11px] font-semibold text-violet-200 transition-colors hover:bg-violet-500/10 md:hidden"
+                        title="Choisir une équipe et un mode de collaboration"
+                      >
+                        <Users className="h-4 w-4 shrink-0 text-violet-400" />
+                        <span className="min-w-0 flex-1 truncate">{chatExecutionMode === 'solo' ? 'Choisir une équipe' : chatExecutionModeLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={isAutoRouting}
+                        onClick={() => setIsAutoRouting((current) => !current)}
+                        className="flex items-center gap-2 rounded-xl border border-white/[.07] bg-white/[.025] px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[.06] md:hidden"
+                        title="Activer ou désactiver le choix automatique du modèle"
+                      >
+                        <Compass className={`h-4 w-4 shrink-0 ${isAutoRouting ? 'text-violet-400' : 'text-zinc-500'}`} />
+                        <span className="min-w-0 flex-1">Routage automatique</span>
+                        <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${isAutoRouting ? 'bg-violet-500/20 text-violet-200' : 'bg-white/5 text-zinc-500'}`}>
+                          {isAutoRouting ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="border-t border-white/10 py-2" aria-label="Espace de travail">
+                    <h4 className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">Espace de travail</h4>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {onOpenOrb && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={onOpenOrb}
+                          className="flex items-center gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/[.06] px-2.5 py-2 text-left text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/10"
+                        >
+                          <Sparkles className="h-4 w-4 shrink-0 text-cyan-400" />
+                          <span className="truncate">Ouvrir l’Orbe</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={isLivePreviewSelected}
+                        onClick={handleToggleLivePreviewFromMenu}
+                        title={isLivePreviewSelected ? 'Masquer le panneau ou revenir au chat' : 'Afficher l’aperçu en direct'}
+                        className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition-colors ${
+                          isLivePreviewSelected
+                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                            : 'border-white/[.07] bg-white/[.025] text-zinc-200 hover:bg-white/[.06]'
+                        }`}
+                      >
+                        <MonitorPlay className={`h-4 w-4 shrink-0 ${livePreviewFiles.length > 0 ? 'text-amber-400' : 'text-zinc-500'}`} />
+                        <span className="min-w-0 flex-1 truncate">Aperçu Live</span>
+                        {livePreviewFiles.length > 0 && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setInspectedMessage(null);
+                          setIsAnonymityModalOpen(true);
+                        }}
+                        className="flex items-center gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/[.06] px-2.5 py-2 text-left text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/10"
+                        title="Consulter les métriques et les informations de confidentialité"
+                      >
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-cyan-400" />
+                        <span className="truncate">Confidentialité</span>
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="border-t border-white/10 pt-2" aria-label="Réglages de conversation">
+                    <h4 className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">Conversation</h4>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleSyncLiveCatalog()}
+                        disabled={isSyncingModels}
+                        className="flex items-center gap-2 rounded-xl border border-white/[.07] bg-white/[.025] px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[.06] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-4 w-4 shrink-0 text-violet-400 ${isSyncingModels ? 'animate-spin' : ''}`} />
+                        <span className="truncate">{isSyncingModels ? 'Synchronisation…' : 'Actualiser les modèles'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={showSystemConfig}
+                        onClick={() => setShowSystemConfig((current) => !current)}
+                        className="flex items-center gap-2 rounded-xl border border-white/[.07] bg-white/[.025] px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[.06]"
+                      >
+                        <Bot className="h-4 w-4 shrink-0 text-violet-400" />
+                        <span className="truncate">Instructions système</span>
+                      </button>
+                    </div>
+                  </section>
                 </div>
               )}
             </div>
-
-            {/* Speed Profile Quick Switcher */}
-            <div className="hidden xl:flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 p-0.5 text-[10px]">
-              <button
-                onClick={() => setSelectedModel('groq/llama-3.3-70b-versatile')}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-all font-medium ${
-                  selectedModel.includes('llama') || selectedModel.includes('groq') || selectedModel.includes('mistral-small')
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Mode Ultra-Rapide (< 200ms, idéal chat instantané)"
-              >
-                <Zap className="h-3 w-3 text-cyan-400" />
-                <span>&lt;200ms</span>
-              </button>
-              <button
-                onClick={() => setSelectedModel('anthropic/claude-3.5-haiku')}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-all font-medium ${
-                  selectedModel.includes('haiku') || selectedModel.includes('gpt-4o-mini')
-                    ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40 font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Mode Équilibré (~500ms, code & rédaction pro)"
-              >
-                <span>⚖️ Équilibré</span>
-              </button>
-              <button
-                onClick={() => setSelectedModel('anthropic/claude-3.7-sonnet')}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-all font-medium ${
-                  selectedModel.includes('sonnet') || selectedModel.includes('r1')
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Mode Raisonnement Deep (3s-8s, architecture logicielle)"
-              >
-                <span>🧠 Deep</span>
-              </button>
-            </div>
-
-            {/* Desktop Chef d'Orchestre Pill */}
-            <button
-              onClick={() => setIsChefMenuOpen(true)}
-              className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all shadow-sm ${
-                orchestratorLeadModel === 'openrouter/free'
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-              }`}
-              title="Configurer le Chef d'Orchestre & la Délégation Ouvrière"
-              id="orchestratorLeadDropdownBtn"
-            >
-              <Crown className="h-3.5 w-3.5 text-amber-400" />
-              <span className="max-w-[150px] truncate">
-                Chef : {orchestratorLeadModel === 'openrouter/free' ? 'openrouter/free' : orchestratorLeadModel.split('/').pop()}
-              </span>
-              {isChefDelegationActive && (
-                <span className="flex items-center gap-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 border border-emerald-500/30">
-                  🛡️ Protégé
-                </span>
-              )}
-              <ChevronDown className="h-3 w-3 opacity-70" />
-            </button>
-
-            {/* Auto Routing Toggle */}
-            <button
-              onClick={() => setIsAutoRouting(!isAutoRouting)}
-              className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
-                isAutoRouting
-                  ? 'border-violet-500/50 bg-gradient-to-r from-violet-600/30 to-indigo-600/30 text-violet-200 shadow-md shadow-violet-600/20'
-                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
-              }`}
-              title="Sélectionne automatiquement le modèle le plus adapté à chaque tâche et média joint"
-              id="autoRouteToggle"
-            >
-              <Compass className={`h-3.5 w-3.5 ${isAutoRouting ? 'text-violet-400 animate-spin-slow' : ''}`} />
-              <span className="hidden sm:inline">Auto-Route</span>
-              <span className={`rounded-full px-1.5 py-0.2 text-[9px] font-mono font-bold ${isAutoRouting ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/10 text-zinc-400'}`}>
-                {isAutoRouting ? 'ACTIF' : 'OFF'}
-              </span>
-            </button>
-
-            {/* Web Search Grounding Toggle */}
-            <button
-              onClick={() => setIsWebSearch(!isWebSearch)}
-              className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-all ${
-                isWebSearch
-                  ? 'border-cyan-500/40 bg-cyan-600/20 text-cyan-300'
-                  : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
-              }`}
-              title="Recherche Web en direct avec sources citées"
-              id="webSearchToggle"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Web Search</span>
-            </button>
-
-            {/* Anonymity Shield & Live Telemetry Inspector Trigger */}
-            <button
-              onClick={() => {
-                setInspectedMessage(null);
-                setIsAnonymityModalOpen(true);
-              }}
-              className="flex h-9 items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-900/40 hover:border-cyan-400 hover:text-white transition-all shadow-sm shadow-cyan-950/50 cursor-pointer"
-              title="Bouclier d'anonymat actif : votre IP est masquée, zéro rétention des données (Cliquez pour inspecter la télémétrie)"
-              id="anonymityShieldToolbarBtn"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="hidden xl:inline">Bouclier :</span>
-              <span className="font-bold text-white">Anonymat Actif</span>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
-            </button>
-
-            {/* Live Response Latency & Speed Benchmark */}
-            <div
-              onClick={() => {
-                setInspectedMessage(null);
-                setIsAnonymityModalOpen(true);
-              }}
-              className="hidden 2xl:flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-300 font-mono cursor-pointer hover:border-cyan-500/40 transition-colors"
-              title="Temps de réponse moyen et débit en direct. Cliquez pour tester le ping en direct."
-            >
-              <Clock className="h-3 w-3 text-cyan-400" />
-              <span className="text-zinc-400 text-[10px]">Latence :</span>
-              <span className="text-cyan-300 font-bold text-[11px]">
-                {lastRequestTelemetry?.latencyMs ? `${lastRequestTelemetry.latencyMs}ms` : '~240ms'}
-              </span>
-              {lastRequestTelemetry?.tokensPerSec && (
-                <>
-                  <span className="text-zinc-600">•</span>
-                  <span className="text-amber-300 font-bold text-[11px]">
-                    {lastRequestTelemetry.tokensPerSec} tok/s
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* Team Multi-AI Mode Desktop Button */}
-            <button
-              onClick={() => setIsTeamModalOpen(true)}
-              className={`flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-all ${
-                chatExecutionMode !== 'solo'
-                  ? 'border-violet-500/80 bg-gradient-to-r from-violet-600/30 via-indigo-600/30 to-purple-600/30 text-white shadow-lg shadow-violet-600/20 ring-1 ring-violet-500/50'
-                  : 'border-white/10 bg-white/5 text-zinc-300 hover:border-violet-500/30 hover:bg-violet-600/10 hover:text-white'
-              }`}
-              title="Faire collaborer plusieurs APIs simultanément (Avengers, Consensus, Arène)"
-              id="chatTeamModeBtn"
-            >
-              <Users className={`h-3.5 w-3.5 ${chatExecutionMode !== 'solo' ? 'text-violet-300 animate-pulse' : 'text-zinc-400'}`} />
-              <span>
-                {chatExecutionMode === 'squad_relay'
-                  ? `⚡ Escouade Avengers (${chatTeamMembers.length} IA)`
-                  : chatExecutionMode === 'consensus'
-                  ? `⚖️ Conseil Consensus (${chatTeamMembers.length} IA)`
-                  : chatExecutionMode === 'arena_compare'
-                  ? `🥊 Arène Multi-IA (${chatTeamMembers.length} IA)`
-                  : '👥 Mode Équipe Multi-IA'}
-              </span>
-              {chatExecutionMode !== 'solo' && (
-                <span className="rounded bg-violet-500/30 px-1.5 py-0.2 text-[9px] font-mono text-violet-200 uppercase">
-                  Actif
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* Quick Actions & Exports */}
-          <div className="flex items-center gap-1.5">
-            {/* Mode Orb 3D Holographique Direct Button */}
-            {onOpenOrb && (
-              <button
-                onClick={onOpenOrb}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-gradient-to-r from-cyan-600/25 to-blue-600/25 px-2.5 text-xs font-bold text-cyan-200 hover:border-cyan-300 hover:bg-cyan-500/30 transition-all cursor-pointer shadow-sm shadow-cyan-500/20 group"
-                title="Basculer vers le mode Orb 3D Holographique immersif plein écran"
-                id="topOrb3DToggleBtn"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-cyan-400 group-hover:rotate-12 transition-transform" />
-                <span>Orb 3D</span>
-              </button>
-            )}
-
-            {/* Live Web Sandbox Direct Toggle Button */}
-            <button
-              onClick={() => setIsLivePreviewOpen(!isLivePreviewOpen)}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-all cursor-pointer ${
-                isLivePreviewOpen
-                  ? 'border-amber-400 bg-amber-400/20 text-amber-300 shadow-md shadow-amber-400/20 ring-1 ring-amber-400/50'
-                  : livePreviewFiles.length > 0
-                  ? 'border-amber-500/50 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 animate-pulse'
-                  : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-amber-500/30 hover:bg-white/[0.08] hover:text-white'
-              }`}
-              title={isLivePreviewOpen ? "Masquer le panneau Live" : "Afficher l'Aperçu Live du site web"}
-              id="livePreviewToggleBtn"
-            >
-              <MonitorPlay className={`h-3.5 w-3.5 ${isLivePreviewOpen ? 'text-amber-300' : 'text-amber-400'}`} />
-              <span>Aperçu Live</span>
-              {livePreviewFiles.length > 0 && (
-                <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-              )}
-            </button>
-
-            {/* Quick Live Sync button */}
-            <button
-              onClick={() => handleSyncLiveCatalog(false)}
-              disabled={isSyncingModels}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-zinc-300 hover:border-violet-500/30 hover:bg-white/[0.08] hover:text-white transition-all disabled:opacity-50"
-              title="Actualiser le catalogue des modèles via les API OpenRouter et Groq"
-              id="quickSyncCatalogBtn"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-violet-400 ${isSyncingModels ? 'animate-spin' : ''}`} />
-              <span className="hidden xl:inline">{isSyncingModels ? 'Sync...' : 'Sync API'}</span>
-            </button>
-
-            {/* Import Button */}
-            <button
-              onClick={() => importFileRef.current?.click()}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-zinc-300 hover:border-cyan-500/30 hover:bg-white/[0.08] hover:text-cyan-200 transition-all"
-              title="Importer un fichier JSON ou Markdown"
-              id="topImportBtn"
-            >
-              <Upload className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="hidden md:inline">Import</span>
-            </button>
-
-            {/* Export Hub Button */}
-            <button
-              onClick={() => setShowExportModal(true)}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-zinc-300 hover:border-violet-500/30 hover:bg-white/[0.08] hover:text-violet-200 transition-all"
-              title="Centre d'exportation (JSON, Markdown, PDF)"
-              id="topExportBtn"
-            >
-              <Download className="h-3.5 w-3.5 text-violet-400" />
-              <span className="hidden md:inline">Export</span>
-            </button>
-
-            {/* Clear Chat Button */}
-            <button
-              onClick={() => setShowClearConfirm(true)}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2 text-xs text-zinc-400 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300 transition-all"
-              title="Effacer les messages ou l'historique"
-              id="topClearBtn"
-            >
-              <Trash2 className="h-3.5 w-3.5 text-red-400" />
-              <span className="hidden lg:inline">Effacer</span>
-            </button>
-
-            <button
-              onClick={() => setShowSystemConfig(!showSystemConfig)}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-zinc-300 hover:bg-white/[0.08]"
-              title="Configurer les instructions système globales"
-            >
-              <Bot className="h-3.5 w-3.5 text-violet-400" />
-              <span className="hidden lg:inline">Système</span>
-            </button>
           </div>
         </div>
 

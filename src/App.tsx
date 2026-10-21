@@ -31,7 +31,6 @@ import { EnterpriseKnowledgeModal } from './components/EnterpriseKnowledgeModal'
 import { OriginalToolsHubModal } from './components/OriginalToolsHubModal';
 
 
-import { LaptekStudioNavigationDrawer } from './components/studio/LaptekStudioNavigationDrawer';
 import { LaptekMobileBottomBar } from './components/studio/LaptekMobileBottomBar';
 import {
   LaptekStudioParameterDrawer,
@@ -136,7 +135,6 @@ export { getUserStorageKey, getUserApiKeyStorageKey };
 export default function App() {
   const { isDark, toggleTheme } = useLaptekTheme();
   const [activeTab, setActiveTab] = useState<string>('home');
-  const [isStudioNavOpen, setIsStudioNavOpen] = useState<boolean>(false);
   const [isStudioParamsOpen, setIsStudioParamsOpen] = useState<boolean>(false);
   const [studioParams, setStudioParams] = useState<StudioParametersState>(() => {
     try {
@@ -1421,9 +1419,6 @@ export default function App() {
         onOpenAdminModal={() => setIsAdminSubModalOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenCloudDiagnostic={() => setIsCloudDiagnosticOpen(true)}
-        onOpenSidebar={() => setIsStudioNavOpen(true)}
-        onOpenTranscriber={() => setIsTranscriberOpen(true)}
-        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
         onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
         isImmersiveMode={isImmersiveMode}
         onToggleImmersiveMode={() => setIsImmersiveMode((prev) => !prev)}
@@ -1899,25 +1894,6 @@ export default function App() {
         />
       )}
 
-      {/* Comprehensive Studio Navigation Drawer (All 14+ Tools & Modules) */}
-      <LaptekStudioNavigationDrawer
-        isOpen={isStudioNavOpen}
-        onClose={() => setIsStudioNavOpen(false)}
-        activeTab={activeTab}
-        onNavigateTab={(tab) => {
-          handleNavigateTab(tab);
-          setIsStudioNavOpen(false);
-        }}
-        onOpenSettings={() => {
-          setIsSettingsOpen(true);
-          setIsStudioNavOpen(false);
-        }}
-        onOpenUsageGuide={() => {
-          setIsUsageGuideOpen(true);
-          setIsStudioNavOpen(false);
-        }}
-      />
-
       {/* Studio Parameters Drawer */}
       <LaptekStudioParameterDrawer
         isOpen={isStudioParamsOpen}
@@ -1935,9 +1911,6 @@ export default function App() {
       <LaptekMobileBottomBar
         activeTab={activeTab}
         onNavigateTab={handleNavigateTab}
-        onOpenParamsDrawer={() => setIsStudioParamsOpen(true)}
-        onOpenSidebar={() => setIsStudioNavOpen(true)}
-        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
         onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
       />
 
