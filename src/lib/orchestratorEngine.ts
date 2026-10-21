@@ -15,6 +15,8 @@ import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
 import { applyZeroRetentionToPayload, getZeroRetentionHeaders } from './zeroRetention';
 import { QualityGate } from './aiRouter';
+import { VERIFIED_MODELS_REGISTRY } from './aiRouter/capabilityRegistry';
+import { estimateLexicalAgreement } from './textAgreement';
 import {
   buildActiveMcpToolsSystemPrompt,
   executePendingMcpCallsInResponse,
@@ -60,6 +62,8 @@ export interface OrchestratorOptions {
   signal?: AbortSignal;
   enableSubagent?: boolean;
   enableWebSearch?: boolean;
+  /** Disable MCP prompt injection and tool execution for parallel comparison modes. */
+  suppressMcpTools?: boolean;
   userEmail?: string;
 }
 
@@ -1293,18 +1297,22 @@ export async function executeOrchestratedChat(
     signal,
     enableSubagent,
     enableWebSearch,
+    suppressMcpTools = false,
   } = opts;
 
   const t0 = Date.now();
 
-  // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA.
+  // Connecteurs MCP : expose les outils actifs au mode normal. Les comparaisons
+  // multi-IA les désactivent pour éviter de déclencher N fois un effet de bord.
   let systemInstruction = baseSystemInstruction;
-  try {
-    const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
-    if (mcpToolsPrompt) {
-      systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
-    }
-  } catch {}
+  if (!suppressMcpTools) {
+    try {
+      const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
+      if (mcpToolsPrompt) {
+        systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
+      }
+    } catch {}
+  }
 
   let targetModel = selectedModel;
   let smartDecision: SmartRouteDecision | undefined = undefined;
@@ -1923,17 +1931,19 @@ export async function executeOrchestratedChat(
         result.text || ''
       );
 
-      // Exécution automatique des balises <mcp_call> (Connecteurs MCP) de la réponse.
+      // Exécution automatique des balises <mcp_call> en mode normal uniquement.
       let finalText = result.text;
       let mcpResults: McpToolCallOutcome[] | undefined;
-      try {
-        const outcomes = await executePendingMcpCallsInResponse(result.text);
-        if (outcomes.length > 0) {
-          mcpResults = outcomes;
-          const appended = formatMcpToolCallOutcomes(outcomes);
-          if (appended) finalText = `${result.text}\n\n${appended}`;
-        }
-      } catch {}
+      if (!suppressMcpTools) {
+        try {
+          const outcomes = await executePendingMcpCallsInResponse(result.text);
+          if (outcomes.length > 0) {
+            mcpResults = outcomes;
+            const appended = formatMcpToolCallOutcomes(outcomes);
+            if (appended) finalText = `${result.text}\n\n${appended}`;
+          }
+        } catch {}
+      }
 
       return {
         ...result,
@@ -2006,17 +2016,64 @@ export interface SecondOpinionResult {
   synthesisText: string;
   consensusPoints: string[];
   divergencePoints: string[];
+  /** Descriptive caveat only; no factual confidence probability is computed. */
   confidenceLevel: string;
   latencyTotal: number;
   primaryModel: string;
   primaryLatency: number;
   primaryText: string;
-  consensusScore: number;
+  /** Mean lexical overlap (0–100), null when fewer than two responses succeeded. */
+  consensusScore: number | null;
+  arbiterUsed: boolean;
+  arbiterError?: string;
+  primaryError?: string;
   critiques: Array<{
     model: string;
     verdict: string;
     notes: string;
   }>;
+}
+
+function comparisonProviderFor(modelId: string): string {
+  const verified = VERIFIED_MODELS_REGISTRY[modelId];
+  if (verified) return verified.provider;
+  const catalogEntry = MASTER_MODELS_CATALOG.find((entry) => entry.id === modelId);
+  if (catalogEntry?.provider) return String(catalogEntry.provider);
+  const lower = modelId.toLowerCase();
+  if (lower.startsWith('openrouter/')) return 'openrouter';
+  if (lower.startsWith('gemini')) return 'gemini';
+  if (lower.startsWith('groq/')) return 'groq';
+  if (lower.startsWith('mistral/')) return 'mistral';
+  if (lower.startsWith('anthropic/')) return 'anthropic';
+  if (lower.startsWith('openai/')) return 'openai';
+  if (lower.startsWith('deepseek/')) return 'deepseek';
+  if (lower.startsWith('qwen/') || lower.startsWith('dashscope/')) return 'qwen';
+  if (lower.startsWith('agnes/')) return 'agnes';
+  return `unknown:${lower}`;
+}
+
+function chooseSecondOpinionModels(primaryModel: string, requested: string[] = []): string[] {
+  const primaryProvider = comparisonProviderFor(primaryModel);
+  const selected: string[] = [];
+  const seenProviders = new Set([primaryProvider]);
+  const add = (modelId: string) => {
+    if (!modelId || modelId === primaryModel || selected.includes(modelId)) return;
+    const provider = comparisonProviderFor(modelId);
+    if (seenProviders.has(provider)) return;
+    seenProviders.add(provider);
+    selected.push(modelId);
+  };
+
+  requested.forEach(add);
+  const providerRank = ['groq', 'mistral', 'openrouter', 'agnes', 'deepseek', 'qwen', 'openai', 'anthropic', 'gemini'];
+  const verifiedCandidates = Object.values(VERIFIED_MODELS_REGISTRY)
+    .filter((model) => model.status === 'active' && model.capabilities.includes('TEXT'))
+    .sort((a, b) => providerRank.indexOf(a.provider) - providerRank.indexOf(b.provider));
+  for (const model of verifiedCandidates) {
+    add(model.id);
+    if (selected.length >= 2) break;
+  }
+  return selected.slice(0, 2);
 }
 
 export async function executeSecondOpinionChat(
@@ -2027,126 +2084,134 @@ export async function executeSecondOpinionChat(
     opts.selectedModel === 'auto' || opts.selectedModel === 'smart-auto'
       ? 'gemini-3.8-flash'
       : opts.selectedModel;
+  const secondaryList = chooseSecondOpinionModels(primaryModel, opts.secondaryModels || []);
 
-  const secondaryList =
-    opts.secondaryModels && opts.secondaryModels.length > 0
-      ? opts.secondaryModels
-      : [
-          'openrouter/nvidia/nemotron-3-ultra:free',
-          'openrouter/qwen/qwen3.8-27b:free',
-        ];
-
-  // 1. Run primary and secondary queries in parallel
-  const primaryPromise = executeOrchestratedChat({
+  // Each answer is independent, but MCP effects (writing, sending, deleting) are
+  // intentionally disabled in every leg and in the arbiter.
+  const primaryPromise: Promise<{ result: OrchestratorResult } | { error: string }> = executeOrchestratedChat({
     ...opts,
     selectedModel: primaryModel,
-  });
+    suppressMcpTools: true,
+  }).then((result) => ({ result })).catch((err: unknown) => ({
+    error: err instanceof Error ? err.message : 'Erreur du modèle principal',
+  }));
 
-  const secondaryPromises = secondaryList.map(async (secModel) => {
+  const secondaryPromises = secondaryList.map(async (model) => {
     try {
-      const res = await executeOrchestratedChat({
+      const result = await executeOrchestratedChat({
         ...opts,
-        selectedModel: secModel,
+        selectedModel: model,
+        suppressMcpTools: true,
       });
-      return { model: secModel, result: res };
-    } catch (err: any) {
-      return {
-        model: secModel,
-        error: err?.message || 'Erreur d’exécution du modèle secondaire',
-      };
+      return { model, result };
+    } catch (err: unknown) {
+      return { model, error: err instanceof Error ? err.message : 'Erreur du modèle secondaire' };
     }
   });
 
-  const [primaryRes, secondaryOuts] = await Promise.all([
+  const [primarySettled, secondaryOuts] = await Promise.all([
     primaryPromise,
     Promise.all(secondaryPromises),
   ]);
 
-  // 2. Synthesize comparison
-  const lastUserPrompt =
-    [...opts.messages].reverse().find((m) => m.role === 'user')?.content || '';
+  let primaryRes: OrchestratorResult | undefined = 'result' in primarySettled ? primarySettled.result : undefined;
+  const primaryError = 'error' in primarySettled ? primarySettled.error : undefined;
+  let promotedIndex = -1;
+  if (!primaryRes) {
+    promotedIndex = secondaryOuts.findIndex((item) => Boolean(item.result?.text?.trim()));
+    if (promotedIndex >= 0) primaryRes = secondaryOuts[promotedIndex].result;
+  }
+  if (!primaryRes) {
+    const failures = [primaryError, ...secondaryOuts.map((item) => item.error)].filter(Boolean).join(' ; ');
+    throw new Error(`Aucune réponse valide dans la Seconde Opinion. ${failures}`);
+  }
 
-  let combinedResponsesText = `--- RÉPONSE 1 (Principale: ${primaryRes.model}) ---\n${primaryRes.text}\n\n`;
-  secondaryOuts.forEach((sec, idx) => {
-    if (sec.result?.text) {
-      combinedResponsesText += `--- RÉPONSE ${idx + 2} (${sec.model}) ---\n${sec.result.text}\n\n`;
-    }
-  });
+  const visibleSecondaryOuts = secondaryOuts.filter((_item, index) => index !== promotedIndex);
+  const lastUserPrompt = [...opts.messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const successfulSecondaries = visibleSecondaryOuts.filter((item) => item.result?.text?.trim());
+  const successfulTexts = [primaryRes.text, ...successfulSecondaries.map((item) => item.result!.text)];
+  const combinedResponsesText = [
+    `--- RÉPONSE PRINCIPALE (${primaryRes.model}) ---\n${primaryRes.text}`,
+    ...successfulSecondaries.map((item) => `--- RÉPONSE INDÉPENDANTE (${item.result!.model || item.model}) ---\n${item.result!.text}`),
+  ].join('\n\n');
 
-  const synthesisPrompt = `Tu es le Synthétiseur de Seconde Opinion du Cockpit IA.
-Voici la question initiale de l'utilisateur :
-"${lastUserPrompt}"
+  const synthesisPrompt = `Tu es l'Arbitre de la Seconde Opinion du Cockpit IA.
+Question d'origine :
+${lastUserPrompt}
 
-Voici les réponses générées indépendamment par différents modèles d'IA :
+Réponses indépendantes :
 ${combinedResponsesText}
 
-Analyse rigoureusement ces réponses et rédige un rapport structuré en français comprenant :
-1. **INFORMATIONS D'ACCORD (Consensus)** : Ce sur quoi tous les modèles s'accordent.
-2. **POINTS DE DIVERGENCE (Contradictions)** : Les nuances, désaccords ou éléments contradictoires entre les modèles.
-3. **RÉPONSE FINALE UNIFIÉE** : La meilleure réponse synthétisée, vérifiée et augmentée.
-4. **NIVEAU DE CONFIANCE** : Évalue le niveau de confiance global (ex: "95% - Élevé", "80% - Modéré", "60% - Faible - Vérification requise").`;
+Rédige une synthèse concise en français :
+1. Points de recoupement explicitement présents dans plusieurs réponses.
+2. Contradictions ou nuances, en attribuant les affirmations aux modèles.
+3. Réponse finale utile, sans inventer de faits absents des réponses.
+4. Limites et vérifications nécessaires.
+Ne donne PAS de pourcentage de confiance : un accord de formulation ne prouve pas qu'un fait est vrai.`;
 
   let synthesisText = '';
+  let arbiterUsed = false;
+  let arbiterError: string | undefined;
   try {
     const synthRes = await executeOrchestratedChat({
       ...opts,
       selectedModel: 'gemini-3.8-flash',
       messages: [{ id: 'synth', role: 'user', content: synthesisPrompt }],
+      attachments: undefined,
+      suppressMcpTools: true,
     });
+    if (!synthRes.text?.trim()) throw new Error('L’arbitre a renvoyé une réponse vide.');
     synthesisText = synthRes.text;
-  } catch {
-    synthesisText = `**Synthèse d'analyse automatique**\n\n${combinedResponsesText}`;
+    arbiterUsed = true;
+  } catch (err: unknown) {
+    arbiterError = err instanceof Error ? err.message : 'Erreur inconnue de l’arbitre';
+    synthesisText = `⚠️ **Arbitre indisponible — aucune synthèse automatique n’a été produite.**\n\n${combinedResponsesText}`;
   }
-
-  // Build critiques
-  const critiques: Array<{ model: string; verdict: string; notes: string }> = [];
-  let successfulSecs = 0;
-  secondaryOuts.forEach((sec) => {
-    if (sec.result && sec.result.text) {
-      successfulSecs++;
-      critiques.push({
-        model: sec.model,
-        verdict: '✓ Validé & Conforme',
-        notes:
-          sec.result.text.slice(0, 220) +
-          (sec.result.text.length > 220 ? '...' : ''),
-      });
-    } else {
-      critiques.push({
-        model: sec.model,
-        verdict: '⚠️ Indisponible',
-        notes: sec.error || 'Erreur d\'inférence',
-      });
-    }
-  });
-
-  const consensusScore =
-    successfulSecs === secondaryList.length
-      ? 95
-      : successfulSecs > 0
-      ? 80
-      : 60;
 
   const consensusPoints: string[] = [];
   const divergencePoints: string[] = [];
-  let confidenceLevel = '90% - Élevé';
+  if (arbiterUsed) {
+    const agreeMatch = synthesisText.match(/(?:Points de recoupement|Consensus)[^:]*:([\s\S]*?)(?=Points de divergence|Divergence|Réponse finale|Contradictions|$)/i);
+    if (agreeMatch?.[1]) {
+      agreeMatch[1].split('\n').forEach((line) => {
+        const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
+        if (clean.length > 5) consensusPoints.push(clean);
+      });
+    }
+    const divMatch = synthesisText.match(/(?:Points de divergence|Contradictions)[^:]*:([\s\S]*?)(?=Réponse finale|Limites|$)/i);
+    if (divMatch?.[1]) {
+      divMatch[1].split('\n').forEach((line) => {
+        const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
+        if (clean.length > 5) divergencePoints.push(clean);
+      });
+    }
+  }
 
-  if (synthesisText.includes('95%')) confidenceLevel = '95% - Très Élevé';
-  else if (synthesisText.includes('80%')) confidenceLevel = '80% - Bon';
-  else if (synthesisText.includes('60%')) confidenceLevel = '60% - Modéré';
+  const critiques = visibleSecondaryOuts.map((item) => ({
+    model: item.result?.model || item.model,
+    verdict: item.result?.text ? 'Réponse reçue — non fact-checkée' : 'Indisponible',
+    notes: item.result?.text
+      ? item.result.text.slice(0, 220) + (item.result.text.length > 220 ? '…' : '')
+      : item.error || 'Erreur d’inférence',
+  }));
+  const lexicalAgreement = estimateLexicalAgreement(successfulTexts);
+  const caveat = 'Accord lexical uniquement — ce n’est pas un score de vérité.';
 
   return {
     primaryResult: primaryRes,
-    secondaryResults: secondaryOuts,
+    secondaryResults: visibleSecondaryOuts,
     synthesisText,
-    consensusPoints,
-    divergencePoints,
-    confidenceLevel,
+    consensusPoints: consensusPoints.slice(0, 4),
+    divergencePoints: divergencePoints.slice(0, 4),
+    confidenceLevel: 'Non évaluée — ' + caveat,
     latencyTotal: Date.now() - t0,
     primaryModel: primaryRes.model || primaryModel,
-    primaryLatency: primaryRes.latency || 420,
+    primaryLatency: primaryRes.latency ?? 0,
     primaryText: primaryRes.text,
-    consensusScore,
+    consensusScore: lexicalAgreement,
+    arbiterUsed,
+    arbiterError,
+    primaryError,
     critiques,
   };
 }

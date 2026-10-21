@@ -14,7 +14,9 @@ import {
   Tag,
   Calendar,
   Lock,
+  FolderOpen,
 } from 'lucide-react';
+import { ProjectMemoryModal } from './ProjectMemoryModal';
 
 export interface MemoryItem {
   id: string;
@@ -67,6 +69,7 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
   onUpdateMemories,
 }) => {
   const [hasLoadedCloud, setHasLoadedCloud] = useState(false);
+  const [isProjectMemoryOpen, setIsProjectMemoryOpen] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>(() => {
     try {
       const saved = localStorage.getItem('cockpit_persistent_memories');
@@ -141,6 +144,7 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
   );
 
   return (
+    <React.Fragment>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200"
       onClick={onClose}
@@ -159,24 +163,33 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold text-white">
-                  Mémoire Contextuelle Persistante
+                  Mémoire de profil
                 </h2>
                 <span className="rounded-full bg-purple-500/15 border border-purple-500/30 px-2 py-0.5 text-[10px] font-semibold text-purple-300">
                   {memories.filter((m) => m.isActive).length} souvenirs actifs
                 </span>
               </div>
               <p className="text-xs text-zinc-400">
-                L'IA retient ces faits clés à travers toutes vos conversations et sessions.
+                Repères de profil modifiables ; ils ne sont pas automatiquement injectés dans toutes les conversations.
               </p>
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-white/10 p-2 text-zinc-400 hover:bg-white/10 hover:text-white transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => setIsProjectMemoryOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+            >
+              <FolderOpen className="h-4 w-4" /> Mémoire projet
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Fermer la mémoire de profil"
+              className="rounded-xl border border-white/10 p-2 text-zinc-400 hover:bg-white/10 hover:text-white transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Add Memory Form */}
@@ -280,7 +293,7 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-white/10 px-6 py-3 bg-[#0a0b12] text-xs text-zinc-500">
-          <span>{memories.length} faits mémorisés • Chiffré en local</span>
+          <span>{memories.length} repères • Stockage local non chiffré{auth.currentUser ? ' • synchronisation cloud tentée' : ''}</span>
           <button
             onClick={onClose}
             className="rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 text-zinc-200 transition-colors font-medium"
@@ -290,5 +303,11 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
         </div>
       </div>
     </div>
+    <ProjectMemoryModal
+      isOpen={isProjectMemoryOpen}
+      onClose={() => setIsProjectMemoryOpen(false)}
+      ownerId={auth.currentUser?.uid ?? null}
+    />
+    </React.Fragment>
   );
 };

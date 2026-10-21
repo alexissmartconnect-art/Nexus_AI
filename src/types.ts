@@ -210,7 +210,13 @@ export interface Message {
   consensusData?: {
     agreements: string[];
     divergences: string[];
+    /** Deprecated display field; must never be presented as a factual confidence score. */
     confidence: string;
+    /** Heuristic lexical overlap (0–100), not a probability or correctness score. */
+    agreementRate?: number | null;
+    agreementMethod?: 'lexical_overlap';
+    arbiterUsed?: boolean;
+    arbiterError?: string;
   };
   orchestratorLead?: string;
   workerModel?: string;
@@ -335,6 +341,7 @@ export interface ArenaComparison {
     latency: number;
     tokens?: number;
     costEur?: number;
+    cacheHit?: boolean;
     error?: string;
   }[];
   winnerModelId?: string;
