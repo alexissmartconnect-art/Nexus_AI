@@ -1795,7 +1795,7 @@ export function autoDetectTaskProfile(
 /**
  * Synchronise en direct la liste des modèles disponibles auprès des API officielles configurées :
  * - OpenRouter (300+ modèles incluant Claude 3.7/3.5, GPT-4o, DeepSeek R1, Llama 3.3, Qwen 2.5 Coder...)
- * - Google Gemini (Gemini 2.5 Flash, Pro, etc.)
+ * - Google Gemini (Gemini 3.8 Flash, Pro, etc.)
  * - Mistral AI (Mistral Large 2, Codestral, Ministral...)
  */
 export async function syncLiveModelsCatalog(

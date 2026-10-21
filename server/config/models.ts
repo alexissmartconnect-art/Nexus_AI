@@ -109,7 +109,7 @@ export function cleanOpenRouterModelName(model?: string): string {
 
 export function normalizeGeminiModel(model?: string): string {
   if (!model) return VERIFIED_MODELS.gemini.flash;
-  const m = model.toLowerCase().trim();
+  const m = model.toLowerCase().trim().replace(/^models\//, '');
   if (m === 'gemini-flash' || m === 'gemini-flash-latest' || m === 'gemini-2.5-flash' || m === 'gemini-3.8-flash' || m === 'gemini-3.7-flash') {
     return VERIFIED_MODELS.gemini.flash;
   }

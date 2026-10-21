@@ -184,7 +184,7 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
                 Coupe-Circuit Budgétaire Actif — Dépassement Bloqué
               </h4>
               <p className="text-xs text-red-300/80">
-                Plafond strict de {privacyActive ? maskCurrency(hardLimit) : `${hardLimit.toFixed(2)} €`} atteint. Les requêtes payantes sont verrouillées. Seuls les modèles gratuits (Gemini 2.5 Flash gratuit &amp; Ollama local) sont autorisés.
+                Plafond strict de {privacyActive ? maskCurrency(hardLimit) : `${hardLimit.toFixed(2)} €`} atteint. Les requêtes payantes sont verrouillées. Seuls les modèles gratuits (Gemini 3.8 Flash gratuit &amp; Ollama local) sont autorisés.
               </p>
             </div>
           </div>

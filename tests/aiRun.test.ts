@@ -160,6 +160,16 @@ describe('bascule de fournisseur sans perte de politique', () => {
     assert.equal(out.text, 'Bonjour de Gemini');
     assert.equal(out.fallbacks[0].provider, 'openrouter');
   });
+
+  it('la route IA remplace un ancien ID Gemini avant l’appel fournisseur', async () => {
+    const f = fakeFetch(() => json(200, OK_GEM));
+    const out = await runOrchestrated(
+      input('bonjour', { provider: 'gemini', model: 'gemini-2.5-flash' }),
+      makeDeps(f.impl, { env: { AI_ZDR_MODE: 'strict', AI_PAID_PROVIDERS: 'gemini' } })
+    );
+    assert.equal(out.model, 'gemini-3.8-flash');
+    assert.match(f.calls[0].url, /\/models\/gemini-3\.8-flash:generateContent$/);
+  });
 });
 
 describe('erreurs honnêtes (aucune réponse simulée)', () => {
@@ -204,6 +214,16 @@ describe('erreurs honnêtes (aucune réponse simulée)', () => {
   it('Gemini candidates: [] : kind = empty', async () => {
     const f = (async () => json(200, { candidates: [] })) as unknown as typeof fetch;
     await assert.rejects(gemini.run({ ...req, provider: 'gemini' }, ctx(f)), (e: any) => e.kind === 'empty');
+  });
+
+  it('remappe le modèle Gemini 2.5 Flash obsolète avant l’appel à Google', async () => {
+    const f = fakeFetch(() => json(200, OK_GEM));
+    const result = await gemini.run(
+      { ...req, provider: 'gemini', model: 'gemini-2.5-flash' },
+      ctx(f.impl)
+    );
+    assert.match(f.calls[0].url, /\/models\/gemini-3\.8-flash:generateContent$/);
+    assert.equal(result.model, 'gemini-3.8-flash');
   });
 
   it('Cloudflare 403 : kind = auth avec indication de permission Workers AI', async () => {

@@ -151,7 +151,7 @@ Pour plus d'informations, consultez [notre doc](https://nexus.ai).
   // Layer 6: Cost calculation & Token estimation
   describe('Layer 6: Token Usage & Cost Estimation', () => {
     test('SUCCESS: Calculates cost accurately for Gemini and standard models', () => {
-      const cost = calculateCostEur('gemini-2.5-flash', 1000, 500);
+      const cost = calculateCostEur('gemini-3.8-flash', 1000, 500);
       assert.equal(typeof cost, 'number');
       assert.ok(cost >= 0);
     });

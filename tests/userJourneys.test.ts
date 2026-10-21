@@ -33,13 +33,13 @@ describe('Nexus AI Comprehensive User Journeys & State Integrity', () => {
         id: convId,
         title: 'Nouvelle conversation',
         messages: [],
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         created: new Date().toISOString(),
         profileId: 'default',
       };
 
       assert.equal(conv.messages.length, 0);
-      assert.equal(conv.model, 'gemini-2.5-flash');
+      assert.equal(conv.model, 'gemini-3.8-flash');
     });
 
     test('Sending user message and appending assistant response maintains message thread', () => {
@@ -47,7 +47,7 @@ describe('Nexus AI Comprehensive User Journeys & State Integrity', () => {
         id: 'conv_test_1',
         title: 'Exploration code',
         messages: [],
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         created: new Date().toISOString(),
         profileId: 'default',
       };
@@ -71,7 +71,7 @@ describe('Nexus AI Comprehensive User Journeys & State Integrity', () => {
         id: 'msg_asst_1',
         role: 'assistant',
         content: 'Le garbage collector utilise l’algorithme Mark-and-Sweep...',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         time: '12:00',
       };
 
@@ -105,7 +105,7 @@ describe('Nexus AI Comprehensive User Journeys & State Integrity', () => {
             time: '10:00',
           },
         ],
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         created: new Date().toISOString(),
         profileId: 'default',
       };

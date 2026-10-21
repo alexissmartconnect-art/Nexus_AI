@@ -1927,7 +1927,7 @@ app.post('/api/gemini/tts', async (req, res) => {
     const validVoices = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir'];
     const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Zephyr';
 
-    const ttsCandidateModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+    const ttsCandidateModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash'];
     let audioData: string | undefined;
     let successfulModel = '';
 
@@ -3246,7 +3246,7 @@ ${filterFillers ? '- Nettoyage audio : supprime les hésitations parasites ("euh
     };
 
     // Use stable high-performance Gemini models with fallback cascade
-    const modelCascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+    const modelCascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
     let rawSrtResult = '';
     let usedModel = 'gemini-3.8-flash';
     let lastErr: Error | null = null;
@@ -4129,7 +4129,7 @@ ${antiHallucinationDirectives}`;
 
     // Use stable high-performance Gemini models with fallback cascade
     // When URL is provided without direct binary video, include googleSearch tool for real-time web verification
-    const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+    const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
     let rawResult = '';
     let usedModel = 'gemini-3.8-flash';
     let lastErr: Error | null = null;

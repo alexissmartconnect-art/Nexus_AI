@@ -30,7 +30,7 @@ export const COCKPIT_AGENT_SYSTEM_PROMPT = `Tu es l'Agent Autonome Cockpit d'Él
   - Timeout strict de 30 secondes par action.
 
 ### 3️⃣ Capability: AI_CHAT (Moteurs & Modèles IA)
-- **Modèles disponibles** : Gemini 3.7 Flash / 2.5 Flash, Claude 3.5 Sonnet / Opus, OpenRouter (Qwen3 Coder, Nemotron, GLM 5.2, GPT-OSS).
+- **Modèles disponibles** : Gemini 3.8 Flash / 3.1 Flash-Lite, Claude 3.5 Sonnet / Opus, OpenRouter (Qwen3 Coder, Nemotron, GLM 5.2, GPT-OSS).
 - **Cas d'usage** : Analyse multimodale (PDF natif, images, vidéo), raisonnement, synthèse, écriture de code.
 
 ### 4️⃣ COMPOSITION (Chaînage Multi-Capacités)

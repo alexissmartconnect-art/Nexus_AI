@@ -92,7 +92,7 @@ Le moteur intelligent analyse la requête entrante et tente d'interroger en prio
 Requête Utilisateur 
   ↳ Tentative 1 : Gemini 2.5 Pro (Haute Raisonnement)
       ↳ [Erreur 503] 
-  ↳ Secours Immédiat : Gemini 2.5 Flash
+  ↳ Secours Immédiat : Gemini 3.8 Flash
       ↳ [Succès 200 OK] -> Réponse fluide sans interruption
 \`\`\`
 
@@ -590,7 +590,7 @@ Rédige au moins 4 à 5 sections substantielles en français soigné, profession
                 isActive={isGenerating}
                 variant="overlay"
                 label="Recherche Approfondie & Rédaction du Dossier"
-                modelName="Gemini 2.5 Flash"
+                modelName="Gemini 3.8 Flash"
                 steps={[
                   'Formulation du plan directeur & axes de recherche',
                   'Synthèse des points clés & synthèse exécutive',

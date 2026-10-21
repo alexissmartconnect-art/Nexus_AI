@@ -1,8 +1,11 @@
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
+import { normalizeGeminiModel } from '../../config/models';
 import { callJson, requireText } from './common';
 
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
+  // Normalize deprecated/legacy model IDs before calling Google's API.
+  const model = normalizeGeminiModel(req.model);
   const contents = req.messages
     .filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
@@ -15,7 +18,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   };
   if (req.systemInstruction) body.systemInstruction = { parts: [{ text: req.systemInstruction }] };
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const { json } = await callJson(ctx, {
     provider: 'gemini',
     url,
@@ -29,12 +32,12 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   }
   const parts: unknown[] = json?.candidates?.[0]?.content?.parts ?? [];
   const joined = parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
-  const text = requireText('gemini', joined, req.model);
+  const text = requireText('gemini', joined, model);
   const u = json?.usageMetadata;
   return {
     text,
     provider: 'gemini',
-    model: req.model,
+    model,
     usage: {
       promptTokens: num(u?.promptTokenCount),
       completionTokens: num(u?.candidatesTokenCount),
