@@ -93,16 +93,30 @@ export const MultiModelMessageCard: React.FC<MultiModelMessageCardProps> = ({
               <Scale className="h-4 w-4 text-indigo-400" />
               <span>Arbitrage & Consensus Multi-IA</span>
             </div>
-            <span className="rounded-full bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300 font-mono">
-              Confiance : {consensus.confidence || '95% - Élevé'}
+            <span className="rounded-full bg-sky-500/15 border border-sky-500/25 px-2 py-0.5 text-[10px] font-bold text-sky-200 font-mono">
+              {consensus.agreementRate !== undefined && consensus.agreementRate !== null
+                ? `Accord lexical estimé : ${consensus.agreementRate}%`
+                : 'Confiance factuelle : non évaluée'}
             </span>
           </div>
+
+          {consensus.agreementMethod === 'lexical_overlap' && (
+            <p className="text-[10px] leading-relaxed text-zinc-500">
+              L’indice compare le vocabulaire des réponses ; il ne mesure ni leur exactitude ni la probabilité qu’elles soient vraies.
+            </p>
+          )}
+          {consensus.arbiterUsed === false && (
+            <p role="status" className="text-[10px] text-amber-300">
+              L’arbitre n’a pas répondu : les avis individuels restent disponibles, sans synthèse automatique.
+              {consensus.arbiterError ? ` ${consensus.arbiterError}` : ''}
+            </p>
+          )}
 
           {consensus.agreements && consensus.agreements.length > 0 && (
             <div>
               <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1 mb-1">
                 <CheckCircle2 className="h-3 w-3" />
-                <span>Points d'accord unanimes :</span>
+                <span>Points de recoupement proposés :</span>
               </div>
               <ul className="space-y-1 text-zinc-300 text-[11px] list-disc list-inside pl-1">
                 {consensus.agreements.map((pt, i) => (

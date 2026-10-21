@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { executeOrchestratedChat, OrchestratorResult } from './orchestratorEngine';
 import { PROVIDER_METADATA } from './pricing';
+import { estimateLexicalAgreement } from './textAgreement';
 
 export interface ChatTeamExecutionOptions {
   messages: Message[];
@@ -181,6 +182,7 @@ export async function executeChatTeamConsensus(
         webSearch: Boolean(member.enableWebSearch),
         attachments,
         signal,
+        suppressMcpTools: true,
         userEmail,
       });
       return {
@@ -212,7 +214,8 @@ export async function executeChatTeamConsensus(
     };
   });
 
-  // Synthesize consensus with an arbitrator prompt
+  // Synthesize only when at least one real panel response exists.
+  const successfulTexts = executedResults.flatMap((item) => item.result?.text?.trim() ? [item.result.text] : []);
   let combinedResponsesText = '';
   executedResults.forEach((item, idx) => {
     if (item.result?.text) {
@@ -228,49 +231,59 @@ Voici les différentes réponses générées indépendamment par les IA de l'éq
 ${combinedResponsesText}
 
 Fournis une synthèse d'arbitrage de très haut niveau en français structurée ainsi :
-1. **INFORMATIONS D'ACCORD (Consensus Majeur)** : Les faits et conclusions validés par toutes les IA.
+1. **POINTS DE RECOUPEMENT** : Les éléments explicitement présents dans plusieurs réponses. Ne les présente pas comme des faits vérifiés sans source.
 2. **POINTS DE DIVERGENCE OU NUANCES** : Ce qui distingue les analyses, ou points d'attention soulevés.
-3. **RÉPONSE FINALE UNIFIÉE (Synthèse d'Excellence)** : Rédige la solution complète, vérifiée et augmentée.
-4. **NIVEAU DE CONFIANCE** : Évalue le degré de fiabilité (ex: 95% - Très Élevé).`;
+3. **RÉPONSE FINALE UNIFIÉE** : Consolide les éléments utiles sans ajouter de faits absents des réponses.
+4. **LIMITES & VÉRIFICATION** : Indique les faits non vérifiés, les éventuelles sources manquantes et les points qui nécessitent une validation humaine. Ne présente pas de pourcentage de confiance.`;
 
   let finalArbitrationText = '';
-  try {
-    const synthRes = await executeOrchestratedChat({
-      messages: [{ id: 'referee_prompt', role: 'user', content: refereePrompt }],
-      selectedModel: 'gemini-3.8-flash',
-      apiKeys,
-      signal,
-      userEmail,
-    });
-    finalArbitrationText = synthRes.text;
-  } catch (err) {
-    finalArbitrationText = `### Synthèse du Conseil des IA\n\n${combinedResponsesText}`;
+  let arbiterUsed = false;
+  let arbiterError: string | undefined;
+  if (successfulTexts.length === 0) {
+    arbiterError = 'Aucun modèle du panel n’a produit de réponse.';
+    finalArbitrationText = '⚠️ Aucun modèle du panel n’a produit de réponse ; aucune synthèse n’a été générée.';
+  } else {
+    try {
+      const synthRes = await executeOrchestratedChat({
+        messages: [{ id: 'referee_prompt', role: 'user', content: refereePrompt }],
+        selectedModel: 'gemini-3.8-flash',
+        apiKeys,
+        signal,
+        suppressMcpTools: true,
+        userEmail,
+      });
+      if (!synthRes.text?.trim()) throw new Error('L’arbitre a renvoyé une réponse vide.');
+      finalArbitrationText = synthRes.text;
+      arbiterUsed = true;
+    } catch (err) {
+      arbiterError = err instanceof Error ? err.message : 'Erreur inconnue';
+      finalArbitrationText = `⚠️ **Arbitre indisponible — aucune synthèse automatique n’a été produite.**\n\n${combinedResponsesText}`;
+    }
   }
 
   // Parse agreement / divergence points
   const agreements: string[] = [];
   const divergences: string[] = [];
 
-  const agreeMatch = finalArbitrationText.match(/Consensus[^:]*:([\s\S]*?)(?=Points de divergence|Divergence|Réponse finale|$)/i);
-  if (agreeMatch && agreeMatch[1]) {
-    agreeMatch[1].split('\n').forEach((line) => {
-      const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
-      if (clean.length > 5 && !clean.toLowerCase().includes('information')) {
-        agreements.push(clean);
-      }
-    });
+  if (arbiterUsed) {
+    const agreeMatch = finalArbitrationText.match(/(?:Points de recoupement|Consensus)[^:]*:([\s\S]*?)(?=Points de divergence|Divergence|Réponse finale|$)/i);
+    if (agreeMatch && agreeMatch[1]) {
+      agreeMatch[1].split('\n').forEach((line) => {
+        const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
+        if (clean.length > 5 && !clean.toLowerCase().includes('information')) agreements.push(clean);
+      });
+    }
+
+    const divMatch = finalArbitrationText.match(/Divergence[^:]*:([\s\S]*?)(?=Réponse finale|Synthèse|$)/i);
+    if (divMatch && divMatch[1]) {
+      divMatch[1].split('\n').forEach((line) => {
+        const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
+        if (clean.length > 5 && !clean.toLowerCase().includes('point')) divergences.push(clean);
+      });
+    }
   }
 
-  const divMatch = finalArbitrationText.match(/Divergence[^:]*:([\s\S]*?)(?=Réponse finale|Synthèse|$)/i);
-  if (divMatch && divMatch[1]) {
-    divMatch[1].split('\n').forEach((line) => {
-      const clean = line.replace(/^[-*•\d.]+\s*/, '').trim();
-      if (clean.length > 5 && !clean.toLowerCase().includes('point')) {
-        divergences.push(clean);
-      }
-    });
-  }
-
+  const agreementRate = estimateLexicalAgreement(successfulTexts);
   const totalLatency = Date.now() - t0;
 
   return {
@@ -286,7 +299,11 @@ Fournis une synthèse d'arbitrage de très haut niveau en français structurée 
     consensusData: {
       agreements: agreements.slice(0, 4),
       divergences: divergences.slice(0, 3),
-      confidence: '95% - Très Élevé',
+      confidence: 'Non évaluée',
+      agreementRate,
+      agreementMethod: 'lexical_overlap',
+      arbiterUsed,
+      arbiterError,
     },
   };
 }
@@ -311,6 +328,7 @@ export async function executeChatTeamArenaCompare(
         webSearch: Boolean(member.enableWebSearch),
         attachments,
         signal,
+        suppressMcpTools: true,
         userEmail,
       });
       return {

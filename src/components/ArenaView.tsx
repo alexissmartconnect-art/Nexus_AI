@@ -32,8 +32,10 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { MASTER_MODELS_CATALOG, calculateCostEur } from '../lib/pricing';
+import { buildArenaSessionMetrics } from '../lib/arenaMetrics';
 import { ArenaComparison, ApiKeyRecord, ModelSpec } from '../types';
-import { executeOrchestratedChat, executeSecondOpinionChat, SecondOpinionResult } from '../lib/orchestratorEngine';
+import { executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { runSecondOpinion, type SecondOpinionResult } from '../lib/aiRouter/secondOpinion';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorModal } from './ModelSelectorModal';
 import { useTaskTracker } from '../context/TaskActivityContext';
@@ -43,100 +45,6 @@ interface ArenaViewProps {
   onLogExpense: (amount: number, desc: string, model: string, tokens: number) => void;
   userEmail?: string;
 }
-
-type LeaderboardCategory = 'all' | 'agent' | 'chat' | 'code' | 'image' | 'video';
-
-interface LeaderboardEntry {
-  id: string;
-  name: string;
-  provider: string;
-  elo: number;
-  winRate: number;
-  avgLatencyMs: number;
-  categoryScores: {
-    agent: number;
-    chat: number;
-    code: number;
-    image: number;
-    video: number;
-  };
-  contextWindow: string;
-  costTier: string;
-  badge?: string;
-}
-
-const DEFAULT_LEADERBOARD: LeaderboardEntry[] = [
-  {
-    id: 'gemini-3.7-flash',
-    name: 'Gemini 3.7 Flash',
-    provider: 'Google',
-    elo: 1342,
-    winRate: 74.2,
-    avgLatencyMs: 420,
-    categoryScores: { agent: 96, chat: 94, code: 95, image: 93, video: 97 },
-    contextWindow: '1M',
-    costTier: 'Économique',
-    badge: '🏆 #1 Vitesse & Multimodal',
-  },
-  {
-    id: 'gemini-3.1-pro-preview',
-    name: 'Gemini 3.1 Pro Preview',
-    provider: 'Google',
-    elo: 1338,
-    winRate: 73.8,
-    avgLatencyMs: 1100,
-    categoryScores: { agent: 98, chat: 97, code: 97, image: 96, video: 98 },
-    contextWindow: '2M',
-    costTier: 'Pro',
-    badge: '⚡ Raisonnement Avancé',
-  },
-  {
-    id: 'claude-3-7-sonnet',
-    name: 'Claude 3.7 Sonnet (Hybrid)',
-    provider: 'Anthropic',
-    elo: 1335,
-    winRate: 72.9,
-    avgLatencyMs: 980,
-    categoryScores: { agent: 97, chat: 98, code: 99, image: 91, video: 85 },
-    contextWindow: '200K',
-    costTier: 'Pro',
-    badge: '💻 #1 Coding & Nuance',
-  },
-  {
-    id: 'gpt-4o',
-    name: 'GPT-4o Omnimodel',
-    provider: 'OpenAI',
-    elo: 1310,
-    winRate: 69.4,
-    avgLatencyMs: 680,
-    categoryScores: { agent: 93, chat: 95, code: 93, image: 94, video: 90 },
-    contextWindow: '128K',
-    costTier: 'Pro',
-  },
-  {
-    id: 'deepseek-r1',
-    name: 'DeepSeek R1 Reasoning',
-    provider: 'DeepSeek',
-    elo: 1318,
-    winRate: 71.1,
-    avgLatencyMs: 2200,
-    categoryScores: { agent: 95, chat: 91, code: 98, image: 70, video: 65 },
-    contextWindow: '64K',
-    costTier: 'Ultra-Bas',
-    badge: '🧠 Open Source Leader',
-  },
-  {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    provider: 'Google',
-    elo: 1290,
-    winRate: 66.8,
-    avgLatencyMs: 380,
-    categoryScores: { agent: 91, chat: 91, code: 90, image: 90, video: 92 },
-    contextWindow: '1M',
-    costTier: 'Gratuit / Bas',
-  },
-];
 
 // Group catalog models by provider category for crystal-clear readability
 function getGroupedCatalog(catalog: ModelSpec[]) {
@@ -191,7 +99,6 @@ function getGroupedCatalog(catalog: ModelSpec[]) {
 
 export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense, userEmail }) => {
   const [activeTab, setActiveTab] = useState<'arena' | 'second_opinion' | 'leaderboard'>('arena');
-  const [leaderboardCategory, setLeaderboardCategory] = useState<LeaderboardCategory>('all');
   
   // Arena Matchup State (2 or 3 models)
   const [numFighters, setNumFighters] = useState<2 | 3>(3);
@@ -234,14 +141,10 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
     setSecondOpinionResult(null);
 
     try {
-      const res = await executeSecondOpinionChat({
+      const res = await runSecondOpinion({
         messages: [{ id: 'so_1', role: 'user', content: prompt.trim() }],
-        selectedModel: modelA,
-        secondaryModels: [
-          'openrouter/nvidia/nemotron-3-ultra:free',
-          'openrouter/qwen/qwen3.8-27b:free',
-        ],
-        apiKeys,
+        preferredModelId: modelA,
+        strategy: 'BALANCED',
       });
       setSecondOpinionResult(res);
     } catch (err: any) {
@@ -304,16 +207,18 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
           apiKeys,
           userEmail,
         });
-        const latency = result.latency || (Date.now() - t0);
+        const latency = result.cacheHit ? 0 : result.latency || (Date.now() - t0);
         const tokens =
           (result.usage?.promptTokens || 0) + (result.usage?.candidatesTokens || 0);
-        const costEur = calculateCostEur(
-          result.model || modelId,
+        const actualModelId = result.model || modelId;
+        const hasKnownPrice = MASTER_MODELS_CATALOG.some((model) => model.id === actualModelId && Boolean(model.pricing));
+        const costEur = result.cacheHit || !hasKnownPrice ? undefined : calculateCostEur(
+          actualModelId,
           result.usage?.promptTokens || 0,
           result.usage?.candidatesTokens || 0
         );
 
-        if (costEur > 0) {
+        if (costEur !== undefined && costEur > 0) {
           onLogExpense(costEur, `Arène ${result.model || modelId}`, result.model || modelId, tokens);
         }
 
@@ -324,6 +229,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
           latency,
           tokens,
           costEur,
+          cacheHit: Boolean(result.cacheHit),
         };
       } catch (err: unknown) {
         return {
@@ -377,11 +283,12 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
     }
   };
 
-  // Filter and sort leaderboard based on category
-  const filteredLeaderboard = [...DEFAULT_LEADERBOARD].sort((a, b) => {
-    if (leaderboardCategory === 'all') return b.elo - a.elo;
-    return b.categoryScores[leaderboardCategory] - a.categoryScores[leaderboardCategory];
-  });
+  // Mesures réelles des comparaisons de la session : latence observée, coût estimé
+  // et votes explicites. Aucun ELO ou score qualité n’est inventé.
+  const filteredLeaderboard = buildArenaSessionMetrics(
+    history,
+    (modelId) => String(MASTER_MODELS_CATALOG.find((model) => model.id === modelId)?.provider || modelId.split('/')[0] || 'inconnu')
+  );
 
   return (
     <div className="mx-auto max-w-7xl p-4 sm:p-6 space-y-6" id="arenaContainer">
@@ -393,7 +300,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
             <span>Arène Multi-IA (Duel & Tournoi 3 Modèles)</span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Comparez jusqu'à 3 modèles d'IA en simultané sur le même prompt, ou analysez le classement benchmark temps réel.
+            Comparez jusqu’à 3 modèles sur le même prompt ; les mesures agrégées utilisent uniquement les comparaisons et votes de cette session.
           </p>
         </div>
 
@@ -430,7 +337,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
             }`}
           >
             <Trophy className="h-3.5 w-3.5" />
-            <span>Classement ELO</span>
+            <span>Mesures de session</span>
           </button>
         </div>
       </div>
@@ -730,6 +637,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
 
                         {/* Performance Chips */}
                         <div className="flex items-center gap-2 text-xs">
+                          {mod.cacheHit && <span className="rounded border border-sky-500/20 bg-sky-500/5 px-1.5 py-0.5 text-[10px] text-sky-300">Cache · mesures exclues</span>}
                           {mod.latency > 0 && (
                             <span className="flex items-center gap-1 text-cyan-400 font-mono">
                               <Clock className="h-3.5 w-3.5" />
@@ -799,7 +707,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
               <span>Validation Croisée / Double Vérification IA</span>
             </div>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Le mode <strong>Seconde Opinion</strong> soumet votre prompt à un modèle principal (ex: Gemini 3.7 Flash) ainsi qu'à deux modèles critiques indépendants (ex: Nvidia Nemotron & Qwen 2.5 Coder) pour détecter d'éventuelles hallucinations, erreurs factuelles ou biais dans le raisonnement.
+              Le mode <strong>Seconde Opinion</strong> compare le modèle principal à des modèles distincts issus du registre vérifié. Il peut faire ressortir des désaccords, mais ne vérifie pas automatiquement les faits : le score affiché mesure uniquement le recouvrement lexical.
             </p>
 
             <textarea
@@ -832,61 +740,75 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
           </div>
 
           {secondOpinionResult && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Primary Opinion */}
-              <div className="md:col-span-2 rounded-2xl border border-white/10 bg-[#0d0e17] p-5 space-y-3">
-                <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                  <span className="font-bold text-white text-sm">Réponse Principale ({secondOpinionResult.primaryModel})</span>
-                  <span className="text-xs font-mono text-indigo-400">{secondOpinionResult.primaryLatency}ms</span>
+            <div className="space-y-4">
+              <section className="rounded-2xl border border-white/10 bg-[#0d0e17] p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Réponse retenue · {secondOpinionResult.usedModel}</h3>
+                    <p className="mt-1 text-[10px] text-zinc-500">
+                      Panel {secondOpinionResult.panel.filter((leg) => leg.ok).length}/{secondOpinionResult.panel.length} réponses · {secondOpinionResult.totalDurationMs} ms · coût estimé ≈ {secondOpinionResult.estimatedCostEur.toFixed(5)} €
+                    </p>
+                  </div>
+                  {secondOpinionResult.arbiterUsed && secondOpinionResult.confidenceScore !== null && (
+                    <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[10px] text-amber-200">
+                      Auto-évaluation arbitre : {secondOpinionResult.confidenceScore}% (non calibrée)
+                    </span>
+                  )}
                 </div>
-                <div className="text-xs sm:text-sm text-zinc-200">
-                  <MarkdownRenderer content={secondOpinionResult.primaryText} />
+                {secondOpinionResult.degradedToSingleModel && (
+                  <p role="status" className="mb-3 text-[11px] text-amber-300">Mode réduit : {secondOpinionResult.degradedToSingleModel}</p>
+                )}
+                {!secondOpinionResult.arbiterUsed && secondOpinionResult.arbiterFallbackReason && (
+                  <p role="status" className="mb-3 text-[11px] text-amber-300">Arbitre indisponible : {secondOpinionResult.arbiterFallbackReason}</p>
+                )}
+                <div className="text-xs leading-relaxed text-zinc-200 sm:text-sm">
+                  <MarkdownRenderer content={secondOpinionResult.finalResponse} />
                 </div>
-              </div>
+              </section>
 
-              {/* Consensus & Divergence Critique */}
-              <div className="rounded-2xl border border-indigo-500/30 bg-[#0f111c] p-5 space-y-4">
-                <div className="flex items-center gap-2 text-indigo-300 font-bold text-sm border-b border-white/10 pb-2">
-                  <BrainCircuit className="h-4 w-4" />
-                  <span>Consensus & Analyse</span>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-1">
-                    <span className="text-[11px] font-bold text-zinc-400 uppercase">Indice de Consensus</span>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            secondOpinionResult.consensusScore >= 80
-                              ? 'bg-emerald-500'
-                              : secondOpinionResult.consensusScore >= 50
-                              ? 'bg-amber-500'
-                              : 'bg-red-500'
-                          }`}
-                          style={{ width: `${secondOpinionResult.consensusScore}%` }}
-                        />
-                      </div>
-                      <span className="text-xs font-mono font-bold text-white">
-                        {secondOpinionResult.consensusScore}%
-                      </span>
+              <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(250px,0.75fr)_minmax(0,1.25fr)]">
+                <div className="rounded-2xl border border-indigo-500/30 bg-[#0f111c] p-5 space-y-3">
+                  <div className="flex items-center gap-2 border-b border-white/10 pb-2 text-sm font-bold text-indigo-300">
+                    <BrainCircuit className="h-4 w-4" /> Accord & limites
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/40 p-3">
+                    <span className="text-[10px] font-bold uppercase text-zinc-500">Recouvrement lexical estimé</span>
+                    <p className="mt-1 text-2xl font-mono font-bold text-white">{Math.round(secondOpinionResult.agreementRate * 100)}%</p>
+                    <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">Mesure de similarité des mots, pas une probabilité de vérité ou un contrôle factuel.</p>
+                  </div>
+                  {secondOpinionResult.consensus.length > 0 && (
+                    <div className="space-y-1 text-xs text-zinc-300">
+                      <span className="font-semibold text-emerald-300">Recoupements proposés</span>
+                      {secondOpinionResult.consensus.map((item, index) => <p key={index}>• {item}</p>)}
                     </div>
-                  </div>
-
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-2 text-xs text-zinc-300">
-                    <span className="font-bold text-zinc-400 uppercase text-[10px] block">Avis des Experts Secondaires :</span>
-                    {secondOpinionResult.critiques.map((c, idx) => (
-                      <div key={idx} className="border-t border-white/10 pt-2 space-y-1">
-                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                          <strong className="text-white">{c.model}</strong>
-                          <span className="text-emerald-400">{c.verdict}</span>
-                        </div>
-                        <p className="text-[11px] text-zinc-400 italic">{c.notes}</p>
-                      </div>
-                    ))}
-                  </div>
+                  )}
+                  {secondOpinionResult.contradictions.length > 0 && (
+                    <div className="space-y-1 text-xs text-zinc-300">
+                      <span className="font-semibold text-amber-300">Divergences proposées</span>
+                      {secondOpinionResult.contradictions.map((item, index) => <p key={index}>• {item}</p>)}
+                    </div>
+                  )}
                 </div>
-              </div>
+
+                <div className="rounded-2xl border border-white/10 bg-[#0d0e17] p-5 space-y-3">
+                  <div className="flex items-center gap-2 border-b border-white/10 pb-2 text-sm font-bold text-zinc-200">
+                    <Scale className="h-4 w-4 text-indigo-300" /> Réponses du panel
+                  </div>
+                  {secondOpinionResult.panel.map((leg, index) => (
+                    <article key={`${leg.provider}-${leg.modelId}-${index}`} className="rounded-xl border border-white/10 bg-black/25 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="text-xs text-white">{leg.modelId}</strong>
+                        <span className={`text-[10px] ${leg.ok ? 'text-emerald-300' : 'text-amber-300'}`}>
+                          {leg.ok ? `Réponse reçue · ${leg.latencyMs} ms` : 'Échec'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-zinc-500">Fournisseur : {leg.provider}</p>
+                      {leg.error && <p className="mt-2 text-[10px] text-amber-300">{leg.error}</p>}
+                      {leg.text && <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-400">{leg.text.length > 600 ? `${leg.text.slice(0, 600)}…` : leg.text}</p>}
+                    </article>
+                  ))}
+                </div>
+              </section>
             </div>
           )}
         </div>
@@ -895,106 +817,69 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
       {/* Leaderboard Tab */}
       {activeTab === 'leaderboard' && (
         <div className="space-y-4">
-          {/* Category Filter Pills */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-zinc-400 mr-1">Filtrer par domaine :</span>
-            {(
-              [
-                { id: 'all', label: 'Global (Général)', icon: Trophy },
-                { id: 'agent', label: 'Agent Autonome & Outils', icon: Bot },
-                { id: 'chat', label: 'Chat & Nuance', icon: MessageSquare },
-                { id: 'code', label: 'Programmation & Algorithmique', icon: Code2 },
-                { id: 'image', label: 'Vision & Multimodal', icon: ImageIcon },
-                { id: 'video', label: 'Compréhension Vidéo', icon: VideoIcon },
-              ] as const
-            ).map((cat) => {
-              const Icon = cat.icon;
-              const isActive = leaderboardCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => setLeaderboardCategory(cat.id)}
-                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
-                    isActive
-                      ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200 shadow-lg shadow-cyan-500/10'
-                      : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
+          <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-4 text-xs leading-relaxed text-sky-100/80">
+            Mesures observées uniquement dans cette session : latence réellement mesurée et coût estimé à partir de l’usage/prix disponible. Les réponses servies depuis le cache sont exclues des moyennes de latence et de coût. Le taux de victoire vient de vos votes explicites ; il ne constitue pas un benchmark global. Ces données ne sont pas conservées après rechargement.
           </div>
 
-          {/* Leaderboard Table */}
-          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#0d0e17] shadow-xl">
-            <table className="w-full text-left text-xs text-zinc-300">
-              <thead className="border-b border-white/10 bg-white/[0.02] text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                <tr>
-                  <th className="px-4 py-3">Rang</th>
-                  <th className="px-4 py-3">Modèle IA</th>
-                  <th className="px-4 py-3">Score ELO</th>
-                  <th className="px-4 py-3">Taux Victoire</th>
-                  <th className="px-4 py-3">Latence Moy.</th>
-                  <th className="px-4 py-3">Contexte</th>
-                  <th className="px-4 py-3">Tarif</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5 font-medium">
-                {filteredLeaderboard.map((item, index) => {
-                  const isTop3 = index < 3;
-                  return (
+          {filteredLeaderboard.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#0d0e17] px-6 py-16 text-center">
+              <Trophy className="mx-auto mb-3 h-7 w-7 text-zinc-600" />
+              <h3 className="text-sm font-bold text-zinc-200">Aucune mesure de session</h3>
+              <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-zinc-500">
+                Lancez une comparaison dans l’onglet Arène. La latence et le coût estimé seront mesurés ; le taux de victoire n’apparaît qu’après un vote.
+              </p>
+              <button onClick={() => setActiveTab('arena')} className="mt-4 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500">
+                Lancer une comparaison
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#0d0e17] shadow-xl">
+              <table className="w-full text-left text-xs text-zinc-300">
+                <thead className="border-b border-white/10 bg-white/[0.02] text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  <tr>
+                    <th className="px-4 py-3">Modèle / fournisseur</th>
+                    <th className="px-4 py-3">Réponses réussies</th>
+                    <th className="px-4 py-3">Votes</th>
+                    <th className="px-4 py-3">Latence moyenne</th>
+                    <th className="px-4 py-3">Coût estimé moyen</th>
+                    <th className="px-4 py-3">Cache</th>
+                    <th className="px-4 py-3">Échecs</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5 font-medium">
+                  {filteredLeaderboard.map((item) => (
                     <tr key={item.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="px-4 py-3 font-mono font-bold">
-                        {index === 0 ? '🥇 #1' : index === 1 ? '🥈 #2' : index === 2 ? '🥉 #3' : `#${index + 1}`}
-                      </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-white">{item.name}</span>
-                          {item.badge && (
-                            <span className="rounded-full bg-violet-500/20 border border-violet-500/30 px-2 py-0.5 text-[10px] font-bold text-violet-300">
-                              {item.badge}
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10px] text-zinc-500">{item.provider}</span>
+                        <div className="font-bold text-white">{item.name}</div>
+                        <div className="text-[10px] text-zinc-500">{item.provider} · {item.attempts} tentative(s)</div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-cyan-300 font-bold text-sm">
-                        {item.elo}
+                      <td className="px-4 py-3 font-mono text-emerald-300">{item.successes}/{item.attempts}</td>
+                      <td className="px-4 py-3 font-mono text-zinc-300">
+                        {item.winRate === null ? 'Non voté' : `${item.wins}/${item.judgedComparisons} · ${item.winRate}%`}
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-mono text-emerald-400">
-                          {item.winRate}%
-                        </span>
+                      <td className="px-4 py-3 font-mono text-zinc-300">
+                        {item.averageLatencyMs === null ? '—' : `${item.averageLatencyMs} ms`}
                       </td>
-                      <td className="px-4 py-3 font-mono text-zinc-400">
-                        {item.avgLatencyMs}ms
+                      <td className="px-4 py-3 font-mono text-zinc-300">
+                        {item.averageEstimatedCostEur === null ? '—' : `≈ ${item.averageEstimatedCostEur.toFixed(5)} €`}
                       </td>
-                      <td className="px-4 py-3 font-mono text-zinc-400">
-                        {item.contextWindow}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-zinc-400">{item.costTier}</span>
-                      </td>
+                      <td className="px-4 py-3 font-mono text-zinc-400">{item.cacheHits}</td>
+                      <td className="px-4 py-3 font-mono text-amber-300">{item.failures}</td>
                       <td className="px-4 py-3 text-right">
                         <button
-                          onClick={() => {
-                            setModelA(item.id);
-                            setActiveTab('arena');
-                          }}
+                          onClick={() => { setModelA(item.id); setActiveTab('arena'); }}
                           className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[11px] font-bold text-violet-300 hover:bg-violet-500/20 transition-all"
                         >
                           Choisir en Arène
                         </button>
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 

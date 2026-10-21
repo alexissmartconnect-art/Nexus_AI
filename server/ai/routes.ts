@@ -411,6 +411,33 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
   app.post('/api/chat', legacyJson(null));
   app.post('/api/proxy/chat', legacyProxy());
 
+  // Télémétrie de quota RÉELLE pour le cockpit (usage mesuré du jour, par fournisseur).
+  // Aucun contenu utilisateur, aucune clé : compteurs agrégés du sujet appelant uniquement.
+  app.get('/api/ai/quota-status', async (req: Request, res: Response) => {
+    try {
+      const subject = await quotaSubjectOf(req);
+      await deps.quota.prime(subject, PROVIDERS.filter((p) => p !== 'fal'));
+      const providers: Record<string, unknown> = {};
+      for (const p of PROVIDERS) {
+        if (p === 'fal') continue; // génération média : hors quotas de conversation
+        const q = deps.quota.peek(subject, p);
+        if ('reason' in q) {
+          providers[p] = { allowed: false, reason: q.reason, message: q.message };
+        } else {
+          providers[p] = { allowed: true, remaining: q.remaining ?? null };
+        }
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        generatedAt: new Date().toISOString(),
+        quotaSource: deps.quota.quotaSourceFor(subject),
+        providers,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Statut de quota indisponible.' });
+    }
+  });
+
   // Diagnostic public : configuration uniquement. Aucun contenu utilisateur, aucune donnée personnelle,
   // aucune valeur de clé (seulement « configurée : oui/non »).
   app.get('/api/health/privacy', (_req: Request, res: Response) => {

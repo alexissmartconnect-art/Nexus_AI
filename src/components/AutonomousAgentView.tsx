@@ -290,59 +290,18 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
   const [fileExecResults, setFileExecResults] = useState<Record<number, { running: boolean; ok: boolean; stdout: string; stderr: string; durationMs?: number; exitCode?: number }>>({});
   const [wsStatus, setWsStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [pcName, setPcName] = useState<string | null>(null);
-  const [sysInfo, setSysInfo] = useState<{ cpu: number; ram: number; os: string } | null>(null);
   const [terminalLogs, setTerminalLogs] = useState<{ text: string; type: 'cmd' | 'stdout' | 'stderr' | 'sys' }[]>([]);
   const [nlCommand, setNlCommand] = useState('');
 
-  const executeSandboxedCode = async (lang: string, code: string): Promise<{ ok: boolean; stdout: string; stderr: string; durationMs: number }> => {
-    const start = performance.now();
-    const normalizedLang = (lang || '').toLowerCase().trim();
-
-    if (['javascript', 'js', 'ts', 'typescript', 'node'].includes(normalizedLang)) {
-      const logs: string[] = [];
-      const errors: string[] = [];
-      const customConsole = {
-        log: (...args: any[]) => logs.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
-        warn: (...args: any[]) => logs.push('[WARN] ' + args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
-        error: (...args: any[]) => errors.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
-        info: (...args: any[]) => logs.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')),
-      };
-      try {
-        const fn = new Function('console', `"use strict";\n${code}`);
-        const result = fn(customConsole);
-        if (result !== undefined && logs.length === 0) {
-          logs.push(typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result));
-        }
-        const durationMs = Math.round(performance.now() - start);
-        return {
-          ok: errors.length === 0,
-          stdout: logs.join('\n'),
-          stderr: errors.join('\n'),
-          durationMs,
-        };
-      } catch (err: any) {
-        const durationMs = Math.round(performance.now() - start);
-        return {
-          ok: false,
-          stdout: logs.join('\n'),
-          stderr: err?.message || String(err),
-          durationMs,
-        };
-      }
-    }
-
-    const durationMs = Math.round(performance.now() - start);
-    return {
-      ok: true,
-      stdout: `[Sandbox Web] Code ${lang.toUpperCase()} validé syntaxiquement.\nPour une exécution système native avec accès fichiers/GPU, utilisez l'Agent Cockpit local (.bat / .py) via WebSocket.`,
-      stderr: '',
-      durationMs,
-    };
-  };
+  const executeSandboxedCode = async (lang: string, _code: string): Promise<{ ok: boolean; stdout: string; stderr: string; durationMs: number }> => ({
+    ok: false,
+    stdout: '',
+    stderr: `Exécution ${String(lang || 'code').toUpperCase()} désactivée : aucun runtime isolé n’est configuré. Le code n’a pas été exécuté.`,
+    durationMs: 0,
+  });
 
   const abortRef = useRef(false);
   const pauseRef = useRef(false);
-  const wsRef = useRef<WebSocket | null>(null);
 
   // Sync viewport default with active targetEnv
   useEffect(() => {
@@ -416,59 +375,22 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
     }
   };
 
-  // Local WebSocket Connect
+  // Aucune passerelle PC locale compatible n'est configurée. Ne pas tenter
+  // de joindre localhost depuis le navigateur ni présenter l'action comme exécutée.
   const connectLocalAgent = () => {
-    setWsStatus('connecting');
-    try {
-      const ws = new WebSocket('ws://127.0.0.1:8765');
-      ws.onopen = () => {
-        setWsStatus('connected');
-        ws.send(JSON.stringify({ action: 'ping' }));
-        ws.send(JSON.stringify({ action: 'sys_info' }));
-        setTerminalLogs((prev) => [
-          ...prev,
-          { text: '[✔] Connecté avec succès à l\'Agent PC Local (ws://127.0.0.1:8765)', type: 'sys' },
-        ]);
-      };
-      ws.onmessage = (evt) => {
-        try {
-          const res = JSON.parse(evt.data);
-          if (res.status === 'pong') setPcName(res.pc);
-          else if (res.action === 'sys_info') setSysInfo({ cpu: res.cpu, ram: res.ram, os: res.os });
-          else if (res.action === 'execute_cmd') {
-            if (res.stdout) setTerminalLogs((prev) => [...prev, { text: res.stdout, type: 'stdout' }]);
-            if (res.stderr) setTerminalLogs((prev) => [...prev, { text: res.stderr, type: 'stderr' }]);
-          }
-        } catch (e) {
-          console.error(e);
-        }
-      };
-      ws.onerror = () => {
-        setWsStatus('disconnected');
-        setTerminalLogs((prev) => [
-          ...prev,
-          { text: '[❌] Agent PC non détecté sur ws://127.0.0.1:8765. Lancez cockpit_agent.py.', type: 'stderr' },
-        ]);
-      };
-      ws.onclose = () => {
-        setWsStatus('disconnected');
-        setPcName(null);
-      };
-      wsRef.current = ws;
-    } catch {
-      setWsStatus('disconnected');
-    }
+    setWsStatus('disconnected');
+    setPcName(null);
+    setTerminalLogs((prev) => [
+      ...prev,
+      { text: '[ℹ] Agent local non configuré : aucune connexion ni commande n’a été exécutée.', type: 'sys' },
+    ]);
   };
 
-  const sendWsAction = (actionObj: any) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(actionObj));
-    } else {
-      setTerminalLogs((prev) => [
-        ...prev,
-        { text: '[ℹ] Action simulée : Agent PC WebSocket non connecté. Lancez le script local.', type: 'sys' },
-      ]);
-    }
+  const sendWsAction = (_actionObj: any) => {
+    setTerminalLogs((prev) => [
+      ...prev,
+      { text: '[ℹ] Passerelle locale indisponible : aucune commande n’a été exécutée.', type: 'sys' },
+    ]);
   };
 
   // Launch Agent Smith Multi-Step Execution
@@ -1456,7 +1378,7 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
                               : 'text-zinc-400 hover:text-white'
                           }`}
                         >
-                          🖥️ Sandbox Serveur Linux
+                          🖥️ Runtime serveur absent
                         </button>
                         <button
                           onClick={() => setTerminalMode('local')}
@@ -1466,7 +1388,7 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
                               : 'text-zinc-400 hover:text-white'
                           }`}
                         >
-                          🔌 Agent PC Local (ws)
+                          🔌 Agent PC non configuré
                         </button>
                       </div>
 
@@ -1484,15 +1406,15 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
                       ) : (
                         <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-bold bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/20">
                           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>Python 3.10 / Node 20 En Ligne</span>
+                          <span>Runtime isolé non configuré</span>
                         </div>
                       )}
                     </div>
 
                     <div className="flex-1 rounded-2xl bg-black/90 p-4 border border-white/10 font-mono text-xs text-emerald-300 overflow-y-auto max-h-[340px] space-y-1 shadow-inner">
-                      <p className="text-zinc-500">// Terminal d'exécution directe ({terminalMode === 'server' ? 'Sandbox Serveur' : 'Agent PC'})</p>
+                      <p className="text-zinc-500">// Console d’état ({terminalMode === 'server' ? 'runtime serveur absent' : 'agent PC non configuré'})</p>
                       {terminalLogs.length === 0 ? (
-                        <p className="text-zinc-600 italic">Prêt. Entrez une commande ou du code pour exécution instantanée.</p>
+                        <p className="text-zinc-600 italic">Exécution système désactivée : aucun bac à sable isolé n’est configuré. Le code n’est pas exécuté.</p>
                       ) : (
                         terminalLogs.map((log, lIdx) => (
                           <p
@@ -1536,14 +1458,12 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
                             }
                           }
                         }}
-                        placeholder={
-                          terminalMode === 'server'
-                            ? "Entrez une commande bash ou python (ex: python -c 'print(2**10)', ls, date)..."
-                            : "Entrez une commande système PC local (ex: dir, ipconfig)..."
-                        }
-                        className="flex-1 rounded-xl bg-black/60 px-3.5 py-2 text-xs text-white border border-white/10 focus:border-violet-500 focus:outline-none"
+                        placeholder="Exécution désactivée tant qu’un runtime isolé n’est pas configuré"
+                        disabled
+                        className="flex-1 rounded-xl bg-black/60 px-3.5 py-2 text-xs text-white border border-white/10 opacity-50 focus:outline-none cursor-not-allowed"
                       />
                       <button
+                        disabled
                         onClick={async () => {
                           if (nlCommand.trim()) {
                             const cmd = nlCommand.trim();
@@ -1569,9 +1489,9 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
                             }
                           }
                         }}
-                        className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-500 cursor-pointer"
+                        className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white opacity-50 cursor-not-allowed"
                       >
-                        Exécuter
+                        Runtime indisponible
                       </button>
                     </div>
                   </div>

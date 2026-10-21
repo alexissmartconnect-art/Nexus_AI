@@ -10,6 +10,8 @@
 
 > **NEXUS** est un système d'exploitation créatif propulsé par l'IA. 
 > **L'Orb est l'interface. KAI est l'orchestrateur. Les modèles sont des moteurs d'intelligence interchangeables.**
+>
+> La couverture réelle des priorités P0/P1/P2 et les limites connues sont documentées dans [`docs/ROADMAP_CAPABILITIES.md`](docs/ROADMAP_CAPABILITIES.md).
 
 ---
 
