@@ -102,6 +102,10 @@ export const MemoryManagerModal: React.FC<MemoryManagerModalProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isOpen) setIsProjectMemoryOpen(false);
+  }, [isOpen]);
+
+  useEffect(() => {
     localStorage.setItem('cockpit_persistent_memories', JSON.stringify(memories));
     if (hasLoadedCloud && auth.currentUser) {
       saveUserDataToCloud(auth.currentUser.uid, { memories }).catch(() => {});
