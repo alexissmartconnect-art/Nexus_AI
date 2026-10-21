@@ -48,6 +48,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
   apiKeys = [],
 }) => {
   const { isDark } = useLaptekTheme();
+  const agnesApiKey = apiKeys.find(
+    (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+  )?.key?.trim() || '';
 
   // Mode & Prompt
   const [mode, setMode] = useState<'text' | 'keyframe' | 'reference'>('text');
@@ -101,7 +104,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     pollingRef.current = setInterval(async () => {
       for (const task of processingTasks) {
         try {
-          const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}`);
+          const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}`, {
+            headers: agnesApiKey ? { 'x-api-key': agnesApiKey } : {},
+          });
           const data = await res.json();
           if (data.ok) {
             if (data.status === 'completed' && data.videoUrl) {
@@ -142,7 +147,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
-  }, [tasks, activeVideo]);
+  }, [tasks, activeVideo, agnesApiKey]);
 
   const handleCreateVideo = async () => {
     if (!prompt.trim() || isGenerating) return;
@@ -158,6 +163,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
         aspectRatio,
         engine: 'agnes-video',
         model: 'agnes-video-2.5',
+        customApiKey: agnesApiKey || undefined,
       };
 
       if (mode === 'keyframe') {

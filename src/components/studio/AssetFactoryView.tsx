@@ -295,6 +295,9 @@ Rédige en français soigné, professionnel et percutant.`;
         if (docIncludeIllustrations) {
           setGenerationProgress('Génération de l’illustration de couverture via Agnes Image 2.0 Flash (Top 20)...');
           try {
+            const agnesApiKey = apiKeys.find(
+              (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+            )?.key?.trim();
             const imgRes = await fetch('/api/media/generate-image', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -303,6 +306,7 @@ Rédige en français soigné, professionnel et percutant.`;
                 engine: 'agnes',
                 model: 'agnes-image-2.0-flash',
                 aspectRatio: '16:9',
+                customApiKey: agnesApiKey,
               }),
             });
             if (imgRes.ok) {
@@ -323,12 +327,16 @@ Rédige en français soigné, professionnel et percutant.`;
         });
       } else if (outputType === 'clip') {
         setGenerationProgress('Création de la tâche vidéo sur Agnes Video 2.5...');
+        const agnesApiKey = apiKeys.find(
+          (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+        )?.key?.trim();
         const res = await fetch('/api/videos/create-task', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: mappedApiPayload.body.prompt,
             model: 'agnes-video-2.5',
+            customApiKey: agnesApiKey,
             duration: Number(clipDuration),
             resolution: clipSize,
             aspect_ratio: clipAspectRatio,
@@ -352,6 +360,9 @@ Rédige en français soigné, professionnel et percutant.`;
       } else {
         // photo or illustration
         setGenerationProgress('Rendu de l’image HD par Agnes Image 2.0 Flash (ELO 1,184)...');
+        const agnesApiKey = apiKeys.find(
+          (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+        )?.key?.trim();
         const res = await fetch('/api/media/generate-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -360,6 +371,7 @@ Rédige en français soigné, professionnel et percutant.`;
             engine: 'agnes',
             model: 'agnes-image-2.0-flash',
             aspectRatio: outputType === 'photo' ? photoAspectRatio : illustAspectRatio,
+            customApiKey: agnesApiKey,
           }),
         });
 

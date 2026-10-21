@@ -341,6 +341,7 @@ Les variables `.env` côté serveur sont **100 % facultatives** et ne servent qu
 | `GROQ_API_KEY` | Clé Groq LPU de secours | Optionnel |
 | `QWEN_API_KEY` | Clé Qwen / DashScope de secours | Optionnel |
 | `AGNES_API_KEY` | Clé Agnes AI de secours | Optionnel |
+| `ALLOW_SERVER_KEY_FALLBACK` | Autorise explicitement le recours aux clés serveur (admin vérifié ou `x-app-key` uniquement ; désactivé par défaut en production) | Optionnel |
 | `APP_API_KEY` | Clé d'application Zero Trust pour scripts CI / fonctions admin | Optionnel |
 
 ---

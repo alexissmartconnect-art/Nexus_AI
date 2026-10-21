@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -8,7 +9,6 @@ import os from 'os';
 import net from 'net';
 import { spawn, execFile, execSync } from 'child_process';
 import { createServer as createViteServer } from 'vite';
-import dotenv from 'dotenv';
 import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
@@ -18,18 +18,20 @@ import {
   createStaticShieldMiddleware,
   enforceProductionSafety,
   isServerAdminUser,
+  hasUserProvidedApiKey,
+  isAdminClaims,
+  verifyFirebaseIdToken,
+  isServerKeyFallbackEnabled,
 } from './server/middleware/auth';
 import { registerAiRoutes } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
-import { resolveRequestAccountKeysSync } from './server/account/store';
+import { resolveRequestAccountKeys } from './server/account/store';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
-dotenv.config();
-
 const PORT = Number(process.env.PORT) || 3000;
-const ALLOW_SERVER_KEY_FALLBACK = process.env.ALLOW_SERVER_KEY_FALLBACK !== 'false';
+const ALLOW_SERVER_KEY_FALLBACK = isServerKeyFallbackEnabled();
 const APP_API_KEY = process.env.APP_API_KEY?.trim() || '';
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 120;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET?.trim() || '';
@@ -244,7 +246,7 @@ export async function fetchWithTimeout(
 const app = express();
 app.set('trust proxy', 1);
 
-// Contrôles de sécurité au démarrage (APP_API_KEY requis en prod, dev bypass neutralisé, etc.)
+// Contrôles de sécurité au démarrage (alerte si APP_API_KEY est absente, bypass dev neutralisé en production).
 enforceProductionSafety();
 
 process.on('unhandledRejection', (reason, promise) => { console.error('Unhandled Rejection:', reason); });
@@ -318,6 +320,9 @@ app.use((req, res, next) => {
     return next();
   }
 
+  // The account vault authenticates a signed Firebase identity and scopes every operation by UID.
+  if (req.path === '/api/account/state') return next();
+
   // Exempt public endpoints
   if (
     req.path === '/api/health' ||
@@ -344,19 +349,9 @@ app.use((req, res, next) => {
     }
 
     const isAdmin = isServerAdminUser(req);
-    const hasUserProvidedKey = Boolean(
-      req.body?.apiKey ||
-      req.body?.customKey ||
-      req.headers['x-api-key'] ||
-      req.headers['x-gemini-key'] ||
-      req.headers['x-openrouter-key'] ||
-      req.headers['x-anthropic-key'] ||
-      req.headers['x-groq-key'] ||
-      req.headers['x-mistral-key'] ||
-      req.headers['x-openai-key']
-    );
+    const hasPersonalKey = hasUserProvidedApiKey(req);
 
-    if (!hasValidAppKey && !isAdmin && !hasUserProvidedKey) {
+    if (!hasValidAppKey && !isAdmin && !hasPersonalKey) {
       return res.status(401).json({
         ok: false,
         error: 'Authentification requise. Fournissez un en-tête x-app-key, connectez-vous avec un compte administrateur ou renseignez votre clé API.',
@@ -438,11 +433,11 @@ function isValidGeminiApiKey(key?: string | null): boolean {
   return true;
 }
 
-// Resolve active Gemini key: prefer valid custom key, then header, then user account vault, then server env var ONLY for admin accounts
-function resolveGeminiApiKey(customKey?: string, headerKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): string {
+// Resolve active Gemini key: explicit key -> header -> verified account vault -> admin-only server key.
+async function resolveGeminiApiKey(customKey?: string, headerKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): Promise<string> {
   if (isValidGeminiApiKey(customKey)) return customKey!.trim();
   if (isValidGeminiApiKey(headerKey)) return headerKey!.trim();
-  const vaultGemini = resolveRequestAccountKeysSync(req).gemini;
+  const vaultGemini = (await resolveRequestAccountKeys(req)).gemini;
   if (isValidGeminiApiKey(vaultGemini)) return vaultGemini.trim();
 
   if (allowServerFallback && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
@@ -452,10 +447,13 @@ function resolveGeminiApiKey(customKey?: string, headerKey?: string, req?: expre
   throw new Error('Clé API Gemini manquante. Veuillez configurer votre clé API Gemini personnelle dans le Coffre d\'API ou vous connecter avec un compte administrateur.');
 }
 
-// Lazy Google GenAI initialization with account vault + admin-only server fallback
-function getGenAI(customKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): GoogleGenAI {
-  const vaultGemini = resolveRequestAccountKeysSync(req).gemini;
-  let key = isValidGeminiApiKey(customKey) ? customKey!.trim() : isValidGeminiApiKey(vaultGemini) ? vaultGemini.trim() : undefined;
+// Lazy Google GenAI initialization with verified account-vault and admin-only server fallback.
+async function getGenAI(customKey?: string, req?: express.Request, allowServerFallback = ALLOW_SERVER_KEY_FALLBACK): Promise<GoogleGenAI> {
+  let key = isValidGeminiApiKey(customKey) ? customKey!.trim() : undefined;
+  if (!key) {
+    const vaultGemini = (await resolveRequestAccountKeys(req)).gemini;
+    if (isValidGeminiApiKey(vaultGemini)) key = vaultGemini.trim();
+  }
   if (!key && allowServerFallback && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
     if (isServerAdminUser(req)) key = process.env.GEMINI_API_KEY!.trim();
     else throw new Error('L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez configurer votre clé API Gemini personnelle dans l\'interface.');
@@ -515,7 +513,7 @@ app.get('/api/health/system', (req, res) => {
 
 // Provider Health Check Endpoint
 app.post('/api/health/provider', async (req, res) => {
-  const vaultKeys = resolveRequestAccountKeysSync(req);
+  const vaultKeys = await resolveRequestAccountKeys(req);
   const { provider } = req.body;
   const apiKey = req.body.apiKey || vaultKeys[provider === 'google' ? 'gemini' : provider];
   try {
@@ -565,7 +563,7 @@ app.post('/api/health/provider', async (req, res) => {
     if (provider === 'openrouter') {
       let cleanKey = sanitizeApiKey(apiKey);
       let isServerKey = false;
-      if (!cleanKey && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY) {
+      if (!cleanKey && ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) && process.env.OPENROUTER_API_KEY) {
         cleanKey = sanitizeApiKey(process.env.OPENROUTER_API_KEY);
         isServerKey = true;
       }
@@ -1847,18 +1845,8 @@ app.post('/api/transcribe-audio', async (req, res) => {
       req.headers['x-user-email'] = emailHeader;
     }
 
-    // Resolve key: custom user key -> custom header key -> server GEMINI_API_KEY
-    let effectiveKey = '';
     const headerKey = req.headers['x-gemini-api-key'] as string;
-    if (isValidGeminiApiKey(apiKey)) {
-      effectiveKey = apiKey.trim();
-    } else if (isValidGeminiApiKey(headerKey)) {
-      effectiveKey = headerKey.trim();
-    } else if (isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-      effectiveKey = process.env.GEMINI_API_KEY!.trim();
-    } else {
-      effectiveKey = resolveGeminiApiKey(apiKey, headerKey, req);
-    }
+    const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
 
     const ai = new GoogleGenAI({ apiKey: effectiveKey });
 
@@ -1932,17 +1920,8 @@ app.post('/api/gemini/tts', async (req, res) => {
     }
 
     const cleanText = text.slice(0, 3000).trim();
-    let effectiveKey = '';
     const headerKey = req.headers['x-gemini-api-key'] as string;
-    if (isValidGeminiApiKey(apiKey)) {
-      effectiveKey = apiKey.trim();
-    } else if (isValidGeminiApiKey(headerKey)) {
-      effectiveKey = headerKey.trim();
-    } else if (isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-      effectiveKey = process.env.GEMINI_API_KEY!.trim();
-    } else {
-      effectiveKey = resolveGeminiApiKey(apiKey, headerKey, req);
-    }
+    const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
 
     const ai = new GoogleGenAI({ apiKey: effectiveKey });
     const validVoices = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir'];
@@ -3193,8 +3172,8 @@ app.post('/api/audio/transcribe-srt', async (req, res) => {
       return res.status(400).json({ error: 'Fichier audio requis (audioBase64 manquant).' });
     }
 
-    const effectiveKey = resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-    const ai = getGenAI(effectiveKey, req);
+    const effectiveKey = await resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
+    const ai = await getGenAI(effectiveKey, req);
 
     // Extract pure base64 if data URL was provided
     let cleanBase64 = audioBase64;
@@ -3836,8 +3815,8 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     let transcriptSource: string | undefined;
     let transcriptAutoExtracted = false;
 
-    const effectiveKey = resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-    const ai = getGenAI(effectiveKey, req);
+    const effectiveKey = await resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
+    const ai = await getGenAI(effectiveKey, req);
 
     let activeVideoBase64 = videoBase64;
     let activeMimeType = mimeType;
@@ -4435,7 +4414,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 2. Fetch OpenRouter Live Catalog (460+ models) - OpenRouter models endpoint is PUBLIC!
     const effectiveOrKey = (openRouterKey && typeof openRouterKey === 'string' && openRouterKey.trim().length > 5)
       ? openRouterKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY ? process.env.OPENROUTER_API_KEY.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && process.env.OPENROUTER_API_KEY ? process.env.OPENROUTER_API_KEY.trim() : '');
 
     try {
       const orHeaders: Record<string, string> = {
@@ -4524,7 +4503,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 3. Fetch Groq live models
     const effectiveGroqKey = (groqKey && typeof groqKey === 'string' && groqKey.trim().length > 10)
       ? groqKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && process.env.GROQ_API_KEY ? process.env.GROQ_API_KEY.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && process.env.GROQ_API_KEY ? process.env.GROQ_API_KEY.trim() : '');
 
     if (effectiveGroqKey) {
       try {
@@ -4570,7 +4549,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 4. Fetch Mistral AI live models
     const effectiveMistralKey = (mistralKey && typeof mistralKey === 'string' && mistralKey.trim().length > 10)
       ? mistralKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && process.env.MISTRAL_API_KEY ? process.env.MISTRAL_API_KEY.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && process.env.MISTRAL_API_KEY ? process.env.MISTRAL_API_KEY.trim() : '');
 
     if (effectiveMistralKey) {
       try {
@@ -4616,7 +4595,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 5. Fetch OpenAI live models
     const effectiveOpenaiKey = (openaiKey && typeof openaiKey === 'string' && openaiKey.trim().length > 10)
       ? openaiKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && process.env.OPENAI_API_KEY ? process.env.OPENAI_API_KEY.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && process.env.OPENAI_API_KEY ? process.env.OPENAI_API_KEY.trim() : '');
 
     if (effectiveOpenaiKey) {
       try {
@@ -4664,7 +4643,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 6. Fetch DeepSeek live models
     const effectiveDeepseekKey = (deepseekKey && typeof deepseekKey === 'string' && deepseekKey.trim().length > 10)
       ? deepseekKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_API_KEY.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && process.env.DEEPSEEK_API_KEY ? process.env.DEEPSEEK_API_KEY.trim() : '');
 
     if (effectiveDeepseekKey) {
       try {
@@ -4710,7 +4689,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     // 7. Fetch Qwen / Alibaba DashScope live models
     const effectiveQwenKey = (qwenKey && typeof qwenKey === 'string' && qwenKey.trim().length > 10)
       ? qwenKey.trim()
-      : (ALLOW_SERVER_KEY_FALLBACK && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) ? (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim() : '');
+      : (ALLOW_SERVER_KEY_FALLBACK && isAdmin && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) ? (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim() : '');
 
     if (effectiveQwenKey) {
       try {
@@ -4777,10 +4756,10 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
 // OpenRouter Status & Key Verification Endpoint
 app.post('/api/openrouter/status', async (req, res) => {
   try {
-    const rawApiKey = req.body?.apiKey || resolveRequestAccountKeysSync(req).openrouter;
+    const rawApiKey = req.body?.apiKey || (await resolveRequestAccountKeys(req)).openrouter;
     let apiKey = sanitizeApiKey(rawApiKey);
     let isServerKey = false;
-    if (!apiKey && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENROUTER_API_KEY) {
+    if (!apiKey && ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) && process.env.OPENROUTER_API_KEY) {
       apiKey = sanitizeApiKey(process.env.OPENROUTER_API_KEY);
       isServerKey = true;
     }
@@ -5613,7 +5592,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     if (engine === 'banana' || engine === 'gemini' || engine === 'imagen') {
       let effectiveKey: string | null = null;
       try {
-        effectiveKey = resolveGeminiApiKey(customApiKey, req.headers['x-gemini-api-key'] as string, req);
+        effectiveKey = await resolveGeminiApiKey(customApiKey, req.headers['x-gemini-api-key'] as string, req);
       } catch {
         effectiveKey = null;
       }
@@ -5622,7 +5601,7 @@ app.post('/api/media/generate-image', async (req, res) => {
       // Enhance prompt with Gemini if possible
       if (effectiveKey) {
         try {
-          const ai = getGenAI(effectiveKey, req);
+          const ai = await getGenAI(effectiveKey, req);
           const enhanceResp = await ai.models.generateContent({
             model: 'gemini-3.8-flash',
             contents: `Transform this image prompt into a hyper-detailed photographic masterwork visual description in English for Google Imagen 3 / Nano Banana: "${cleanPrompt}". Return ONLY the final detailed prompt in English without quotes, max 50 words.`,
@@ -5640,7 +5619,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
         // Try direct Gemini image generation if key has image capability
         try {
-          const ai = getGenAI(effectiveKey, req);
+          const ai = await getGenAI(effectiveKey, req);
           const imgGenRes = await ai.models.generateContent({
             model: 'gemini-3.1-flash-lite-image',
             contents: {
@@ -5867,7 +5846,7 @@ app.post('/api/media/generate-image', async (req, res) => {
     if (engine === 'agnes' || engine === 'agnes-image') {
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (process.env.AGNES_API_KEY?.trim() || '');
+        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
       if (!apiKey) {
         return res.status(400).json({
@@ -6036,7 +6015,7 @@ app.post('/api/media/generate-video', async (req, res) => {
     if (engine === 'minimax-video' || engine === 'hailuo' || engine === 'minimax') {
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (process.env.MINIMAX_API_KEY?.trim() || '');
+        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.MINIMAX_API_KEY?.trim() || '') : '');
 
       if (!apiKey) {
         return res.status(400).json({
@@ -6118,7 +6097,7 @@ app.post('/api/media/generate-video', async (req, res) => {
     if (engine === 'agnes-video' || engine === 'agnes') {
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (process.env.AGNES_API_KEY?.trim() || '');
+        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
       if (!apiKey) {
         return res.status(400).json({
@@ -6222,10 +6201,10 @@ app.post('/api/media/generate-video', async (req, res) => {
 app.all('/api/media/agnes-video/status', async (req, res) => {
   try {
     const videoId = (req.query?.video_id as string) || req.body?.video_id || (req.query?.taskId as string) || req.body?.taskId;
-    const customKey = (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
+    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
-      : (process.env.AGNES_API_KEY?.trim() || '');
+      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
     if (!videoId) {
       return res.status(400).json({ ok: false, error: 'Paramètre video_id obligatoire.' });
@@ -6294,7 +6273,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
     if (isAgnes) {
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (process.env.AGNES_API_KEY?.trim() || '');
+        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
       if (!apiKey) {
         return res.status(400).json({
@@ -6358,7 +6337,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
     // MiniMax fallback
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
-      : (process.env.MINIMAX_API_KEY?.trim() || '');
+      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.MINIMAX_API_KEY?.trim() || '') : '');
 
     if (!apiKey) {
       return res.status(400).json({
@@ -6409,10 +6388,10 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Identifiant de vidéo (video_id) manquant.' });
     }
 
-    const customKey = (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
+    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
-      : (process.env.AGNES_API_KEY?.trim() || '');
+      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
     if (!apiKey) {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });
@@ -6463,7 +6442,7 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
 
     const key = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
-      : (process.env.AGNES_API_KEY?.trim() || '');
+      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
     const promptText = [
       'You are a visual analyst. You receive ONE reference image.',
@@ -6528,7 +6507,7 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
     }
 
     // Fallback: Gemini Vision if configured
-    if (process.env.GEMINI_API_KEY) {
+    if (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) && process.env.GEMINI_API_KEY) {
       try {
         const geminiRes = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
@@ -6593,7 +6572,7 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
 
     const key = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
-      : (process.env.AGNES_API_KEY?.trim() || '');
+      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
 
     const promptQA = [
       'You receive 2 images: REFERENCE and CANDIDATE.',
@@ -6861,7 +6840,7 @@ app.post('/api/agent/cockpit/test', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Message requis' });
     }
 
-    const ai = getGenAI(customApiKey, req);
+    const ai = await getGenAI(customApiKey, req);
     const tutoiementRule = cockpitAgentState.tutoiement ? 'Tu tutoies la personne.' : 'Tu vouvoies la personne.';
     const prompt = `Consignes système de l'assistant IA d'Alexis : ${cockpitAgentState.systemInstructions}
 Règle d'adresse : ${tutoiementRule}
@@ -6949,7 +6928,7 @@ app.all('/api/agent/cockpit/webhook', async (req, res) => {
 
     let reply = 'Merci pour votre message, je reviens vers vous très vite. — Alexis';
     try {
-      const ai = getGenAI(undefined, req);
+      const ai = await getGenAI(undefined, req);
       const tutoiementRule = cockpitAgentState.tutoiement ? 'Tu tutoies la personne.' : 'Tu vouvoies la personne.';
       const prompt = `Consignes : ${cockpitAgentState.systemInstructions}
 Règle : ${tutoiementRule}
@@ -8240,11 +8219,10 @@ function setupLiveApiWebSocket(server: http.Server) {
             apiKey,
           } = msg;
 
-          let effectiveKey = '';
-          if (isValidGeminiApiKey(apiKey)) {
-            effectiveKey = apiKey.trim();
-          } else if (isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-            effectiveKey = process.env.GEMINI_API_KEY!.trim();
+          let effectiveKey = isValidGeminiApiKey(apiKey) ? apiKey.trim() : '';
+          if (!effectiveKey && ALLOW_SERVER_KEY_FALLBACK && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
+            const claims = typeof msg.idToken === 'string' ? await verifyFirebaseIdToken(msg.idToken) : null;
+            if (isAdminClaims(claims)) effectiveKey = process.env.GEMINI_API_KEY!.trim();
           }
 
           if (!effectiveKey) {

@@ -176,6 +176,9 @@ Rédige en français avec un ton professionnel, structuré, chiffré si pertinen
     if (includeImages) {
       const imgPrompt = template.imagePromptPattern(topic, sec.title);
       try {
+        const agnesApiKey = apiKeys.find(
+          (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
+        )?.key?.trim();
         const imgRes = await fetch('/api/media/generate-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -184,6 +187,7 @@ Rédige en français avec un ton professionnel, structuré, chiffré si pertinen
             engine: 'agnes',
             model: 'agnes-image-2.0-flash',
             aspectRatio: '16:9',
+            customApiKey: agnesApiKey,
           }),
         });
 

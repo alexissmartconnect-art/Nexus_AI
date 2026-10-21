@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { initSecurityShield } from './lib/securityShield';
-import { installServerIdentityFetch } from './lib/serverIdentity';
+import { clearServerIdTokenCache, installServerIdentityFetch } from './lib/serverIdentity';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import { LaptekThemeProvider } from './context/LaptekThemeContext';
@@ -32,7 +32,7 @@ initSecurityShield();
 installServerIdentityFetch();
 onAuthStateChanged(auth, () => {
   // Changement de session -> le cache de jeton doit être invalidé.
-  void import('./lib/serverIdentity').then((m) => m.clearServerIdTokenCache());
+  clearServerIdTokenCache();
 });
 
 interface ErrorBoundaryProps {
