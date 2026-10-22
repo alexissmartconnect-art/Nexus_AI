@@ -219,6 +219,61 @@ export function findApiKey(
   return keyVal;
 }
 
+/** Budgets temps du chat : borne par tentative et borne globale de la cascade. */
+export const CHAT_ATTEMPT_TIMEOUT_MS = 95_000;
+export const CHAT_GLOBAL_DEADLINE_MS = 150_000;
+/** Délai max d'attente du premier octet en streaming avant bascule. */
+export const STREAM_FIRST_BYTE_TIMEOUT_MS = 55_000;
+
+/** Marqueur de début du prompt d'outils MCP (voir buildActiveMcpToolsSystemPrompt). */
+const MCP_TOOLS_PROMPT_MARKER = '## Connecteurs MCP actifs';
+
+/**
+ * Ajoute le prompt d'outils MCP UNE SEULE FOIS. Les replis récursifs du streaming
+ * et la double passe (stream → orchestration) le réinjectaient en double.
+ */
+export function withMcpToolsPromptOnce(systemInstruction?: string): string | undefined {
+  try {
+    const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
+    if (!mcpToolsPrompt) return systemInstruction;
+    if (systemInstruction && systemInstruction.includes(MCP_TOOLS_PROMPT_MARKER)) return systemInstruction;
+    return `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
+  } catch {
+    return systemInstruction;
+  }
+}
+
+/**
+ * Signal d'annulation borné dans le temps, chaîné au signal externe (bouton Stop).
+ * Sans cela, un fournisseur qui ne répond pas peut geler le chat plusieurs minutes :
+ * chaque tentative hérite désormais d'un délai maximal puis bascule.
+ */
+export function createAttemptSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number,
+  timeoutMessage: string
+): { signal: AbortSignal; cleanup: () => void; timedOut: () => boolean } {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else externalSignal.addEventListener('abort', onExternalAbort);
+  }
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    controller.abort(new Error(timeoutMessage));
+  }, Math.max(250, timeoutMs));
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    },
+    timedOut: () => didTimeout,
+  };
+}
+
 // Map messages to OpenAI / OpenRouter / Groq / Mistral format
 function formatStandardMessages(
   messages: Message[],
@@ -446,8 +501,10 @@ async function callOpenRouter(
     apiKey,
     model: openRouterModel,
     ...(cleanFallbackModels && cleanFallbackModels.length > 0 ? { models: cleanFallbackModels } : {}),
+    // ⚠️ NE PAS rajouter `systemInstruction` ici : standardMessages contient déjà
+    // le message système. L'envoyer aussi en champ séparé injectait le template
+    // EN DOUBLE chez le fournisseur (prompt ×2, latence et coût doublés).
     messages: standardMessages,
-    systemInstruction,
     enableSubagent,
     enableWebSearch,
     provider: {
@@ -467,7 +524,11 @@ async function callOpenRouter(
     signal,
   });
 
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (!data) {
+    // Page HTML d'un proxy (timeout Hostinger/Apache) plutôt qu'un JSON : message clair.
+    throw new Error(`Réponse non JSON du serveur (HTTP ${res.status}) — le délai du proxy a probablement été dépassé. Bascule automatique…`);
+  }
   if (!res.ok || data.error) {
     if (res.status === 404) {
       throw new Error("Point d'accès API /api/openrouter/chat non trouvé (HTTP 404). Si vous déployez sur Hostinger, assurez-vous d'avoir activé l'application Node.js (server.cjs) dans le hPanel ou sur votre VPS.");
@@ -1069,13 +1130,8 @@ export async function streamOrchestratedChat(
   userEmail?: string,
   onTelemetry?: (telemetry: RequestTelemetry) => void
 ): Promise<void> {
-  // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA.
-  try {
-    const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
-    if (mcpToolsPrompt) {
-      systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
-    }
-  } catch {}
+  // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA (une seule fois).
+  systemInstruction = withMcpToolsPromptOnce(systemInstruction);
 
   let normModel = (model || '').trim();
   if (normModel.startsWith('https://openrouter.ai/')) {
@@ -1136,6 +1192,14 @@ export async function streamOrchestratedChat(
   const openRouterKey = findApiKey(apiKeys, 'openrouter');
 
   const activeEmail = getActiveUserEmail(userEmail);
+  // Chien de garde « premier octet » : si le flux ne démarre pas (fournisseur lent,
+  // SSE bufferisé par le proxy Hostinger…), on coupe et l'appelant bascule au lieu
+  // d'attendre indéfiniment une réponse qui ne viendra peut-être jamais.
+  const firstByte = createAttemptSignal(
+    signal,
+    STREAM_FIRST_BYTE_TIMEOUT_MS,
+    `Aucun premier octet reçu après ${Math.round(STREAM_FIRST_BYTE_TIMEOUT_MS / 1000)} s (${normProv}) — bascule automatique.`
+  );
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -1152,7 +1216,7 @@ export async function streamOrchestratedChat(
         userEmail: activeEmail,
         ...(runProvider ? { provider: runProvider, stream: true } : {}),
       }),
-      signal,
+      signal: firstByte.signal,
     });
 
     if (!res.ok) {
@@ -1169,6 +1233,7 @@ export async function streamOrchestratedChat(
       // Automatic Fallback to OpenRouter or Groq if primary provider (e.g., Gemini) failed
       if (normProv !== 'openrouter' && openRouterKey) {
         console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers OpenRouter...`);
+        firstByte.cleanup();
         return streamOrchestratedChat(
           'openrouter',
           'openrouter/auto',
@@ -1183,6 +1248,7 @@ export async function streamOrchestratedChat(
         );
       } else if (normProv !== 'groq' && findApiKey(apiKeys, 'groq')) {
         console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers Groq...`);
+        firstByte.cleanup();
         return streamOrchestratedChat(
           'groq',
           'llama-3.3-70b-versatile',
@@ -1233,6 +1299,7 @@ export async function streamOrchestratedChat(
             }
             if (!data.done && data.text) {
               receivedChunks++;
+              if (receivedChunks === 1) firstByte.cleanup(); // le flux a démarré : plus de chien de garde
               fullText += data.text;
               onChunk?.(data.text);
             }
@@ -1251,6 +1318,7 @@ export async function streamOrchestratedChat(
     if (receivedChunks === 0 && !signal?.aborted) {
       if (normProv !== 'openrouter' && openRouterKey) {
         console.warn(`[Streaming Fallback 0 Chunks] Le fournisseur ${normProv} n'a produit aucun chunk. Bascule automatique vers OpenRouter...`);
+        firstByte.cleanup();
         return streamOrchestratedChat(
           'openrouter',
           'openrouter/auto',
@@ -1276,11 +1344,15 @@ export async function streamOrchestratedChat(
       if (appended) onChunk?.(`\n\n${appended}`);
     } catch {}
   } catch (err: any) {
+    firstByte.cleanup();
     if (signal?.aborted) return;
-    const msg = err.message || 'Erreur lors de la lecture du flux SSE';
+    const msg = firstByte.timedOut()
+      ? `Aucun premier octet reçu après ${Math.round(STREAM_FIRST_BYTE_TIMEOUT_MS / 1000)} s (${normProv}/${normModel}) — bascule automatique.`
+      : err.message || 'Erreur lors de la lecture du flux SSE';
     onError?.(msg);
-    throw err;
+    throw new Error(msg);
   }
+  firstByte.cleanup();
 }
 
 // CORE ORCHESTRATOR INTELLIGENT DISPATCHER & FAILOVER ENGINE
@@ -1294,11 +1366,15 @@ export async function executeOrchestratedChat(
     systemInstruction: baseSystemInstruction,
     webSearch,
     attachments,
-    signal,
+    signal: externalSignal,
     enableSubagent,
     enableWebSearch,
     suppressMcpTools = false,
   } = opts;
+
+  // Signal « courant » lu par les exécuteurs au moment de l'appel : remplacé à
+  // chaque tentative par un signal borné (délai par fournisseur + budget global).
+  let signal: AbortSignal | undefined = externalSignal;
 
   const t0 = Date.now();
 
@@ -1306,12 +1382,7 @@ export async function executeOrchestratedChat(
   // multi-IA les désactivent pour éviter de déclencher N fois un effet de bord.
   let systemInstruction = baseSystemInstruction;
   if (!suppressMcpTools) {
-    try {
-      const mcpToolsPrompt = buildActiveMcpToolsSystemPrompt();
-      if (mcpToolsPrompt) {
-        systemInstruction = `${systemInstruction ? `${systemInstruction}\n\n` : ''}${mcpToolsPrompt}`;
-      }
-    } catch {}
+    systemInstruction = withMcpToolsPromptOnce(systemInstruction);
   }
 
   let targetModel = selectedModel;
@@ -1897,12 +1968,27 @@ export async function executeOrchestratedChat(
   let attemptIdx = 0;
 
   for (const candidate of executionCandidates) {
-    if (signal?.aborted) {
+    if (externalSignal?.aborted) {
       throw new Error('Génération interrompue par l’utilisateur');
     }
+    // Budget temps global : au-delà, on arrête d'empiler les tentatives lentes.
+    const elapsedBeforeAttempt = Date.now() - t0;
+    if (attemptIdx > 0 && elapsedBeforeAttempt >= CHAT_GLOBAL_DEADLINE_MS) {
+      errors.push(`[budget] Budget temps global du chat atteint (${Math.round(CHAT_GLOBAL_DEADLINE_MS / 1000)} s) après ${attemptIdx} tentative(s).`);
+      break;
+    }
+    const remainingBudgetMs = Math.max(1_000, CHAT_GLOBAL_DEADLINE_MS - elapsedBeforeAttempt);
+    const attempt = createAttemptSignal(
+      externalSignal,
+      Math.min(CHAT_ATTEMPT_TIMEOUT_MS, remainingBudgetMs),
+      `Délai dépassé pour ${candidate.provider}/${candidate.model} — bascule automatique vers le fournisseur suivant.`
+    );
+    signal = attempt.signal;
 
     try {
       const result = await candidate.executor();
+      attempt.cleanup();
+      signal = externalSignal;
       const latency = Date.now() - t0;
 
       // Circuit breaker: Marquer le succès opérationnel du fournisseur
@@ -1970,10 +2056,14 @@ export async function executeOrchestratedChat(
         qualityNotes: qualityReport.notes,
       };
     } catch (err: any) {
-      if (signal?.aborted) {
+      attempt.cleanup();
+      signal = externalSignal;
+      if (externalSignal?.aborted) {
         throw err;
       }
-      const msg = err?.message || String(err);
+      const msg = attempt.timedOut()
+        ? `Délai dépassé pour ${candidate.provider}/${candidate.model} (>${Math.round(Math.min(CHAT_ATTEMPT_TIMEOUT_MS, remainingBudgetMs) / 1000)} s sans réponse)`
+        : err?.message || String(err);
 
       // Détection quota / crédits épuisés
       const isCreditOrQuota =
