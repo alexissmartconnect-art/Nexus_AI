@@ -199,6 +199,10 @@ export interface Message {
   imageUrls?: string[];
   media?: MessageMediaItem[];
   sources?: WebSource[];
+  /** La recherche web était activée pour cette réponse (bascule « Web Actif »). */
+  webSearchRequested?: boolean;
+  /** Vrai si un outil de recherche web natif a réellement été utilisé. */
+  webSearchApplied?: boolean;
   usage?: MessageUsage;
   isStreaming?: boolean;
   switchedFrom?: string;

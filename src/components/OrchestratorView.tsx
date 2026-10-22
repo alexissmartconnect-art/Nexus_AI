@@ -120,6 +120,7 @@ import {
   generateMediaImage,
   generateMediaVideo,
   fetchCreditsStatus,
+  type OrchestratorResult,
 } from '../lib/orchestratorEngine';
 import { getCacheStats } from '../lib/semanticCache';
 import { ModelSelectorModal } from './ModelSelectorModal';
@@ -1766,9 +1767,16 @@ Règles :
 3. Rends les boutons et formulaires interactifs en JavaScript pur (gestion d'état panier, modale, notifications toast).`
         : '';
 
+      // « Web Actif » : la plateforme active un outil de recherche web natif
+      // (grounding Google / plugin web) AVANT l'appel. Instruction conditionnelle :
+      // le modèle ne doit citer que les résultats réellement fournis par l'outil.
+      const webSearchInstruction = isWebSearch
+        ? '\n\n[RECHERCHE WEB ACTIVÉE] Un outil de recherche web en temps réel est activé pour cette requête. Si des résultats de recherche te sont fournis par l\'outil, appuie ta réponse dessus, cite les sources avec leurs liens, et ne prétends pas être hors-ligne. Si aucun résultat ne t\'est fourni, dis-le honnêtement au lieu d\'inventer des sources.'
+        : '';
+
       const targetSystemPrompt = isAgentMode
-        ? getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur') + webInstructionAddition
-        : systemPrompt + webInstructionAddition;
+        ? getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur') + webInstructionAddition + webSearchInstruction
+        : systemPrompt + webInstructionAddition + webSearchInstruction;
 
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
@@ -1911,6 +1919,8 @@ Règles :
         tokensPerSec: computedTokensPerSec,
         telemetry: finalTelemetry,
         sources: result.sources,
+        webSearchRequested: isWebSearch || undefined,
+        webSearchApplied: (result as OrchestratorResult).webSearchApplied === true,
         switchedFrom: result.switchedFrom,
         fallbackReason: result.cacheHit
           ? '⚡ Réponse instantanée servie depuis le Cache Sémantique Cockpit'
@@ -3639,6 +3649,28 @@ ${transcript}`,
                         </span>
                       </>
                     )}
+                    {msg.webSearchRequested && msg.webSearchApplied && (
+                      <>
+                        <span className="text-zinc-600">•</span>
+                        <span
+                          className="flex items-center gap-1 text-emerald-300 font-mono text-[10px] bg-emerald-950/40 border border-emerald-800/40 px-1.5 py-0.2 rounded-md"
+                          title="Recherche web en temps réel réellement exécutée (grounding/plugin du fournisseur)."
+                        >
+                          🌐 Web{msg.sources && msg.sources.length > 0 ? ` · ${msg.sources.length} source${msg.sources.length > 1 ? 's' : ''}` : ''}
+                        </span>
+                      </>
+                    )}
+                    {msg.webSearchRequested && !msg.webSearchApplied && (
+                      <>
+                        <span className="text-zinc-600">•</span>
+                        <span
+                          className="flex items-center gap-1 text-amber-300 font-mono text-[10px] bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.2 rounded-md"
+                          title="Recherche web demandée mais indisponible : aucun fournisseur capable (Gemini/OpenRouter) n'a répondu — réponse générée sans accès web. Vérifiez vos crédits Gemini ou ajoutez une clé OpenRouter."
+                        >
+                          🌐 Web indisponible — hors-ligne
+                        </span>
+                      </>
+                    )}
                     {(msg.tokensPerSec || msg.telemetry?.tokensPerSec) && (
                       <>
                         <span className="text-zinc-600">•</span>
@@ -4190,7 +4222,7 @@ ${transcript}`,
                     ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 shadow-sm shadow-cyan-950/50'
                     : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]'
                 }`}
-                title={isWebSearch ? "Recherche Web en direct activée (Google Grounding)" : "Activer la recherche d'informations sur le Web (Google Grounding)"}
+                title={isWebSearch ? "Recherche web en direct activée (grounding Gemini / plugin web OpenRouter — fournisseurs capables prioritaires)" : "Activer la recherche d'informations sur le web (grounding Gemini / plugin web OpenRouter)"}
                 id="toggleWebSearchComposerBtn"
               >
                 <Globe className={`h-3.5 w-3.5 ${isWebSearch ? 'text-cyan-400 animate-spin-slow' : 'text-zinc-400'}`} />

@@ -13,6 +13,7 @@ import { MASTER_MODELS_CATALOG, USD_TO_EUR } from '../../src/lib/pricing';
 import { assessRequest, messagesToText, paidProvidersFromEnv, PrivacyRefusalError, redactText, type PrivacyAssessment } from './policy';
 import { PROVIDER_RETENTION } from './policy';
 import type { AiQuota, PeekDecision, QuotaSource } from './quota';
+import { supportsWebSearch } from './webSearch';
 import * as gemini from './adapters/gemini';
 import * as openrouter from './adapters/openrouter';
 import * as groq from './adapters/groq';
@@ -136,6 +137,8 @@ export interface OrchestratorInput {
   model?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  /** Recherche web temps réel demandée (bascule « Web Actif » du client). */
+  webSearch?: boolean;
   zeroRetentionPreference?: boolean | null;
   /** Clés fournies par l'utilisateur (coffre). Prioritaires sur les clés serveur. */
   apiKeys?: Partial<Record<ProviderId, string>>;
@@ -162,6 +165,8 @@ export interface OrchestratorOutput {
   quota: { quotaSource: QuotaSource; remaining?: number };
   intent: TaskIntent;
   strategy: RoutingStrategy;
+  /** État réel de la recherche web : demandée, effectivement appliquée, sources retournées. */
+  webSearch: { requested: boolean; applied: boolean; sources: Array<{ title: string; url: string }> };
 }
 
 export class AiOrchestratorError extends Error {
@@ -265,6 +270,15 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = [{ provider, model: input.model }, ...candidates.filter((c) => !(c.provider === provider && c.model === input.model))];
   }
 
+  // 3b. RECHERCHE WEB : les fournisseurs capables (grounding/plugin natif)
+  // passent devant — sinon la demande web aboutissait chez un modèle hors-ligne.
+  if (input.webSearch) {
+    candidates = [
+      ...candidates.filter((c) => supportsWebSearch(c.provider)),
+      ...candidates.filter((c) => !supportsWebSearch(c.provider)),
+    ];
+  }
+
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
 
   const fallbacks: FallbackRecord[] = [];
@@ -319,6 +333,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       systemInstruction: prepared.system,
       temperature: input.temperature,
       maxOutputTokens: input.maxOutputTokens,
+      ...(input.webSearch ? { webSearch: true } : {}),
     };
     const ctx: AiAdapterContext = {
       decision: assessment,
@@ -356,6 +371,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         quota: { quotaSource, remaining: result.rateLimit?.remaining },
         intent: classification.intent,
         strategy,
+        webSearch: {
+          requested: input.webSearch === true,
+          applied: result.webSearchApplied === true,
+          sources: result.sources ?? [],
+        },
       };
     } catch (err) {
       if (err instanceof PrivacyRefusalError) throw err;

@@ -31,6 +31,8 @@ export interface AiRunRequest {
   systemInstruction?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  /** Recherche web temps réel demandée par l'utilisateur (bascule « Web Actif »). */
+  webSearch?: boolean;
 }
 
 export interface AiAdapterContext {
@@ -57,6 +59,10 @@ export interface AiProviderResult {
   usage: AiUsage;
   /** Informations de quota renvoyées par le fournisseur (en-têtes), si présentes. */
   rateLimit?: { remaining?: number; retryAfterSec?: number };
+  /** Vrai si l'outil de recherche web natif du fournisseur a réellement été activé. */
+  webSearchApplied?: boolean;
+  /** Sources web réellement retournées par le fournisseur (grounding/citations). */
+  sources?: Array<{ title: string; url: string }>;
 }
 
 export type AiErrorKind =
