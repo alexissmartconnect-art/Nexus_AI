@@ -293,7 +293,9 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
   });
 
   it('supporte les 9 fournisseurs officiels (dont OpenAI, Anthropic, Qwen, Agnes) avec les clés du compte et sélectionne dynamiquement le Chef d’Orchestre', async () => {
-    // Si l'utilisateur n'a renseigné qu'une clé Anthropic, getOrchestratorLeadModel sélectionne Claude automatiquement
+    // Politique gratuit d'abord : le Chef AUTOMATIQUE n'est jamais un modèle
+    // payant, même si seule une clé payante est présente (le modèle payant
+    // reste choisissable explicitement — voir les requêtes provider= plus bas).
     const anthropicOnlyKeys = upsertApiKeyRecord(INITIAL_API_KEYS, {
       id: 'k_anthropic',
       provider: 'anthropic',
@@ -301,9 +303,8 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       key: 'sk-ant-api03-personal-key',
       date: '15/10/2026',
     });
-    assert.equal(getOrchestratorLeadModel(anthropicOnlyKeys), 'claude-3-7-sonnet-20250219');
+    assert.equal(getOrchestratorLeadModel(anthropicOnlyKeys), 'openrouter/free');
 
-    // Si l'utilisateur n'a renseigné qu'une clé OpenAI, getOrchestratorLeadModel sélectionne GPT-4o automatiquement
     const openaiOnlyKeys = upsertApiKeyRecord(INITIAL_API_KEYS, {
       id: 'k_openai',
       provider: 'openai',
@@ -311,7 +312,17 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       key: 'sk-proj-personal-key',
       date: '15/10/2026',
     });
-    assert.equal(getOrchestratorLeadModel(openaiOnlyKeys), 'gpt-4o');
+    assert.equal(getOrchestratorLeadModel(openaiOnlyKeys), 'openrouter/free');
+
+    // Avec une clé Groq (gratuite), le Chef automatique devient Llama/Groq.
+    const groqKeys = upsertApiKeyRecord(INITIAL_API_KEYS, {
+      id: 'k_groq',
+      provider: 'groq',
+      service: 'Groq',
+      key: 'gsk_personal-key',
+      date: '15/10/2026',
+    });
+    assert.equal(getOrchestratorLeadModel(groqKeys), 'groq/llama-3.3-70b-versatile');
 
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);

@@ -1692,7 +1692,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       // Chef d'Orchestre Intelligent Dispatch & Worker Delegation:
       // The Conductor (Chef) commands specialized or free worker APIs to write the heavy response,
       // preserving 100% of the Conductor's quota and token pool!
-      const activeChefLead = getOrchestratorLeadModel(apiKeys) || 'openrouter/auto';
+      const activeChefLead = getOrchestratorLeadModel(apiKeys) || 'openrouter/free';
       const isDelegationActive = isChefDelegationModeEnabled();
 
       let dispatchDecision: SmartRouteDecision | undefined = undefined;

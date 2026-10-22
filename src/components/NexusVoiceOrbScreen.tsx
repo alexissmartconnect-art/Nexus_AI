@@ -496,7 +496,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       startThinkingTimer();
 
       const rawModel =
-        selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/auto';
+        selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/free';
 
       // 0. Smart Assistant Intent & Tool Routing
       const intent = analyzeAssistantIntent(cleanPrompt);
@@ -549,7 +549,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
 
       const activeExecutionModel = (rawModel.includes('gemini') && !hasGoogle && hasOpenRouter)
-        ? 'openrouter/auto'
+        ? 'openrouter/free'
         : rawModel;
 
       try {

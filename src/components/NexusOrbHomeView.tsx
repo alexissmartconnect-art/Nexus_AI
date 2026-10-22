@@ -474,7 +474,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
 
       const activeExecutionModel = (rawModel.includes('gemini') && !hasGoogle && hasOpenRouter)
-        ? 'openrouter/auto'
+        ? 'openrouter/free'
         : rawModel;
 
       try {
@@ -1175,7 +1175,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       <ModelSelectorModal
         isOpen={isModelSelectorOpen}
         onClose={() => setIsModelSelectorOpen(false)}
-        selectedModelId={selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/auto'}
+        selectedModelId={selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/free'}
         onSelectModel={(modelId) => {
           if (onSelectModel) {
             onSelectModel(modelId);
