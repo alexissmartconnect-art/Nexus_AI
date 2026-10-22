@@ -14,6 +14,8 @@
 
 import { GoogleGenAI } from '@google/genai';
 import { getStoredApiKeysFromStorage } from './pricing';
+import { buildProviderKeysMap } from './providerKeys';
+import { classifyProviderBillingError } from './providerBillingErrors';
 
 export interface VoiceRecorderState {
   status: 'idle' | 'requesting' | 'recording' | 'transcribing' | 'error';
@@ -603,6 +605,10 @@ export class VoiceAudioRecorder {
 
     const mimeType = blob.type || 'audio/webm';
     const resolvedApiKey = this.resolveGeminiApiKey();
+    // Toutes les clés du coffre (Groq/OpenAI inclus) : si les crédits Gemini
+    // sont épuisés (402), le serveur transcrit via Whisper au lieu d'échouer.
+    const providerKeysMap = buildProviderKeysMap(getStoredApiKeysFromStorage());
+    if (resolvedApiKey && !providerKeysMap.gemini) providerKeysMap.gemini = resolvedApiKey;
 
     let userEmail: string | undefined = undefined;
     try {
@@ -622,6 +628,7 @@ export class VoiceAudioRecorder {
     // Layer 1: Attempt Server Proxy
     let serverAttemptFailed = false;
     let serverErrorMessage = '';
+    let serverErrorCode = '';
 
     try {
       const headers: Record<string, string> = {
@@ -629,6 +636,9 @@ export class VoiceAudioRecorder {
       };
       if (resolvedApiKey) {
         headers['x-gemini-api-key'] = resolvedApiKey;
+      }
+      if (providerKeysMap.groq) {
+        headers['x-groq-api-key'] = providerKeysMap.groq;
       }
       if (userEmail) {
         headers['x-user-email'] = userEmail;
@@ -641,6 +651,7 @@ export class VoiceAudioRecorder {
           audio: base64Data,
           mimeType,
           apiKey: resolvedApiKey,
+          apiKeys: providerKeysMap,
           userEmail,
         }),
       });
@@ -655,11 +666,20 @@ export class VoiceAudioRecorder {
           return data.text || '';
         }
         serverAttemptFailed = true;
-        serverErrorMessage = data.error || `Erreur serveur HTTP ${res.status}`;
+        serverErrorCode = typeof data.code === 'string' ? data.code : '';
+        serverErrorMessage = [data.error || `Erreur serveur HTTP ${res.status}`, data.hint || '']
+          .filter(Boolean)
+          .join(' ');
       }
     } catch (netErr: any) {
       serverAttemptFailed = true;
       serverErrorMessage = netErr?.message || 'Serveur injoignable';
+    }
+
+    // Crédits Gemini épuisés / clé refusée côté serveur : réessayer en direct
+    // avec la même clé ne servirait à rien — on remonte l'explication claire.
+    if (serverAttemptFailed && ['GEMINI_BILLING_DEPLETED', 'BILLING_DEPLETED', 'INVALID_API_KEY'].includes(serverErrorCode)) {
+      throw new Error(serverErrorMessage);
     }
 
     // Layer 2: Client-side Direct Gemini STT Fallback (for static host deployments like Hostinger)
@@ -695,7 +715,12 @@ export class VoiceAudioRecorder {
           return rawText;
         } catch (clientGeminiErr: any) {
           console.error('[VoiceAudioRecorder] Client-side Gemini STT error:', clientGeminiErr);
-          throw new Error(`Erreur transcription Gemini : ${clientGeminiErr?.message || 'Échec de traitement'}`);
+          const classified = classifyProviderBillingError(clientGeminiErr, 'gemini');
+          throw new Error(
+            classified.kind === 'other'
+              ? `Erreur transcription Gemini : ${clientGeminiErr?.message || 'Échec de traitement'}`
+              : `${classified.message} ${classified.hint}`
+          );
         }
       } else {
         // No server and no Gemini API key configured

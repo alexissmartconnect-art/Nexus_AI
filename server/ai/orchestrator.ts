@@ -216,6 +216,10 @@ function prepareFor(provider: ProviderId, messages: ChatMessage[], system?: stri
 
 export async function runOrchestrated(input: OrchestratorInput, deps: OrchestratorDeps): Promise<OrchestratorOutput> {
   const env = deps.env ?? process.env;
+  // Budget temps GLOBAL de la cascade : sans lui, N fournisseurs lents × délai
+  // unitaire pouvaient empiler plusieurs minutes avant la moindre réponse.
+  const startedAt = Date.now();
+  const deadlineMs = Number(env.AI_ORCHESTRATOR_DEADLINE_MS) > 0 ? Number(env.AI_ORCHESTRATOR_DEADLINE_MS) : 90_000;
   const strategy: RoutingStrategy = input.strategy ?? 'BALANCED';
   const fullText = messagesToText(input.messages) + (input.systemInstruction ? `\n${input.systemInstruction}` : '');
 
@@ -265,6 +269,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 
   const fallbacks: FallbackRecord[] = [];
   const triedNoted = new Set<string>();
+  let networkAttempts = 0;
   const note = (c: Candidate, reason: string) => {
     fallbacks.push({ provider: c.provider, model: c.model, reason });
   };
@@ -296,6 +301,16 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       continue;
     }
 
+    // 4e. BUDGET TEMPS — après la première vraie tentative réseau, on n'empile
+    // plus de fournisseurs lents au-delà de la deadline globale.
+    const elapsedMs = Date.now() - startedAt;
+    if (networkAttempts > 0 && elapsedMs >= deadlineMs) {
+      note(c, `Budget temps global atteint (${Math.round(deadlineMs / 1000)} s) : cascade interrompue pour répondre sans attente supplémentaire.`);
+      break;
+    }
+    networkAttempts += 1;
+    const attemptTimeoutMs = Math.max(1_000, Math.min(deps.timeoutMs, deadlineMs - elapsedMs));
+
     const prepared = prepareFor(c.provider, input.messages, input.systemInstruction);
     const req: AiRunRequest = {
       provider: c.provider,
@@ -309,7 +324,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       decision: assessment,
       apiKey,
       fetchImpl: deps.fetchImpl,
-      timeoutMs: deps.timeoutMs,
+      timeoutMs: attemptTimeoutMs,
       cloudflareAccountId: deps.cloudflareAccountId,
     };
 

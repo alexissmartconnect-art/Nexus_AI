@@ -92,6 +92,27 @@ export async function quotaSubjectOf(req: Request): Promise<string> {
 
 export class BadRequest extends Error {}
 
+/**
+ * Anti-doublon de template système : certains clients envoient le même prompt
+ * système à la fois comme message `system` ET comme champ `systemInstruction`
+ * (le fournisseur le recevait alors en double : prompt ×2, latence ×2).
+ * On supprime les messages système strictement identiques au champ, ainsi que
+ * les messages système répétés à l'identique.
+ */
+export function dedupeSystemTemplate(messages: ChatMessage[], systemInstruction?: string): ChatMessage[] {
+  const normalizedSystem = (systemInstruction || '').trim();
+  const seen = new Set<string>();
+  const out = messages.filter((m) => {
+    if (m.role !== 'system') return true;
+    const content = m.content.trim();
+    if (normalizedSystem && content === normalizedSystem) return false;
+    if (seen.has(content)) return false;
+    seen.add(content);
+    return true;
+  });
+  return out.length > 0 ? out : messages;
+}
+
 /** Valide et normalise le corps. Lève BadRequest avec un message clair. */
 export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolean } {
   if (!rawBody || typeof rawBody !== 'object') throw new BadRequest('Corps JSON requis.');
@@ -130,9 +151,11 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
   if (typeof body.apiKey === 'string' && body.apiKey.trim() && provider) {
     apiKeys[provider as ProviderId] = body.apiKey.trim();
   }
+  const rawSystemInstruction =
+    typeof body.systemInstruction === 'string' && body.systemInstruction.trim() ? body.systemInstruction : undefined;
   return {
-    messages,
-    systemInstruction: typeof body.systemInstruction === 'string' && body.systemInstruction.trim() ? body.systemInstruction : undefined,
+    messages: dedupeSystemTemplate(messages, rawSystemInstruction),
+    systemInstruction: rawSystemInstruction,
     strategy,
     provider,
     model,

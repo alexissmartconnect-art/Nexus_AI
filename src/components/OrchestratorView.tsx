@@ -98,6 +98,7 @@ import {
 import { parseUploadedDocument } from '../lib/documentExtractor';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
+import { formatLatencyMs } from '../lib/formatLatency';
 import { AgentExecutionCard } from './AgentExecutionCard';
 import {
   MASTER_MODELS_CATALOG,
@@ -3629,9 +3630,12 @@ ${transcript}`,
                     {msg.latency && (
                       <>
                         <span className="text-zinc-600">•</span>
-                        <span className="flex items-center gap-1 text-cyan-300 font-mono text-[10px] bg-cyan-950/40 border border-cyan-800/40 px-1.5 py-0.2 rounded-md">
+                        <span
+                          className="flex items-center gap-1 text-cyan-300 font-mono text-[10px] bg-cyan-950/40 border border-cyan-800/40 px-1.5 py-0.2 rounded-md"
+                          title={`Temps de réponse mesuré : ${msg.latency} ms`}
+                        >
                           <Clock className="h-2.5 w-2.5" />
-                          {msg.latency}ms
+                          {formatLatencyMs(msg.latency)}
                         </span>
                       </>
                     )}

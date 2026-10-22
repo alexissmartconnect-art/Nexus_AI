@@ -23,8 +23,17 @@ import {
   verifyFirebaseIdToken,
   isServerKeyFallbackEnabled,
 } from './server/middleware/auth';
-import { registerAiRoutes } from './server/ai/routes';
+import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
+import { runOrchestrated, AiOrchestratorError } from './server/ai/orchestrator';
+import { transcribeWithWhisperCompatible } from './server/ai/whisper';
+import { transcribeAudioWithFallbacks } from './server/ai/transcription';
+import { createProviderKeyCollector, ClassifiedHttpError, sendClassifiedAiError } from './server/ai/providerKeys';
+import {
+  classifyProviderBillingError,
+  AI_STUDIO_APIKEY_URL,
+  type ClassifiedProviderError,
+} from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
@@ -462,6 +471,16 @@ async function getGenAI(customKey?: string, req?: express.Request, allowServerFa
   if (!key) throw new Error('Clé API requise. Veuillez configurer votre clé dans l\'interface.');
   return new GoogleGenAI({ apiKey: key.trim() });
 }
+
+// Collecte multi-fournisseurs des clés (voir server/ai/providerKeys.ts) :
+// un 402 Gemini (crédits prépayés épuisés) ne bloque plus l'analyseur vidéo
+// ni le micro — les autres clés de l'utilisateur prennent le relais.
+const collectRequestProviderKeys = createProviderKeyCollector({
+  resolveAccountKeys: (req) => resolveRequestAccountKeys(req),
+  isAdminUser: (req) => isServerAdminUser(req),
+  allowServerFallback: ALLOW_SERVER_KEY_FALLBACK,
+  isValidGeminiKey: isValidGeminiApiKey,
+});
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -1816,7 +1835,7 @@ app.post('/api/pollinations/chat', async (req, res) => {
 // Universal Audio Transcription Route (Gemini Speech-to-Text for All Browsers)
 app.post('/api/transcribe-audio', async (req, res) => {
   try {
-    const { audio, mimeType = 'audio/webm', apiKey, userEmail } = req.body;
+    const { audio, mimeType = 'audio/webm', apiKey, apiKeys: bodyApiKeys, userEmail } = req.body;
     if (!audio || typeof audio !== 'string') {
       return res.status(400).json({ ok: false, error: 'Données audio manquantes ou invalides.' });
     }
@@ -1846,68 +1865,21 @@ app.post('/api/transcribe-audio', async (req, res) => {
       req.headers['x-user-email'] = emailHeader;
     }
 
-    const headerKey = req.headers['x-gemini-api-key'] as string;
-    const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
-
-    const ai = new GoogleGenAI({ apiKey: effectiveKey });
-
-    let transcribed = '';
-    const sttModels = ['gemini-3.5-transcribe', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
-    let lastError: any = null;
-
-    for (const modelCandidate of sttModels) {
-      try {
-        const audioPart = {
-          inlineData: {
-            mimeType: cleanMime,
-            data: base64Data,
-          },
-        };
-
-        const response = await ai.models.generateContent({
-          model: modelCandidate,
-          contents: {
-            parts: [
-              audioPart,
-              {
-                text: 'Transcris fidèlement et mot pour mot cet enregistrement audio en français (ou dans la langue parlée). Réponds UNIQUEMENT avec la transcription brute sans guillemets, sans politesse et sans commentaire. Si aucun mot n\'est prononcé ou s\'il n\'y a que du silence ou du bruit de fond, réponds exactement SILENCE.',
-              },
-            ],
-          },
-        });
-
-        const rawResult = (response.text || '').trim();
-        // If silence or empty, we recognize successfully that no speech was present
-        if (rawResult.toUpperCase() === 'SILENCE' || rawResult.toLowerCase() === 'silence.') {
-          transcribed = '';
-          lastError = null;
-          break;
-        }
-
-        transcribed = rawResult;
-        if (transcribed) {
-          lastError = null;
-          break;
-        }
-      } catch (err: any) {
-        lastError = err;
-        console.warn(`[API /api/transcribe-audio] Model ${modelCandidate} failed, attempting next:`, err?.message || err);
-      }
-    }
-
-    if (!transcribed && lastError) {
-      throw lastError;
-    }
-
-    return res.json({
-      ok: true,
-      text: transcribed,
-    });
+    // Résolution multi-fournisseurs SANS exception : si les crédits prépayés
+    // Gemini sont épuisés (402), Groq Whisper (gratuit) puis OpenAI Whisper
+    // prennent le relais au lieu de casser le micro dans toute l'application.
+    const providerKeys = await collectRequestProviderKeys(req, bodyApiKeys, { geminiKey: apiKey });
+    const outcome = await transcribeAudioWithFallbacks({ providerKeys, base64Data, cleanMime });
+    return res.status(outcome.status).json(outcome.body);
   } catch (error: any) {
     console.error('[API /api/transcribe-audio error]:', error?.message || error);
-    return res.status(500).json({
+    const classified = classifyProviderBillingError(error, 'gemini');
+    return res.status(classified.status).json({
       ok: false,
-      error: error?.message || 'Erreur lors de la transcription audio Gemini.',
+      error: classified.kind === 'other' ? 'Erreur lors de la transcription audio.' : classified.message,
+      code: classified.code,
+      hint: classified.hint,
+      actionUrl: classified.actionUrl,
     });
   }
 });
@@ -3811,13 +3783,20 @@ app.post('/api/video/analyze-viral', async (req, res) => {
       platformCategory = 'tiktok',
       niche = 'Général & Tech',
       apiKey,
+      apiKeys: bodyApiKeys,
     } = req.body;
     let transcriptText = typeof transcriptTextInput === 'string' ? transcriptTextInput : '';
     let transcriptSource: string | undefined;
     let transcriptAutoExtracted = false;
 
-    const effectiveKey = await resolveGeminiApiKey(apiKey, req.headers['x-gemini-api-key'] as string, req);
-    const ai = await getGenAI(effectiveKey, req);
+    // Résolution multi-fournisseurs SANS exception : auparavant, l'absence de
+    // clé Gemini (ou ses crédits prépayés épuisés) faisait échouer TOUTE
+    // l'analyse avant même l'extraction. Désormais, Gemini reste prioritaire
+    // pour le multimodal/recherche web, puis les autres fournisseurs texte de
+    // l'utilisateur (Groq, OpenRouter, Mistral…) prennent le relais.
+    const providerKeys = await collectRequestProviderKeys(req, bodyApiKeys, { geminiKey: apiKey });
+    const geminiApiKey = providerKeys.gemini;
+    const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
 
     let activeVideoBase64 = videoBase64;
     let activeMimeType = mimeType;
@@ -4128,42 +4107,175 @@ ${antiHallucinationDirectives}`;
 
     parts.push({ text: contextDescription });
 
-    // Use stable high-performance Gemini models with fallback cascade
-    // When URL is provided without direct binary video, include googleSearch tool for real-time web verification
-    const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+    // =========================================================================
+    // Génération en 3 étages — aucun étage ne simule de résultat :
+    //  1) Gemini direct (multimodal vidéo/audio + recherche Google si URL).
+    //  2) Si média AUDIO seul et Gemini KO : transcription Whisper (Groq/OpenAI).
+    //  3) Analyse texte via l'orchestrateur multi-fournisseurs (Groq, Mistral,
+    //     OpenRouter… gratuits) pour les modes Script / Micro / URL / Presets.
+    // Un 402 « prepayment credits are depleted » arrête immédiatement la
+    // cascade Gemini (même clé = même échec) et bascule sur l'étage suivant.
+    // =========================================================================
     let rawResult = '';
-    let usedModel = 'gemini-3.8-flash';
+    let usedModel = '';
+    let usedProvider: string = 'gemini';
     let lastErr: Error | null = null;
+    let geminiClassified: ClassifiedProviderError | null = null;
+    let fallbackWarning: string | undefined;
+    let whisperTranscriptText = '';
+    const fallbacks: Array<{ provider: string; model: string; reason: string }> = [];
 
     const useSearchGrounding = Boolean(videoUrl && !mediaBase64);
+    const mediaMime = String(parts[0]?.inlineData?.mimeType || '').toLowerCase();
+    const isAudioOnlyMedia = Boolean(mediaBase64) && mediaMime.startsWith('audio/');
+    let effectiveMediaForReport = Boolean(mediaBase64);
 
-    for (const mod of cascade) {
-      try {
-        const config: any = {
-          systemInstruction: systemPrompt,
-          temperature: 0.5,
-        };
-
-        if (useSearchGrounding) {
-          config.tools = [{ googleSearch: {} }];
+    // --- Étage 1 : Gemini direct ------------------------------------------------
+    if (ai) {
+      const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+      for (const mod of cascade) {
+        try {
+          const config: any = {
+            systemInstruction: systemPrompt,
+            temperature: 0.5,
+          };
+          if (useSearchGrounding) {
+            config.tools = [{ googleSearch: {} }];
+          }
+          const response = await ai.models.generateContent({
+            model: mod,
+            contents: { parts },
+            config,
+          });
+          rawResult = response.text || '';
+          usedModel = mod;
+          if (rawResult.trim()) break;
+        } catch (err: unknown) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          const classified = classifyProviderBillingError(err, 'gemini');
+          fallbacks.push({ provider: 'gemini', model: mod, reason: classified.message });
+          console.warn(`[Video Viral Analyzer] Gemini ${mod} failed (${classified.code}):`, lastErr.message);
+          if (classified.fallbackToOtherProvider) {
+            geminiClassified = classified;
+            break;
+          }
         }
+      }
+      if (!rawResult.trim() && lastErr && !geminiClassified) {
+        geminiClassified = classifyProviderBillingError(lastErr, 'gemini');
+      }
+    }
 
-        const response = await ai.models.generateContent({
-          model: mod,
-          contents: { parts },
-          config,
-        });
+    // --- Étage 2 : audio seul → transcription Whisper, puis analyse texte -------
+    if (!rawResult.trim() && isAudioOnlyMedia) {
+      const inline = parts[0]?.inlineData;
+      const whisperProvider: 'groq' | 'openai' | null = providerKeys.groq ? 'groq' : providerKeys.openai ? 'openai' : null;
+      if (inline && whisperProvider) {
+        const model = whisperProvider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1';
+        try {
+          whisperTranscriptText = await transcribeWithWhisperCompatible({
+            provider: whisperProvider,
+            baseUrl: whisperProvider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1',
+            apiKey: providerKeys[whisperProvider],
+            model,
+            audio: Buffer.from(inline.data, 'base64'),
+            mimeType: inline.mimeType,
+          });
+          if (whisperTranscriptText.trim()) {
+            transcriptText = whisperTranscriptText;
+            transcriptSource = `${whisperProvider}-whisper (${model})`;
+            transcriptAutoExtracted = true;
+            effectiveMediaForReport = false;
+          }
+        } catch (whisperErr: unknown) {
+          const classified = classifyProviderBillingError(whisperErr, whisperProvider);
+          fallbacks.push({ provider: whisperProvider, model, reason: classified.message });
+          console.warn('[Video Viral Analyzer] Whisper fallback failed:', whisperErr instanceof Error ? whisperErr.message : whisperErr);
+        }
+      }
+    }
 
-        rawResult = response.text || '';
-        usedModel = mod;
-        if (rawResult.trim()) break;
-      } catch (err: unknown) {
-        lastErr = err instanceof Error ? err : new Error(String(err));
-        console.warn(`[Video Viral Analyzer] Model ${mod} failed, trying next...:`, lastErr.message);
+    // --- Étage 3 : analyse texte multi-fournisseurs (orchestrateur serveur) ------
+    if (!rawResult.trim() && !effectiveMediaForReport) {
+      const orchestratorKeys: Record<string, string> = { ...providerKeys };
+      // Ne pas refrapper une clé Gemini déjà connue comme épuisée/refusée.
+      if (geminiClassified?.fallbackToOtherProvider) delete orchestratorKeys.gemini;
+      const hasAnyKey = Object.values(orchestratorKeys).some((v) => typeof v === 'string' && v.trim().length > 0);
+      if (hasAnyKey) {
+        try {
+          const textAnalysisPrompt = whisperTranscriptText.trim()
+            ? `${contextDescription}\n- Transcription audio extraite (${transcriptSource}) :\n${whisperTranscriptText}`
+            : contextDescription;
+          const subject = await quotaSubjectOf(req);
+          const out = await runOrchestrated(
+            {
+              messages: [{ role: 'user', content: textAnalysisPrompt }],
+              systemInstruction: systemPrompt,
+              strategy: 'FREE',
+              temperature: 0.5,
+              maxOutputTokens: 8192,
+              apiKeys: orchestratorKeys as never,
+              subject,
+            },
+            aiDepsForRequest(req, aiDeps)
+          );
+          rawResult = out.text;
+          usedModel = out.model;
+          usedProvider = out.provider;
+          for (const fb of out.fallbacks) {
+            fallbacks.push({ provider: fb.provider, model: fb.model, reason: fb.reason });
+          }
+          if (geminiClassified) {
+            fallbackWarning = `Gemini indisponible (${geminiClassified.code === 'GEMINI_BILLING_DEPLETED' ? 'crédits prépayés épuisés' : geminiClassified.message}) — analyse réalisée via ${out.provider} (${out.model}).`;
+          } else if (!ai) {
+            fallbackWarning = `Analyse réalisée via ${out.provider} (${out.model}) — aucune clé Gemini configurée.`;
+          }
+          if (whisperTranscriptText.trim()) {
+            fallbackWarning = `${fallbackWarning ? `${fallbackWarning} ` : ''}Audio transcrit via ${transcriptSource}.`;
+          }
+        } catch (orchErr: unknown) {
+          lastErr = orchErr instanceof Error ? orchErr : new Error(String(orchErr));
+          if (orchErr instanceof AiOrchestratorError) {
+            for (const fb of orchErr.fallbacks) {
+              fallbacks.push({ provider: fb.provider, model: fb.model, reason: fb.reason });
+            }
+          }
+          console.warn('[Video Viral Analyzer] Orchestrated text fallback failed:', lastErr.message);
+        }
       }
     }
 
     if (!rawResult.trim()) {
+      if (effectiveMediaForReport) {
+        // Un fichier VIDÉO binaire exige l'analyse multimodale Gemini (image + son).
+        if (!ai) {
+          throw new ClassifiedHttpError({
+            kind: 'missing_key',
+            code: 'GEMINI_KEY_REQUIRED_FOR_VIDEO',
+            status: 400,
+            message: 'L’analyse d’un fichier vidéo téléversé nécessite une clé Gemini (analyse multimodale image + son). Aucune clé Gemini utilisable n’est configurée pour votre compte.',
+            hint: 'Ajoutez une clé Gemini gratuite (Google AI Studio, nouveau projet sans facturation) dans le Coffre API — ou analysez sans Gemini via les modes « Lien URL », « Script » ou « 🎤 Micro » avec une clé gratuite Groq / OpenRouter.',
+            actionUrl: AI_STUDIO_APIKEY_URL,
+            fallbackToOtherProvider: false,
+          });
+        }
+        throw new ClassifiedHttpError(
+          geminiClassified ?? classifyProviderBillingError(lastErr || new Error('Analyse multimodale impossible.'), 'gemini')
+        );
+      }
+      if (lastErr instanceof AiOrchestratorError) throw lastErr;
+      if (geminiClassified && fallbacks.length <= 1) throw new ClassifiedHttpError(geminiClassified);
+      if (Object.keys(providerKeys).length === 0) {
+        throw new ClassifiedHttpError({
+          kind: 'missing_key',
+          code: 'MISSING_API_KEY',
+          status: 400,
+          message: 'Aucune clé API configurée pour analyser cette vidéo (Gemini, Groq, OpenRouter…).',
+          hint: 'Ouvrez le Coffre API et ajoutez au moins une clé gratuite : Gemini (AI Studio) pour les fichiers vidéo, ou Groq / OpenRouter pour les modes Lien URL, Script et 🎤 Micro.',
+          actionUrl: AI_STUDIO_APIKEY_URL,
+          fallbackToOtherProvider: true,
+        });
+      }
       throw lastErr || new Error('Impossible d\'analyser la vidéo');
     }
 
@@ -4176,11 +4288,11 @@ ${antiHallucinationDirectives}`;
     }
 
     parsedJson.id = `analysis-${Date.now()}`;
-    parsedJson.isDirectAudioPresent = Boolean(mediaBase64);
-    parsedJson.analysisMethod = mediaBase64
+    parsedJson.isDirectAudioPresent = Boolean(mediaBase64) && usedProvider === 'gemini' && !whisperTranscriptText;
+    parsedJson.analysisMethod = parsedJson.isDirectAudioPresent
       ? 'multimodal_direct'
-      : (hasProvidedTranscript ? 'transcript_grounded' : 'metadata_web_grounded');
-    if (hasProvidedTranscript) {
+      : (hasProvidedTranscript || whisperTranscriptText.trim() ? 'transcript_grounded' : 'metadata_web_grounded');
+    if (hasProvidedTranscript || whisperTranscriptText.trim()) {
       parsedJson.transcriptAutoExtracted = transcriptAutoExtracted;
       parsedJson.transcriptSource = transcriptSource || 'user_provided';
     }
@@ -4208,12 +4320,16 @@ ${antiHallucinationDirectives}`;
     res.json({
       success: true,
       model: usedModel,
+      provider: usedProvider,
+      ...(fallbackWarning ? { warning: fallbackWarning } : {}),
+      ...(fallbacks.length > 0 ? { fallbacks } : {}),
       data: parsedJson,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Video analysis error';
     console.error('[API /api/video/analyze-viral error]:', message);
-    res.status(500).json({ error: message });
+    // Message français actionnable (402 crédits, 429 quota, clé…) — jamais le JSON brut Google.
+    sendClassifiedAiError(res, error, 'Impossible d’effectuer l’analyse vidéo.');
   }
 });
 
