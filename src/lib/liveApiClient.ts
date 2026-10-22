@@ -8,10 +8,11 @@
  * - Live bidirectional transcription tracking (user & model)
  */
 import { getServerIdToken } from './serverIdentity';
+import { sanitizeLiveVoice, type LiveVoiceName } from './liveVoice';
 
 export interface LiveApiClientConfig {
   model?: 'gemini-3.8-live' | 'gemini-3.8-live-extended-thinking';
-  voiceName?: 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+  voiceName?: LiveVoiceName;
   systemInstruction?: string;
   apiKey?: string;
   userEmail?: string;
@@ -40,6 +41,8 @@ export class LiveApiClient {
   private state: LiveClientState = 'disconnected';
   private config: LiveApiClientConfig;
   private callbacks: LiveApiClientCallbacks;
+  /** Vrai quand la fermeture vient de l'utilisateur (bouton Stop) : aucune alerte à afficher. */
+  private intentionalClose = false;
 
   // Audio Capture (16kHz)
   private inputAudioCtx: AudioContext | null = null;
@@ -60,12 +63,17 @@ export class LiveApiClient {
   private modelLevel: number = 0;
 
   constructor(config: LiveApiClientConfig, callbacks: LiveApiClientCallbacks) {
-    this.config = config;
+    // La voix est figée à l'ouverture de la session Live : on la valide une fois ici
+    // pour que toute la conversation garde exactement le même timbre.
+    this.config = { ...config, voiceName: sanitizeLiveVoice(config.voiceName) };
     this.callbacks = callbacks;
   }
 
   public updateConfig(newConfig: Partial<LiveApiClientConfig>) {
     this.config = { ...this.config, ...newConfig };
+    if (newConfig.voiceName !== undefined) {
+      this.config.voiceName = sanitizeLiveVoice(newConfig.voiceName);
+    }
   }
 
   public getState(): LiveClientState {
@@ -82,6 +90,7 @@ export class LiveApiClient {
       return;
     }
 
+    this.intentionalClose = false;
     this.setState('connecting');
 
     try {
@@ -196,6 +205,14 @@ export class LiveApiClient {
             if (this.state === 'speaking') {
               this.setState('listening');
             }
+          } else if (data.type === 'session_closed') {
+            // Google a fermé la session (durée maximale atteinte) : sans ce traitement,
+            // le micro continuait d'émettre dans le vide et l'écran semblait « figé ».
+            this.cleanupAudio();
+            this.setState('disconnected');
+            if (!this.intentionalClose) {
+              this.callbacks.onError('Session Live terminée par Google (durée maximale). Touchez le micro pour reprendre la conversation.');
+            }
           } else if (data.type === 'error') {
             this.setState('error');
             this.callbacks.onError(data.error || 'Erreur Live API');
@@ -229,6 +246,7 @@ export class LiveApiClient {
   }
 
   public disconnect(): void {
+    this.intentionalClose = true;
     if (this.ws) {
       try {
         this.ws.close();

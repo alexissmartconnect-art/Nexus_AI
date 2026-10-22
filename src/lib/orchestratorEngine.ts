@@ -248,6 +248,17 @@ export function withMcpToolsPromptOnce(systemInstruction?: string): string | und
 }
 
 /**
+ * Erreur d'annulation utilisateur (bouton Stop), reconnue par les interfaces
+ * via `err.name === 'AbortError'` pour un arrêt silencieux — pas de bulle
+ * d'erreur « échec de génération » quand c'est l'utilisateur qui a stoppé.
+ */
+export function createUserAbortError(): Error {
+  const err = new Error('Génération interrompue par l’utilisateur');
+  err.name = 'AbortError';
+  return err;
+}
+
+/**
  * Signal d'annulation borné dans le temps, chaîné au signal externe (bouton Stop).
  * Sans cela, un fournisseur qui ne répond pas peut geler le chat plusieurs minutes :
  * chaque tentative hérite désormais d'un délai maximal puis bascule.
@@ -1388,6 +1399,12 @@ export async function executeOrchestratedChat(
   const webSearch: boolean | undefined = Boolean(webSearchOpt || enableWebSearchOpt) || undefined;
   const enableWebSearch: boolean | undefined = webSearch;
 
+  // Stop déjà demandé avant même de commencer (ex. repli après un flux annulé) :
+  // on ne relance ni routage ni cascade — arrêt immédiat et silencieux.
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
+  }
+
   // Signal « courant » lu par les exécuteurs au moment de l'appel : remplacé à
   // chaque tentative par un signal borné (délai par fournisseur + budget global).
   let signal: AbortSignal | undefined = externalSignal;
@@ -1994,7 +2011,7 @@ export async function executeOrchestratedChat(
 
   for (const candidate of executionCandidates) {
     if (externalSignal?.aborted) {
-      throw new Error('Génération interrompue par l’utilisateur');
+      throw createUserAbortError();
     }
     // Budget temps global : au-delà, on arrête d'empiler les tentatives lentes.
     const elapsedBeforeAttempt = Date.now() - t0;
@@ -2122,6 +2139,12 @@ export async function executeOrchestratedChat(
       attemptIdx++;
       console.warn(`[Orchestrator Failover] Tentative ${attemptIdx} échouée sur ${candidate.provider}: ${msg}. Bascule vers le fournisseur suivant...`);
     }
+  }
+
+  // Si l'utilisateur a stoppé pendant la cascade, l'arrêt prime sur le
+  // rapport d'échecs : arrêt silencieux plutôt qu'une bulle d'erreur.
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
   }
 
   throw new Error(
@@ -2514,6 +2537,10 @@ export async function executeOrchestratedChatParallel(
   opts: OrchestratorOptions
 ): Promise<OrchestratorResult> {
   const { messages, selectedModel, attachments } = opts;
+  // Stop déjà pressé : ne pas servir une réponse (même en cache) après annulation.
+  if (opts.signal?.aborted) {
+    throw createUserAbortError();
+  }
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
 
   // 1. Check cache first (< 10ms) — jamais quand la recherche web est demandée :

@@ -38,6 +38,7 @@ import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
+import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -1897,14 +1898,19 @@ app.post('/api/gemini/tts', async (req, res) => {
     const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
 
     const ai = new GoogleGenAI({ apiKey: effectiveKey });
-    const validVoices = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir'];
-    const chosenVoice = validVoices.includes(voiceName) ? voiceName : 'Zephyr';
+    const chosenVoice = sanitizeLiveVoice(voiceName);
+    // Langue épinglée : sans elle, le modèle redétecte la langue à chaque phrase
+    // et l'accent peut basculer en pleine réponse (voix « instable »).
+    const languageCode = /^[a-z]{2}-[A-Z]{2}$/.test(String(req.body?.languageCode || '')) ? String(req.body.languageCode) : LIVE_SPEECH_LANGUAGE;
 
-    const ttsCandidateModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash'];
+    // UN SEUL modèle TTS : basculer vers un autre modèle en cas d'échec changeait
+    // le timbre d'une phrase à l'autre. On réessaie le même modèle une fois sur
+    // erreur transitoire, puis on échoue proprement (le client décide du repli).
+    const modelCandidate = 'gemini-3.8-flash-lite-tts';
     let audioData: string | undefined;
     let successfulModel = '';
 
-    for (const modelCandidate of ttsCandidateModels) {
+    for (let attempt = 0; attempt < 2 && !audioData; attempt += 1) {
       try {
         const response = await ai.models.generateContent({
           model: modelCandidate,
@@ -1918,6 +1924,7 @@ app.post('/api/gemini/tts', async (req, res) => {
           config: {
             responseModalities: [Modality.AUDIO],
             speechConfig: {
+              languageCode,
               voiceConfig: {
                 prebuiltVoiceConfig: { voiceName: chosenVoice },
               },
@@ -8247,8 +8254,9 @@ function setupLiveApiWebSocket(server: http.Server) {
               config: {
                 responseModalities: [Modality.AUDIO],
                 speechConfig: {
+                  languageCode: LIVE_SPEECH_LANGUAGE,
                   voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: voiceName || 'Zephyr' },
+                    prebuiltVoiceConfig: { voiceName: sanitizeLiveVoice(voiceName) },
                   },
                 },
                 systemInstruction: systemInstruction,

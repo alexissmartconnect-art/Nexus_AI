@@ -42,7 +42,8 @@ import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
 import { LiveApiClient, LiveClientState } from '../lib/liveApiClient';
 import { Conversation, Message, ApiKeyRecord } from '../types';
-import { executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
+import { createUserAbortError, executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
+import { GEMINI_VOICES, getStoredLiveVoice, sanitizeLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
 import {
   analyzeAssistantIntent,
@@ -50,7 +51,8 @@ import {
 } from '../lib/assistantIntentRouter';
 
 export type VoiceEngineMode = 'live_api' | 'transcribe' | 'orchestrated';
-export type LiveVoiceName = 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+// Réexport pour compatibilité : la définition canonique vit dans liveVoice.ts.
+export type { LiveVoiceName };
 
 export interface NexusVoiceOrbScreenProps {
   isOpen: boolean;
@@ -87,13 +89,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     }
   });
 
-  const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => {
-    try {
-      return (localStorage.getItem('nexus_orb_live_voice') as LiveVoiceName) || 'Zephyr';
-    } catch {
-      return 'Zephyr';
-    }
-  });
+  const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
 
   const [liveExtendedThinking, setLiveExtendedThinking] = useState<boolean>(() => {
     try {
@@ -116,6 +112,15 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const [lastAiResponseExcerpt, setLastAiResponseExcerpt] = useState<string>('');
 
   const liveClientRef = useRef<LiveApiClient | null>(null);
+  // Minuteur de ré-écoute automatique (mode continu) : annulable par le Stop,
+  // sinon la conversation redémarrait toute seule après l'arrêt.
+  const relistenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearRelistenTimeout = useCallback(() => {
+    if (relistenTimeoutRef.current) {
+      clearTimeout(relistenTimeoutRef.current);
+      relistenTimeoutRef.current = null;
+    }
+  }, []);
   const [liveClientState, setLiveClientState] = useState<LiveClientState>('disconnected');
 
   // Track modal open status in ref to prevent orphaned async callbacks from triggering speech when closed
@@ -295,7 +300,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           setAudioLevel(0);
           // If continuous conversation is on and modal is still open, automatically re-listen after a polite breath pause
           if (continuousMode && isOpenRef.current) {
-            setTimeout(() => {
+            relistenTimeoutRef.current = setTimeout(() => {
+              relistenTimeoutRef.current = null;
               if (orbStateRef.current === 'idle' && isOpenRef.current) {
                 handleStartListening();
               }
@@ -324,7 +330,16 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     return () => {
       synth.stop();
     };
-  }, [isVoiceOutputEnabled, continuousMode, isOpen, liveVoice, apiKeys, userEmail]);
+    // liveVoice est volontairement HORS des dépendances : recréer le synthétiseur
+    // à chaque changement de voix appelait stop() et coupait la parole en cours.
+    // La nouvelle voix est poussée via setOptions (effet ci-dessous).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVoiceOutputEnabled, continuousMode, isOpen, apiKeys, userEmail]);
+
+  // Applique la voix choisie au synthétiseur sans le recréer ni couper la parole.
+  useEffect(() => {
+    speechSynthesizerRef.current?.setOptions({ voiceName: liveVoice });
+  }, [liveVoice]);
 
   // Audio level polling for Voice Recorder (suspended in background)
   const startMicLevelTracker = useCallback((recorder: VoiceAudioRecorder) => {
@@ -473,6 +488,10 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
       // 2. Prepare Abort Controller & Switch to Thinking
       abortControllerRef.current = new AbortController();
+      // Capture locale : le bouton Stop met abortControllerRef.current à null,
+      // relire le ref plus tard faisait planter le repli (ou le relançait malgré
+      // l'arrêt). Tout le reste de cette requête lit queryController.
+      const queryController = abortControllerRef.current;
       dispatchOrbAction({ type: 'START_THINKING' });
       startThinkingTimer();
 
@@ -573,7 +592,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
             (errStr) => {
               console.warn('[NexusVoiceOrb] Stream fallback:', errStr);
             },
-            abortControllerRef.current.signal,
+            queryController.signal,
             userEmail
           );
 
@@ -581,11 +600,22 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
             await streamTtsSession.endStream();
           }
         } catch (streamErr) {
-          console.warn('[NexusVoiceOrb] Stream notice, continuing to fallback:', streamErr);
           if (streamTtsSession) {
             streamTtsSession.abort();
             streamTtsSession = null;
           }
+          // Stop pressé pendant le flux : aucun repli, aucune parole — arrêt net.
+          if (queryController.signal.aborted) {
+            throw createUserAbortError();
+          }
+          console.warn('[NexusVoiceOrb] Stream notice, continuing to fallback:', streamErr);
+        }
+
+        // Le flux peut aussi s'être terminé « proprement » après un stop :
+        // dans ce cas ni repli ni lecture vocale ni message ajouté.
+        if (queryController.signal.aborted) {
+          streamTtsSession?.abort();
+          throw createUserAbortError();
         }
 
         let result: any = null;
@@ -597,7 +627,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
             systemInstruction:
               conversation.systemPrompt ||
               "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
-            signal: abortControllerRef.current.signal,
+            signal: queryController.signal,
             userEmail,
           });
           replyText = result?.text?.trim() || '';
@@ -606,13 +636,19 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           }
 
           // In direct non-streamed fallback, speak once complete
-          if (isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
+          if (!queryController.signal.aborted && isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
             const spokenText = extractSpokenAssistantResponse(replyText);
             if (spokenText) {
               dispatchOrbAction({ type: 'START_SPEAKING' });
               await speechSynthesizerRef.current.speak(spokenText, 'fr-FR', speechSpeed);
             }
           }
+        }
+
+        // Stop pressé pendant la génération/lecture : la réponse annulée ne
+        // doit ni être prononcée ni apparaître dans la conversation.
+        if (queryController.signal.aborted) {
+          throw createUserAbortError();
         }
 
         stopThinkingTimer();
@@ -673,7 +709,9 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   processSpokenQueryRef.current = processSpokenQuery;
 
   // Live API Connection Handler
-  const startLiveApiSession = useCallback(async () => {
+  // voiceOverride : la voix Live est figée à l'ouverture de session. Changer de
+  // voix pendant une conversation relance donc la session avec la nouvelle voix.
+  const startLiveApiSession = useCallback(async (voiceOverride?: LiveVoiceName) => {
     if (liveClientRef.current) {
       liveClientRef.current.disconnect();
     }
@@ -684,7 +722,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     const client = new LiveApiClient(
       {
         model,
-        voiceName: liveVoice,
+        voiceName: sanitizeLiveVoice(voiceOverride ?? liveVoice),
         systemInstruction:
           conversation.systemPrompt ||
           "Tu es l'assistant vocal holographique Nexus IA en temps réel. Tu es ultra-réactif, naturel, concis et empathique. Réponds en français direct et fluide.",
@@ -761,19 +799,24 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   }, [apiKeys, liveExtendedThinking, liveVoice, conversation, userEmail, onUpdateConversation]);
 
   const stopLiveApiSession = useCallback(() => {
+    clearRelistenTimeout();
     if (liveClientRef.current) {
       liveClientRef.current.disconnect();
       liveClientRef.current = null;
     }
+    setLiveClientState('disconnected');
     dispatchOrbAction({ type: 'SET_IDLE' });
     setAudioLevel(0);
-  }, []);
+  }, [clearRelistenTimeout]);
 
   // Main Action: Triggered on Central Button or Tap on the Holographic Orb
   const handlePrimaryAction = useCallback(async () => {
     // Mode Live API (gemini-3.8-live)
     if (engineMode === 'live_api') {
-      if (liveClientState === 'listening' || liveClientState === 'speaking' || liveClientState === 'ready') {
+      // Stop dès qu'une session existe et n'est pas déjà fermée — y compris
+      // pendant « connecting »/« interrupted » : avant, le bouton Stop dans
+      // ces états RELANÇAIT une session au lieu de l'arrêter.
+      if (liveClientRef.current && liveClientState !== 'disconnected') {
         stopLiveApiSession();
         return;
       }
@@ -781,17 +824,24 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       return;
     }
 
-    // If Speaking: Interrupt immediately -> Switch to Listening
+    // If Speaking: Stop met fin à la parole. Ré-écoute immédiate UNIQUEMENT en
+    // mode continu (mains-libres) ; sinon retour au repos — avant, le Stop
+    // relançait systématiquement l'écoute et la conversation semblait inarrêtable.
     if (orbState === 'speaking') {
+      clearRelistenTimeout();
       speechSynthesizerRef.current?.stop();
       dispatchOrbAction({ type: 'STOP_SPEAKING' });
-      handleStartListening();
+      if (continuousMode) {
+        handleStartListening();
+      }
       return;
     }
 
     // If Thinking or Processing: Interrupt/Cancel -> Return to Idle
     if (orbState === 'thinking' || orbState === 'processing') {
+      clearRelistenTimeout();
       stopThinkingTimer();
+      speechSynthesizerRef.current?.stop();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -849,6 +899,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     engineMode,
     liveClientState,
     orbState,
+    continuousMode,
+    clearRelistenTimeout,
     startLiveApiSession,
     stopLiveApiSession,
     handleStartListening,
@@ -861,6 +913,10 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   useEffect(() => {
     if (!isOpen) {
       stopThinkingTimer();
+      clearRelistenTimeout();
+      // Fermer l'écran DOIT terminer la conversation Live : avant, la session
+      // Gemini restait ouverte (micro actif, voix audible en arrière-plan).
+      stopLiveApiSession();
       if (voiceRecorderRef.current) {
         voiceRecorderRef.current.cancel();
       }
@@ -878,7 +934,15 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       setLiveTranscript('');
       setThinkingStreamedText('');
     }
-  }, [isOpen, stopThinkingTimer]);
+  }, [isOpen, stopThinkingTimer, clearRelistenTimeout, stopLiveApiSession]);
+
+  // Filet de sécurité au démontage : aucune session/micro ne survit à l'écran.
+  useEffect(() => {
+    return () => {
+      liveClientRef.current?.disconnect();
+      liveClientRef.current = null;
+    };
+  }, []);
 
   // Render Status Badge Copy & Styling
   const getStatusBadgeInfo = () => {
@@ -1113,20 +1177,27 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
                   <span className="text-cyan-400 font-mono font-bold">{liveVoice}</span>
                 </div>
                 <div className="grid grid-cols-5 gap-1">
-                  {(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as LiveVoiceName[]).map((v) => (
+                  {GEMINI_VOICES.map((voice) => (
                     <button
-                      key={v}
+                      key={voice.name}
                       onClick={() => {
-                        setLiveVoice(v);
-                        try { localStorage.setItem('nexus_orb_live_voice', v); } catch {}
+                        setLiveVoice(voice.name);
+                        storeLiveVoice(voice.name);
+                        speechSynthesizerRef.current?.setOptions({ voiceName: voice.name });
+                        // Session Live en cours : la voix est figée à l'ouverture,
+                        // on relance la session pour appliquer la nouvelle voix.
+                        if (engineMode === 'live_api' && liveClientRef.current && liveClientState !== 'disconnected') {
+                          startLiveApiSession(voice.name);
+                        }
                       }}
                       className={`py-1 rounded text-center font-bold text-[10px] transition-colors cursor-pointer ${
-                        liveVoice === v
+                        liveVoice === voice.name
                           ? 'bg-cyan-500 text-black'
                           : 'bg-white/5 text-zinc-300 hover:bg-white/10'
                       }`}
+                      title={`${voice.label} — ${voice.description}`}
                     >
-                      {v}
+                      {voice.label}
                     </button>
                   ))}
                 </div>
