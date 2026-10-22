@@ -34,6 +34,10 @@ export interface OrchestratorResult {
     totalTokens: number;
   };
   sources?: WebSource[];
+  /** La recherche web était demandée pour cet appel. */
+  webSearchRequested?: boolean;
+  /** Vrai si la recherche web native (grounding/plugin) a réellement été appliquée. */
+  webSearchApplied?: boolean;
   switchedFrom?: string;
   fallbackReason?: string;
   smartRouteDecision?: SmartRouteDecision;
@@ -396,7 +400,9 @@ async function callGemini(
       candidatesTokens: Math.round((data.text?.length || 0) / 4),
       totalTokens: 0,
     },
-    sources: data.sources || [],
+    sources: data.webSearch?.sources || data.sources || [],
+    webSearchRequested: webSearch === true || undefined,
+    webSearchApplied: data.webSearch?.applied === true,
   };
 }
 
@@ -506,7 +512,9 @@ async function callOpenRouter(
     // EN DOUBLE chez le fournisseur (prompt ×2, latence et coût doublés).
     messages: standardMessages,
     enableSubagent,
-    enableWebSearch,
+    // Nom canonique lu par le serveur (l'ancien champ enableWebSearch seul
+    // était ignoré par /api/ai/run : la recherche web ne partait jamais).
+    webSearch: enableWebSearch === true ? true : undefined,
     provider: {
       data_collection: 'deny',
     },
@@ -537,11 +545,14 @@ async function callOpenRouter(
     throw new Error(msg);
   }
 
-  const text = data.choices?.[0]?.message?.content || '';
+  const text = data.text || data.choices?.[0]?.message?.content || '';
   return {
     text,
     model: data.model || openRouterModel,
     provider: 'openrouter',
+    sources: data.webSearch?.sources || [],
+    webSearchRequested: enableWebSearch === true || undefined,
+    webSearchApplied: data.webSearch?.applied === true,
     usage: {
       promptTokens: data.usage?.prompt_tokens || 0,
       candidatesTokens: data.usage?.completion_tokens || 0,
@@ -1364,13 +1375,18 @@ export async function executeOrchestratedChat(
     selectedModel,
     apiKeys = [],
     systemInstruction: baseSystemInstruction,
-    webSearch,
+    webSearch: webSearchOpt,
     attachments,
     signal: externalSignal,
     enableSubagent,
-    enableWebSearch,
+    enableWebSearch: enableWebSearchOpt,
     suppressMcpTools = false,
   } = opts;
+
+  // Un seul drapeau web effectif : les deux noms historiques sont acceptés et
+  // tous les exécuteurs en aval lisent ces variables déjà normalisées.
+  const webSearch: boolean | undefined = Boolean(webSearchOpt || enableWebSearchOpt) || undefined;
+  const enableWebSearch: boolean | undefined = webSearch;
 
   // Signal « courant » lu par les exécuteurs au moment de l'appel : remplacé à
   // chaque tentative par un signal borné (délai par fournisseur + budget global).
@@ -1961,7 +1977,16 @@ export async function executeOrchestratedChat(
   });
 
   // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste ni bloquer Pollinations)
-  const executionCandidates = filterHealthyCandidates(candidates);
+  const healthyCandidates = filterHealthyCandidates(candidates);
+  // « Web Actif » : seuls Gemini (grounding Google) et OpenRouter (plugin web)
+  // savent réellement chercher. Ils passent devant pour que la demande web
+  // n'aboutisse pas chez un modèle hors-ligne qui refusera de répondre.
+  const executionCandidates = webSearch
+    ? [
+        ...healthyCandidates.filter((c) => c.provider === 'gemini' || c.provider === 'openrouter'),
+        ...healthyCandidates.filter((c) => c.provider !== 'gemini' && c.provider !== 'openrouter'),
+      ]
+    : healthyCandidates;
 
   // Execute Candidates sequentially with Failover Switching
   const errors: string[] = [];
@@ -2036,6 +2061,10 @@ export async function executeOrchestratedChat(
         text: finalText,
         mcpResults,
         latency,
+        // État réel de la recherche web pour l'affichage honnête côté UI :
+        // demandé mais non appliqué = le fournisseur gagnant n'a pas d'accès web.
+        webSearchRequested: webSearch === true || undefined,
+        webSearchApplied: webSearch ? result.webSearchApplied === true : result.webSearchApplied,
         switchedFrom: wasSwitched ? selectedModel : undefined,
         fallbackReason: wasSwitched
           ? `Bascule automatique d'orchestration : ${
@@ -2487,8 +2516,9 @@ export async function executeOrchestratedChatParallel(
   const { messages, selectedModel, attachments } = opts;
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
 
-  // 1. Check cache first (< 10ms)
-  if (lastUserPrompt && (!attachments || attachments.length === 0)) {
+  // 1. Check cache first (< 10ms) — jamais quand la recherche web est demandée :
+  // l'utilisateur attend des informations fraîches, pas une réponse mémorisée.
+  if (lastUserPrompt && !(opts.webSearch || opts.enableWebSearch) && (!attachments || attachments.length === 0)) {
     const cachedHit = await getCachedResponse(lastUserPrompt, selectedModel);
     if (cachedHit) {
       return {

@@ -2,6 +2,7 @@ import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types'
 import { AiProviderError } from '../types';
 import { normalizeGeminiModel, VERIFIED_MODELS } from '../../config/models';
 import { callJson, requireText } from './common';
+import { extractGeminiGroundingSources, formatSourcesFooter } from '../webSearch';
 
 type GeminiContent = { type: 'text'; text: string };
 type GeminiInputStep = { type: 'user_input' | 'model_output'; content: GeminiContent[] };
@@ -32,6 +33,19 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   let lastCompatibilityError: unknown;
   for (let index = 0; index < modelCandidates.length; index += 1) {
     const model = modelCandidates[index];
+    // Recherche web demandée : le grounding Google passe par generateContent
+    // (outil googleSearch), dont le support est le chemin documenté et stable.
+    if (req.webSearch) {
+      try {
+        return await runGenerateContent(model, req, systemInstruction, ctx);
+      } catch (err) {
+        if (index < modelCandidates.length - 1 && isApiCompatibilityError(err)) {
+          lastCompatibilityError = err;
+          continue;
+        }
+        throw err;
+      }
+    }
     try {
       // Prefer the Interactions API (required by newer Gemini models such as 3.8 Flash).
       return await runInteractions(model, input, systemInstruction, req, ctx);
@@ -115,6 +129,7 @@ async function runGenerateContent(
     },
   };
   if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
+  if (req.webSearch) body.tools = [{ googleSearch: {} }];
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const { json } = await callJson(ctx, {
@@ -130,12 +145,15 @@ async function runGenerateContent(
   }
   const parts: unknown[] = json?.candidates?.[0]?.content?.parts ?? [];
   const joined = parts.map((part: any) => (typeof part?.text === 'string' ? part.text : '')).join('');
-  const text = requireText('gemini', joined, model);
+  const baseText = requireText('gemini', joined, model);
+  const sources = req.webSearch ? extractGeminiGroundingSources(json) : [];
+  const text = baseText + formatSourcesFooter(sources);
   const usage = json?.usageMetadata;
   return {
     text,
     provider: 'gemini',
     model,
+    ...(req.webSearch ? { webSearchApplied: true, sources } : {}),
     usage: {
       promptTokens: num(usage?.promptTokenCount),
       completionTokens: num(usage?.candidatesTokenCount),

@@ -161,6 +161,9 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     model,
     temperature: body.temperature,
     maxOutputTokens: body.maxOutputTokens,
+    // Recherche web explicite de l'utilisateur (bascule « Web Actif ») : noms
+    // actuels et hérités acceptés, sinon le drapeau était silencieusement perdu.
+    webSearch: body.webSearch === true || body.enableWebSearch === true ? true : undefined,
     // Simple AVIS du client. La décision reste serveur (policy.ts).
     zeroRetentionPreference: typeof body.zeroRetention === 'boolean' ? body.zeroRetention : undefined,
     apiKeys,
@@ -202,6 +205,7 @@ export function normalizeEnvelope(body: any): any {
     apiKeys: body.apiKeys,
     temperature: inner.temperature,
     maxOutputTokens: inner.max_tokens ?? inner.maxOutputTokens,
+    webSearch: inner.webSearch ?? inner.enableWebSearch ?? body.webSearch ?? body.enableWebSearch,
     zeroRetention: body.zeroRetention,
   };
 }
@@ -340,7 +344,7 @@ export function legacyStream(provider: ProviderId | null) {
       const subject = await quotaSubjectOf(req);
       const out = await runOrchestrated({ ...input, subject }, aiDepsForRequest(req, deps));
       res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
-      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     } catch (err) {
