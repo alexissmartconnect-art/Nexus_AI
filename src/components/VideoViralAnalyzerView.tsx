@@ -43,6 +43,10 @@ import {
   FileDown,
   Edit3,
   Info,
+  Mic,
+  Square,
+  KeyRound,
+  CreditCard,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { VideoViralAnalysis, VideoPresetExample } from '../types/videoAnalysis';
@@ -51,6 +55,25 @@ import { ApiKeyRecord } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { executeOrchestratedChat } from '../lib/orchestratorEngine';
 import { auth } from '../lib/firebase';
+import { buildProviderKeysMap } from '../lib/providerKeys';
+import { VoiceAudioRecorder, type VoiceRecorderState } from '../lib/voiceAudioRecorder';
+
+interface AnalyzerErrorState {
+  message: string;
+  code?: string;
+  hint?: string;
+  actionUrl?: string;
+  persistent?: boolean;
+}
+
+const PERSISTENT_ANALYZER_ERROR_CODES = [
+  'GEMINI_BILLING_DEPLETED',
+  'BILLING_DEPLETED',
+  'MISSING_API_KEY',
+  'MISSING_TRANSCRIPTION_KEY',
+  'GEMINI_KEY_REQUIRED_FOR_VIDEO',
+  'INVALID_API_KEY',
+];
 
 // Preset Viral Video Benchmarks
 const PRESET_EXAMPLES: VideoPresetExample[] = [
@@ -364,7 +387,7 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   onNavigateTab,
 }) => {
   // Mode & Inputs
-  const [inputMode, setInputMode] = useState<'upload' | 'url' | 'script' | 'presets'>('presets');
+  const [inputMode, setInputMode] = useState<'upload' | 'url' | 'script' | 'presets' | 'micro'>('presets');
   const [selectedPreset, setSelectedPreset] = useState<VideoPresetExample>(PRESET_EXAMPLES[0]);
   const [videoUrlInput, setVideoUrlInput] = useState<string>('');
   const [rawScriptInput, setRawScriptInput] = useState<string>('');
@@ -383,7 +406,8 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   const [analysis, setAnalysis] = useState<VideoViralAnalysis>(PRESET_EXAMPLES[0].sampleAnalysis);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisProgress, setAnalysisProgress] = useState<string>('');
-  const [analyzerError, setAnalyzerError] = useState<string | null>(null);
+  const [analyzerError, setAnalyzerError] = useState<AnalyzerErrorState | null>(null);
+  const [analysisNotice, setAnalysisNotice] = useState<{ provider?: string; model?: string; warning?: string } | null>(null);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState<boolean>(false);
 
   // UI Tabs inside results
@@ -418,6 +442,74 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // ---------------------------------------------------------------------------
+  // 🎤 Micro — dictée vocale (script à analyser ou question du chat IA).
+  // Chrome/Edge : reconnaissance navigateur 100 % gratuite (aucun crédit).
+  // Sinon : transcription serveur Gemini → Groq Whisper → OpenAI Whisper.
+  // ---------------------------------------------------------------------------
+  const [micState, setMicState] = useState<VoiceRecorderState>({
+    status: 'idle',
+    durationSec: 0,
+    audioLevel: 0,
+    interimText: '',
+    errorMessage: null,
+    errorActionHint: null,
+  });
+  const [micTarget, setMicTarget] = useState<'script' | 'chat'>('script');
+  const micTargetRef = useRef<'script' | 'chat'>('script');
+  const recorderRef = useRef<VoiceAudioRecorder | null>(null);
+  const apiKeysRef = useRef(apiKeys);
+  const userEmailRef = useRef(userEmail);
+  useEffect(() => {
+    apiKeysRef.current = apiKeys;
+  }, [apiKeys]);
+  useEffect(() => {
+    userEmailRef.current = userEmail;
+  }, [userEmail]);
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    };
+  }, []);
+
+  const ensureRecorder = (): VoiceAudioRecorder => {
+    if (!recorderRef.current) {
+      recorderRef.current = new VoiceAudioRecorder({
+        onStateChange: (state) => setMicState(state),
+        onTranscriptResult: (text) => {
+          const clean = text.trim();
+          if (!clean) return;
+          if (micTargetRef.current === 'chat') {
+            setChatInput((prev) => (prev.trim() ? `${prev.trim()} ${clean}` : clean));
+          } else {
+            setRawScriptInput((prev) => (prev.trim() ? `${prev.trim()}\n${clean}` : clean));
+          }
+        },
+        getApiKey: () => buildProviderKeysMap(apiKeysRef.current).gemini,
+        getUserEmail: () => userEmailRef.current || auth.currentUser?.email || undefined,
+      });
+      // Dictée de script : pas d'arrêt automatique après une courte pause.
+      recorderRef.current.setSilenceDuration(60000);
+    }
+    return recorderRef.current;
+  };
+
+  const handleToggleMic = async (target: 'script' | 'chat') => {
+    micTargetRef.current = target;
+    setMicTarget(target);
+    const recorder = ensureRecorder();
+    if (micState.status === 'recording' || micState.status === 'requesting') {
+      await recorder.stop();
+    } else if (micState.status !== 'transcribing') {
+      recorder.clearError();
+      await recorder.start();
+    }
+  };
+
+  const isMicRecording = micState.status === 'recording' || micState.status === 'requesting';
+  const micDurationLabel = `${String(Math.floor(micState.durationSec / 60)).padStart(2, '0')}:${String(micState.durationSec % 60).padStart(2, '0')}`;
+
   // Handle file upload
   const handleFileUpload = (file: File) => {
     setVideoFile(file);
@@ -432,13 +524,25 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
     reader.readAsDataURL(file);
   };
 
-  // Run AI Video Analysis
+  // Run AI Video Analysis (le mode 🎤 Micro analyse le script dicté)
   const handleRunAnalysis = async () => {
+    const effectiveMode: 'upload' | 'url' | 'script' | 'presets' = inputMode === 'micro' ? 'script' : inputMode;
+    if (effectiveMode === 'script' && !rawScriptInput.trim()) {
+      setAnalyzerError({
+        message:
+          inputMode === 'micro'
+            ? 'Aucun texte à analyser : appuyez sur le micro et dictez votre script, puis relancez l’analyse.'
+            : 'Collez d’abord un script ou une transcription — ou dictez-la via l’onglet 🎤 Micro (gratuit sur Chrome/Edge).',
+        persistent: true,
+      });
+      return;
+    }
     setIsAnalyzing(true);
     setAnalyzerError(null);
+    setAnalysisNotice(null);
 
-    const isTikTok = inputMode === 'url' && /tiktok\.com/i.test(videoUrlInput);
-    const isYouTube = inputMode === 'url' && /(?:youtu\.be\/|youtube\.com)/i.test(videoUrlInput);
+    const isTikTok = effectiveMode === 'url' && /tiktok\.com/i.test(videoUrlInput);
+    const isYouTube = effectiveMode === 'url' && /(?:youtu\.be\/|youtube\.com)/i.test(videoUrlInput);
     if (isTikTok) {
       setAnalysisProgress('Connexion au flux TikTok & extraction des métriques réelles...');
     } else if (isYouTube) {
@@ -453,15 +557,16 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
         niche: nicheInput,
       };
 
-      if (inputMode === 'upload' && videoBase64) {
+      if (effectiveMode === 'upload' && videoBase64) {
         bodyPayload.videoBase64 = videoBase64;
         bodyPayload.mimeType = videoFile?.type || 'video/mp4';
-      } else if (inputMode === 'url' && videoUrlInput) {
+      } else if (effectiveMode === 'url' && videoUrlInput) {
         bodyPayload.videoUrl = videoUrlInput;
         bodyPayload.topic = `Analyse de la vidéo à partir du lien : ${videoUrlInput}`;
-      } else if (inputMode === 'script' && rawScriptInput) {
+      } else if (effectiveMode === 'script' && rawScriptInput) {
         bodyPayload.transcriptText = rawScriptInput;
-      } else if (inputMode === 'presets' && selectedPreset) {
+        if (inputMode === 'micro') bodyPayload.topic = 'Script dicté au micro par le créateur';
+      } else if (effectiveMode === 'presets' && selectedPreset) {
         bodyPayload.transcriptText = selectedPreset.sampleTranscript;
         bodyPayload.topic = selectedPreset.title;
       }
@@ -502,6 +607,12 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
       if (activeGeminiKey) {
         bodyPayload.apiKey = activeGeminiKey;
       }
+      // Toutes les clés du coffre : si Gemini est en crédits épuisés (402),
+      // le serveur bascule automatiquement sur Groq/OpenRouter/Mistral…
+      const providerKeysMap = buildProviderKeysMap(apiKeys);
+      if (Object.keys(providerKeysMap).length > 0) {
+        bodyPayload.apiKeys = providerKeysMap;
+      }
       if (effectiveEmail) {
         bodyPayload.userEmail = effectiveEmail;
       }
@@ -514,13 +625,24 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => null);
-        throw new Error(errJson?.error || 'Erreur lors de l’analyse vidéo.');
+        const structuredError = new Error(errJson?.error || 'Erreur lors de l’analyse vidéo.') as Error & {
+          code?: string;
+          hint?: string;
+          actionUrl?: string;
+        };
+        structuredError.code = typeof errJson?.code === 'string' ? errJson.code : undefined;
+        structuredError.hint = typeof errJson?.hint === 'string' ? errJson.hint : undefined;
+        structuredError.actionUrl = typeof errJson?.actionUrl === 'string' ? errJson.actionUrl : undefined;
+        throw structuredError;
       }
 
       const data = await res.json();
       if (data.data) {
         setAnalysis(data.data);
         setActiveResultTab('overview');
+        if (data.warning || data.provider) {
+          setAnalysisNotice({ provider: data.provider, model: data.model, warning: data.warning });
+        }
 
         // If TikTok extractor retrieved the live MP4 stream URL, bind it to preview player!
         if (data.data.realVideoStats?.videoDownloadUrl && !videoPreviewUrl) {
@@ -529,8 +651,20 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
       }
     } catch (err: any) {
       console.error('Erreur analyse vidéo:', err);
-      setAnalyzerError(err.message || 'Impossible d’effectuer l’analyse vidéo. Veuillez vérifier la connexion ou les clés API.');
-      setTimeout(() => setAnalyzerError(null), 8000);
+      const code = typeof err?.code === 'string' ? err.code : undefined;
+      const persistent = code ? PERSISTENT_ANALYZER_ERROR_CODES.includes(code) : false;
+      setAnalyzerError({
+        message: err.message || 'Impossible d’effectuer l’analyse vidéo. Veuillez vérifier la connexion ou les clés API.',
+        code,
+        hint: typeof err?.hint === 'string' ? err.hint : undefined,
+        actionUrl: typeof err?.actionUrl === 'string' ? err.actionUrl : undefined,
+        persistent,
+      });
+      // Les erreurs de facturation/clé restent affichées (liens de résolution à lire) ;
+      // seules les erreurs transitoires disparaissent automatiquement.
+      if (!persistent) {
+        setTimeout(() => setAnalyzerError(null), 8000);
+      }
     } finally {
       setIsAnalyzing(false);
       setAnalysisProgress('');
@@ -711,7 +845,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               </span>
             </div>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Extraction de parole, autopsie de l’accroche (Hook 0-3s), psychologie de rétention et générateur de scripts prêts à tourner.
+              Extraction de parole, 🎤 dictée micro, autopsie de l’accroche (Hook 0-3s), psychologie de rétention et générateur de scripts prêts à tourner. Bascule automatique multi-fournisseurs si les crédits Gemini sont épuisés.
             </p>
           </div>
         </div>
@@ -781,7 +915,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               </div>
 
               {/* Mode Switcher Buttons */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-black/40 p-1 border border-white/5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 rounded-xl bg-black/40 p-1 border border-white/5">
                 <button
                   onClick={() => setInputMode('presets')}
                   className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition-all ${
@@ -825,6 +959,18 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                 >
                   <FileText className="h-3 w-3" />
                   <span>Script</span>
+                </button>
+                <button
+                  onClick={() => setInputMode('micro')}
+                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition-all ${
+                    inputMode === 'micro'
+                      ? 'bg-gradient-to-r from-rose-600 to-violet-600 text-white shadow-md'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                  title="Dictez votre script au micro — gratuit sur Chrome/Edge, sans crédit Gemini"
+                >
+                  <Mic className="h-3 w-3" />
+                  <span>Micro</span>
                 </button>
               </div>
 
@@ -984,9 +1130,19 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               {inputMode === 'script' && (
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                      Collez le Script ou la Transcription de la vidéo
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-zinc-400">
+                        Collez le Script ou la Transcription de la vidéo
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setInputMode('micro')}
+                        className="flex items-center gap-1 text-[10px] font-bold text-rose-300 hover:text-rose-200"
+                        title="Dicter le script à la voix plutôt que le taper"
+                      >
+                        <Mic className="h-3 w-3" /> Dicter au micro
+                      </button>
+                    </div>
                     <textarea
                       value={rawScriptInput}
                       onChange={(e) => setRawScriptInput(e.target.value)}
@@ -994,6 +1150,100 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                       placeholder="Collez ici le texte prononcé, les horodatages ou le script complet à analyser..."
                       className="w-full rounded-xl border border-white/10 bg-black/40 p-2.5 text-xs text-white placeholder-zinc-500 focus:border-rose-500 focus:outline-none resize-none leading-relaxed"
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* Mode 5: 🎤 Micro — Dictée vocale du script */}
+              {inputMode === 'micro' && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-rose-500/25 bg-gradient-to-br from-rose-950/40 via-black/40 to-violet-950/30 p-4 space-y-3">
+                    <div className="flex flex-col items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleMic('script')}
+                        disabled={micState.status === 'transcribing'}
+                        className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-xl transition-all disabled:opacity-50 ${
+                          isMicRecording
+                            ? 'bg-rose-600 shadow-rose-600/40 animate-pulse'
+                            : 'bg-gradient-to-tr from-rose-600 via-violet-600 to-amber-500 shadow-violet-600/30 hover:scale-105'
+                        }`}
+                        title={isMicRecording ? 'Arrêter et transcrire' : 'Démarrer la dictée'}
+                      >
+                        {micState.status === 'transcribing' ? (
+                          <RefreshCw className="h-7 w-7 animate-spin" />
+                        ) : isMicRecording ? (
+                          <Square className="h-7 w-7" />
+                        ) : (
+                          <Mic className="h-7 w-7" />
+                        )}
+                      </button>
+                      <div className="text-center">
+                        <div className="text-xs font-bold text-white">
+                          {micState.status === 'transcribing'
+                            ? 'Transcription en cours…'
+                            : isMicRecording
+                              ? `🔴 Enregistrement… ${micDurationLabel}`
+                              : 'Appuyez et dictez votre script à voix haute'}
+                        </div>
+                        <p className="text-[10px] text-zinc-400 mt-0.5">
+                          Chrome/Edge : reconnaissance du navigateur 100 % gratuite, aucun crédit requis.
+                          Sinon : Gemini → Groq Whisper (gratuit).
+                        </p>
+                      </div>
+                      {isMicRecording && (
+                        <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-150"
+                            style={{ width: `${Math.min(100, Math.round(micState.audioLevel * 100))}%` }}
+                          />
+                        </div>
+                      )}
+                      {isMicRecording && (
+                        <p className="w-full rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] text-zinc-300 italic min-h-[36px]">
+                          {micState.interimText ? `🎙️ ${micState.interimText}` : 'Parlez maintenant…'}
+                        </p>
+                      )}
+                    </div>
+
+                    {micState.errorMessage && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-200 space-y-1">
+                        <div className="font-bold">{micState.errorMessage}</div>
+                        {micState.errorActionHint && <div className="text-rose-300/90">{micState.errorActionHint}</div>}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-zinc-400">
+                        Script dicté (modifiable avant analyse)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-zinc-500">
+                          {rawScriptInput.trim() ? rawScriptInput.trim().split(/\s+/).length : 0} mots
+                        </span>
+                        {rawScriptInput.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setRawScriptInput('')}
+                            className="text-[10px] font-semibold text-zinc-400 hover:text-rose-300"
+                          >
+                            Effacer
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <textarea
+                      value={rawScriptInput}
+                      onChange={(e) => setRawScriptInput(e.target.value)}
+                      rows={6}
+                      placeholder="Votre dictée apparaîtra ici. Vous pouvez aussi taper ou corriger le texte, puis lancer l’autopsie ci-dessous."
+                      className="w-full rounded-xl border border-white/10 bg-black/40 p-2.5 text-xs text-white placeholder-zinc-500 focus:border-rose-500 focus:outline-none resize-none leading-relaxed"
+                    />
+                    <p className="text-[10px] text-zinc-500 mt-1">
+                      💡 Astuce rétention : dictez votre accroche des 3 premières secondes telle que vous la prononcerez face caméra — l’analyse mesurera son impact réel.
+                    </p>
                   </div>
                 </div>
               )}
@@ -1031,15 +1281,69 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               </div>
 
               {analyzerError && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200 flex items-start justify-between gap-2">
-                  <span>{analyzerError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAnalyzerError(null)}
-                    className="text-rose-400 hover:text-white font-bold"
-                  >
-                    ✕
-                  </button>
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-100 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-bold text-rose-200">
+                      {analyzerError.code === 'GEMINI_BILLING_DEPLETED' || analyzerError.code === 'BILLING_DEPLETED' ? (
+                        <>
+                          <CreditCard className="h-4 w-4 text-amber-400" /> Crédits Gemini épuisés (402)
+                        </>
+                      ) : analyzerError.code === 'MISSING_API_KEY' || analyzerError.code === 'GEMINI_KEY_REQUIRED_FOR_VIDEO' ? (
+                        <>
+                          <KeyRound className="h-4 w-4 text-amber-400" /> Clé API à configurer
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-4 w-4 text-rose-400" /> Erreur d’analyse
+                        </>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAnalyzerError(null)}
+                      className="text-rose-400 hover:text-white font-bold"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <p className="leading-relaxed">{analyzerError.message}</p>
+                  {analyzerError.hint && (
+                    <p className="text-[11px] leading-relaxed text-amber-200/90 bg-black/30 border border-amber-500/20 rounded-lg p-2">
+                      ✅ {analyzerError.hint}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {analyzerError.actionUrl && (
+                      <a
+                        href={analyzerError.actionUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 px-2.5 py-1.5 text-[11px] font-bold text-white hover:opacity-90 transition-all"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        {analyzerError.actionUrl.includes('groq') ? 'Clé Groq gratuite' : 'Clé gratuite AI Studio'}
+                      </a>
+                    )}
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('api_vault')}
+                        className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-100 hover:bg-white/10 transition-all"
+                      >
+                        <KeyRound className="h-3 w-3 text-cyan-400" /> Ouvrir le Coffre API
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputMode('micro');
+                        setAnalyzerError(null);
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/25 transition-all"
+                    >
+                      <Mic className="h-3 w-3" /> Utiliser le Micro (gratuit)
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1157,6 +1461,25 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                 </div>
               </div>
             </div>
+
+            {/* Fallback provider notice (ex. Gemini 402 → Groq) */}
+            {analysisNotice?.warning && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 flex items-start justify-between gap-2 text-xs">
+                <span className="flex items-start gap-2 text-amber-100 leading-relaxed">
+                  <Zap className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-amber-300">Bascule automatique :</strong> {analysisNotice.warning}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAnalysisNotice(null)}
+                  className="text-amber-400 hover:text-white font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
 
             {/* Real TikTok Engagement Metrics (if available) */}
             {analysis.realVideoStats && (
@@ -1997,6 +2320,25 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                     placeholder="Posez une question sur la vidéo (ex: Adapte ce script pour une marque de sport)..."
                     className="flex-1 rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleMic('chat')}
+                    disabled={micState.status === 'transcribing' && micTarget === 'chat'}
+                    className={`flex items-center justify-center rounded-xl px-3 py-2.5 text-xs font-bold transition-all disabled:opacity-40 ${
+                      micTarget === 'chat' && isMicRecording
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
+                    }`}
+                    title={micTarget === 'chat' && isMicRecording ? 'Arrêter la dictée' : 'Dicter votre question au micro (gratuit sur Chrome/Edge)'}
+                  >
+                    {micTarget === 'chat' && micState.status === 'transcribing' ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : micTarget === 'chat' && isMicRecording ? (
+                      <Square className="h-4 w-4" />
+                    ) : (
+                      <Mic className="h-4 w-4 text-rose-400" />
+                    )}
+                  </button>
                   <button
                     onClick={handleSendChatMessage}
                     disabled={isChatting || !chatInput.trim()}
