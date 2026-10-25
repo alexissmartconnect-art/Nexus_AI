@@ -96,6 +96,7 @@ call npm.cmd run dev
 if %errorlevel% neq 0 (
     echo.
     echo [INFO] Tentative de lancement direct via npx tsx server.ts...
+    set NODE_ENV=development
     call npx.cmd tsx server.ts
 )
 

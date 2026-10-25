@@ -5,7 +5,7 @@
   "main": "build/server.cjs",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build && npm run build:server",
     "build:hostinger": "node pack-hostinger.cjs",
     "start": "node build/server.cjs",
