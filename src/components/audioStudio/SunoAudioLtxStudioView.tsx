@@ -35,6 +35,7 @@ import {
 import JSZip from 'jszip';
 import { ApiKeyRecord } from '../../types';
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
+import { buildLtxStoryboardSystemInstruction, ltxFrameCount, sanitizeLtxClipPrompt } from '../../lib/promptStructures';
 import {
   decodeAudioFile,
   generateTestSynthesizerAudio,
@@ -363,36 +364,9 @@ export const SunoAudioLtxStudioView: React.FC<SunoAudioLtxStudioViewProps> = ({
 
     const themeDef = LTX_THEMES[selectedTheme] || LTX_THEMES.cinematic_movie;
 
-    const systemInstruction = `Tu es un réalisateur de cinéma de classe mondiale, superviseur des effets visuels et expert en prompt engineering pour LTX Video 2.0 (Lightricks), MiniMax Hailuo H3, Kling et Wan 2.1.
-Ton rôle : Analyser la demande principale de clip vidéo et les repères audio/voix de l'utilisateur, puis concevoir un storyboard cinématographique d'une continuité narrative absolue, avec un prompt LTX Video en anglais STRICTEMENT ADAPTÉ À CHAQUE MORCEAU DÉCOUPÉ (${chunkDuration}s par morceau).
+    const systemInstruction = buildLtxStoryboardSystemInstruction(chunkDuration);
 
-Règles fondamentales pour LTX Video 2.0 :
-1. CONTINUITÉ NARRATIVE & VISUELLE : Le sujet principal, sa tenue, ses traits, l'ambiance et la palette de couleur doivent impérativement rester cohérents d'un plan à l'autre pour permettre un montage vidéo fluide.
-2. DYNAMISME TEMPOREL SANS MORPHING : Décris une action physique continue, fluide et naturelle (évite les téléportations, changements brusques ou mouvements irréalistes).
-3. STRUCTURE OBLIGATOIRE DU PROMPT LTX VIDEO (EN ANGLAIS) :
-   Chaque prompt doit obligatoirement suivre cette structure dense (50 à 75 mots) :
-   [Camera Movement: (ex: smooth slow forward dolly, orbiting pan, low-angle tracking shot, cinematic static)] [Subject & Physical Action: (description précise et fluide du sujet et de son action temporelle)] [Environment & Atmosphere: (décors, météo, particules, fumée, pluie, reflets)] [Lighting & Lens Optics: (ex: 35mm anamorphic lens, warm golden hour / neon chiaroscuro, photorealistic 4k 24fps, continuous natural motion physics, zero morphing)]
-4. COHÉRENCE AVEC L'AUDIO / LA VOIX : Adapte l'énergie de chaque morceau (intro, couplet, montée, refrain, drop, outro) au segment temporel spécifié.
-5. FORMAT DE RÉPONSE STRICT :
-   Tu DOIS répondre EXCLUSIVEMENT sous la forme d'un JSON valide :
-   {
-     "storyAnalysis": "Résumé de la direction artistique, de la continuité visuelle et du découpage de l'énergie en français (3 à 4 phrases).",
-     "clips": [
-       {
-         "index": 1,
-         "timecode": "00:00 - 00:20",
-         "energy": "intro",
-         "sceneDescriptionFr": "Description claire de ce qui se passe dans ce morceau en français (1 à 2 phrases)",
-         "cameraMovement": "Smooth low-angle tracking shot",
-         "subjectAction": "The protagonist walks with steady determination...",
-         "lightingAtmosphere": "Volumetric neon rim light and pouring rain",
-         "voiceSync": "Intro musicale & souffle",
-         "ltxPrompt": "[Camera Movement: ...] [Subject & Physical Action: ...] [Environment & Atmosphere: ...] [Lighting & Lens Optics: 35mm anamorphic lens, 4k 24fps, photorealistic continuous motion]"
-       }
-     ]
-   }`;
-
-    const userPrompt = `Voici la demande de clip musical à analyser et découper pour LTX Video 2.0 :
+    const userPrompt = `Voici la demande de clip musical à analyser et découper pour LTX-2 :
 
 --- DEMANDE PRINCIPALE / SCÉNARIO DE CLIP ---
 ${mainStoryConcept.trim() || 'Un clip vidéo cinématographique captivant.'}
@@ -408,7 +382,7 @@ ${timecodesList.join('\n')}
 Thème visuel sélectionné : ${themeDef.label}
 Ambiance de base : ${themeDef.baseAtmosphere}
 
-Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts LTX Video adaptés spécifiquement à chaque tranche de ${chunkDuration}s.`;
+Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts LTX-2 (un paragraphe anglais chacun) adaptés spécifiquement à chaque tranche de ${chunkDuration}s.`;
 
     try {
       const aiResult = await executeOrchestratedChat({
@@ -442,8 +416,15 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
             'Analyse narrative et continuité cinématographique effectuée avec succès pour LTX Video.'
         );
 
-        const customPrompts = parsedData.clips.map((c: any) => ({
-          prompt: c.ltxPrompt || `[LTX Video Clip ${c.index}] Cinematic motion, high visual fidelity, 4k.`,
+        let repairedCount = 0;
+        let proceduralCount = 0;
+        const customPrompts = parsedData.clips.map((c: any) => {
+          const cleaned = sanitizeLtxClipPrompt(c.ltxPrompt);
+          if (cleaned.repaired) repairedCount++;
+          if (!cleaned.prompt) proceduralCount++;
+          return { cleaned, c };
+        }).map(({ cleaned, c }: { cleaned: { prompt: string }; c: any }) => ({
+          prompt: cleaned.prompt,
           energy: (c.energy as AudioSliceInfo['energyLevel']) || 'verse',
           sceneDescriptionFr: c.sceneDescriptionFr,
           cameraMovement: c.cameraMovement,
@@ -461,7 +442,10 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
         );
         setSlices(chunkedSlices);
         setAnalysisSuccessMsg(
-          `✨ Storyboard généré : ${chunkedSlices.length} morceaux et prompts synchronisés par ${aiResult.model || selectedAiModel} !`
+          `✨ Storyboard généré : ${chunkedSlices.length} morceaux par ${aiResult.model || selectedAiModel}` +
+            (repairedCount ? ` — ${repairedCount} prompt(s) remis au format LTX-2 (paragraphe unique)` : '') +
+            (proceduralCount ? ` — ${proceduralCount} prompt(s) non conformes remplacés par le prompt procédural (hors IA)` : '') +
+            (chunkedSlices.length > parsedData.clips.length ? ` — ${chunkedSlices.length - parsedData.clips.length} clip(s) manquants complétés par le prompt procédural (hors IA)` : '')
         );
       } else {
         throw new Error('Format de réponse non conforme');
@@ -483,7 +467,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
       );
       setSlices(chunkedSlices);
       setAnalysisSuccessMsg(
-        `⚡ Découpage en ${chunkedSlices.length} morceaux de ${chunkDuration}s avec prompts LTX 2.0 adaptés au scénario !`
+        `⚡ Découpage en ${chunkedSlices.length} morceaux de ${chunkDuration}s avec prompts LTX-2 procéduraux (IA indisponible ou réponse non conforme : prompts générés localement, sans IA).`
       );
     } finally {
       setIsAnalyzingWithAi(false);
@@ -560,7 +544,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
   const handleOpenInOrchestrator = () => {
     if (!onSendToOrchestrator || slices.length === 0) return;
     const chatPrompt =
-      `Voici mon storyboard découpé pour LTX Video 2.0 (${slices.length} clips de ${chunkDuration}s) :\n` +
+      `Voici mon storyboard découpé pour LTX-2 (${slices.length} clips de ${chunkDuration}s) :\n` +
       `Scénario : ${mainStoryConcept}\n\n` +
       `Liste des prompts par clip :\n` +
       slices.map((s) => `[Clip ${s.index} - ${s.timecode}] : ${s.ltxPrompt}`).join('\n\n') +
@@ -616,7 +600,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
 
       slices.forEach((slice) => {
         cueSheetText += `[CLIP ${String(slice.index).padStart(2, '0')}] Timecode: ${slice.timecode} (${slice.duration.toFixed(1)}s) | Énergie: ${slice.energyLevel.toUpperCase()}\n`;
-        cueSheetText += `PROMPT LTX VIDEO:\n${slice.ltxPrompt}\n\n`;
+        cueSheetText += `PROMPT LTX-2:\n${slice.ltxPrompt}\n\n`;
         cueSheetText += `${'-'.repeat(70)}\n\n`;
       });
 
@@ -627,13 +611,13 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
       zipFolder.file('LTX_PINOKIO_PROMPTS.txt', pinokioBatchText);
 
       // 5. Add LTX Director Mode Prompts (Global + Local | + Lengths Frames)
-      const globalDirectorStyle = `Cinematic 4k visual fidelity, ${LTX_THEMES[selectedTheme]?.label || 'master grade cinematic LUT'}, 24fps motion coherence, high dynamic range`;
+      const globalDirectorStyle = `Cinematic live-action look, ${LTX_THEMES[selectedTheme]?.label || 'cinematic'}, consistent color palette and lighting across clips`;
       const fps = 24;
-      let directorModeText = `# LTX VIDEO DIRECTOR MODE EXPORT (Global + Local | + Lengths Frames @24fps)\n\n`;
+      let directorModeText = `# LTX VIDEO DIRECTOR MODE EXPORT (Global + Local | + Lengths Frames @24fps, images = 8n+1)\n\n`;
       directorModeText += `GLOBAL_PROMPT: ${globalDirectorStyle}\n\n`;
       directorModeText += `${'='.repeat(70)}\n\n`;
       slices.forEach((slice) => {
-        const frameCount = Math.round(slice.duration * fps);
+        const frameCount = ltxFrameCount(slice.duration, fps);
         directorModeText += `Global: ${globalDirectorStyle} | Local: ${slice.ltxPrompt.trim()} | Frames: ${frameCount} (${slice.duration.toFixed(1)}s @ ${fps}fps) | Cue: ${slice.energyLevel.toUpperCase()} [${slice.timecode}]\n\n`;
       });
       zipFolder.file('LTX_DIRECTOR_PROMPTS.txt', directorModeText);
@@ -651,8 +635,8 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
             index: s.index,
             timecode: s.timecode,
             duration: s.duration,
-            frames_24fps: Math.round(s.duration * 24),
-            frames_25fps: Math.round(s.duration * 25),
+            frames_24fps: ltxFrameCount(s.duration, 24),
+            frames_25fps: ltxFrameCount(s.duration, 25),
             role: s.energyLevel,
             prompt: s.ltxPrompt,
             sceneDescriptionFr: s.sceneDescriptionFr,
@@ -1480,7 +1464,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
               <div className="flex items-center gap-2">
                 <Film className="h-4 w-4 text-cyan-400" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-300 font-mono">
-                  Direction Artistique &amp; Continuité Narratrice IA (LTX Video 2.0)
+                  Direction Artistique &amp; Continuité Narratrice IA (LTX-2)
                 </h4>
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed font-sans">
@@ -1588,7 +1572,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
                     <div className="flex items-center justify-between text-[11px] text-zinc-400 font-semibold">
                       <span className="flex items-center gap-1 text-amber-300">
                         <Video className="h-3 w-3" />
-                        Prompt LTX Video 2.0 (Anglais) :
+                        Prompt LTX-2 (anglais, un paragraphe) :
                       </span>
 
                       <div className="flex items-center gap-2">

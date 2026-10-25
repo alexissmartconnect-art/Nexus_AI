@@ -15,11 +15,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { PromptItem } from '../../types';
+import { H3CameraType, H3_CAMERA_TYPES } from '../../lib/promptStructures';
+import { AspectRatio, VideoEngine, buildVideoPrompt } from '../../lib/videoPromptBuilder';
 
 interface VideoPromptGeneratorWidgetProps {
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
   onSavePrompt?: (prompt: PromptItem) => void;
-  defaultEngine?: 'ltx2' | 'minimax_h3' | 'krea2' | 'kling15';
+  defaultEngine?: VideoEngine;
 }
 
 export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProps> = ({
@@ -27,55 +29,62 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   onSavePrompt,
   defaultEngine = 'ltx2',
 }) => {
-  const [engine, setEngine] = useState<'ltx2' | 'minimax_h3' | 'krea2' | 'kling15'>(defaultEngine);
-  const [subjectAction, setSubjectAction] = useState('Cyberpunk runner sprinting across rain-slicked Tokyo rooftops at night, jumping over a neon billboard');
-  const [cameraMovement, setCameraMovement] = useState('Dynamic Low-Angle Tracking Dolly Forward');
-  const [lensOptics, setLensOptics] = useState('35mm Anamorphic Lens, f/1.4 shallow depth of field, oval bokeh');
-  const [lightingVibe, setLightingVibe] = useState('Cyan and Magenta neon haze, wet reflections on asphalt, volumetric fog');
-  const [motionDynamics, setMotionDynamics] = useState('High kinetic momentum, realistic wind fluttering jacket, water droplets flying');
-  const [audioDialogue, setAudioDialogue] = useState('Heavy breathing, distant siren echoes, rain splashing on concrete');
-  const [aspectRatio, setAspectRatio] = useState('16:9');
-  const [durationSec, setDurationSec] = useState('5s');
+  const [engine, setEngine] = useState<VideoEngine>(defaultEngine);
+  const [subjectAction, setSubjectAction] = useState('A cyberpunk runner sprints across rain-slicked rooftops and leaps over a glowing neon billboard');
+  const [cameraMovement, setCameraMovement] = useState('The camera tracks forward from a low angle, keeping pace with the runner');
+  const [framing, setFraming] = useState('Low-angle wide shot on a 35mm lens with shallow depth of field, set on Tokyo rooftops at night');
+  const [lightingVibe, setLightingVibe] = useState('Cyan and magenta neon light haloes the rain, with wet reflections on the asphalt');
+  const [motionDynamics, setMotionDynamics] = useState('His jacket flutters in the wind and water droplets fly off his sleeves with every stride');
+  const [audioDialogue, setAudioDialogue] = useState('Heavy breathing, rain splashing on concrete and a distant siren');
+  const [h3Type, setH3Type] = useState<H3CameraType>('Tracking Shot');
+  const [h3Amp, setH3Amp] = useState<'small' | 'medium' | 'large'>('medium');
+  const [h3Speed, setH3Speed] = useState<'slow' | 'normal' | 'fast'>('normal');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
+  const [durationSec, setDurationSec] = useState(5);
   const [isCopied, setIsCopied] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Preset quick subjects
+  // Preset quick subjects (phrases anglaises complètes : le modèle lit des phrases, pas des mots-clés)
   const PRESET_SCENARIOS = [
     {
-      label: 'Cyberpunk Rooftop Chase',
-      subject: 'Cyberpunk runner sprinting across rain-slicked Tokyo rooftops at night, jumping over a neon billboard',
-      camera: 'Dynamic Low-Angle Tracking Dolly Forward',
-      lens: '35mm Anamorphic Lens, f/1.4 shallow depth of field, oval bokeh',
-      lighting: 'Cyan and Magenta neon haze, wet reflections on asphalt, volumetric fog',
-      motion: 'High kinetic momentum, realistic wind fluttering jacket, water droplets flying',
-      audio: 'Heavy breathing, distant siren echoes, rain splashing on concrete',
+      label: 'Poursuite sur les toits',
+      subject: 'A cyberpunk runner sprints across rain-slicked rooftops and leaps over a glowing neon billboard',
+      camera: 'The camera tracks forward from a low angle, keeping pace with the runner',
+      framing: 'Low-angle wide shot on a 35mm lens with shallow depth of field, set on Tokyo rooftops at night',
+      lighting: 'Cyan and magenta neon light haloes the rain, with wet reflections on the asphalt',
+      motion: 'His jacket flutters in the wind and water droplets fly off his sleeves with every stride',
+      audio: 'Heavy breathing, rain splashing on concrete and a distant siren',
+      h3: 'Tracking Shot' as H3CameraType,
     },
     {
-      label: 'Portrait Émotionnel 4K',
-      subject: 'Ultra close-up emotional portrait of a tired astronaut looking through helmet visor as a single tear rolls down cheek',
-      camera: 'Slow Push-In to Eyes Macro Shot',
-      lens: '85mm f/1.2 Lens with razor-sharp iris focus',
-      lighting: 'Stark Earth glow rim light, harsh sunlight reflections on gold-tinted visor glass',
-      motion: 'Subtle micro-expressions, pupil dilation, trembling lip',
-      audio: 'Muffled radio crackle, oxygen respirator heartbeat sound',
+      label: 'Portrait émotionnel',
+      subject: 'A tired astronaut looks through the helmet visor as a single tear rolls down her cheek',
+      camera: 'The camera pushes in slowly toward her eyes',
+      framing: 'Extreme close-up on an 85mm lens with a razor-thin focal plane on her iris',
+      lighting: 'Cold Earth glow rims her face while harsh sunlight reflects off the gold-tinted visor',
+      motion: 'Her lower lip trembles and her pupils widen as she exhales',
+      audio: 'Muffled radio crackle and the steady rhythm of a respirator',
+      h3: 'Push In' as H3CameraType,
     },
     {
-      label: 'Vol FPV Canyon Glaciaire',
-      subject: 'High-speed FPV drone diving through narrow icy glacial crevasses with exploding powder snow',
-      camera: 'High-Speed FPV Drone Dive with 180° Barrel Roll',
-      lens: '18mm Ultra-Wide Angle Cinema Glass with zero distortion',
-      lighting: 'Blinding glacial sun rays refracting through translucent blue ice stalactites',
-      motion: 'Supersonic velocity, turbulent aerodynamic snow vortices',
-      audio: 'Howling alpine blizzard winds, deep glacial rumbling vibrations',
+      label: 'Vol FPV glaciaire',
+      subject: 'An FPV drone dives through a narrow icy crevasse, kicking up powder snow along the walls',
+      camera: 'The camera dives forward and performs one fast barrel roll',
+      framing: 'Ultra-wide first-person view from the drone, deep inside a blue glacial canyon',
+      lighting: 'Low sun rays refract through translucent blue ice, throwing bright streaks across the walls',
+      motion: 'Powder snow spirals in the drone wake and the walls blur past at high speed',
+      audio: 'Howling alpine wind and the high whine of the drone motors',
+      h3: 'POV' as H3CameraType,
     },
     {
-      label: 'Éclosion Fleur Bioluminescente',
-      subject: 'Alien bioluminescent orchid blooming in an enchanted twilight rainforest, emitting glowing spores into air',
-      camera: 'Smooth 360° Circular Macro Orbit',
-      lens: '100mm Macro Probe Lens, extreme optical magnification',
-      lighting: 'Deep violet bioluminescence, pulsating emerald veins, soft god rays through canopy',
-      motion: 'Hypnotic organic unfolding, floating glowing spore particles with fluid physics',
-      audio: 'Soft organic chime hum, gentle night crickets, ambient spore resonance',
+      label: 'Orchidée bioluminescente',
+      subject: 'A bioluminescent orchid slowly unfolds its petals and releases glowing spores into the air',
+      camera: 'The camera orbits the flower in a smooth half circle',
+      framing: 'Macro close-up on a 100mm lens in an enchanted twilight rainforest',
+      lighting: 'Deep violet light pulses along emerald veins in the petals while soft rays filter through the canopy',
+      motion: 'The petals open in gentle waves and the spores drift upward in slow spirals',
+      audio: 'Soft crickets and a faint chime that swells as the petals open',
+      h3: 'Arc Shot' as H3CameraType,
     },
   ];
 
@@ -83,46 +92,30 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const handleApplyPreset = (sc: typeof PRESET_SCENARIOS[0]) => {
     setSubjectAction(sc.subject);
     setCameraMovement(sc.camera);
-    setLensOptics(sc.lens);
+    setFraming(sc.framing);
     setLightingVibe(sc.lighting);
     setMotionDynamics(sc.motion);
     setAudioDialogue(sc.audio);
+    setH3Type(sc.h3);
   };
 
-  // Compile formatted prompt based on selected engine
-  const generatedPrompt = React.useMemo(() => {
-    if (engine === 'ltx2') {
-      return `[LTX Video 2.0 - Cinema Master Prompt]
-[Subject & Action]: ${subjectAction}
-[Camera Motion]: ${cameraMovement}, perfectly stabilized gimbal motion, no jitter
-[Optics & Framing]: ${lensOptics}, cinematic composition, 4K resolution, 24fps filmic shutter
-[Lighting & Color]: ${lightingVibe}, professional color grade (Arri Alexa LUT)
-[Physics & Dynamics]: ${motionDynamics}, authentic mass and momentum
-[Audio Stems & Sound FX]: Ambient: ${audioDialogue}
-[Format]: Aspect Ratio: ${aspectRatio} | Duration: ${durationSec} | Quality: Photorealistic 8K, Master Grade`;
-    }
-
-    if (engine === 'minimax_h3') {
-      return `MiniMax Video-01 (Hailuo H3 High Motion):
-Cinematic 4K scene. ${subjectAction}.
-Camera movement: ${cameraMovement}.
-Visual aesthetics: ${lensOptics}, ${lightingVibe}.
-Physics: ${motionDynamics}, natural fluid motion, hyper-realistic skin textures and micro-expressions, zero distortion, smooth 60fps rendering.
-Aspect ratio: ${aspectRatio}.`;
-    }
-
-    if (engine === 'krea2') {
-      return `Krea 2.0 Realtime Video Generation:
-Prompt: ${subjectAction}, ${cameraMovement}, shot on ${lensOptics}.
-Atmosphere: ${lightingVibe}.
-Motion vector: ${motionDynamics}, seamless frame blending, high temporal coherence.
-Render settings: 4k resolution, high dynamic range HDR10+, masterpiece.`;
-    }
-
-    // Kling 1.5 HD
-    return `Kling 1.5 HD Video:
-${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics} --lighting ${lightingVibe} --motion ${motionDynamics} --ar ${aspectRatio} --quality high --motion-score 8.5`;
-  }, [engine, subjectAction, cameraMovement, lensOptics, lightingVibe, motionDynamics, audioDialogue, aspectRatio, durationSec]);
+  // Prompt composé selon la structure officielle du moteur (voir src/lib/promptStructures.ts)
+  const built = React.useMemo(
+    () =>
+      buildVideoPrompt(engine, {
+        framing,
+        subjectAction,
+        lighting: lightingVibe,
+        motion: motionDynamics,
+        camera: cameraMovement,
+        h3Camera: { type: h3Type, amplitude: h3Amp, speed: h3Speed },
+        audio: audioDialogue,
+        durationSec,
+        aspectRatio,
+      }),
+    [engine, framing, subjectAction, lightingVibe, motionDynamics, cameraMovement, h3Type, h3Amp, h3Speed, audioDialogue, durationSec, aspectRatio],
+  );
+  const generatedPrompt = built.text;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(generatedPrompt);
@@ -135,8 +128,8 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
     const newItem: PromptItem = {
       id: `p_gen_video_${Date.now()}`,
       cat: 'video',
-      title: `Prompt ${engine.toUpperCase()} - ${subjectAction.slice(0, 30)}...`,
-      model: engine === 'ltx2' ? 'LTX Video 2.0' : engine === 'minimax_h3' ? 'MiniMax Hailuo H3' : engine === 'krea2' ? 'Krea 2.0' : 'Kling 1.5 HD',
+      title: `Prompt ${engine === 'minimax_h3' ? 'MINIMAX H3' : engine.toUpperCase()} - ${subjectAction.slice(0, 30)}...`,
+      model: engine === 'ltx2' ? 'LTX-2.3 (Lightricks)' : engine === 'minimax_h3' ? 'MiniMax H3 (Hailuo 3.0)' : engine === 'krea' ? 'Krea 2 / Realtime 14B' : 'Kling 4.0',
       text: generatedPrompt,
       isCustom: true,
       color: 'rose',
@@ -160,11 +153,11 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
             <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
               <span>Générateur &amp; Calibreur Vidéo IA</span>
               <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-bold border border-rose-500/30">
-                LTX-2 • MiniMax H3 • Krea 2
+                LTX-2 • MiniMax H3 • Kling • Krea
               </span>
             </h3>
             <p className="text-xs text-zinc-400">
-              Formulation cinématographique avancée (mouvements caméra, optiques réelles, physique dynamique et stems audio).
+              Prompts composés selon la structure officielle de chaque moteur (phrases anglaises complètes, caméra, lumière, audio).
             </p>
           </div>
         </div>
@@ -179,7 +172,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            🎬 LTX-2 (2.0)
+            🎬 LTX-2.3
           </button>
           <button
             onClick={() => setEngine('minimax_h3')}
@@ -192,24 +185,24 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
             🌪️ MiniMax H3
           </button>
           <button
-            onClick={() => setEngine('krea2')}
+            onClick={() => setEngine('krea')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              engine === 'krea2'
+              engine === 'krea'
                 ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            ⚡ Krea 2
+            ⚡ Krea
           </button>
           <button
-            onClick={() => setEngine('kling15')}
+            onClick={() => setEngine('kling')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              engine === 'kling15'
+              engine === 'kling'
                 ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md'
                 : 'text-zinc-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            🎥 Kling 1.5 HD
+            🎥 Kling 4.0
           </button>
         </div>
       </div>
@@ -218,7 +211,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-zinc-400 flex items-center gap-1.5">
           <Zap className="h-3.5 w-3.5 text-amber-400" />
-          <span>Modèles de scènes cinématographiques pré-calibrés :</span>
+          <span>Scènes d'exemple :</span>
         </label>
         <div className="flex flex-wrap gap-2">
           {PRESET_SCENARIOS.map((sc, idx) => (
@@ -239,7 +232,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         <div className="md:col-span-2 space-y-1.5">
           <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
             <Eye className="h-3.5 w-3.5 text-rose-400" />
-            <span>Sujet principal &amp; Action physique exacte</span>
+            <span>Sujet et action (une phrase en anglais)</span>
           </label>
           <textarea
             value={subjectAction}
@@ -254,26 +247,40 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         <div className="space-y-1.5">
           <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
             <Camera className="h-3.5 w-3.5 text-pink-400" />
-            <span>Mouvement de Caméra &amp; Stabilisation</span>
+            <span>{engine === 'minimax_h3' ? 'Caméra H3 (type, amplitude, vitesse)' : 'Mouvement de caméra (une phrase en anglais)'}</span>
           </label>
-          <input
-            type="text"
-            value={cameraMovement}
-            onChange={(e) => setCameraMovement(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
-          />
+          {engine === 'minimax_h3' ? (
+            <div className="grid grid-cols-3 gap-2">
+              <select value={h3Type} onChange={(e) => setH3Type(e.target.value as H3CameraType)} className="rounded-xl border border-white/10 bg-black/40 px-2 py-2 text-white focus:outline-none focus:border-amber-500">
+                {H3_CAMERA_TYPES.map((t) => (<option key={t} value={t}>{t}</option>))}
+              </select>
+              <select value={h3Amp} onChange={(e) => setH3Amp(e.target.value as 'small' | 'medium' | 'large')} className="rounded-xl border border-white/10 bg-black/40 px-2 py-2 text-white focus:outline-none focus:border-amber-500">
+                <option value="small">small</option><option value="medium">medium</option><option value="large">large</option>
+              </select>
+              <select value={h3Speed} onChange={(e) => setH3Speed(e.target.value as 'slow' | 'normal' | 'fast')} className="rounded-xl border border-white/10 bg-black/40 px-2 py-2 text-white focus:outline-none focus:border-amber-500">
+                <option value="slow">slow</option><option value="normal">normal</option><option value="fast">fast</option>
+              </select>
+            </div>
+          ) : (
+            <input
+              type="text"
+              value={cameraMovement}
+              onChange={(e) => setCameraMovement(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
+            />
+          )}
         </div>
 
         {/* Optics & Framing */}
         <div className="space-y-1.5">
           <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
             <Sliders className="h-3.5 w-3.5 text-cyan-400" />
-            <span>Optique, Focale &amp; Profondeur de Champ</span>
+            <span>Cadrage, focale et décor (une phrase en anglais)</span>
           </label>
           <input
             type="text"
-            value={lensOptics}
-            onChange={(e) => setLensOptics(e.target.value)}
+            value={framing}
+            onChange={(e) => setFraming(e.target.value)}
             className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500"
           />
         </div>
@@ -282,7 +289,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         <div className="space-y-1.5">
           <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
             <Sun className="h-3.5 w-3.5 text-amber-400" />
-            <span>Éclairage, Ambiance &amp; Colorimétrie</span>
+            <span>Éclairage et ambiance (une phrase en anglais)</span>
           </label>
           <input
             type="text"
@@ -296,7 +303,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         <div className="space-y-1.5">
           <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-            <span>Physique, Vitesse &amp; Dynamique</span>
+            <span>Dynamique : physique, vitesse, expressions</span>
           </label>
           <input
             type="text"
@@ -307,11 +314,11 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         </div>
 
         {/* Audio / Stems (LTX-2 Native) */}
-        {engine === 'ltx2' && (
+        {engine !== 'krea' && (
           <div className="md:col-span-2 space-y-1.5">
             <label className="font-semibold text-zinc-300 flex items-center gap-1.5">
               <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Audio Stems &amp; Sons d'ambiance intégrés (Moteur LTX-2)</span>
+              <span>Audio : ambiance et bruitages (LTX-2, H3 et Kling génèrent le son)</span>
             </label>
             <input
               type="text"
@@ -324,11 +331,27 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <label className="flex items-center gap-1.5 text-zinc-300">
+          <span>Durée</span>
+          <select value={durationSec} onChange={(e) => setDurationSec(Number(e.target.value))} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
+            {[5, 6, 8, 10, 12, 15].map((d) => (<option key={d} value={d}>{d} s</option>))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-zinc-300">
+          <span>Ratio</span>
+          <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as AspectRatio)} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
+            <option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option>
+          </select>
+        </label>
+        <span className="text-zinc-400">Réglages à saisir dans l'outil : {built.settings}</span>
+      </div>
+
       {/* Generated Result Output */}
       <div className="space-y-2 pt-2 border-t border-white/10">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
-            <span>✨ Prompt Calibré Prêt pour {engine.toUpperCase()}</span>
+            <span>✨ Prompt prêt pour {engine === 'minimax_h3' ? 'MINIMAX H3' : engine === 'krea' ? 'KREA' : engine.toUpperCase()}</span>
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -364,6 +387,15 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
         <div className="rounded-xl border border-white/15 bg-black/60 p-3.5 font-mono text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap selection:bg-rose-500/30 selection:text-white">
           {generatedPrompt}
         </div>
+        {(built.check.errors.length > 0 || built.check.warnings.length > 0) && (
+          <ul className="text-[11px] space-y-0.5">
+            {built.check.errors.map((m) => (<li key={m} className="text-red-300">⛔ {m}</li>))}
+            {built.check.warnings.map((m) => (<li key={m} className="text-amber-300">⚠️ {m}</li>))}
+          </ul>
+        )}
+        {built.check.ok && built.check.warnings.length === 0 && (
+          <p className="text-[11px] text-emerald-300">✅ Structure vérifiée (format officiel du moteur).</p>
+        )}
       </div>
     </div>
   );
