@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
-import { idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth.ts';
+import { getVerifiedUid, idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth.ts';
+import { isProductionMode } from '../runtime/mode.ts';
 
 export interface StoredApiKeyItem {
   id: string;
@@ -118,20 +119,59 @@ export function mergeStoredApiKeys(
   return Array.from(slotMap.values());
 }
 
+/** Plafond du cache mémoire (clés déchiffrées) : les comptes les moins récents sont évincés. */
+const MEMORY_STORE_MAX = 200;
 const memoryStore = new Map<string, AccountVaultRecord>();
+
+function rememberRecord(uid: string, record: AccountVaultRecord): void {
+  memoryStore.delete(uid);
+  memoryStore.set(uid, record);
+  while (memoryStore.size > MEMORY_STORE_MAX) {
+    const oldest = memoryStore.keys().next().value;
+    if (oldest === undefined) break;
+    memoryStore.delete(oldest);
+  }
+}
+
+/** Copie profonde : un appelant ne doit jamais pouvoir muter l'enregistrement mis en cache. */
+function cloneRecord(record: AccountVaultRecord): AccountVaultRecord {
+  return structuredClone(record);
+}
 
 function getVaultDir(): string {
   return process.env.ACCOUNT_VAULT_DIR?.trim() || path.join(process.cwd(), '.data', 'accounts');
 }
 
+/** Longueur minimale du secret en production (un secret court se devine par force brute sur un fichier volé). */
+export const MIN_PROD_VAULT_SECRET_LENGTH = 24;
+
 export class VaultSecretMissingError extends Error {
   readonly code = 'VAULT_SECRET_MISSING';
-  constructor() {
+  constructor(reason: 'missing' | 'too-short' = 'missing') {
     super(
-      "Coffre de comptes indisponible : ACCOUNT_VAULT_SECRET (ou APP_API_KEY) n'est pas défini. " +
-        'Définissez un secret long et aléatoire (ex. `openssl rand -base64 48`) et redémarrez le serveur.'
+      (reason === 'too-short'
+        ? `Coffre de comptes indisponible : ACCOUNT_VAULT_SECRET est trop court (minimum ${MIN_PROD_VAULT_SECRET_LENGTH} caractères). `
+        : "Coffre de comptes indisponible : ACCOUNT_VAULT_SECRET n'est pas défini. ") +
+        'Définissez un secret long et aléatoire (ex. `openssl rand -base64 48`), puis redémarrez le serveur. Ne le changez jamais ensuite.'
     );
     this.name = 'VaultSecretMissingError';
+  }
+}
+
+/**
+ * Le fichier du coffre existe mais ne peut pas être déchiffré : ACCOUNT_VAULT_SECRET a changé,
+ * ou le fichier est corrompu / falsifié / appartient à un autre compte.
+ * On NE répond PAS « coffre vide » et on n'écrase RIEN : l'ancien secret permet encore de tout récupérer.
+ */
+export class VaultUnreadableError extends Error {
+  readonly code = 'VAULT_UNREADABLE';
+  constructor() {
+    super(
+      'Le coffre de ce compte ne peut pas être déchiffré : ACCOUNT_VAULT_SECRET a changé depuis l’enregistrement, ' +
+        'ou le fichier est corrompu. Remettez le secret d’origine pour retrouver vos clés (rien n’a été écrasé). ' +
+        'Sinon, réinitialisez le coffre (DELETE /api/account/state) et ressaisissez vos clés.'
+    );
+    this.name = 'VaultUnreadableError';
   }
 }
 
@@ -155,7 +195,7 @@ function getOrCreateDevSecret(): string {
   if (!secret) {
     secret = crypto.randomBytes(48).toString('base64');
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       fs.writeFileSync(file, secret, { mode: 0o600 });
     } catch {
       // Dossier en lecture seule : le secret reste valable pour ce processus (cache mémoire).
@@ -165,73 +205,163 @@ function getOrCreateDevSecret(): string {
   return secret;
 }
 
-/** Jamais de secret codé en dur : en production, l'absence de secret est une erreur explicite. */
+/**
+ * Jamais de secret codé en dur, et jamais APP_API_KEY (clé de scripts, partagée et susceptible
+ * d'être tournée : la réutiliser rendrait tous les coffres illisibles). En production, le secret
+ * est obligatoire.
+ */
 export function getVaultSecret(): string {
-  const configured = process.env.ACCOUNT_VAULT_SECRET?.trim() || process.env.APP_API_KEY?.trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') throw new VaultSecretMissingError();
-  return getOrCreateDevSecret();
+  const configured = process.env.ACCOUNT_VAULT_SECRET?.trim();
+  if (isProductionMode()) {
+    if (!configured) throw new VaultSecretMissingError('missing');
+    if (configured.length < MIN_PROD_VAULT_SECRET_LENGTH) throw new VaultSecretMissingError('too-short');
+    return configured;
+  }
+  return configured || getOrCreateDevSecret();
 }
 
+/** Clé AES par compte : HKDF-SHA256(secret, info = uid). Rapide (le secret est déjà à forte entropie) et distincte par uid. */
 function deriveKey(uid: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(getVaultSecret(), 'utf8'), Buffer.from('nexus-account-vault-v2'), Buffer.from(`key:${uid}`), 32),
+  );
+}
+
+/** Ancienne dérivation (v1), conservée uniquement pour migrer les fichiers existants. */
+function deriveLegacyKey(uid: string): Buffer {
   return crypto.scryptSync(getVaultSecret(), `nexus-account-vault:${uid}`, 32);
 }
 
+/**
+ * Nom de fichier = HMAC(secret, uid) : non prédictible sans le secret (l'ancien sha256(uid)
+ * permettait de savoir quel fichier appartient à quel compte à partir d'un simple uid),
+ * toujours de la forme [0-9a-f]{64} : aucune traversée de chemin possible via l'uid.
+ */
 function getFilePathForUid(uid: string): string {
+  const name = crypto.createHmac('sha256', getVaultSecret()).update(`nexus-vault-file:${uid}`).digest('hex');
+  return path.join(getVaultDir(), `${name}.enc.json`);
+}
+
+function getLegacyFilePathForUid(uid: string): string {
   const hash = crypto.createHash('sha256').update(uid).digest('hex');
   return path.join(getVaultDir(), `${hash}.enc.json`);
 }
 
-function readRecordFromDisk(uid: string): AccountVaultRecord | null {
-  const filePath = getFilePathForUid(uid);
-  if (!fs.existsSync(filePath)) return null;
-  // Hors du try : un secret manquant doit remonter, pas ressembler à « coffre vide ».
-  const key = deriveKey(uid);
+function aadFor(uid: string): Buffer {
+  return Buffer.from(`nexus-vault:v2:${uid}`, 'utf8');
+}
+
+function decryptFile(filePath: string, uid: string, legacy: boolean): AccountVaultRecord {
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { iv?: string; tag?: string; ciphertext?: string };
+  if (!raw?.iv || !raw?.tag || !raw?.ciphertext) throw new VaultUnreadableError();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', legacy ? deriveLegacyKey(uid) : deriveKey(uid), Buffer.from(raw.iv, 'base64'));
+  if (!legacy) decipher.setAAD(aadFor(uid));
+  decipher.setAuthTag(Buffer.from(raw.tag, 'base64'));
+  const decrypted = Buffer.concat([decipher.update(Buffer.from(raw.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+  const parsed = JSON.parse(decrypted) as AccountVaultRecord;
+  if (!parsed || parsed.uid !== uid) throw new VaultUnreadableError();
+  return parsed;
+}
+
+const CANARY_FILE = '.vault-check';
+const CANARY_TEXT = 'nexus-vault-canary-v1';
+let canaryVerified: { dir: string; secret: string } | null = null;
+
+/**
+ * Le nom de fichier d'un compte dépend du secret : si ACCOUNT_VAULT_SECRET change, aucun fichier n'est
+ * retrouvé et le coffre aurait l'air VIDE (puis serait recréé à côté, ancien fichier orphelin).
+ * Un fichier témoin chiffré avec le secret courant détecte ce cas : erreur claire, rien n'est écrit.
+ */
+function assertSecretMatchesVault(create: boolean): void {
+  const dir = getVaultDir();
+  const secret = getVaultSecret();
+  if (canaryVerified?.dir === dir && canaryVerified.secret === secret) return;
+  const file = path.join(dir, CANARY_FILE);
+  const key = deriveKey('__canary__');
+  const aad = Buffer.from('nexus-vault:canary', 'utf8');
+  if (fs.existsSync(file)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { iv: string; tag: string; ciphertext: string };
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(raw.iv, 'base64'));
+      decipher.setAAD(aad);
+      decipher.setAuthTag(Buffer.from(raw.tag, 'base64'));
+      const text = Buffer.concat([decipher.update(Buffer.from(raw.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+      if (text !== CANARY_TEXT) throw new Error('canary');
+    } catch {
+      throw new VaultUnreadableError();
+    }
+    canaryVerified = { dir, secret };
+    return;
+  }
+  if (!create) return;
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-      iv?: string;
-      tag?: string;
-      ciphertext?: string;
-    };
-    if (!raw?.iv || !raw?.tag || !raw?.ciphertext) return null;
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      key,
-      Buffer.from(raw.iv, 'base64')
-    );
-    decipher.setAuthTag(Buffer.from(raw.tag, 'base64'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(raw.ciphertext, 'base64')),
-      decipher.final(),
-    ]).toString('utf8');
-    const parsed = JSON.parse(decrypted) as AccountVaultRecord;
-    if (!parsed || parsed.uid !== uid) return null;
-    return parsed;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(aad);
+    const ciphertext = Buffer.concat([cipher.update(CANARY_TEXT, 'utf8'), cipher.final()]);
+    const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    canaryVerified = { dir, secret };
   } catch {
-    return null;
+    // Dossier en lecture seule : le cache mémoire prend le relais (déjà signalé à l'écriture).
   }
 }
 
-function writeRecordToDisk(record: AccountVaultRecord): void {
+function readRecordFromDisk(uid: string): AccountVaultRecord | null {
+  // Hors des try : un secret manquant ou changé doit remonter, pas ressembler à « coffre vide ».
+  assertSecretMatchesVault(false);
+  const filePath = getFilePathForUid(uid);
+  if (fs.existsSync(filePath)) {
+    try {
+      return decryptFile(filePath, uid, false);
+    } catch (err) {
+      if (err instanceof VaultSecretMissingError) throw err;
+      throw new VaultUnreadableError();
+    }
+  }
+  const legacyPath = getLegacyFilePathForUid(uid);
+  if (fs.existsSync(legacyPath)) {
+    let record: AccountVaultRecord;
+    try {
+      record = decryptFile(legacyPath, uid, true);
+    } catch {
+      throw new VaultUnreadableError();
+    }
+    // Migration : réécriture au format v2 puis suppression de l'ancien fichier.
+    if (writeRecordToDisk(record)) {
+      try { fs.unlinkSync(legacyPath); } catch { /* sera réessayé à la prochaine lecture */ }
+    }
+    return record;
+  }
+  return null;
+}
+
+function writeRecordToDisk(record: AccountVaultRecord): boolean {
   // Hors du try : sans secret on refuse d'enregistrer, au lieu de chiffrer avec une valeur connue.
+  assertSecretMatchesVault(true);
   const key = deriveKey(record.uid);
+  const target = getFilePathForUid(record.uid);
   try {
     const dir = getVaultDir();
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(aadFor(record.uid));
     const plaintext = Buffer.from(JSON.stringify(record), 'utf8');
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const tag = cipher.getAuthTag();
-    const payload = {
-      v: 1,
-      iv: iv.toString('base64'),
-      tag: tag.toString('base64'),
-      ciphertext: ciphertext.toString('base64'),
-    };
-    fs.writeFileSync(getFilePathForUid(record.uid), JSON.stringify(payload), { mode: 0o600 });
+    const payload = { v: 2, iv: iv.toString('base64'), tag: tag.toString('base64'), ciphertext: ciphertext.toString('base64') };
+    // Écriture atomique : un crash au milieu ne laisse jamais un coffre tronqué (donc « illisible »).
+    const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+    fs.renameSync(tmp, target);
+    return true;
   } catch {
     // En environnement read-only, le cache mémoire prend le relais sans faire échouer la requête.
+    console.error('[vault] écriture disque impossible : les clés ne survivront pas à un redémarrage (dossier en lecture seule ?).');
+    return false;
   }
 }
 
@@ -243,52 +373,48 @@ function sanitizeUid(rawUid: unknown): string | null {
   return trimmed;
 }
 
+/**
+ * Identité du compte : uniquement un Firebase ID token dont la signature a été vérifiée.
+ * Jamais le body, la query ni un en-tête libre en production. Les raccourcis non vérifiés
+ * (JWT décodé sans signature, x-account-uid…) n'existent qu'en développement/test explicite.
+ */
 export async function resolveAuthenticatedUid(req: Request): Promise<string | null> {
+  const already = getVerifiedUid(req);
+  if (already) return sanitizeUid(already);
   const token = idTokenCandidateOf(req);
   if (token) {
     const verified = await verifyFirebaseIdToken(token);
-    if (verified?.sub) {
-      return sanitizeUid(verified.sub);
-    }
-    const isProd = process.env.NODE_ENV === 'production';
-    const forceVerify = process.env.FIREBASE_FORCE_VERIFY === 'true';
-    if (!isProd && !forceVerify) {
-      const parts = token.split('.');
-      if (parts.length === 3) {
-        try {
-          const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-            sub?: string;
-            user_id?: string;
-          };
-          const fallbackSub = sanitizeUid(claims?.sub || claims?.user_id);
-          if (fallbackSub) return fallbackSub;
-        } catch {}
-      }
-    }
+    if (verified?.sub) return sanitizeUid(verified.sub);
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const forceVerify = process.env.FIREBASE_FORCE_VERIFY === 'true';
-  if (!isProd && !forceVerify) {
-    const headerUid = sanitizeUid(req.headers?.['x-account-uid'] ?? req.headers?.['x-user-uid']);
-    if (headerUid) return headerUid;
-    const bodyObj = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
-    const bodyUid = sanitizeUid(bodyObj?.uid);
-    if (bodyUid) return bodyUid;
-    const queryUid = sanitizeUid((req.query as Record<string, unknown> | undefined)?.uid);
-    if (queryUid) return queryUid;
-  }
+  const allowUnverified = !isProductionMode() && process.env.FIREBASE_FORCE_VERIFY !== 'true';
+  if (!allowUnverified) return null;
 
-  return null;
+  if (token) {
+    const parts = token.split('.');
+    if (parts.length === 3) {
+      try {
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { sub?: string; user_id?: string };
+        const fallbackSub = sanitizeUid(claims?.sub || claims?.user_id);
+        if (fallbackSub) return fallbackSub;
+      } catch { /* token illisible : on essaie les en-têtes de développement */ }
+    }
+  }
+  const headerUid = sanitizeUid(req.headers?.['x-account-uid'] ?? req.headers?.['x-user-uid']);
+  if (headerUid) return headerUid;
+  const bodyObj = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  const bodyUid = sanitizeUid(bodyObj?.uid);
+  if (bodyUid) return bodyUid;
+  return sanitizeUid((req.query as Record<string, unknown> | undefined)?.uid);
 }
 
 export function getAccountState(uid: string): AccountVaultRecord {
   const cached = memoryStore.get(uid);
-  if (cached) return cached;
+  if (cached) return cloneRecord(cached);
   const disk = readRecordFromDisk(uid);
   if (disk) {
-    memoryStore.set(uid, disk);
-    return disk;
+    rememberRecord(uid, disk);
+    return cloneRecord(disk);
   }
   const empty: AccountVaultRecord = {
     uid,
@@ -323,16 +449,15 @@ export function saveAccountState(
     settings: nextSettings,
   };
   writeRecordToDisk(updated);
-  memoryStore.set(uid, updated);
-  return updated;
+  rememberRecord(uid, updated);
+  return cloneRecord(updated);
 }
 
 export function deleteAccountState(uid: string): boolean {
   memoryStore.delete(uid);
   try {
-    const filePath = getFilePathForUid(uid);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    for (const filePath of [getFilePathForUid(uid), getLegacyFilePathForUid(uid)]) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
     return true;
   } catch {
@@ -342,6 +467,7 @@ export function deleteAccountState(uid: string): boolean {
 
 export function clearAccountMemoryStoreForTests(): void {
   memoryStore.clear();
+  canaryVerified = null;
 }
 
 export function getAccountApiKeysMap(uid: string): Record<string, string> {
@@ -364,7 +490,13 @@ export function getAccountApiKeysMap(uid: string): Record<string, string> {
 export async function resolveRequestAccountKeys(req?: Request): Promise<Record<string, string>> {
   if (!req) return {};
   const uid = await resolveAuthenticatedUid(req);
-  return uid ? getAccountApiKeysMap(uid) : {};
+  if (!uid) return {};
+  try {
+    return getAccountApiKeysMap(uid);
+  } catch (err) {
+    if (err instanceof VaultSecretMissingError || err instanceof VaultUnreadableError) return {};
+    throw err;
+  }
 }
 
 export async function resolveRequestAccountContext(req: Request): Promise<{
@@ -376,21 +508,28 @@ export async function resolveRequestAccountContext(req: Request): Promise<{
   if (!uid) {
     return { uid: null, apiKeys: {}, settings: {} };
   }
-  const state = getAccountState(uid);
-  return {
-    uid,
-    apiKeys: getAccountApiKeysMap(uid),
-    settings: state.settings || {},
-  };
+  try {
+    const state = getAccountState(uid);
+    return { uid, apiKeys: getAccountApiKeysMap(uid), settings: state.settings || {} };
+  } catch (err) {
+    if (err instanceof VaultSecretMissingError || err instanceof VaultUnreadableError) {
+      return { uid, apiKeys: {}, settings: {} };
+    }
+    throw err;
+  }
 }
 
 /** Erreur réelle et claire (503 si le secret du coffre manque), jamais un faux succès. */
 export function sendVaultError(res: Response, err: unknown): void {
-  if (err instanceof VaultSecretMissingError) {
+  if (err instanceof VaultSecretMissingError || err instanceof VaultUnreadableError) {
     res.status(503).json({ ok: false, code: err.code, error: err.message });
     return;
   }
-  res.status(500).json({ ok: false, error: `Coffre de comptes : ${(err as Error)?.message || 'erreur interne'}` });
+  console.error('[vault] erreur interne :', (err as Error)?.message);
+  res.status(500).json({
+    ok: false,
+    error: isProductionMode() ? 'Coffre de comptes : erreur interne.' : `Coffre de comptes : ${(err as Error)?.message || 'erreur interne'}`,
+  });
 }
 
 export function registerAccountRoutes(app: Express): void {
@@ -457,7 +596,10 @@ export function registerAccountRoutes(app: Express): void {
       res.status(401).json({ ok: false, error: 'Authentification du compte requise.' });
       return;
     }
-    deleteAccountState(uid);
+    if (!deleteAccountState(uid)) {
+      res.status(500).json({ ok: false, error: 'Coffre de comptes : suppression impossible.' });
+      return;
+    }
     res.json({ ok: true, uid });
   });
 }
