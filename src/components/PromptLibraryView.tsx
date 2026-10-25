@@ -336,7 +336,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
             <code className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-mono text-xs border border-amber-500/30">
               [VARIABLES]
             </code>{' '}
-            pour Suno AI (rendu humain &amp; organique), Vidéo (LTX/MiniMax), Code, Rédaction et Stratégie.
+            pour Suno / Udio, Vidéo (LTX-2 / MiniMax H3 / Kling / Krea), Code, Rédaction et Stratégie.
           </p>
         </div>
 
@@ -350,7 +350,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
             }`}
           >
             <Film className="h-4 w-4 text-rose-400" />
-            <span>🎬 Générateur Vidéo (LTX-2 / MiniMax / Krea)</span>
+            <span>🎬 Générateur Vidéo (LTX-2 / MiniMax H3 / Kling / Krea)</span>
           </button>
           <button
             onClick={() => setIsWangpModalOpen(true)}
@@ -391,15 +391,14 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-bold text-white">
-                    Guide Suno AI v6 : Masterisation Studio 48kHz, Multi-Stems &amp; Paroles 100% Organiques
+                    Guide Suno v6 : pack Title / Style / Exclude Styles / Lyrics
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold border border-amber-500/30">
-                    Suno v6 &amp; Udio Master
+                    Suno v6 &amp; Udio
                   </span>
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed max-w-4xl">
-                  Pour exploiter toute la puissance du moteur audio <strong>Suno v6</strong> (stéréo binaurale, séparation des pistes stems, console Neve/SSL) : configurez le <strong>Custom Mode v6</strong> en combinant votre <em>Thème</em>, votre <em>Artiste de référence</em>, la <em>Clé / BPM</em> et votre <em>Genre</em>. Le prompt génère des métatags de production précis <code className="text-amber-300 font-mono font-bold">[Intro: 84 BPM, Key of Dm]</code>, des respirations naturelles <code className="text-amber-300 font-mono font-bold">(breath)</code>, des ad-libs et un Style Prompt en anglais pur acoustique.
-                </p>
+                  Suno v6 en mode <strong>Custom</strong> : le champ <strong>Style of Music</strong> (1 000 caractères, 100–300 suffisent) reçoit le genre, l'ambiance, la voix, 2–3 instruments et le tempo ; <strong>Exclude Styles</strong> écarte ce qu'on ne veut pas ; les <strong>Lyrics</strong> portent la structure avec des balises seules sur leur ligne, comme <code className="text-amber-300 font-mono font-bold">[Verse 1]</code> ou <code className="text-amber-300 font-mono font-bold">[Chorus]</code>. Pas de nom d'artiste, pas de tempo ni de tonalité dans les balises. Les balises guident le modèle sans le commander.</p>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
@@ -412,21 +411,21 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                     className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-3.5 py-1.5 text-xs font-bold text-black shadow-md shadow-amber-500/20 hover:from-amber-400 hover:to-amber-500 active:scale-95 transition-all cursor-pointer"
                   >
                     <Music className="h-3.5 w-3.5 text-black" />
-                    <span>🎵 Configurer le Morceau Suno v6 (Thème, Artiste &amp; Clé/BPM)</span>
+                    <span>🎵 Configurer le Morceau Suno v6 (Thème, Genre &amp; Tempo)</span>
                   </button>
 
                   <div className="hidden sm:flex flex-wrap gap-1.5 text-[10px]">
                     <span className="px-2 py-1 rounded-md bg-white/5 text-zinc-300 border border-white/10">
-                      🎛️ Audio 48kHz &amp; Stems
+                      🎛️ Style 1 000 car. max
                     </span>
                     <span className="px-2 py-1 rounded-md bg-white/5 text-zinc-300 border border-white/10">
-                      🎤 Voix intimiste &amp; respirations
+                      🎤 Voices &amp; stems (Get Stems)
                     </span>
                     <span className="px-2 py-1 rounded-md bg-white/5 text-zinc-300 border border-white/10">
-                      🥁 Console Neve / SSL
+                      🏷️ Balises seules sur leur ligne
                     </span>
                     <span className="px-2 py-1 rounded-md bg-white/5 text-zinc-300 border border-white/10">
-                      🚫 Anti-Robotique
+                      🚫 Exclude Styles
                     </span>
                   </div>
                 </div>
