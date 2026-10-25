@@ -8,6 +8,7 @@
  */
 import type { Express, Request, Response } from 'express';
 import { idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
+import { probeAllProviders } from './providerProbe';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { registerMcpRoutes } from '../mcp/routes';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
@@ -476,6 +477,31 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Statut de quota indisponible.' });
+    }
+  });
+
+  // Diagnostic ADMIN : une minuscule requête réelle par clé serveur configurée. Jamais de clé dans la réponse.
+  app.get('/api/health/providers', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isServerAdminUser(req)) return res.status(403).json({ error: 'Réservé aux administrateurs.' });
+    try {
+      const { results, cached } = await probeAllProviders({ serverKeys: deps.serverKeys, fetchImpl: deps.fetchImpl, env: deps.env });
+      const catalog = deps.freeCatalog;
+      const orKey = deps.serverKeys.openrouter;
+      const openrouterCreditUsd = catalog && orKey ? await catalog.creditRemainingUsd(orKey) : null;
+      res.json({
+        generatedAt: new Date().toISOString(),
+        cached,
+        openrouterCreditUsd,
+        providers: results,
+        summary: {
+          ok: results.filter((r) => r.ok).length,
+          failed: results.filter((r) => !r.ok).length,
+          freeOk: results.filter((r) => r.ok && r.tier === 'free').map((r) => `${r.provider}/${r.model}`),
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message.slice(0, 200) : 'Sonde indisponible.' });
     }
   });
 
