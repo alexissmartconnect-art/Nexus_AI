@@ -18,6 +18,35 @@ import {
   type ClassifiedProviderError,
 } from '../../src/lib/providerBillingErrors';
 
+/** Modèles STT Gemini, dans l'ordre (vivants au 25/10/2026). gemini-3.5-transcribe a son propre quota. */
+export const GEMINI_STT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-transcribe', 'gemini-3.5-flash'];
+
+/**
+ * Extrait la transcription d'une réponse Gemini. Les modèles *-transcribe renvoient le texte dans une
+ * partie `audioTranscription.text` (et non `.text`) : `response.text` est alors vide.
+ */
+export function extractGeminiTranscript(response: any): string {
+  const direct = typeof response?.text === 'string' ? response.text.trim() : '';
+  if (direct) return direct;
+  const chunks: string[] = [];
+  for (const cand of response?.candidates ?? []) {
+    for (const part of cand?.content?.parts ?? []) {
+      const t = part?.audioTranscription?.text ?? part?.audio_transcription?.text ?? part?.text;
+      if (typeof t === 'string' && t.trim()) chunks.push(t.trim());
+    }
+  }
+  return chunks.join(' ').trim();
+}
+
+const GEMINI_STT_TIMEOUT_MS = 30_000;
+
+export interface TranscriptionDeps {
+  /** Appel Gemini injectable (tests). Doit lever en cas d'erreur. */
+  generate?: (model: string, parts: unknown[], apiKey: string, signal: AbortSignal) => Promise<any>;
+  whisper?: typeof transcribeWithWhisperCompatible;
+  timeoutMs?: number;
+}
+
 export interface TranscriptionOutcome {
   status: number;
   body: Record<string, unknown>;
@@ -27,8 +56,16 @@ export async function transcribeAudioWithFallbacks(input: {
   providerKeys: Record<string, string>;
   base64Data: string;
   cleanMime: string;
-}): Promise<TranscriptionOutcome> {
+}, deps: TranscriptionDeps = {}): Promise<TranscriptionOutcome> {
   const { providerKeys, base64Data, cleanMime } = input;
+  const whisper = deps.whisper ?? transcribeWithWhisperCompatible;
+  const sttTimeout = deps.timeoutMs ?? GEMINI_STT_TIMEOUT_MS;
+  const generate =
+    deps.generate ??
+    (async (model: string, parts: unknown[], apiKey: string, signal: AbortSignal) => {
+      const ai = new GoogleGenAI({ apiKey });
+      return ai.models.generateContent({ model, contents: { parts: parts as any }, config: { abortSignal: signal } });
+    });
   const attempts: Array<{ provider: string; model: string; reason: string }> = [];
   let lastError: unknown = null;
   let firstClassified: ClassifiedProviderError | null = null;
@@ -42,25 +79,29 @@ export async function transcribeAudioWithFallbacks(input: {
 
   // 1) Gemini multimodal (comportement historique).
   if (providerKeys.gemini) {
-    const ai = new GoogleGenAI({ apiKey: providerKeys.gemini });
-    const sttModels = ['gemini-3.5-transcribe', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+    const sttModels = GEMINI_STT_MODELS;
     let geminiAnsweredSilence = false;
 
     for (const modelCandidate of sttModels) {
       try {
-        const response = await ai.models.generateContent({
-          model: modelCandidate,
-          contents: {
-            parts: [
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), sttTimeout);
+        let response: any;
+        try {
+          response = await Promise.race([
+            generate(modelCandidate, [
               { inlineData: { mimeType: cleanMime, data: base64Data } },
               {
                 text: 'Transcris fidèlement et mot pour mot cet enregistrement audio en français (ou dans la langue parlée). Réponds UNIQUEMENT avec la transcription brute sans guillemets, sans politesse et sans commentaire. Si aucun mot n\'est prononcé ou s\'il n\'y a que du silence ou du bruit de fond, réponds exactement SILENCE.',
               },
-            ],
-          },
-        });
+            ], providerKeys.gemini, controller.signal),
+            new Promise<never>((_, rej) => controller.signal.addEventListener('abort', () => rej(new Error(`Délai dépassé (${Math.round(sttTimeout / 1000)} s) pour ${modelCandidate}`)))),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
 
-        const rawResult = (response.text || '').trim();
+        const rawResult = extractGeminiTranscript(response);
         if (rawResult.toUpperCase() === 'SILENCE' || rawResult.toLowerCase() === 'silence.') {
           geminiAnsweredSilence = true;
           break;
@@ -92,7 +133,7 @@ export async function transcribeAudioWithFallbacks(input: {
   for (const candidate of whisperCandidates) {
     for (const model of candidate.models) {
       try {
-        const text = await transcribeWithWhisperCompatible({
+        const text = await whisper({
           provider: candidate.provider,
           baseUrl: candidate.baseUrl,
           apiKey: providerKeys[candidate.provider],
