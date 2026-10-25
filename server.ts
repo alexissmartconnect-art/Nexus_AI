@@ -39,6 +39,7 @@ import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
+import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
 import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
@@ -80,180 +81,23 @@ export function sanitizeApiKey(raw: unknown): string | undefined {
   return clean.length > 0 ? clean : undefined;
 }
 
-// SSRF & Host Validation Helpers (Zero Trust & Anti-Evasion Hardened)
-export function isPrivateOrMetadataHost(hostname: string): boolean {
-  if (!hostname) return true;
-  const host = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-
-  // 1. Block known dangerous names & cloud metadata endpoints
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    host === 'instance-data' ||
-    host === '0.0.0.0' ||
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host === '::1' ||
-    host === '::' ||
-    host.endsWith('.internal') ||
-    host.endsWith('.local') ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.onion')
-  ) {
-    return true;
-  }
-
-  // 2. Reject integer / hex / octal IP notation evasion attempts (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
-  if (/^(0x[0-9a-f]+|\d+)$/i.test(host)) {
-    return true;
-  }
-  if (/\b0\d+/g.test(host)) {
-    return true;
-  }
-
-  // 3. IPv4 range checks
-  const ipVersion = net.isIP(host);
-  if (ipVersion === 4) {
-    const parts = host.split('.').map(Number);
-    if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) {
-      return true;
-    }
-    const [a, b, c, d] = parts;
-    if (a === 0) return true; // 0.0.0.0/8 (Current network)
-    if (a === 127) return true; // 127.0.0.0/8 (Loopback)
-    if (a === 10) return true; // 10.0.0.0/8 (Private network)
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (Link-local & cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (Private network)
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (Private network)
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (Carrier-grade NAT)
-    if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
-    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark network
-    if (a >= 224) return true; // Multicast & reserved
-    if (a === 255 && b === 255 && c === 255 && d === 255) return true; // Broadcast
-
-    return false;
-  }
-
-  // 4. IPv6 range checks
-  if (ipVersion === 6) {
-    if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1') return true;
-    if (host.startsWith('::ffff:')) {
-      const mappedIpv4 = host.replace('::ffff:', '');
-      return isPrivateOrMetadataHost(mappedIpv4);
-    }
-    if (/^fe[89ab]/i.test(host)) return true; // Link-local fe80::/10
-    if (/^f[cd]/i.test(host)) return true; // Unique-local fc00::/7
-    if (/^ff/i.test(host)) return true; // Multicast
-    if (host.startsWith('100:') || host.startsWith('2001:db8:')) return true;
-
-    return false;
-  }
-
-  return false;
-}
-
-export function isCloudMetadataHost(hostname: string): boolean {
-  if (!hostname) return true;
-  const host = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    host === 'instance-data' ||
-    host.endsWith('.internal') ||
-    host.startsWith('169.254.') ||
-    host === '0.0.0.0'
-  ) {
-    return true;
-  }
-  return false;
-}
-
-export function isSafeUrl(urlStr: string): boolean {
-  try {
-    const parsed = new URL(urlStr);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (parsed.username || parsed.password) return false;
-    return !isPrivateOrMetadataHost(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
-export function isSafeProtonHost(hostname: string): boolean {
-  if (!hostname) return false;
-  const host = hostname.toLowerCase().trim();
-  if (isCloudMetadataHost(host)) return false;
-  return host === '127.0.0.1' || host === 'localhost';
-}
-
-// Redirect-Protected & Safe Fetch helper with standard timeout and SSRF re-validation per hop
-export async function safeFetchWithTimeout(
-  urlStr: string,
-  options: RequestInit = {},
-  timeoutMs = 25000,
-  maxRedirects = 4
-): Promise<Response> {
-  let currentUrl = urlStr;
-  let remainingRedirects = maxRedirects;
-
-  while (true) {
-    if (!isSafeUrl(currentUrl)) {
-      throw new Error(`Accès refusé vers une URL non sécurisée ou interne (SSRF): ${currentUrl}`);
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    if (options.signal) {
-      options.signal.addEventListener('abort', () => controller.abort());
-    }
-
-    let response: Response;
-    try {
-      response = await fetch(currentUrl, {
-        ...options,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    // Step-by-step redirect validation (protecting against redirect-based SSRF)
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
-      if (!location) {
-        return response;
-      }
-      if (remainingRedirects <= 0) {
-        throw new Error('Trop de redirections HTTP (limite de sécurité atteinte).');
-      }
-      remainingRedirects--;
-
-      try {
-        currentUrl = new URL(location, currentUrl).href;
-      } catch {
-        throw new Error(`En-tête de redirection HTTP invalide: ${location}`);
-      }
-      continue;
-    }
-
-    return response;
-  }
-}
-
-// Fetch helper with standard timeout and abort propagation
-export async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = 25000
-): Promise<Response> {
-  return safeFetchWithTimeout(url, options, timeoutMs);
-}
+// Helpers SSRF extraits dans server/security/ssrf.ts (testables sans démarrer le serveur).
+export {
+  isPrivateOrMetadataHost,
+  isCloudMetadataHost,
+  isSafeUrl,
+  isSafeProtonHost,
+  safeFetchWithTimeout,
+  fetchWithTimeout,
+} from './server/security/ssrf';
+import {
+  isPrivateOrMetadataHost,
+  isCloudMetadataHost,
+  isSafeUrl,
+  isSafeProtonHost,
+  safeFetchWithTimeout,
+  fetchWithTimeout,
+} from './server/security/ssrf';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -3472,20 +3316,26 @@ async function extractTikTokVideoData(url: string) {
     resolvedUrl: url,
   };
 
+  // Garde SSRF : l'URL doit être une vraie URL TikTok (hôte ancré), jamais une URL interne
+  // qui contiendrait « tiktok.com » dans son chemin ou sa query.
+  if (!isTikTokVideoUrl(url)) {
+    throw new Error('URL TikTok invalide ou non autorisée (hôte attendu : tiktok.com).');
+  }
   let targetUrl = url.trim();
 
   // 1. Follow shortlink redirects (e.g. vm.tiktok.com, vt.tiktok.com)
-  if (/tiktok\.com\/(t\/|@[\w.-]+\/video|[\w.-]+)/i.test(targetUrl) || /vm\.tiktok\.com|vt\.tiktok\.com/i.test(targetUrl)) {
+  {
     try {
-      const headRes = await fetch(targetUrl, {
+      // safeFetchWithTimeout : redirections suivies saut par saut, chaque saut revalidé (SSRF), timeout 10 s.
+      const headRes = await safeFetchWithTimeout(targetUrl, {
         method: 'HEAD',
-        redirect: 'follow',
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         },
-      });
-      if (headRes.url && headRes.url !== targetUrl && !headRes.url.endsWith('/?_r=1')) {
-        targetUrl = headRes.url;
+      }, 10000);
+      const finalUrl = (headRes as any).url as string | undefined;
+      if (finalUrl && finalUrl !== targetUrl && !finalUrl.endsWith('/?_r=1') && isTikTokVideoUrl(finalUrl)) {
+        targetUrl = finalUrl;
         result.resolvedUrl = targetUrl;
       }
     } catch (e) {
@@ -3496,11 +3346,11 @@ async function extractTikTokVideoData(url: string) {
   // 2. High-speed Direct TikWM API Resolver (extracts real MP4 stream, views, likes, shares, sound, description)
   try {
     const tikwmApiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}`;
-    const tikwmRes = await fetch(tikwmApiUrl, {
+    const tikwmRes = await safeFetchWithTimeout(tikwmApiUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-    });
+    }, 15000);
 
     if (tikwmRes.ok) {
       const data = await tikwmRes.json();
@@ -3525,11 +3375,11 @@ async function extractTikTokVideoData(url: string) {
 
           // Attempt to download the actual MP4 stream (if size is under 20MB) for Gemini multimodal inspection
           try {
-            const vidRes = await fetch(mp4StreamUrl, {
+            const vidRes = await safeFetchWithTimeout(mp4StreamUrl, {
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
               },
-            });
+            }, 30000);
             if (vidRes.ok) {
               const contentLength = Number(vidRes.headers.get('content-length') || 0);
               if (!contentLength || contentLength <= 25 * 1024 * 1024) {
@@ -3555,11 +3405,11 @@ async function extractTikTokVideoData(url: string) {
   // 3. Fallback: Official TikTok oEmbed
   try {
     const oembedUrl = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`;
-    const oembedRes = await fetch(oembedUrl, {
+    const oembedRes = await safeFetchWithTimeout(oembedUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-    });
+    }, 10000);
     if (oembedRes.ok) {
       const oembedData = await oembedRes.json();
       if (oembedData.title || oembedData.author_name) {
@@ -3577,13 +3427,13 @@ async function extractTikTokVideoData(url: string) {
 
   // 4. Fallback: Direct HTML OpenGraph & Twitter tags extraction
   try {
-    const htmlRes = await fetch(targetUrl, {
+    const htmlRes = await safeFetchWithTimeout(targetUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
       },
-    });
+    }, 15000);
     if (htmlRes.ok) {
       const html = await htmlRes.text();
       const ogTitle = html.match(/<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i)?.[1] ||
@@ -3804,7 +3654,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     let platformMeta: any = null;
 
     // 1. If a TikTok URL is supplied, perform high-speed server extraction (real video stream + metrics)
-    const isTikTokUrl = videoUrl && /tiktok\.com/i.test(videoUrl);
+    const isTikTokUrl = isTikTokVideoUrl(videoUrl);
     if (isTikTokUrl) {
       try {
         console.log(`[Video Viral Analyzer] Extracting TikTok details from: ${videoUrl}`);
@@ -3822,7 +3672,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     }
 
     // 2. If a YouTube URL is supplied, perform direct oEmbed and video metadata extraction
-    const isYouTubeUrl = videoUrl && /(?:youtu\.be\/|youtube\.com\/(?:watch\?|embed\/|v\/|shorts\/))/i.test(videoUrl);
+    const isYouTubeUrl = isYouTubeVideoUrl(videoUrl);
     if (isYouTubeUrl && !platformMeta) {
       try {
         console.log(`[Video Viral Analyzer] Extracting YouTube details from: ${videoUrl}`);
@@ -3847,7 +3697,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     // 2bis. Transcription YouTube auto-extraite (sous-titres timedtext officiels)
     // quand aucune transcription brute n'a été fournie — transforme l'URL en
     // contenu textuel réel et évite l'analyse « métadonnées seules » (hallucinations).
-    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && /(?:youtu\.be\/|youtube\.com\/(?:watch\?|embed\/|v\/|shorts\/))/i.test(videoUrl)) {
+    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && isYouTubeVideoUrl(videoUrl)) {
       try {
         const ytTranscript = await fetchYouTubeTranscript(videoUrl.trim());
         if (ytTranscript && ytTranscript.text.trim().length > 0) {
