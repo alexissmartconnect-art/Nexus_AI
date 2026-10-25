@@ -17,9 +17,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function makeDeps(fetchImpl: typeof fetch, keys: Record<string, string> = { gemini: 'k-gem', openrouter: 'k-or', groq: 'k-groq', agnes: 'k-ag' }) {
-  for (const p of ['gemini', 'openrouter', 'groq', 'agnes', 'mistral', 'cloudflare']) {
-    try { CircuitBreaker.recordSuccess(p as never); } catch {}
-  }
+  CircuitBreaker.reset();
   return {
     quota: new AiQuota({ store: new MemoryQuotaStore(), budgetEurPerDay: 2 }),
     fetchImpl,

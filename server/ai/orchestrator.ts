@@ -7,6 +7,8 @@
  */
 import { classifyTask } from '../../src/lib/aiRouter/taskClassifier';
 import { CircuitBreaker } from '../../src/lib/aiRouter/circuitBreaker';
+import { breakerKey } from './breakerKey';
+import { resolveAnthropicModel } from '../../src/lib/anthropicModels';
 import { QualityGate } from '../../src/lib/aiRouter/qualityGate';
 import type { RouterMessage, RoutingStrategy, TaskIntent } from '../../src/lib/aiRouter/types';
 import { MASTER_MODELS_CATALOG, USD_TO_EUR } from '../../src/lib/pricing';
@@ -47,7 +49,7 @@ function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.
     case 'groq': return env.AI_MODEL_GROQ || 'llama-3.3-70b-versatile';
     case 'mistral': return env.AI_MODEL_MISTRAL || 'mistral-small-latest';
     case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
-    case 'anthropic': return env.AI_MODEL_ANTHROPIC || 'claude-3-7-sonnet-20250219';
+    case 'anthropic': return resolveAnthropicModel(env.AI_MODEL_ANTHROPIC);
     case 'deepseek': return env.AI_MODEL_DEEPSEEK || 'deepseek-chat';
     case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
     case 'agnes': return env.AI_MODEL_AGNES || 'agnes-2.5-flash';
@@ -324,8 +326,9 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       note(c, 'Aucune clé disponible (ni dans le coffre, ni côté serveur).');
       continue;
     }
-    // 4c. DISJONCTEUR.
-    if (CircuitBreaker.getHealth(c.provider) === 'TEMPORARILY_UNAVAILABLE') {
+    // 4c. DISJONCTEUR — par fournisseur + clé + modèle (jamais global à tous les utilisateurs).
+    const bk = breakerKey(c.provider, apiKey, c.model);
+    if (CircuitBreaker.getHealth(bk) === 'TEMPORARILY_UNAVAILABLE') {
       note(c, 'Disjoncteur ouvert : fournisseur temporairement indisponible.');
       continue;
     }
@@ -369,11 +372,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       // 5. CONTRÔLE QUALITÉ — dernier mot avant rendu.
       const gate = QualityGate.evaluate(classification.intent, result.text);
       if (gate.status === 'FAIL') {
-        CircuitBreaker.recordFailure(c.provider, undefined, gate.notes.join(' '));
+        CircuitBreaker.recordFailure(bk, undefined, gate.notes.join(' '));
         note(c, `Contrôle qualité : ${gate.notes.join(' ')}`);
         continue;
       }
-      CircuitBreaker.recordSuccess(c.provider);
+      CircuitBreaker.recordSuccess(bk);
       const price = priceEur(c.provider, result.model, result.usage);
       const quotaSource = await deps.quota.commit(
         input.subject,
@@ -401,7 +404,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     } catch (err) {
       if (err instanceof PrivacyRefusalError) throw err;
       const pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
-      CircuitBreaker.recordFailure(c.provider, pe.status, pe.message);
+      // Seules les pannes systémiques (timeout, réseau, 5xx, réponse vide) comptent ;
+      // auth (401/403), crédit (402), config, politique n'ouvrent jamais le disjoncteur.
+      if (pe.kind !== 'auth' && pe.kind !== 'config' && pe.kind !== 'policy' && pe.kind !== 'unsupported') {
+        CircuitBreaker.recordFailure(bk, pe.status, pe.message);
+      }
       if (pe.kind === 'rate_limit') {
         await deps.quota.recordRateLimit(input.subject, c.provider, pe.retryAfterSec, pe.remaining);
       }

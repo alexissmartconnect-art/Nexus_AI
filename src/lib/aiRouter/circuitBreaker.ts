@@ -45,6 +45,25 @@ export class CircuitBreaker {
     modelFailureMap.delete(id);
   }
 
+  /** Vide tout l'état (tests, rechargement de configuration). */
+  public static reset(): void {
+    modelFailureMap.clear();
+  }
+
+  /**
+   * Un refus de clé (401/403), un crédit épuisé (402) ou une requête invalide (400/404/422)
+   * disent que CETTE clé / CE modèle / CETTE requête est refusé — pas que le fournisseur est en panne.
+   * Ils ne doivent jamais faire monter le disjoncteur (sinon quelques clés bidon coupent un fournisseur).
+   */
+  public static isNonSystemicFailure(status?: number, message?: string): boolean {
+    if (status === 400 || status === 401 || status === 402 || status === 403 || status === 404 || status === 422) return true;
+    if (!status && message) {
+      const msg = message.toLowerCase();
+      return msg.includes('api key') || msg.includes('invalid key') || /\b(401|403)\b/.test(msg);
+    }
+    return false;
+  }
+
   /**
    * Record a failure and determine whether it's retryable
    */
@@ -52,6 +71,12 @@ export class CircuitBreaker {
     isRetryable: boolean;
     circuitState: ProviderHealthStatus;
   } {
+    if (CircuitBreaker.isNonSystemicFailure(status, message)) {
+      return {
+        isRetryable: CircuitBreaker.isErrorRetryable(status, message),
+        circuitState: modelFailureMap.get(id)?.circuitState ?? 'HEALTHY',
+      };
+    }
     const now = Date.now();
     const existing = modelFailureMap.get(id) || {
       failureCount: 0,
