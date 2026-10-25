@@ -12,8 +12,11 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.email == 'alexis.smartconnect@gmail.com' ||
-        request.auth.token.email == 'laptek2607@gmail.com' ||
+        // email_verified : un compte non vérifié ne peut pas se faire passer pour l'administrateur.
+        (request.auth.token.email_verified == true && (
+          request.auth.token.email == 'alexis.smartconnect@gmail.com' ||
+          request.auth.token.email == 'laptek2607@gmail.com'
+        )) ||
         request.auth.token.admin == true
       );
     }
@@ -24,9 +27,11 @@ service cloud.firestore {
         .hasAny(['status', 'planName', 'validUntil', 'credits', 'isBlocked', 'role']);
     }
 
-    // Connection test document for healthcheck verification
+    // Document de test de connexion : lecture seule (l'ancienne règle d'écriture ouverte à tout
+    // compte connecté permettait de stocker des données arbitraires, lisibles par tous).
     match /test/{docId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
     match /users/{userId} {
@@ -34,10 +39,15 @@ service cloud.firestore {
       allow read: if isOwner(userId) || isAdmin();
 
       // Creation: User can create their initial profile, but billing fields must be default
-      allow create: if isOwner(userId) && (
-        !request.resource.data.keys().hasAny(['status', 'planName', 'validUntil', 'isBlocked', 'role']) ||
-        request.resource.data.status == 'trial' || request.resource.data.status == 'free'
-      );
+      // Aucun champ de facturation / droit à la création, sauf statut initial trial|free, SANS role, credits,
+      // validUntil, planName ni isBlocked (sinon un compte pouvait se créer avec role=admin ou des crédits).
+      allow create: if isAdmin() || (isOwner(userId) && request.resource.data.userId == userId && (
+        !request.resource.data.keys().hasAny(['status', 'planName', 'validUntil', 'credits', 'isBlocked', 'role']) ||
+        (
+          (request.resource.data.status == 'trial' || request.resource.data.status == 'free') &&
+          !request.resource.data.keys().hasAny(['planName', 'validUntil', 'credits', 'isBlocked', 'role'])
+        )
+      ));
 
       // Update: User can update their non-billing profile fields (displayName, photoURL, settings),
       // BUT cannot modify billing/status/credits/role fields unless Admin.

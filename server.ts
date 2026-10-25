@@ -23,6 +23,10 @@ import {
   verifyFirebaseIdToken,
   isServerKeyFallbackEnabled,
 } from './server/middleware/auth';
+import { createSecurityHeadersMiddleware, createCorsMiddleware, isRequestOriginAllowed } from './server/security/headers';
+import { createErrorResponseRedactor, installLogRedaction } from './server/security/redact';
+import { isProductionMode } from './server/runtime/mode';
+import { createApiRateLimiter } from './server/middleware/rateLimit';
 import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
 import { runOrchestrated, AiOrchestratorError } from './server/ai/orchestrator';
@@ -48,6 +52,7 @@ import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, m
 const PORT = Number(process.env.PORT) || 3000;
 const ALLOW_SERVER_KEY_FALLBACK = isServerKeyFallbackEnabled();
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 120;
+const USER_RATE_LIMIT_MAX = Number(process.env.USER_RATE_LIMIT_MAX) || 120;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET?.trim() || '';
 
 export function sanitizeApiKey(raw: unknown): string | undefined {
@@ -114,67 +119,20 @@ enforceProductionSafety();
 let httpServerRef: http.Server | null = null;
 installProcessHandlers({ onFatal: () => { httpServerRef?.close(); } });
 
-// Security Headers Middleware (Permissive for AI Studio iframe embedding & Vite dev modules)
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'microphone=*, camera=*');
-  next();
-});
-
-// Rate Limiting Middleware: Configurable req / min per IP for API endpoints + standard headers
-const apiRateLimitMap = new Map<string, { count: number; resetTime: number }>();
-
-// Periodic cleanup of rate limit records to prevent memory leaks
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, record] of apiRateLimitMap.entries()) {
-    if (now > record.resetTime) {
-      apiRateLimitMap.delete(ip);
-    }
-  }
-}, 5 * 60 * 1000).unref();
-
-app.use((req, res, next) => {
-  if (!req.path.startsWith('/api/')) {
-    return next();
-  }
-
-  const clientIp = req.ip || 'unknown-ip';
-  const now = Date.now();
-  const windowMs = 60 * 1000;
-
-  let record = apiRateLimitMap.get(clientIp);
-  if (!record || now > record.resetTime) {
-    record = { count: 1, resetTime: now + windowMs };
-    apiRateLimitMap.set(clientIp, record);
-  } else {
-    record.count++;
-  }
-
-  const remaining = Math.max(0, RATE_LIMIT_MAX - record.count);
-  const resetSeconds = Math.ceil((record.resetTime - now) / 1000);
-
-  res.setHeader('RateLimit-Limit', String(RATE_LIMIT_MAX));
-  res.setHeader('RateLimit-Remaining', String(remaining));
-  res.setHeader('RateLimit-Reset', String(resetSeconds));
-
-  if (record.count > RATE_LIMIT_MAX) {
-    res.setHeader('Retry-After', String(resetSeconds));
-    return res.status(429).json({
-      ok: false,
-      error: `Trop de requêtes. Limite de ${RATE_LIMIT_MAX} requêtes/minute dépassée.`,
-      retryAfter: resetSeconds,
-    });
-  }
-
-  next();
-});
-
+// En-têtes de sécurité, CORS fermé (même origine) et masquage des secrets dans les erreurs/journaux.
+installLogRedaction();
+app.disable('x-powered-by');
+app.use(createSecurityHeadersMiddleware());
+app.use(createCorsMiddleware());
+app.use(createErrorResponseRedactor());
 
 // Vérification asynchrone des ID Tokens Firebase (signature RS256) : elle doit
 // précéder toute lecture de isServerAdminUser(), y compris la gate /api/* ci-dessous.
 app.use(createAdminAuthContextMiddleware());
+
+// Limitation de débit APRÈS la vérification du token : un compte vérifié est limité par uid
+// (USER_RATE_LIMIT_MAX/min), les requêtes sans identité par IP (RATE_LIMIT_MAX/min).
+app.use(createApiRateLimiter({ ipMax: RATE_LIMIT_MAX, userMax: USER_RATE_LIMIT_MAX }));
 
 // Barrière /api/* : toujours active (voir createApiAuthGate) — jamais d'API publique faute de APP_API_KEY.
 app.use(createApiAuthGate());
@@ -292,7 +250,8 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    // Configuration serveur (présence des clés) : visible de l'administrateur uniquement.
+    ...(isServerAdminUser(req) ? { hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) } : {}),
   });
 });
 
@@ -4031,22 +3990,21 @@ ${antiHallucinationDirectives}`;
 });
 
 
-// Live Models Catalog Discovery / Sync endpoint
-let liveCatalogCache: { timestamp: number; data: any } | null = null;
+// Live Models Catalog Discovery / Sync endpoint (aucun cache serveur : il mélangerait les catalogues de comptes différents)
 
 app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
   try {
     const body = req.body || {};
-    const query = req.query || {};
-    const openRouterKey = (body.openRouterKey || query.openRouterKey) as string | undefined;
-    const groqKey = (body.groqKey || query.groqKey) as string | undefined;
-    const mistralKey = (body.mistralKey || query.mistralKey) as string | undefined;
-    const deepseekKey = (body.deepseekKey || query.deepseekKey) as string | undefined;
-    const qwenKey = (body.qwenKey || query.qwenKey) as string | undefined;
-    const geminiKey = (body.geminiKey || query.geminiKey) as string | undefined;
-    const openaiKey = (body.openaiKey || query.openaiKey) as string | undefined;
-    const anthropicKey = (body.anthropicKey || query.anthropicKey) as string | undefined;
-    const forceRefresh = Boolean(body.forceRefresh || query.forceRefresh);
+    // Clés dans le body uniquement : une clé dans l'URL finit dans les journaux d'accès et les en-têtes Referer.
+    const openRouterKey = body.openRouterKey as string | undefined;
+    const groqKey = body.groqKey as string | undefined;
+    const mistralKey = body.mistralKey as string | undefined;
+    const deepseekKey = body.deepseekKey as string | undefined;
+    const qwenKey = body.qwenKey as string | undefined;
+    const geminiKey = body.geminiKey as string | undefined;
+    const openaiKey = body.openaiKey as string | undefined;
+    const anthropicKey = body.anthropicKey as string | undefined;
+    const forceRefresh = Boolean(body.forceRefresh);
 
     const now = Date.now();
     const hasCustomKey = Boolean(
@@ -4442,13 +4400,6 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       timestamp: new Date().toISOString(),
       models: modelsList,
     };
-
-    if (modelsList.length > 0) {
-      liveCatalogCache = {
-        timestamp: Date.now(),
-        data: responseData,
-      };
-    }
 
     res.json(responseData);
   } catch (error: any) {
@@ -5534,7 +5485,7 @@ app.post('/api/media/generate-video', async (req, res) => {
 app.all('/api/media/agnes-video/status', async (req, res) => {
   try {
     const videoId = (req.query?.video_id as string) || req.body?.video_id || (req.query?.taskId as string) || req.body?.taskId;
-    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
+    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey;
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
       : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
@@ -5721,7 +5672,7 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Identifiant de vidéo (video_id) manquant.' });
     }
 
-    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey || (req.query?.apiKey as string);
+    const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey;
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
       : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
@@ -5978,9 +5929,10 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
 });
 
 // Statut des services IA : présence des clés uniquement, aucun solde ni « illimité » inventé (voir server/credits/status.ts).
-app.get('/api/credits/status', (_req, res) => {
+app.get('/api/credits/status', (req, res) => {
   try {
-    res.json({ ok: true, data: buildCreditsStatus(process.env) });
+    // Un compte ordinaire ne voit pas la configuration du serveur : environnement vide (aucune clé serveur pour lui).
+    res.json({ ok: true, data: buildCreditsStatus(isServerAdminUser(req) ? process.env : {}) });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur statut services';
     res.status(500).json({ ok: false, error: msg });
@@ -6133,7 +6085,10 @@ app.all('/api/agent/cockpit/webhook', async (req, res) => {
   try {
     const body = req.body || {};
 
-    // Validate webhook secret if configured
+    // Sans secret, n'importe qui pourrait écrire dans le journal global : refusé en production.
+    if (!WEBHOOK_SECRET && isProductionMode()) {
+      return res.status(503).json({ error: 'Webhook désactivé : définissez WEBHOOK_SECRET.' });
+    }
     if (WEBHOOK_SECRET) {
       const headerSecret = (req.headers['x-webhook-secret'] as string) || '';
       if (!headerSecret || headerSecret !== WEBHOOK_SECRET) {
@@ -6423,7 +6378,7 @@ app.post('/api/browser/search', async (req, res) => {
 // Safe browser auto-opener for local desktops (no-op in headless cloud containers)
 function openBrowser(url: string) {
   // Completely disabled in cloud/container environments to avoid unauthorized execution
-  if (process.env.K_SERVICE || process.env.NODE_ENV === 'production') {
+  if (process.env.K_SERVICE || isProductionMode()) {
     return;
   }
 }
@@ -7415,6 +7370,10 @@ function setupLiveApiWebSocket(server: http.Server) {
     try {
       const pathname = request.url ? new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname : '';
       if (pathname === '/api/live' || pathname === '/live') {
+        if (!isRequestOriginAllowed(request.headers.origin, request.headers.host)) {
+          socket.destroy();
+          return;
+        }
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
@@ -7576,7 +7535,8 @@ async function startServer() {
   // Toute route /api/* non déclarée renvoie un 404 JSON (jamais le HTML de l'application avec un 200).
   // Les routes /api/* sont toutes enregistrées au chargement du module, donc avant cet appel.
   app.use(apiNotFoundHandler);
-  if (process.env.NODE_ENV !== 'production') {
+  // Mode développement UNIQUEMENT si NODE_ENV=development|test (sinon tout est traité comme la production).
+  if (!isProductionMode()) {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -7597,7 +7557,7 @@ async function startServer() {
       path.join(process.cwd(), 'dist'),
       path.resolve(__dirname, '..', 'dist'),
       path.join(process.cwd(), 'public'),
-      process.cwd(),
+      // Jamais process.cwd() : servir la racine du projet exposerait .data/, cockpit_state.json, le code source…
     ];
     const distPath = staticCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || staticCandidates[0];
     // Le dossier servi ne doit jamais exposer le bundle serveur ni ses source maps

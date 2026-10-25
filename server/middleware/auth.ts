@@ -1,5 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import crypto from 'crypto';
+import { isDevMode, isProductionMode } from '../runtime/mode.ts';
 
 /**
  * ---------------------------------------------------------------------------
@@ -29,7 +30,7 @@ import crypto from 'crypto';
  */
 
 const APP_API_KEY = process.env.APP_API_KEY?.trim() || '';
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const IS_PRODUCTION = isProductionMode();
 
 /** Project id Firebase (celui du cockpit). À surcharger par env si besoin. */
 export const FIREBASE_PROJECT_ID =
@@ -99,17 +100,16 @@ export function idTokenCandidateOf(req?: Request): string {
 /** Les clés serveur sont désactivées par défaut en production et opt-in explicite. */
 export function isServerKeyFallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.ALLOW_SERVER_KEY_FALLBACK === 'true' ||
-    (env.NODE_ENV !== 'production' && env.ALLOW_SERVER_KEY_FALLBACK !== 'false');
+    (isDevMode(env) && env.ALLOW_SERVER_KEY_FALLBACK !== 'false');
 }
 
 const PLACEHOLDER_KEY_RE = /^(undefined|null|none|nan|true|false|changeme|change[-_ ]?me|your[-_ ]?(api[-_ ]?)?key|api[-_ ]?key|test|todo|x+|\*+|•+|\.+|-+)$/i;
 
 /**
- * Une « clé personnelle » n'ouvre l'accès que si elle a au moins la forme d'une
- * clé : 8 à 600 caractères visibles, sans espace ni caractère de contrôle, et
- * pas un marqueur type « undefined » / « xxx ». Ce n'est qu'un filtre de forme :
- * la validité réelle est vérifiée par le fournisseur à l'appel, et la barrière
- * ne la concède que sur les routes BYOK (voir isByokRoute).
+ * Filtre de FORME d'une clé personnelle : 8 à 600 caractères visibles, sans espace
+ * ni caractère de contrôle, et pas un marqueur type « undefined » / « xxx ».
+ * Ce n'est PAS un facteur d'autorisation (l'accès exige un Firebase ID token
+ * vérifié) : la validité réelle est vérifiée par le fournisseur à l'appel.
  */
 export function isPlausibleUserKey(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -117,43 +117,6 @@ export function isPlausibleUserKey(value: unknown): value is string {
   if (key.length < 8 || key.length > 600) return false;
   if (/[\s\u0000-\u001f\u007f]/.test(key)) return false;
   return !PLACEHOLDER_KEY_RE.test(key);
-}
-
-/** Reconnaît les clés personnelles (de forme plausible) envoyées par les clients historiques et actuels. */
-export function hasUserProvidedApiKey(req?: Request): boolean {
-  if (!req) return false;
-  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-  const keyFields = [
-    'apiKey', 'customKey', 'customApiKey', 'falApiKey', 'cloudflareApiToken',
-    'openRouterKey', 'openrouterKey', 'groqKey', 'mistralKey', 'deepseekKey',
-    'qwenKey', 'geminiKey', 'openaiKey', 'anthropicKey', 'kreaApiKey', 'minimaxApiKey', 'agnesApiKey',
-  ];
-  if (keyFields.some((field) => isPlausibleUserKey(body[field]))) return true;
-
-  const apiKeys = body.apiKeys;
-  const entries = Array.isArray(apiKeys)
-    ? apiKeys
-    : apiKeys && typeof apiKeys === 'object'
-      ? Object.values(apiKeys as Record<string, unknown>)
-      : [];
-  if (entries.some((entry) => {
-    if (typeof entry === 'string') return isPlausibleUserKey(entry);
-    if (!entry || typeof entry !== 'object') return false;
-    const key = (entry as { key?: unknown }).key;
-    return isPlausibleUserKey(key);
-  })) return true;
-
-  const keyHeaders = [
-    'x-api-key', 'x-gemini-key', 'x-gemini-api-key', 'x-openrouter-key', 'x-openrouter-api-key',
-    'x-anthropic-key', 'x-anthropic-api-key', 'x-groq-key', 'x-groq-api-key',
-    'x-mistral-key', 'x-mistral-api-key', 'x-openai-key', 'x-openai-api-key',
-    'x-minimax-api-key', 'x-krea-api-key', 'x-agnes-api-key', 'x-fal-api-key',
-    'x-cloudflare-api-token',
-  ];
-  return keyHeaders.some((header) => {
-    const value = req.headers?.[header];
-    return isPlausibleUserKey(value);
-  });
 }
 
 /** La clé d'application est-elle présentée et correcte ? */
@@ -353,10 +316,16 @@ export function isAdminClaims(claims: FirebaseClaims | null): claims is Firebase
 /* -------------------------------------------------------------------------- */
 
 const VERIFIED = Symbol.for('nexus.adminVerifiedClaims');
+const VERIFIED_USER = Symbol.for('nexus.userVerifiedClaims');
 
-/** Marque une requête dont le token a été cryptographiquement vérifié. */
+/** Marque une requête dont le token a été cryptographiquement vérifié ET dont l'e-mail est administrateur. */
 export function markAdminVerified(req: Request, claims: FirebaseClaims): void {
   (req as unknown as Record<symbol, FirebaseClaims>)[VERIFIED] = claims;
+}
+
+/** Marque une requête portant un Firebase ID token au cryptographiquement vérifié (tout compte, admin ou non). */
+export function markUserVerified(req: Request, claims: FirebaseClaims): void {
+  (req as unknown as Record<symbol, FirebaseClaims>)[VERIFIED_USER] = claims;
 }
 
 function isAdminVerified(req?: Request): boolean {
@@ -365,12 +334,22 @@ function isAdminVerified(req?: Request): boolean {
 }
 
 /**
+ * Identité (uid) issue UNIQUEMENT d'un token dont la signature RS256 a été vérifiée
+ * par le middleware de contexte. Jamais lue dans le body, la query ou un en-tête libre.
+ */
+export function getVerifiedUid(req?: Request): string | null {
+  if (!req) return null;
+  const claims = (req as unknown as Record<symbol, FirebaseClaims | undefined>)[VERIFIED_USER];
+  return claims?.sub ? String(claims.sub) : null;
+}
+
+/**
  * Middleware à monter AVANT les routes : c'est le seul endroit qui fait le
  * travail asynchrone (vérification de signature). Les helpers sync
  * `isServerAdminUser()` ne font ensuite que lire la décision.
  *
- * Un token invalide n'interrompt pas la requête : il ne donne simplement pas
- * les droits admin (les routes non-admin continuent de fonctionner).
+ * Un token invalide n'interrompt pas la requête : il ne donne aucune identité
+ * (la barrière /api/* répond ensuite 401 hors routes publiques).
  */
 export interface AdminContextOptions {
   /** Vérificateur injectable (tests, miroir de certificats interne). */
@@ -385,16 +364,19 @@ export function createAdminAuthContextMiddleware(options: AdminContextOptions = 
 
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {
-      if (isAdminVerified(req) || hasValidAppKey(req)) return next();
+      if (getVerifiedUid(req) || hasValidAppKey(req)) return next();
       // En dev, pas de Firebase configuré : rien à vérifier.
       if (!IS_PRODUCTION && !force) return next();
-      if (!req.path.startsWith('/api/')) return next();
+      if (!req.path.toLowerCase().startsWith('/api/')) return next();
 
       const token = idTokenCandidateOf(req);
       if (!token || token.split('.').length !== 3) return next();
 
       const claims = await verify(token);
-      if (isAdminClaims(claims)) markAdminVerified(req, claims);
+      if (claims) {
+        markUserVerified(req, claims);
+        if (isAdminClaims(claims)) markAdminVerified(req, claims);
+      }
     } catch (err) {
       // Échec = refus, jamais « on accorde quand même ».
       console.warn('[auth] vérification de token échouée (refus) :', (err as Error).message);
@@ -435,7 +417,8 @@ export function isSensitiveStaticPath(rawUrl: string): boolean {
   })();
   if (!urlPath) return false;
   const name = urlPath.split('/').filter(Boolean).pop() || '';
-  if (/(^|\/)\./.test(urlPath)) return true; // dotfiles (.env, .git, .aws…)
+  if (/(^|\/)\./.test(urlPath)) return true; // dotfiles (.env, .git, .aws, .data/…)
+  if (/(\.enc\.json|cockpit_state\.json|firestore\.rules|\.pem|\.key)$/i.test(name)) return true; // coffres chiffrés, état global, règles
   if (/\.map$/i.test(name)) return true; // source maps, y compris client
   if (/\.(cjs|mjs|node)$/i.test(name)) return true; // bundles serveur
   if (/^server\.(js|ts)$/i.test(name)) return true;
@@ -473,35 +456,36 @@ export function isPublicApiPath(path: string): boolean {
 }
 
 /**
- * Routes « BYOK » : le handler transmet la clé de l'utilisateur au fournisseur,
- * qui la valide. Une clé personnelle plausible suffit donc à passer la barrière.
- * Toute autre route /api/* (navigation, téléchargements, exports, Proton, Python,
- * MCP, web-clone, cockpit…) consomme des ressources du serveur : elle exige la
- * clé d'application ou un administrateur vérifié.
+ * Routes qui exécutent du code, lisent/écrivent des ressources PARTAGÉES du serveur
+ * (fichiers temporaires, état global, boîte Proton/bridge locale, métriques système,
+ * paquet de déploiement) : réservées aux administrateurs / à APP_API_KEY.
+ * Tout autre /api/* est ouvert à un compte vérifié, mais ne consomme QUE les clés de ce
+ * compte (coffre chiffré ou fournies par la requête) — jamais les clés serveur.
  */
-const BYOK_ROUTE_PREFIXES = [
-  '/api/ai/run', '/api/ai/image', '/api/ai/video', '/api/ai/quota-status',
-  '/api/stream/', '/api/chat', '/api/proxy/chat', '/api/proxy/ping',
-  '/api/gemini/', '/api/openrouter/', '/api/qwen/',
-  '/api/krea/', '/api/minimax/',
-  '/api/media/generate-image', '/api/media/generate-video', '/api/media/agnes-video/',
-  '/api/media/storyboard/',
-  '/api/audio/transcribe-srt', '/api/transcribe-audio', '/api/video/analyze-viral',
-  '/api/health/provider', '/api/health/privacy', '/api/credits/status',
+export const ADMIN_ONLY_ROUTE_PREFIXES = [
+  '/api/python/',          // exécute Python/ffmpeg sur le serveur, rendus dans un dossier temporaire partagé indexé par videoId
+  '/api/proton/',          // IMAP/SMTP vers 127.0.0.1 : le Proton Bridge du serveur, pas celui de l'utilisateur
+  '/api/agent/cockpit/',   // agent 24/7 unique : configuration, journaux de messages et fichier d'état globaux
+  '/api/health/system',    // mémoire, plateforme, présence des clés serveur
+  '/api/health/providers', // sonde réelle des clés serveur (consomme leur quota)
+  '/api/export/',          // paquet de déploiement du serveur, état du système de fichiers
+  '/api/download/hostinger-zip',
 ];
 
-export function isByokRoute(path: string): boolean {
+export function isAdminOnlyRoute(path: string): boolean {
   const p = path.toLowerCase();
-  return BYOK_ROUTE_PREFIXES.some((prefix) =>
+  return ADMIN_ONLY_ROUTE_PREFIXES.some((prefix) =>
     prefix.endsWith('/') ? p.startsWith(prefix) : p === prefix || p.startsWith(`${prefix}/`),
   );
 }
 
 /**
  * Barrière d'authentification de TOUT /api/*. Toujours active, que APP_API_KEY
- * soit définie ou non : sans clé d'application, seuls les administrateurs
- * Firebase vérifiés et les routes BYOK avec clé plausible passent (refus 401
- * explicite sinon). En développement (NODE_ENV != production) l'accès local reste ouvert.
+ * soit définie ou non (aucune route publique par défaut) :
+ *  - clé d'application ou administrateur vérifié : accès complet ;
+ *  - compte Firebase vérifié (signature RS256) : accès sauf routes admin-only ;
+ *  - sinon 401. Une « clé API personnelle » seule n'ouvre RIEN : il faut une identité.
+ * En développement (NODE_ENV=development|test) l'accès local reste ouvert.
  * Le chemin est comparé en minuscules : Express route sans tenir compte de la casse.
  */
 export function createApiAuthGate(): RequestHandler {
@@ -509,14 +493,19 @@ export function createApiAuthGate(): RequestHandler {
     if (!req.path.toLowerCase().startsWith('/api/')) return next();
     if (isPublicApiPath(req.path)) return next();
     if (hasValidAppKey(req) || isServerAdminUser(req)) return next();
-    if (isByokRoute(req.path) && hasUserProvidedApiKey(req)) return next();
-
-    const reason = APP_API_KEY
-      ? 'Fournissez un en-tête x-app-key valide, connectez-vous avec un compte administrateur'
-      : "Connectez-vous avec un compte administrateur (APP_API_KEY n'est pas configurée sur ce serveur)";
+    if (getVerifiedUid(req)) {
+      if (!isAdminOnlyRoute(req.path)) return next();
+      return res.status(403).json({
+        ok: false,
+        code: 'ADMIN_ONLY',
+        error: "Cette route utilise des ressources du serveur : elle est réservée à l'administrateur.",
+      });
+    }
     return res.status(401).json({
       ok: false,
-      error: `Authentification requise. ${reason}${isByokRoute(req.path) ? ' ou renseignez une clé API personnelle valide.' : '. Cette route n\u2019accepte pas de simple clé personnelle.'}`,
+      code: 'AUTH_REQUIRED',
+      error: 'Authentification requise. Connectez-vous avec votre compte Google' +
+        (APP_API_KEY ? ' (ou fournissez un en-tête x-app-key valide pour un script).' : '.'),
     });
   };
 }
@@ -532,14 +521,14 @@ export function enforceProductionSafety(): void {
 
   if (IS_PRODUCTION && !hasAppKey) {
     console.error(
-      '\n[SECURITY] APP_API_KEY absente : /api/* reste FERMÉ (401) pour tout appel sans administrateur Firebase vérifié' +
-        ' ni clé personnelle sur les routes BYOK. Les scripts/CI x-app-key ne fonctionneront pas tant que la clé n’est pas définie.' +
+      '\n[SECURITY] APP_API_KEY absente (optionnelle) : /api/* reste FERMÉ (401) sans compte Firebase vérifié.' +
+        ' Seuls les scripts/CI x-app-key en ont besoin.' +
         " Générer une clé : node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n",
     );
   }
-  if (IS_PRODUCTION && !process.env.ACCOUNT_VAULT_SECRET?.trim() && !hasAppKey) {
+  if (IS_PRODUCTION && !process.env.ACCOUNT_VAULT_SECRET?.trim()) {
     console.error(
-      '[SECURITY] ACCOUNT_VAULT_SECRET absent (et APP_API_KEY aussi) : le coffre de comptes répondra 503 jusqu’à ce qu’un secret soit défini.' +
+      '[SECURITY] ACCOUNT_VAULT_SECRET absent : le coffre de clés par utilisateur répondra 503 jusqu’à ce qu’un secret soit défini (ne JAMAIS le changer ensuite).' +
         " Générer : openssl rand -base64 48",
     );
   }
@@ -550,6 +539,6 @@ export function enforceProductionSafety(): void {
     console.warn('[SECURITY] ENABLE_DEV_BYPASS=true est ignoré en production.');
   }
   if (!IS_PRODUCTION) {
-    console.log('[auth] environnement de développement : accès admin local ouvert (NODE_ENV != production).');
+    console.log('[auth] NODE_ENV=' + process.env.NODE_ENV + ' : accès admin local ouvert (développement/test uniquement).');
   }
 }
