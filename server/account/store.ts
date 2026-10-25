@@ -124,12 +124,53 @@ function getVaultDir(): string {
   return process.env.ACCOUNT_VAULT_DIR?.trim() || path.join(process.cwd(), '.data', 'accounts');
 }
 
-function getVaultSecret(): string {
-  return (
-    process.env.ACCOUNT_VAULT_SECRET?.trim() ||
-    process.env.APP_API_KEY?.trim() ||
-    'nexus-local-account-vault-key-v1'
-  );
+export class VaultSecretMissingError extends Error {
+  readonly code = 'VAULT_SECRET_MISSING';
+  constructor() {
+    super(
+      "Coffre de comptes indisponible : ACCOUNT_VAULT_SECRET (ou APP_API_KEY) n'est pas défini. " +
+        'Définissez un secret long et aléatoire (ex. `openssl rand -base64 48`) et redémarrez le serveur.'
+    );
+    this.name = 'VaultSecretMissingError';
+  }
+}
+
+let devSecretCache: { dir: string; secret: string } | null = null;
+
+/**
+ * Hors production uniquement : secret aléatoire généré une fois et conservé
+ * (0600) à côté du coffre, pour que le développement local survive aux
+ * redémarrages sans qu'aucun secret ne soit écrit en dur dans le code.
+ */
+function getOrCreateDevSecret(): string {
+  const dir = getVaultDir();
+  if (devSecretCache?.dir === dir) return devSecretCache.secret;
+  const file = path.join(dir, '.vault-secret');
+  let secret = '';
+  try {
+    secret = fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    // Pas encore de fichier : on en crée un ci-dessous.
+  }
+  if (!secret) {
+    secret = crypto.randomBytes(48).toString('base64');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, secret, { mode: 0o600 });
+    } catch {
+      // Dossier en lecture seule : le secret reste valable pour ce processus (cache mémoire).
+    }
+  }
+  devSecretCache = { dir, secret };
+  return secret;
+}
+
+/** Jamais de secret codé en dur : en production, l'absence de secret est une erreur explicite. */
+export function getVaultSecret(): string {
+  const configured = process.env.ACCOUNT_VAULT_SECRET?.trim() || process.env.APP_API_KEY?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') throw new VaultSecretMissingError();
+  return getOrCreateDevSecret();
 }
 
 function deriveKey(uid: string): Buffer {
@@ -142,16 +183,17 @@ function getFilePathForUid(uid: string): string {
 }
 
 function readRecordFromDisk(uid: string): AccountVaultRecord | null {
+  const filePath = getFilePathForUid(uid);
+  if (!fs.existsSync(filePath)) return null;
+  // Hors du try : un secret manquant doit remonter, pas ressembler à « coffre vide ».
+  const key = deriveKey(uid);
   try {
-    const filePath = getFilePathForUid(uid);
-    if (!fs.existsSync(filePath)) return null;
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
       iv?: string;
       tag?: string;
       ciphertext?: string;
     };
     if (!raw?.iv || !raw?.tag || !raw?.ciphertext) return null;
-    const key = deriveKey(uid);
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
       key,
@@ -171,10 +213,11 @@ function readRecordFromDisk(uid: string): AccountVaultRecord | null {
 }
 
 function writeRecordToDisk(record: AccountVaultRecord): void {
+  // Hors du try : sans secret on refuse d'enregistrer, au lieu de chiffrer avec une valeur connue.
+  const key = deriveKey(record.uid);
   try {
     const dir = getVaultDir();
     fs.mkdirSync(dir, { recursive: true });
-    const key = deriveKey(record.uid);
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const plaintext = Buffer.from(JSON.stringify(record), 'utf8');
@@ -279,8 +322,8 @@ export function saveAccountState(
     apiKeys: nextKeys,
     settings: nextSettings,
   };
-  memoryStore.set(uid, updated);
   writeRecordToDisk(updated);
+  memoryStore.set(uid, updated);
   return updated;
 }
 
@@ -341,6 +384,15 @@ export async function resolveRequestAccountContext(req: Request): Promise<{
   };
 }
 
+/** Erreur réelle et claire (503 si le secret du coffre manque), jamais un faux succès. */
+export function sendVaultError(res: Response, err: unknown): void {
+  if (err instanceof VaultSecretMissingError) {
+    res.status(503).json({ ok: false, code: err.code, error: err.message });
+    return;
+  }
+  res.status(500).json({ ok: false, error: `Coffre de comptes : ${(err as Error)?.message || 'erreur interne'}` });
+}
+
 export function registerAccountRoutes(app: Express): void {
   app.get('/api/account/state', async (req: Request, res: Response) => {
     const uid = await resolveAuthenticatedUid(req);
@@ -348,7 +400,13 @@ export function registerAccountRoutes(app: Express): void {
       res.status(401).json({ ok: false, error: 'Authentification du compte requise.' });
       return;
     }
-    const state = getAccountState(uid);
+    let state: AccountVaultRecord;
+    try {
+      state = getAccountState(uid);
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
     res.json({
       ok: true,
       uid: state.uid,
@@ -373,7 +431,13 @@ export function registerAccountRoutes(app: Express): void {
         : undefined;
     const replaceKeys = Boolean(body.replaceKeys);
 
-    const updated = saveAccountState(uid, { apiKeys, settings, replaceKeys });
+    let updated: AccountVaultRecord;
+    try {
+      updated = saveAccountState(uid, { apiKeys, settings, replaceKeys });
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
     res.json({
       ok: true,
       uid: updated.uid,
