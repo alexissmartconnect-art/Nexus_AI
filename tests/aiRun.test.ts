@@ -44,7 +44,7 @@ const OK_GEM = {
 
 const PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare'];
 function resetBreakers() {
-  for (const p of [...PROVIDERS, 'fal' as ProviderId]) CircuitBreaker.recordSuccess(p);
+  CircuitBreaker.reset();
 }
 
 function makeDeps(impl: typeof fetch, opts: { env?: Record<string, string>; callLimits?: Record<string, number>; keys?: Partial<Record<ProviderId, string>> } = {}) {
@@ -248,7 +248,7 @@ describe('erreurs honnêtes (aucune réponse simulée)', () => {
   });
 
   it('retombe sur generateContent quand un modèle compatible ne gère pas Interactions', async () => {
-    const compatibleModel = 'gemini-2.0-flash';
+    const compatibleModel = 'gemini-3.6-flash';
     const f = fakeFetch((url) => url.endsWith('/interactions')
       ? json(404, { error: { message: 'Interactions not supported for this model' } })
       : json(200, OK_GEM));
@@ -257,7 +257,7 @@ describe('erreurs honnêtes (aucune réponse simulée)', () => {
       ctx(f.impl)
     );
     assert.equal(f.calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
-    assert.match(f.calls[1].url, /\/models\/gemini-2\.0-flash:generateContent$/);
+    assert.match(f.calls[1].url, /\/models\/gemini-3\.6-flash:generateContent$/);
     assert.equal(result.model, compatibleModel);
     assert.equal(result.text, 'Bonjour de Gemini');
   });

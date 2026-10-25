@@ -39,6 +39,7 @@ import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
+import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -1069,7 +1070,7 @@ app.post('/api/health/provider', async (req, res) => {
 
 // SSE Streaming Route for Anthropic (Claude) with Tool-Use & Reliable Fallback
 app.post('/api/stream/anthropic', async (req, res) => {
-  const { messages, model = 'claude-3-7-sonnet-20250219', systemInstruction, apiKey, tools, tool_choice } = req.body;
+  const { messages, model = ANTHROPIC_DEFAULT_MODEL, systemInstruction, apiKey, tools, tool_choice } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -1086,14 +1087,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
       return res.end();
     }
 
-    const cleanModel =
-      model.includes('claude-3-7') || model.includes('3.7')
-        ? 'claude-3-7-sonnet-20250219'
-        : model.includes('claude-3-5-haiku') || model.includes('haiku')
-        ? 'claude-3-5-haiku-20241022'
-        : model.includes('claude-3-5-sonnet') || model.includes('3.5')
-        ? 'claude-3-5-sonnet-20241022'
-        : model.replace(/^anthropic\//, '') || 'claude-3-7-sonnet-20250219';
+    const cleanModel = resolveAnthropicModel(typeof model === 'string' ? model : undefined);
 
     const hasTools = Array.isArray(tools) && tools.length > 0;
 

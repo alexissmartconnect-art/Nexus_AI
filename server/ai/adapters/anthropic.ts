@@ -1,8 +1,9 @@
+import { anthropicRejectsSamplingParams, resolveAnthropicModel } from '../../../src/lib/anthropicModels';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { callJson, contentToText, parseRemaining, requireText } from './common';
 
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
-  const model = (req.model || 'claude-3-7-sonnet-20250219').replace(/^anthropic\//i, '');
+  const model = resolveAnthropicModel(req.model);
   const systemParts: string[] = [];
   if (req.systemInstruction) systemParts.push(req.systemInstruction);
 
@@ -27,7 +28,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
     max_tokens: req.maxOutputTokens ?? 4096,
   };
   if (systemParts.length > 0) payload.system = systemParts.join('\n\n');
-  if (req.temperature !== undefined) payload.temperature = req.temperature;
+  if (req.temperature !== undefined && !anthropicRejectsSamplingParams(model)) payload.temperature = req.temperature;
 
   const { json, headers } = await callJson(ctx, {
     provider: 'anthropic',
