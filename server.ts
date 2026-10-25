@@ -39,6 +39,8 @@ import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
+import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from './server/runtime/errorHandling';
+import { buildCreditsStatus } from './server/credits/status';
 import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
 import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
@@ -105,8 +107,9 @@ app.set('trust proxy', 1);
 // Contrôles de sécurité au démarrage (alerte si APP_API_KEY est absente, bypass dev neutralisé en production).
 enforceProductionSafety();
 
-process.on('unhandledRejection', (reason, promise) => { console.error('Unhandled Rejection:', reason); });
-process.on('uncaughtException', (error) => { console.error('Uncaught Exception:', error); });
+// Exceptions/rejets globaux : journalisés ; une exception non interceptée arrête proprement le processus (voir server/runtime/errorHandling.ts).
+let httpServerRef: http.Server | null = null;
+installProcessHandlers({ onFatal: () => { httpServerRef?.close(); } });
 
 // Security Headers Middleware (Permissive for AI Studio iframe embedding & Vite dev modules)
 app.use((req, res, next) => {
@@ -6489,12 +6492,12 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
       }
     }
 
-    // Default safe fallback if upstream times out
-    return res.json({
-      ok: true,
-      score: 82,
-      verdict: 'ok',
-      issues: 'aucun écart majeur détecté',
+    // Aucun faux succès : sans clé ou si le fournisseur échoue, on le dit.
+    return res.status(key ? 502 : 503).json({
+      ok: false,
+      error: key
+        ? 'La vérification QA a échoué : le fournisseur n’a pas renvoyé de résultat exploitable.'
+        : 'Vérification QA indisponible : aucune clé Agnes configurée.',
       sceneIndex,
     });
   } catch (err: any) {
@@ -6502,113 +6505,12 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
   }
 });
 
-// Real-Time Credits & Quotas Status API (Free & Paid Tiers)
-app.get('/api/credits/status', async (req, res) => {
+// Statut des services IA : présence des clés uniquement, aucun solde ni « illimité » inventé (voir server/credits/status.ts).
+app.get('/api/credits/status', (_req, res) => {
   try {
-    const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.length > 15);
-    const hasKreaKey = Boolean(process.env.KREA_API_KEY && process.env.KREA_API_KEY.length > 10);
-    const hasMinimaxKey = Boolean(process.env.MINIMAX_API_KEY && process.env.MINIMAX_API_KEY.length > 8);
-    const hasGroqKey = Boolean(process.env.GROQ_API_KEY);
-    const hasMistralKey = Boolean(process.env.MISTRAL_API_KEY);
-    const hasOpenRouterKey = Boolean(process.env.OPENROUTER_API_KEY);
-
-    const creditsData = {
-      timestamp: new Date().toISOString(),
-      summary: {
-        allFreeServicesReady: true,
-        activeGeneratorsCount: 8,
-      },
-      services: [
-        {
-          id: 'gemini-banana',
-          name: 'Gemini Nano Banana & Imagen 3',
-          type: 'image_and_text',
-          status: hasGeminiKey ? 'active' : 'ready',
-          isFree: true,
-          quota: hasGeminiKey ? '🟢 Quota Gemini Studio Actif (Inclus)' : '⚡ Prêt avec clé serveur',
-          creditBalance: 'Illimité (Tier Actif)',
-          badge: 'Inclus',
-          link: 'https://aistudio.google.com',
-          desc: 'Génération d’images Banana & Imagen 3 haute fidélité.',
-        },
-        {
-          id: 'pollinations-flux',
-          name: 'Flux.1 Pro & SDXL Turbo',
-          type: 'image',
-          status: 'active',
-          isFree: true,
-          quota: '🟢 100% Gratuit & Illimité (0€)',
-          creditBalance: 'Illimité Sans Clé',
-          badge: '100% Gratuit',
-          link: 'https://pollinations.ai',
-          desc: 'Aucune clé requise. Rendu instantané et qualité 8k.',
-        },
-        {
-          id: 'minimax-hailuo',
-          name: 'MiniMax Image-01 & Hailuo AI',
-          type: 'image_and_video',
-          status: hasMinimaxKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🎁 Crédits Gratuits à l’inscription',
-          creditBalance: hasMinimaxKey ? 'Clé Active' : 'Offre Nouveaux Inscrits',
-          badge: 'Crédits Offerts',
-          link: 'https://platform.minimax.io',
-          desc: 'Crédits gratuits fournis dès l’inscription sur platform.minimax.io.',
-        },
-        {
-          id: 'krea-studio',
-          name: 'Krea.ai 1 Pro & Flux Dev',
-          type: 'image',
-          status: hasKreaKey ? 'active' : 'ready',
-          isFree: false,
-          quota: hasKreaKey ? '🔑 Token Krea.ai Connecté' : 'Token requis',
-          creditBalance: hasKreaKey ? 'Connecté' : 'À configurer',
-          badge: 'Token API',
-          link: 'https://www.krea.ai/app/api/tokens',
-          desc: 'Accès API haute performance Krea 1.',
-        },
-        {
-          id: 'minimax-video',
-          name: 'MiniMax Video-01 (Hailuo AI Video)',
-          type: 'video',
-          status: hasMinimaxKey ? 'active' : 'ready',
-          isFree: true,
-          quota: hasMinimaxKey ? '🟢 Clé MiniMax active' : '🎁 Crédits offerts à l’inscription',
-          creditBalance: hasMinimaxKey ? 'Clé Active' : 'Offre Nouveaux Inscrits',
-          badge: 'Vidéo IA Réelle',
-          link: 'https://platform.minimax.io',
-          desc: 'Génération de vidéos IA réelles 720p/1080p avec physique fluide via MiniMax API.',
-        },
-        {
-          id: 'groq-cloud',
-          name: 'Groq Cloud (Llama 3.3 70B)',
-          type: 'text_llm',
-          status: hasGroqKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🟢 Free Tier 30 RPM (Gratuit)',
-          creditBalance: '0€ (Free Tier)',
-          badge: 'Ultra-Rapide',
-          link: 'https://console.groq.com',
-          desc: 'Vitesse de génération fulgurante à ~800 tokens/sec.',
-        },
-        {
-          id: 'openrouter-free',
-          name: 'OpenRouter Free Models',
-          type: 'text_llm',
-          status: hasOpenRouterKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🟢 Modèles :free sans limite',
-          creditBalance: 'Gratuit',
-          badge: 'Gratuit',
-          link: 'https://openrouter.ai',
-          desc: 'Accès gratuit aux modèles DeepSeek R1, Qwen 2.5, Llama 3.',
-        },
-      ],
-    };
-
-    res.json({ ok: true, data: creditsData });
+    res.json({ ok: true, data: buildCreditsStatus(process.env) });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Erreur crédits';
+    const msg = err instanceof Error ? err.message : 'Erreur statut services';
     res.status(500).json({ ok: false, error: msg });
   }
 });
@@ -8199,6 +8101,9 @@ function setupLiveApiWebSocket(server: http.Server) {
 
 // Vite Middleware for SPA development & Production static serving
 async function startServer() {
+  // Toute route /api/* non déclarée renvoie un 404 JSON (jamais le HTML de l'application avec un 200).
+  // Les routes /api/* sont toutes enregistrées au chargement du module, donc avant cet appel.
+  app.use(apiNotFoundHandler);
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {
@@ -8232,7 +8137,11 @@ async function startServer() {
     });
   }
 
+  // Dernier middleware : toute erreur de route devient une réponse JSON avec le vrai message.
+  app.use(globalErrorHandler);
+
   const httpServer = http.createServer(app);
+  httpServerRef = httpServer;
   setupLiveApiWebSocket(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {

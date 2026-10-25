@@ -915,7 +915,7 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
                     <span>Statut des Crédits & Quotas Gratuits</span>
                   </h3>
                   <p className="text-[11px] text-zinc-400 mt-0.5">
-                    Consultez en temps réel les services prêts, gratuits et leurs soldes
+                    Services dont une clé est configurée côté serveur (les soldes ne sont pas mesurés)
                   </p>
                 </div>
 
@@ -933,11 +933,10 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
               <div className="rounded-xl border border-emerald-500/30 bg-gradient-to-r from-emerald-950/40 to-teal-950/20 p-3 text-xs text-emerald-200">
                 <div className="font-bold flex items-center gap-1.5 text-emerald-300">
                   <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span>Générations Gratuites Prêtes & Illimitées</span>
+                  <span>Statut des services (présence des clés)</span>
                 </div>
                 <p className="text-[11px] text-emerald-200/90 mt-1">
-                  Vous pouvez générer des images HD avec <strong>Flux.1 Pro</strong> et des vidéos avec <strong>Motion AI</strong> sans aucune clé ni limite de coût. <strong>Gemini Nano Banana</strong> et les crédits gratuits <strong>MiniMax / Hailuo</strong> sont également opérationnels !
-                </p>
+                  Ce panneau indique seulement si une clé est présente. La validité des clés, les crédits restants et les limites ne sont pas vérifiés : en cas de refus du fournisseur, l’erreur réelle s’affiche lors de la génération.</p>
               </div>
 
               {/* Services Grid */}

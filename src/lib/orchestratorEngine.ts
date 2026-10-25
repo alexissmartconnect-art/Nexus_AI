@@ -2388,10 +2388,13 @@ export interface CreditsServiceItem {
   id: string;
   name: string;
   type: string;
-  status: 'active' | 'ready' | 'limited';
+  status: 'configured' | 'not_configured' | 'no_key_required';
   isFree: boolean;
   quota: string;
+  /** Toujours null : le solde réel n'est pas mesuré. */
+  balance: null;
   creditBalance: string;
+  measured: false;
   badge: string;
   link?: string;
   desc: string;
@@ -2402,8 +2405,10 @@ export interface CreditsStatusResponse {
   data: {
     timestamp: string;
     summary: {
-      allFreeServicesReady: boolean;
-      activeGeneratorsCount: number;
+      configuredCount: number;
+      totalCount: number;
+      measured: false;
+      note: string;
     };
     services: CreditsServiceItem[];
   };
