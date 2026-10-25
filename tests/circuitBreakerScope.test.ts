@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { runOrchestrated } from '../server/ai/orchestrator';
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 import { breakerKey } from '../server/ai/breakerKey';
 import type { ProviderId } from '../server/ai/types';
 
@@ -39,7 +40,7 @@ const byKey = ((url: any, init: any) => {
 }) as unknown as typeof fetch;
 
 describe('portée du disjoncteur serveur', () => {
-  beforeEach(() => CircuitBreaker.reset());
+  beforeEach(() => (CircuitBreaker.reset(), resetSharedAiState()));
 
   it('des 401 répétés d’une clé invalide n’ouvrent jamais le disjoncteur : une autre clé passe', async () => {
     for (let i = 0; i < 12; i++) {
@@ -75,11 +76,11 @@ describe('portée du disjoncteur serveur', () => {
 
   it('CircuitBreaker.recordFailure ignore 400/401/402/403/404/422 mais compte 500/503', () => {
     for (const st of [400, 401, 402, 403, 404, 422]) {
-      CircuitBreaker.reset();
+      CircuitBreaker.reset(); resetSharedAiState();
       for (let i = 0; i < 20; i++) CircuitBreaker.recordFailure('x', st, 'refus');
       assert.notEqual(CircuitBreaker.getHealth('x'), 'TEMPORARILY_UNAVAILABLE', `status ${st}`);
     }
-    CircuitBreaker.reset();
+    CircuitBreaker.reset(); resetSharedAiState();
     for (let i = 0; i < 20; i++) CircuitBreaker.recordFailure('y', 503, 'down');
     assert.equal(CircuitBreaker.getHealth('y'), 'TEMPORARILY_UNAVAILABLE');
   });

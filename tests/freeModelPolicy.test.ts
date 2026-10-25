@@ -10,13 +10,14 @@ import { candidatesFor, runOrchestrated } from '../server/ai/orchestrator';
 import { CAPABILITIES } from '../server/ai/capability';
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 function makeDeps(fetchImpl: typeof fetch, keys: Record<string, string>) {
-  CircuitBreaker.reset();
+  CircuitBreaker.reset(); resetSharedAiState();
   return {
     quota: new AiQuota({ store: new MemoryQuotaStore(), budgetEurPerDay: 2 }),
     fetchImpl,

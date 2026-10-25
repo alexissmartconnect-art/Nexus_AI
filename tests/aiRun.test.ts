@@ -13,6 +13,7 @@ import { evaluateImage } from '../server/ai/media';
 import { AiProviderError, type AiAdapterContext, type ProviderId } from '../server/ai/types';
 import { assessRequest, PrivacyRefusalError } from '../server/ai/policy';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 
 type Call = { url: string; body: any; headers: any };
 function fakeFetch(handler: (url: string) => Response | Promise<Response>) {
@@ -44,7 +45,7 @@ const OK_GEM = {
 
 const PROVIDERS: ProviderId[] = ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare'];
 function resetBreakers() {
-  CircuitBreaker.reset();
+  CircuitBreaker.reset(); resetSharedAiState();
 }
 
 function makeDeps(impl: typeof fetch, opts: { env?: Record<string, string>; callLimits?: Record<string, number>; keys?: Partial<Record<ProviderId, string>> } = {}) {
@@ -120,12 +121,13 @@ describe('Retry-After, quotas et usage réel', () => {
     const f = fakeFetch(() => json(429, { error: { message: 'rate limited' } }, { 'retry-after': '30', 'x-ratelimit-remaining': '0' }));
     const deps = makeDeps(f.impl);
     await assert.rejects(runOrchestrated(input('bonjour', { provider: 'openrouter' }), deps));
-    assert.equal(f.calls.length, 1);
+    // Étape gratuite (openrouter/free) puis étape payante de dernier recours : chacune est appelée une fois.
+    assert.equal(f.calls.length, 2);
     await assert.rejects(runOrchestrated(input('bonjour', { provider: 'openrouter' }), deps), (err: any) => {
       const msg = JSON.stringify(err.fallbacks);
-      return msg.includes('Réessayez dans');
+      return msg.includes('Réessayez dans') && msg.includes('En pause');
     });
-    assert.equal(f.calls.length, 1, 'aucun nouvel appel pendant la fenêtre Retry-After');
+    assert.equal(f.calls.length, 2, 'aucun nouvel appel pendant la fenêtre Retry-After (pause par modèle)');
   });
 
   it('quota consommé sur l’usage réel : la limite d’appels bloque le second appel', async () => {

@@ -9,7 +9,12 @@ import { extractOpenRouterWebSources, formatSourcesFooter, openRouterWebPlugin }
  * sans exemption pour les modèles ':free'. Une erreur de politique devient un message explicite.
  */
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
-  const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req), stream: false };
+  // `models` : repli côté serveur OpenRouter (3 max). Un identifiant inexistant fait échouer TOUT
+  // l'appel (HTTP 400) : la liste doit venir du catalogue vivant (openrouterCatalog.ts).
+  const chain = req.fallbackModels?.length ? [req.model, ...req.fallbackModels.filter((m) => m !== req.model)].slice(0, 3) : null;
+  const body: Record<string, unknown> = chain
+    ? { models: chain, messages: toOpenAiMessages(req), stream: false }
+    : { model: req.model, messages: toOpenAiMessages(req), stream: false };
   if (req.webSearch) body.plugins = openRouterWebPlugin();
   if (ctx.decision.zeroRetention) body.provider = openRouterPrivacyProvider();
   if (req.temperature !== undefined) body.temperature = req.temperature;

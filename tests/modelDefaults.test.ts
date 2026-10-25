@@ -16,6 +16,7 @@ import {
 import { candidatesFor, runOrchestrated } from '../server/ai/orchestrator';
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 import { normalizeGeminiModel, VERIFIED_MODELS, cleanOpenRouterModelName } from '../server/config/models';
 
 const json = (status: number, body: unknown) =>
@@ -136,10 +137,10 @@ describe('Déduction du fournisseur', () => {
 });
 
 describe('Orchestrateur serveur : nouvelle cascade', () => {
-  it('BALANCED = gemini-3.5-flash, gemini-3.5-flash-lite, Groq gpt-oss-120b, OpenRouter gpt-4o-mini', () => {
+  it('BALANCED gratuit en premier : gemini-3.5-flash, flash-lite, Groq gpt-oss-120b, OpenRouter :free, puis gpt-4o-mini payant en dernier', () => {
     assert.deepEqual(
       candidatesFor('BALANCED', {} as NodeJS.ProcessEnv).map((c) => `${c.provider}:${c.model}`),
-      ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openai/gpt-4o-mini']
+      ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']
     );
     for (const s of ['FREE', 'ECO', 'MAX_QUALITY', 'BALANCED'] as const) {
       for (const c of candidatesFor(s, {} as NodeJS.ProcessEnv)) assert.equal(isDeadModel(c.model), false, `${s}: ${c.model}`);
@@ -152,7 +153,7 @@ describe('Orchestrateur serveur : nouvelle cascade', () => {
   });
 
   it('demander llama-3.3-70b-versatile envoie gpt-oss-120b à Groq (jamais le modèle mort)', async () => {
-    CircuitBreaker.reset();
+    CircuitBreaker.reset(); resetSharedAiState();
     const d = deps(() => json(200, OK_CHAT), { groq: 'k-groq' });
     const out = await runOrchestrated(
       { messages: [{ role: 'user', content: 'bonjour' }], provider: 'groq', model: 'groq/llama-3.3-70b-versatile', apiKeys: {}, subject: 's1' } as never,
@@ -164,7 +165,7 @@ describe('Orchestrateur serveur : nouvelle cascade', () => {
   });
 
   it('openai/gpt-oss-20b sans provider explicite part chez Groq avec le bon identifiant', async () => {
-    CircuitBreaker.reset();
+    CircuitBreaker.reset(); resetSharedAiState();
     const d = deps(() => json(200, OK_CHAT), { groq: 'k-groq', openai: 'k-openai' });
     await runOrchestrated(
       { messages: [{ role: 'user', content: 'bonjour' }], model: 'openai/gpt-oss-20b', apiKeys: {}, subject: 's2' } as never,

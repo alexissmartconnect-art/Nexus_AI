@@ -27,6 +27,8 @@ import * as deepseek from './adapters/deepseek';
 import * as qwen from './adapters/qwen';
 import * as agnes from './adapters/agnes';
 import * as cloudflare from './adapters/cloudflare';
+import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, orderFreeFirst, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
+import { OPENROUTER_FREE_ROUTER, type OpenRouterCatalog } from './openrouterCatalog';
 import {
   AGNES_FLASH,
   GEMINI_FLASH,
@@ -109,16 +111,15 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       ];
     case 'BALANCED':
     default:
-      // Politique gratuit fiable : la cascade par défaut (chat + analyse)
-      // n'utilise que des paliers gratuits. `openrouter/auto` (souvent payant)
-      // est remplacé par le routeur gratuit.
-      // Chaîne chat : gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
-      // gpt-4o-mini ; Agnes (agnes-3.0-flash) est ajouté en secours final plus bas.
+      // GRATUIT D'ABORD : gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
+      // `:free` (catalogue vivant) ; Qwen (si clé) et Agnes sont ajoutés plus bas ; l'étape PAYANTE
+      // (OpenRouter gpt-4o-mini) vient en tout dernier, derrière le plafond de dépense.
       return [
         { provider: 'gemini', model: geminiFlash },
         { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
-        { provider: 'openrouter', model: orFallback },
+        { provider: 'openrouter', model: orFree },
+        ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
       ];
   }
 }
@@ -174,6 +175,15 @@ export interface OrchestratorDeps {
   serverKeys: Partial<Record<ProviderId, string>>;
   cloudflareAccountId?: string;
   env?: NodeJS.ProcessEnv;
+  /** Pauses par fournisseur+clé+modèle (429, crédit, 404). Défaut : instance partagée du processus. */
+  cooldowns?: CooldownStore;
+  /** Plafond de dépense payante. Défaut : instance partagée du processus. */
+  paidBudget?: PaidBudgetGuard;
+  /** Catalogue vivant des modèles OpenRouter gratuits ; absent = on n'envoie que `openrouter/free`. */
+  freeCatalog?: OpenRouterCatalog;
+  /** Nouvelles tentatives HTTP par appel (défaut 2) et attente injectable (tests). */
+  maxAttempts?: number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface OrchestratorOutput {
@@ -182,6 +192,9 @@ export interface OrchestratorOutput {
   provider: ProviderId;
   usage: AiUsage;
   costEur: number | null;
+  /** Palier réellement utilisé : 'free' (quota gratuit) ou 'paid' (dépense comptée au plafond). */
+  tier: Tier;
+  paidBudget?: { spentEur: number; capEur: number };
   privacy: { level: PrivacyAssessment['level']; zeroRetention: boolean; redacted: boolean; blocked: false };
   fallbacks: FallbackRecord[];
   quota: { quotaSource: QuotaSource; remaining?: number };
@@ -320,8 +333,23 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     ];
   }
 
+  // 3d. QWEN gratuit (qwen3.8-flash) : rotation de charge, seulement si une clé existe.
+  if ((personalProviders.includes('qwen') || deps.serverKeys?.qwen) && !candidates.some((c) => c.provider === 'qwen')) {
+    candidates.push({ provider: 'qwen', model: env.AI_MODEL_QWEN_FREE || 'qwen3.8-flash' });
+  }
+
+  // 3e. GRATUIT D'ABORD (sauf MAX_QUALITY, choisi pour la qualité) : le modèle explicitement demandé
+  // reste en tête, puis tous les paliers gratuits, puis les payants (derrière le plafond de dépense).
+  if (strategy !== 'MAX_QUALITY') {
+    const pinned = input.model ? 1 : input.provider ? candidates.filter((c) => c.provider === input.provider).length : 0;
+    candidates = rotateFree(orderFreeFirst(candidates, env, pinned), env, pinned);
+  }
+
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
 
+  const cooldowns = deps.cooldowns ?? sharedCooldowns;
+  const paidBudget = deps.paidBudget ?? sharedPaidBudget;
+  const promptChars = fullText.length;
   const fallbacks: FallbackRecord[] = [];
   const triedNoted = new Set<string>();
   let networkAttempts = 0;
@@ -350,6 +378,33 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       note(c, 'Disjoncteur ouvert : fournisseur temporairement indisponible.');
       continue;
     }
+    // 4c'. PAUSE (429/crédit/404 récents) — par fournisseur + clé + modèle, durée lue dans les en-têtes.
+    const paused = cooldowns.active(c.provider, apiKey, c.model);
+    if (paused) {
+      note(c, `En pause ${paused.remainingSec} s (${paused.kind}) : ${paused.reason}`);
+      continue;
+    }
+    // 4c''. PLAFOND DE DÉPENSE — uniquement pour un palier payant sur clé SERVEUR (une clé
+    // personnelle de l'utilisateur ne dépense pas le budget de l'opérateur).
+    const tier = tierOf(c.provider, c.model, env);
+    const serverBilled = tier === 'paid' && !input.apiKeys?.[c.provider];
+    let estimatedEur = 0;
+    if (serverBilled) {
+      estimatedEur = estimateCallEur(c.model, promptChars, input.maxOutputTokens);
+      const verdict = paidBudget.check(estimatedEur, env);
+      if (!verdict.allowed) {
+        note(c, verdict.message || 'Budget payant plafonné.');
+        continue;
+      }
+      if (c.provider === 'openrouter' && deps.freeCatalog) {
+        const minUsd = Number(env.AI_PAID_MIN_CREDIT_USD) >= 0 && env.AI_PAID_MIN_CREDIT_USD !== undefined ? Number(env.AI_PAID_MIN_CREDIT_USD) : 1;
+        const left = await deps.freeCatalog.creditRemainingUsd(apiKey);
+        if (left !== null && left < minUsd) {
+          note(c, `Budget payant OpenRouter insuffisant (${left.toFixed(2)} $ restants < ${minUsd} $) : étape payante refusée.`);
+          continue;
+        }
+      }
+    }
     // 4d. QUOTA (synchrone).
     const q: PeekDecision = deps.quota.peek(input.subject, c.provider);
     if (q.allowed === false) {
@@ -377,11 +432,25 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       maxOutputTokens: input.maxOutputTokens,
       ...(input.webSearch ? { webSearch: true } : {}),
     };
+    // OpenRouter gratuit : repli côté serveur sur le catalogue vivant (`models`, 3 max).
+    if (c.provider === 'openrouter' && tier === 'free' && deps.freeCatalog) {
+      const chain = await deps.freeCatalog.fallbackChain((id) => cooldowns.active('openrouter', apiKey, id) !== null);
+      if (c.model === OPENROUTER_FREE_ROUTER || c.model.endsWith(':free')) {
+        req.fallbackModels = chain.filter((m) => m !== c.model);
+        if (c.model === OPENROUTER_FREE_ROUTER) {
+          // Routeur en dernier : les modèles vivants d'abord, `openrouter/free` ferme la chaîne.
+          req.model = chain[0] ?? OPENROUTER_FREE_ROUTER;
+          req.fallbackModels = chain.slice(1);
+        }
+      }
+    }
     const ctx: AiAdapterContext = {
       decision: assessment,
       apiKey,
       fetchImpl: deps.fetchImpl,
       timeoutMs: attemptTimeoutMs,
+      ...(deps.maxAttempts !== undefined ? { maxAttempts: deps.maxAttempts } : {}),
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
       cloudflareAccountId: deps.cloudflareAccountId,
     };
 
@@ -395,6 +464,10 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         continue;
       }
       CircuitBreaker.recordSuccess(bk);
+      // Fenêtre de quota épuisée d'après les en-têtes : pause préventive plutôt qu'un 429 au prochain appel.
+      if (result.rateLimit?.remaining === 0) {
+        cooldowns.set(CooldownStore.key(c.provider, apiKey, c.model), result.rateLimit.retryAfterSec ?? 60, 'rate_limit', 'fenêtre de quota épuisée (en-têtes x-ratelimit-remaining=0)');
+      }
       const price = priceEur(c.provider, result.model, result.usage);
       const quotaSource = await deps.quota.commit(
         input.subject,
@@ -402,12 +475,16 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         { promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, measured: result.usage.measured, costEur: price.costEur ?? 0 },
         result.rateLimit
       );
+      if (serverBilled) paidBudget.record(price.costEur ?? estimatedEur);
+      console.info(`[ai] ${c.provider}/${result.model} palier=${tier === 'free' ? 'gratuit' : 'PAYANT'} bascules=${fallbacks.length}${serverBilled ? ` dépense_jour=${paidBudget.spentToday().toFixed(4)}€` : ''}`);
       return {
         text: result.text,
         model: result.model,
         provider: c.provider,
         usage: result.usage,
         costEur: price.costEur,
+        tier,
+        ...(tier === 'paid' ? { paidBudget: { spentEur: Number(paidBudget.spentToday().toFixed(5)), capEur: PaidBudgetGuard.capEur(env) } } : {}),
         privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: prepared.redacted, blocked: false },
         fallbacks,
         quota: { quotaSource, remaining: result.rateLimit?.remaining },
@@ -422,14 +499,18 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     } catch (err) {
       if (err instanceof PrivacyRefusalError) throw err;
       const pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
-      // Seules les pannes systémiques (timeout, réseau, 5xx, réponse vide) comptent ;
-      // auth (401/403), crédit (402), config, politique n'ouvrent jamais le disjoncteur.
-      if (pe.kind !== 'auth' && pe.kind !== 'config' && pe.kind !== 'policy' && pe.kind !== 'unsupported') {
+      // Seules les pannes systémiques (timeout, réseau, 5xx, réponse vide) ouvrent le disjoncteur ;
+      // auth, crédit, quota 429, modèle introuvable, config et politique passent par la PAUSE ciblée.
+      const nonSystemic: string[] = ['auth', 'config', 'policy', 'unsupported', 'credit', 'not_found', 'rate_limit'];
+      if (!nonSystemic.includes(pe.kind)) {
         CircuitBreaker.recordFailure(bk, pe.status, pe.message);
       }
-      if (pe.kind === 'rate_limit') {
-        await deps.quota.recordRateLimit(input.subject, c.provider, pe.retryAfterSec, pe.remaining);
+      const plan = cooldownPlan(pe, env);
+      if (plan) {
+        const key = plan.scope === 'account' ? CooldownStore.accountKey(c.provider, apiKey) : CooldownStore.key(c.provider, apiKey, c.model);
+        cooldowns.set(key, plan.seconds, pe.kind, pe.message.slice(0, 160));
       }
+      if (pe.kind === 'not_found' && c.provider === 'openrouter') deps.freeCatalog?.markRemoved(req.model);
       note(c, pe.message);
     }
   }

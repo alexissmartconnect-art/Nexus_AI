@@ -33,6 +33,8 @@ export interface AiRunRequest {
   maxOutputTokens?: number;
   /** Recherche web temps réel demandée par l'utilisateur (bascule « Web Actif »). */
   webSearch?: boolean;
+  /** OpenRouter : modèles de repli côté serveur (champ `models`, 3 max au total, ordre = priorité). */
+  fallbackModels?: string[];
 }
 
 export interface AiAdapterContext {
@@ -40,6 +42,10 @@ export interface AiAdapterContext {
   apiKey: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
+  /** Nombre maximal de tentatives HTTP par appel (défaut 2) ; 1 = aucune nouvelle tentative. */
+  maxAttempts?: number;
+  /** Attente injectable (tests) ; défaut setTimeout. */
+  sleep?: (ms: number) => Promise<void>;
   /** Requis uniquement par Cloudflare Workers AI. */
   cloudflareAccountId?: string;
 }
@@ -69,6 +75,8 @@ export type AiErrorKind =
   | 'timeout'
   | 'network'
   | 'rate_limit'
+  | 'credit'
+  | 'not_found'
   | 'auth'
   | 'policy'
   | 'empty'
@@ -82,12 +90,14 @@ export class AiProviderError extends Error {
   readonly status?: number;
   readonly retryAfterSec?: number;
   readonly remaining?: number;
+  /** Secondes avant réinitialisation de la fenêtre de quota (en-têtes x-ratelimit-reset-*). */
+  readonly resetSec?: number;
 
   constructor(
     provider: ProviderId,
     kind: AiErrorKind,
     message: string,
-    extra: { status?: number; retryAfterSec?: number; remaining?: number } = {}
+    extra: { status?: number; retryAfterSec?: number; remaining?: number; resetSec?: number } = {}
   ) {
     super(message);
     this.name = 'AiProviderError';
@@ -96,5 +106,6 @@ export class AiProviderError extends Error {
     this.status = extra.status;
     this.retryAfterSec = extra.retryAfterSec;
     this.remaining = extra.remaining;
+    this.resetSec = extra.resetSec;
   }
 }
