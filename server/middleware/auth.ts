@@ -482,7 +482,7 @@ export function isPublicApiPath(path: string): boolean {
 const BYOK_ROUTE_PREFIXES = [
   '/api/ai/run', '/api/ai/image', '/api/ai/video', '/api/ai/quota-status',
   '/api/stream/', '/api/chat', '/api/proxy/chat', '/api/proxy/ping',
-  '/api/gemini/', '/api/openrouter/', '/api/pollinations/', '/api/qwen/',
+  '/api/gemini/', '/api/openrouter/', '/api/qwen/',
   '/api/krea/', '/api/minimax/',
   '/api/media/generate-image', '/api/media/generate-video', '/api/media/agnes-video/',
   '/api/media/storyboard/',

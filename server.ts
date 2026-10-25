@@ -91,6 +91,10 @@ export {
   safeFetchWithTimeout,
   fetchWithTimeout,
 } from './server/security/ssrf';
+import { runGeminiTts, toTtsError } from './server/ai/tts';
+import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
+import { generateImageChain, ImageChainError } from './server/ai/imageChain';
+import { tierOf } from './server/ai/freeTier';
 import {
   isPrivateOrMetadataHost,
   isCloudMetadataHost,
@@ -184,8 +188,6 @@ const APPROVED_AI_PROVIDERS = [
   'api.anthropic.com',
   'api.deepseek.com',
   'api.venice.ai',
-  'text.pollinations.ai',
-  'image.pollinations.ai',
   'api.krea.ai',
   'api.minimax.io',
   'api.minimax.chat',
@@ -359,7 +361,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {
+      const resp = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {
         signal: controller.signal,
       }).catch(() => null);
       clearTimeout(timer);
@@ -400,7 +402,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://openrouter.ai/api/v1/auth/key', {
+      const resp = await fetchT('https://openrouter.ai/api/v1/auth/key', {
         headers: {
           Authorization: `Bearer ${cleanKey}`,
           'HTTP-Referer': 'https://laptek.ai',
@@ -441,7 +443,7 @@ app.post('/api/health/provider', async (req, res) => {
       let creditInfo = '';
       let remainingCredits: number | null = null;
       try {
-        const creditResp = await fetch('https://openrouter.ai/api/v1/credits', {
+        const creditResp = await fetchT('https://openrouter.ai/api/v1/credits', {
           headers: {
             Authorization: `Bearer ${cleanKey}`,
             'HTTP-Referer': 'https://laptek.ai',
@@ -493,7 +495,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
+      const resp = await fetchT('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -539,7 +541,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.deepseek.com/models', {
+      const resp = await fetchT('https://api.deepseek.com/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -585,7 +587,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://apihub.agnes-ai.com/v1/models', {
+      const resp = await fetchT('https://apihub.agnes-ai.com/v1/models', {
         headers: {
           Authorization: `Bearer ${key}`,
           'X-Anonymize': 'true',
@@ -635,7 +637,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.anthropic.com/v1/models', {
+      const resp = await fetchT('https://api.anthropic.com/v1/models', {
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',
@@ -684,7 +686,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.openai.com/v1/models', {
+      const resp = await fetchT('https://api.openai.com/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -730,7 +732,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.groq.com/openai/v1/models', {
+      const resp = await fetchT('https://api.groq.com/openai/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -776,7 +778,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.mistral.ai/v1/models', {
+      const resp = await fetchT('https://api.mistral.ai/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -815,7 +817,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetch('https://api.venice.ai/api/v1/models', {
+      const resp = await fetchT('https://api.venice.ai/api/v1/models', {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -894,7 +896,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
 
     // Reliability Pattern: If tools are provided, use reliable non-streaming call to avoid streaming JSON chunk fragmentation
     if (hasTools) {
-      const response = await fetch('https://api.anthropic.com/v1/messages', {
+      const response = await fetchT('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: {
           'x-api-key': key,
@@ -951,7 +953,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
     }
 
     // Standard Streaming flow when no tools are attached
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+    const response = await fetchT('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'x-api-key': key,
@@ -1049,7 +1051,7 @@ app.post('/api/stream/agnes', async (req, res) => {
       temperature: 0.7,
     };
 
-    const response = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
+    const response = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${key}`,
@@ -1195,7 +1197,7 @@ app.post('/api/stream/qwen', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
 
-    const upstreamResponse = await fetch(targetEndpoint, {
+    const upstreamResponse = await fetchT(targetEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1298,7 +1300,7 @@ app.post('/api/qwen/chat', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 40000);
 
-    const upstreamResponse = await fetch(targetEndpoint, {
+    const upstreamResponse = await fetchT(targetEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1366,7 +1368,7 @@ app.post('/api/stream/openai', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
 
-    const upstreamResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+    const upstreamResponse = await fetchT('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1459,7 +1461,7 @@ app.post('/api/stream/deepseek', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
 
-    const upstreamResponse = await fetch('https://api.deepseek.com/chat/completions', {
+    const upstreamResponse = await fetchT('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1549,85 +1551,6 @@ function normalizeGeminiModel(model: string): string {
 }
 
 
-// Dedicated 100% Free Tier Pollinations Chat Endpoint
-app.post('/api/pollinations/chat', async (req, res) => {
-  try {
-    const { messages = [], message, systemInstruction, model = 'openai-fast' } = req.body;
-    let formattedMessages = messages;
-    if (!formattedMessages || formattedMessages.length === 0) {
-      if (message) {
-        formattedMessages = [{ role: 'user', content: message }];
-      } else {
-        return res.status(400).json({ error: 'messages array or message is required' });
-      }
-    }
-
-    // Build comprehensive prompt with system instruction and history
-    let promptParts: string[] = [];
-    if (systemInstruction && typeof systemInstruction === 'string') {
-      promptParts.push(`[SYSTEM INSTRUCTION]\n${systemInstruction.trim()}\n`);
-    }
-
-    formattedMessages.forEach((m: { role: string; content: string }) => {
-      const roleLabel = m.role === 'assistant' ? 'Assistant' : 'User';
-      promptParts.push(`${roleLabel}: ${m.content || ''}`);
-    });
-
-    // Tiers gratuit : masquage (ou refus si secret) AVANT tout envoi.
-    const fullPrompt = guardThirdPartyPrompt(promptParts.join('\n\n'));
-    const safePrompt = encodeURIComponent(fullPrompt.slice(-3500));
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-
-    const polModel = model === 'mistral-nemo' ? 'openai' : (model || 'openai');
-    const polRes = await fetch('https://text.pollinations.ai/openai', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: polModel,
-        messages: formattedMessages.map((m: any) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: guardThirdPartyPrompt(String(m.content || '')),
-        })),
-        ...(systemInstruction ? { system: guardThirdPartyPrompt(String(systemInstruction)) } : {}),
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!polRes.ok) {
-      const errText = await polRes.text().catch(() => '');
-      return res.status(polRes.status).json({
-        error: `Erreur service gratuit Pollinations (${polRes.status}): ${errText.slice(0, 150)}`,
-      });
-    }
-
-    const jsonRes = await polRes.json().catch(() => ({}));
-    const text = jsonRes.choices?.[0]?.message?.content || '';
-    res.json({
-      text: text.trim(),
-      model: `pollinations/${jsonRes.model || polModel}`,
-      provider: 'pollinations',
-      freeTier: true,
-      usage: {
-        promptTokens: jsonRes.usage?.prompt_tokens || Math.round(fullPrompt.length / 4),
-        candidatesTokens: jsonRes.usage?.completion_tokens || Math.round(text.length / 4),
-        totalTokens: jsonRes.usage?.total_tokens || Math.round((fullPrompt.length + text.length) / 4),
-      },
-    });
-  } catch (err: unknown) {
-    if (err instanceof PrivacyRefusalError) {
-      return res.status(422).json({ error: err.message, code: err.code });
-    }
-    const msg = err instanceof Error ? err.message : 'Erreur Pollinations Free Tier';
-    console.error('[API /api/pollinations/chat error]:', msg);
-    res.status(500).json({ error: msg });
-  }
-});
-
-
-
 // Universal Audio Transcription Route (Gemini Speech-to-Text for All Browsers)
 app.post('/api/transcribe-audio', async (req, res) => {
   try {
@@ -1698,62 +1621,28 @@ app.post('/api/gemini/tts', async (req, res) => {
     // et l'accent peut basculer en pleine réponse (voix « instable »).
     const languageCode = /^[a-z]{2}-[A-Z]{2}$/.test(String(req.body?.languageCode || '')) ? String(req.body.languageCode) : LIVE_SPEECH_LANGUAGE;
 
-    // UN SEUL modèle TTS : basculer vers un autre modèle en cas d'échec changeait
-    // le timbre d'une phrase à l'autre. On réessaie le même modèle une fois sur
-    // erreur transitoire, puis on échoue proprement (le client décide du repli).
-    const modelCandidate = 'gemini-3.8-flash-lite-tts';
-    let audioData: string | undefined;
-    let successfulModel = '';
-
-    for (let attempt = 0; attempt < 2 && !audioData; attempt += 1) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelCandidate,
-          contents: {
-            parts: [
-              {
-                text: cleanText,
-              },
-            ],
-          },
+    // UN SEUL modèle TTS (timbre stable). Les erreurs gardent leur vraie cause (voir server/ai/tts.ts).
+    const { audio, model } = await runGeminiTts({
+      generate: (modelName, signal) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: { parts: [{ text: cleanText }] },
           config: {
+            abortSignal: signal,
             responseModalities: [Modality.AUDIO],
             speechConfig: {
               languageCode,
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: chosenVoice },
-              },
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: chosenVoice } },
             },
           },
-        });
-
-        const rawAudio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-        if (rawAudio) {
-          audioData = rawAudio;
-          successfulModel = modelCandidate;
-          break;
-        }
-      } catch (err: any) {
-        console.warn(`[TTS Fallback notice] Model ${modelCandidate} failed:`, err?.message || err);
-      }
-    }
-
-    if (!audioData) {
-      throw new Error('Aucune donnée audio retournée par les modèles Google TTS.');
-    }
-
-    return res.json({
-      ok: true,
-      audio: audioData,
-      voiceName: chosenVoice,
-      model: successfulModel,
+        }),
     });
+
+    return res.json({ ok: true, audio, voiceName: chosenVoice, model });
   } catch (error: any) {
-    console.error('[API /api/gemini/tts error]:', error?.message || error);
-    return res.status(500).json({
-      ok: false,
-      error: error?.message || 'Erreur lors de la génération vocale Gemini TTS.',
-    });
+    const ttsErr = toTtsError(error);
+    console.error('[API /api/gemini/tts error]:', ttsErr.code, ttsErr.message);
+    return res.status(ttsErr.status).json({ ok: false, code: ttsErr.code, error: ttsErr.message });
   }
 });
 
@@ -3481,7 +3370,7 @@ async function extractYouTubeVideoData(url: string): Promise<{
   // 1. Official YouTube oEmbed (Ultra-fast and canonical watch URL)
   try {
     const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(targetOembedUrl)}&format=json`;
-    const oembedRes = await fetch(oembedUrl, {
+    const oembedRes = await fetchT(oembedUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       },
@@ -3504,7 +3393,7 @@ async function extractYouTubeVideoData(url: string): Promise<{
   if (!result.title) {
     try {
       const noembedUrl = `https://noembed.com/embed?url=${encodeURIComponent(targetOembedUrl)}`;
-      const noembedRes = await fetch(noembedUrl);
+      const noembedRes = await fetchT(noembedUrl);
       if (noembedRes.ok) {
         const data = await noembedRes.json();
         if (data.title) {
@@ -4200,7 +4089,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
           const modelsUrl = new URL('https://generativelanguage.googleapis.com/v1beta/models');
           modelsUrl.searchParams.set('pageSize', '100');
           if (pageToken) modelsUrl.searchParams.set('pageToken', pageToken);
-          const gemRes = await fetch(modelsUrl.toString(), {
+          const gemRes = await fetchT(modelsUrl.toString(), {
             headers: { 'x-goog-api-key': effectiveGeminiKey },
             signal: gemController.signal,
           });
@@ -4242,7 +4131,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
 
       const orController = new AbortController();
       const orTimer = setTimeout(() => orController.abort(), 7000);
-      const orRes = await fetch('https://openrouter.ai/api/v1/models', {
+      const orRes = await fetchT('https://openrouter.ai/api/v1/models', {
         headers: orHeaders,
         signal: orController.signal,
       });
@@ -4324,7 +4213,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const groqController = new AbortController();
         const groqTimer = setTimeout(() => groqController.abort(), 6000);
-        const groqRes = await fetch('https://api.groq.com/openai/v1/models', {
+        const groqRes = await fetchT('https://api.groq.com/openai/v1/models', {
           headers: { Authorization: `Bearer ${effectiveGroqKey}` },
           signal: groqController.signal,
         });
@@ -4370,7 +4259,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const misController = new AbortController();
         const misTimer = setTimeout(() => misController.abort(), 6000);
-        const misRes = await fetch('https://api.mistral.ai/v1/models', {
+        const misRes = await fetchT('https://api.mistral.ai/v1/models', {
           headers: { Authorization: `Bearer ${effectiveMistralKey}` },
           signal: misController.signal,
         });
@@ -4416,7 +4305,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const oaiController = new AbortController();
         const oaiTimer = setTimeout(() => oaiController.abort(), 6000);
-        const oaiRes = await fetch('https://api.openai.com/v1/models', {
+        const oaiRes = await fetchT('https://api.openai.com/v1/models', {
           headers: { Authorization: `Bearer ${effectiveOpenaiKey}` },
           signal: oaiController.signal,
         });
@@ -4464,7 +4353,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const dsController = new AbortController();
         const dsTimer = setTimeout(() => dsController.abort(), 6000);
-        const dsRes = await fetch('https://api.deepseek.com/models', {
+        const dsRes = await fetchT('https://api.deepseek.com/models', {
           headers: { Authorization: `Bearer ${effectiveDeepseekKey}` },
           signal: dsController.signal,
         });
@@ -4510,7 +4399,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const qwenController = new AbortController();
         const qwenTimer = setTimeout(() => qwenController.abort(), 6000);
-        const qwenRes = await fetch('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
+        const qwenRes = await fetchT('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
           headers: { Authorization: `Bearer ${effectiveQwenKey}` },
           signal: qwenController.signal,
         });
@@ -4587,7 +4476,7 @@ app.post('/api/openrouter/status', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
 
-    const upstream = await fetch('https://openrouter.ai/api/v1/auth/key', {
+    const upstream = await fetchT('https://openrouter.ai/api/v1/auth/key', {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'HTTP-Referer': 'https://laptek.ai',
@@ -4606,7 +4495,7 @@ app.post('/api/openrouter/status', async (req, res) => {
       let totalUsage: number | null = null;
 
       try {
-        const creditResp = await fetch('https://openrouter.ai/api/v1/credits', {
+        const creditResp = await fetchT('https://openrouter.ai/api/v1/credits', {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             'HTTP-Referer': 'https://laptek.ai',
@@ -4685,7 +4574,7 @@ app.post('/api/proxy/ping', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
 
-    const upstream = await fetch(endpoint, {
+    const upstream = await fetchT(endpoint, {
       method,
       headers,
       signal: controller.signal,
@@ -4724,7 +4613,7 @@ app.post('/api/krea/status', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
 
-    const response = await fetch('https://api.krea.ai/v1/models', {
+    const response = await fetchT('https://api.krea.ai/v1/models', {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -4787,7 +4676,7 @@ app.post('/api/krea/generate', async (req, res) => {
       num_images: 1,
     };
 
-    let upstreamRes = await fetch('https://api.krea.ai/v1/images/generate', {
+    let upstreamRes = await fetchT('https://api.krea.ai/v1/images/generate', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -4798,7 +4687,7 @@ app.post('/api/krea/generate', async (req, res) => {
     }).catch(() => null);
 
     if (!upstreamRes || !upstreamRes.ok) {
-      upstreamRes = await fetch('https://api.krea.ai/generate', {
+      upstreamRes = await fetchT('https://api.krea.ai/generate', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -4880,7 +4769,7 @@ app.post('/api/minimax/status', async (req, res) => {
 
     for (const url of testEndpoints) {
       try {
-        const resp = await fetch(url, {
+        const resp = await fetchT(url, {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
@@ -4964,7 +4853,7 @@ app.post('/api/minimax/generate', async (req, res) => {
       response_format: 'url',
     };
 
-    let upstreamRes = await fetch('https://api.minimax.chat/v1/image_generation', {
+    let upstreamRes = await fetchT('https://api.minimax.chat/v1/image_generation', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -4975,7 +4864,7 @@ app.post('/api/minimax/generate', async (req, res) => {
     }).catch(() => null);
 
     if (!upstreamRes || !upstreamRes.ok) {
-      upstreamRes = await fetch('https://api.minimaxi.chat/v1/image_generation', {
+      upstreamRes = await fetchT('https://api.minimaxi.chat/v1/image_generation', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -5082,7 +4971,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
 
     for (const url of endpoints) {
       try {
-        const resp = await fetch(url, {
+        const resp = await fetchT(url, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -5172,7 +5061,7 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
 
     for (const url of endpoints) {
       try {
-        const resp = await fetch(url, {
+        const resp = await fetchT(url, {
           headers: { Authorization: `Bearer ${apiKey}` },
         });
         if (resp.ok) {
@@ -5200,7 +5089,7 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
       let fileData: any = null;
       for (const fUrl of retrieveUrls) {
         try {
-          const fResp = await fetch(fUrl, {
+          const fResp = await fetchT(fUrl, {
             headers: { Authorization: `Bearer ${apiKey}` },
           });
           if (fResp.ok) {
@@ -5318,51 +5207,6 @@ app.get('/api/media/image-proxy', async (req, res) => {
   }
 });
 
-// Helper: Fetch remote image on server and convert to base64 Data URL for 100% reliable rendering
-async function fetchAndEncodeImage(
-  url: string,
-  timeoutMs = 28000
-): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string; status?: number }> {
-  try {
-    if (!isSafeUrl(url)) {
-      return { ok: false, error: 'Sécurité SSRF : URL non autorisée ou adresse réseau privée bloquée' };
-    }
-    const resp = await safeFetchWithTimeout(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      },
-    }, timeoutMs);
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      let errorMsg = `Code HTTP ${resp.status}`;
-      try {
-        const json = JSON.parse(errText);
-        if (json.error || json.message) {
-          errorMsg = json.message || json.error;
-        }
-      } catch {}
-      return { ok: false, error: errorMsg, status: resp.status };
-    }
-
-    const contentType = resp.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.startsWith('image/')) {
-      return { ok: false, error: 'Le serveur a renvoyé un contenu non graphique' };
-    }
-
-    const arrayBuf = await resp.arrayBuffer();
-    const base64 = Buffer.from(arrayBuf).toString('base64');
-    return { ok: true, dataUrl: `data:${contentType};base64,${base64}` };
-  } catch (err: any) {
-    if (err.name === 'AbortError') {
-      return { ok: false, error: 'Délai d’attente dépassé (timeout du cluster de calcul GPU)' };
-    }
-    return { ok: false, error: err?.message || 'Erreur réseau de récupération d’image' };
-  }
-}
-
 // Universal Image Generation API for Chat Orchestrator & Studios
 app.post('/api/media/generate-image', async (req, res) => {
   try {
@@ -5403,404 +5247,78 @@ app.post('/api/media/generate-image', async (req, res) => {
     const makeProxy = (url: string) =>
       url.startsWith('data:') ? url : `/api/media/image-proxy?url=${encodeURIComponent(url)}`;
 
-    // 1. GEMINI NANO BANANA / FLUX HIGH-RES
-    if (engine === 'banana' || engine === 'gemini' || engine === 'imagen') {
-      let effectiveKey: string | null = null;
+    // Clés : Agnes (clé fournie pour le moteur Agnes, sinon clé serveur si autorisée) puis Gemini.
+    const userKey = typeof customApiKey === 'string' ? customApiKey.trim() : '';
+    const isAgnesEngine = engine === 'agnes' || engine === 'agnes-image';
+    const agnesKey =
+      (isAgnesEngine && userKey) ||
+      (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? process.env.AGNES_API_KEY?.trim() || '' : '');
+    let geminiKey = '';
+    try {
+      geminiKey = await resolveGeminiApiKey(isAgnesEngine ? undefined : customApiKey, req.headers['x-gemini-api-key'] as string, req);
+    } catch {
+      geminiKey = '';
+    }
+
+    // Krea / MiniMax : uniquement avec la clé de l'utilisateur ; en cas d'échec on le dit, puis on passe à la chaîne réelle.
+    const preAttempts: Array<{ provider: string; model: string; ok: boolean; reason?: string }> = [];
+    const thirdParty =
+      engine === 'krea' && userKey
+        ? { name: 'krea', model: 'krea-1', url: 'https://api.krea.ai/v1/images/generate', body: { prompt: cleanPrompt, model: 'krea-1', aspect_ratio: aspectRatio, width, height, seed }, pick: (d: any) => d?.url || d?.images?.[0]?.url || d?.image_url }
+        : engine === 'minimax' && userKey
+        ? { name: 'minimax', model: 'image-01', url: 'https://api.minimax.chat/v1/image_generation', body: { model: 'image-01', prompt: cleanPrompt, aspect_ratio: aspectRatio === '16:9' ? '16:9' : aspectRatio === '9:16' ? '9:16' : '1:1', prompt_optimizer: true, response_format: 'url' }, pick: (d: any) => d?.data?.[0]?.url || d?.images?.[0]?.url || d?.url }
+        : null;
+    if (thirdParty) {
       try {
-        effectiveKey = await resolveGeminiApiKey(customApiKey, req.headers['x-gemini-api-key'] as string, req);
-      } catch {
-        effectiveKey = null;
-      }
-      let enhancedPrompt = cleanPrompt;
-
-      // Enhance prompt with Gemini if possible
-      if (effectiveKey) {
-        try {
-          const ai = await getGenAI(effectiveKey, req);
-          const enhanceResp = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: `Transform this image prompt into a hyper-detailed photographic masterwork visual description in English for Google Imagen 3 / Nano Banana: "${cleanPrompt}". Return ONLY the final detailed prompt in English without quotes, max 50 words.`,
+        const r = await fetchT(
+          thirdParty.url,
+          { method: 'POST', headers: { Authorization: `Bearer ${userKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(thirdParty.body) },
+          { timeoutMs: 60_000 }
+        );
+        const d: any = await readJsonWithin(r, 20_000).catch(() => ({}));
+        const imgUrl = r.ok ? thirdParty.pick(d) : '';
+        if (imgUrl) {
+          return res.json({
+            ok: true, imageUrl: imgUrl, proxyUrl: makeProxy(imgUrl), prompt: cleanPrompt,
+            engine: thirdParty.name, model: thirdParty.model, aspectRatio, seed,
+            freeTier: false, tier: 'paid', creditInfo: `Clé personnelle ${thirdParty.name}`, attempts: [{ provider: thirdParty.name, model: thirdParty.model, ok: true }],
           });
-          if (enhanceResp.text && enhanceResp.text.trim()) {
-            enhancedPrompt = enhanceResp.text
-              .replace(/["'\n\r]/g, ' ')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 250);
-          }
-        } catch {
-          enhancedPrompt = `${cleanPrompt}, highly detailed 8k photography, studio lighting, photorealistic masterwork`;
         }
-
-        // Try direct Gemini image generation if key has image capability
-        try {
-          const ai = await getGenAI(effectiveKey, req);
-          const imgGenRes = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite-image',
-            contents: {
-              parts: [{ text: enhancedPrompt }],
-            },
-            config: {
-              imageConfig: {
-                aspectRatio:
-                  aspectRatio === '16:9' || aspectRatio === '9:16' || aspectRatio === '4:3' || aspectRatio === '3:4'
-                    ? aspectRatio
-                    : '1:1',
-              },
-            },
-          });
-          const parts = imgGenRes.candidates?.[0]?.content?.parts || [];
-          for (const p of parts) {
-            if (p.inlineData?.data) {
-              const dataUrl = `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`;
-              return res.json({
-                ok: true,
-                imageUrl: dataUrl,
-                proxyUrl: dataUrl,
-                prompt: cleanPrompt,
-                enhancedPrompt,
-                engine: 'banana',
-                model: 'Gemini 3.1 Flash Image (Nano Banana)',
-                aspectRatio,
-                seed,
-                freeTier: false,
-                creditInfo: '🍌 Quota Gemini Nano Banana utilisé',
-              });
-            }
-          }
-        } catch (geminiImgErr: any) {
-          console.log('[generate-image] Gemini direct image not available on key, falling back to Flux/Pollinations:', geminiImgErr?.message);
-        }
+        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: `HTTP ${r.status} ${d?.error?.message || d?.message || 'aucune image dans la réponse'}` });
+      } catch (e: any) {
+        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: e?.message || 'Erreur réseau' });
       }
+    }
 
-      // Fallback to high-res engine verified
-      const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        guardThirdPartyPrompt(enhancedPrompt)
-      )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-
-      const fetched = await fetchAndEncodeImage(pollUrl, 25000);
-      if (fetched.ok) {
-        return res.json({
-          ok: true,
-          imageUrl: fetched.dataUrl,
-          proxyUrl: fetched.dataUrl,
-          prompt: cleanPrompt,
-          enhancedPrompt,
-          engine: 'banana',
-          model: 'Gemini Nano Banana / Flux Haute Définition',
-          aspectRatio,
-          seed,
-          freeTier: true,
-          creditInfo: '🟢 Quota gratuit opérationnel (Vérifié)',
-        });
-      }
-
-      // If Pollinations is rate limited / queue full (429) or timed out
-      console.warn('[generate-image] Pollinations failed:', (fetched as any).error);
-      return res.status((fetched as any).status === 429 ? 429 : 503).json({
-        ok: false,
-        error:
-          (fetched as any).status === 429
-            ? `La file d'attente du cluster de calcul graphique est temporairement saturée (Erreur 429 - Trop de requêtes simultanées). Veuillez patienter 10 secondes et cliquer sur "Réessayer", ou ajouter une clé API personnelle dans le Coffre de Clés.`
-            : `Échec du serveur de rendu d'image : ${(fetched as any).error}. Veuillez réessayer dans quelques instants.`,
-        code: (fetched as any).status === 429 ? 'QUEUE_FULL_429' : 'RENDER_ERROR',
-        fallbackUrl: pollUrl,
+    // Chaîne réelle : Agnes 2.0 → Agnes 2.1 → Gemini image. Aucun secours Pollinations, aucun faux succès.
+    try {
+      const out = await generateImageChain({
+        prompt: cleanPrompt, width, height, aspectRatio,
+        agnesModel: typeof req.body.model === 'string' ? req.body.model : undefined,
+        inputImages: Array.isArray(req.body.images) ? req.body.images.filter((i: any) => typeof i === 'string' && i.trim()) : req.body.image ? [req.body.image] : [],
+        agnesKey, geminiKey, env: process.env,
       });
-    }
-
-    // 2. KREA.AI
-    if (engine === 'krea') {
-      const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
-        ? customApiKey.trim()
-        : ('');
-
-      if (apiKey) {
-        try {
-          const kreaPayload = {
-            prompt: cleanPrompt,
-            model: 'krea-1',
-            aspect_ratio: aspectRatio,
-            width,
-            height,
-            seed,
-          };
-          const resp = await fetch('https://api.krea.ai/v1/images/generate', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(kreaPayload),
-          });
-          if (resp.ok) {
-            const data: any = await resp.json();
-            const imgUrl = data?.url || data?.images?.[0]?.url || data?.image_url;
-            if (imgUrl) {
-              return res.json({
-                ok: true,
-                imageUrl: imgUrl,
-                proxyUrl: makeProxy(imgUrl),
-                prompt: cleanPrompt,
-                engine: 'krea',
-                model: 'Krea.ai 1 Pro',
-                aspectRatio,
-                seed,
-                freeTier: false,
-                creditInfo: '🔑 Token API Krea.ai',
-              });
-            }
-          }
-        } catch {}
-      }
-
-      // Krea high-aesthetic fallback
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        guardThirdPartyPrompt(cleanPrompt + ', krea aesthetic style, pristine 3D digital art, octane render 8k')
-      )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-
-      const fetched = await fetchAndEncodeImage(imageUrl, 25000);
-      if (fetched.ok) {
-        return res.json({
-          ok: true,
-          imageUrl: fetched.dataUrl,
-          proxyUrl: fetched.dataUrl,
-          prompt: cleanPrompt,
-          engine: 'krea',
-          model: 'Krea.ai 1 Pro Rendu',
-          aspectRatio,
-          seed,
-          freeTier: true,
-          creditInfo: apiKey ? '🔑 Token Krea.ai vérifié' : '🟢 Gratuit (Mode Rendu Krea)',
-        });
-      }
-
-      return res.status((fetched as any).status === 429 ? 429 : 503).json({
-        ok: false,
-        error:
-          (fetched as any).status === 429
-            ? `Serveur de rendu Krea / Pollinations saturé (429 - file d'attente pleine). Veuillez patienter quelques secondes avant de relancer.`
-            : `Échec du rendu Krea.ai : ${(fetched as any).error}`,
-      });
-    }
-
-    // 3. MINIMAX IMAGE-01 (HAILUO AI)
-    if (engine === 'minimax') {
-      const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
-        ? customApiKey.trim()
-        : ('');
-
-      if (apiKey) {
-        try {
-          const mmPayload = {
-            model: 'image-01',
-            prompt: cleanPrompt,
-            aspect_ratio: aspectRatio === '16:9' ? '16:9' : aspectRatio === '9:16' ? '9:16' : '1:1',
-            prompt_optimizer: true,
-            response_format: 'url',
-          };
-          const resp = await fetch('https://api.minimax.chat/v1/image_generation', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(mmPayload),
-          });
-          if (resp.ok) {
-            const data: any = await resp.json();
-            const imgUrl = data?.data?.[0]?.url || data?.images?.[0]?.url || data?.url;
-            if (imgUrl) {
-              return res.json({
-                ok: true,
-                imageUrl: imgUrl,
-                proxyUrl: makeProxy(imgUrl),
-                prompt: cleanPrompt,
-                engine: 'minimax',
-                model: 'MiniMax Image-01 (Hailuo AI)',
-                aspectRatio,
-                seed,
-                freeTier: false,
-                creditInfo: '🎁 Crédits Gratuits MiniMax utilisés',
-              });
-            }
-          }
-        } catch {}
-      }
-
-      // MiniMax photoreal fallback
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        guardThirdPartyPrompt(cleanPrompt + ', minimax hailuo style, cinematic photorealism, award winning 8k')
-      )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-
-      const fetched = await fetchAndEncodeImage(imageUrl, 25000);
-      if (fetched.ok) {
-        return res.json({
-          ok: true,
-          imageUrl: fetched.dataUrl,
-          proxyUrl: fetched.dataUrl,
-          prompt: cleanPrompt,
-          engine: 'minimax',
-          model: 'MiniMax Image-01 (Hailuo AI)',
-          aspectRatio,
-          seed,
-          freeTier: true,
-          creditInfo: apiKey ? '🎁 Crédits MiniMax' : '🟢 Gratuit (Mode Hailuo AI)',
-        });
-      }
-
-      return res.status((fetched as any).status === 429 ? 429 : 503).json({
-        ok: false,
-        error:
-          (fetched as any).status === 429
-            ? `Serveur MiniMax / Rendu public saturé (429 - file pleine). Veuillez patienter quelques secondes avant de relancer.`
-            : `Échec du rendu MiniMax : ${(fetched as any).error}`,
-      });
-    }
-
-    // AGNES AI IMAGE GENERATION (agnes-image-2.0-flash / agnes-image-2.1-flash)
-    if (engine === 'agnes' || engine === 'agnes-image') {
-      const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
-        ? customApiKey.trim()
-        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
-
-      if (!apiKey) {
-        return res.status(400).json({
-          ok: false,
-          error: 'Clé API Agnes AI requise. Configurez votre clé dans le Coffre API ou dans les variables d’environnement (https://agnes-ai.com/en/docs/overview).',
-        });
-      }
-
-      try {
-        const targetModel = req.body.model || 'agnes-image-2.0-flash';
-        const inputImages = Array.isArray(req.body.images)
-          ? req.body.images.filter((img: any) => typeof img === 'string' && img.trim())
-          : req.body.image
-          ? [req.body.image]
-          : [];
-
-        const extraBody: Record<string, any> = {
-          response_format: 'url',
-        };
-        if (inputImages.length > 0) {
-          extraBody.image = inputImages;
-        }
-
-        const agnesImgPayload = {
-          model: targetModel,
-          prompt: cleanPrompt,
-          size: `${width}x${height}`,
-          extra_body: extraBody,
-        };
-
-        const resp = await fetch('https://apihub.agnes-ai.com/v1/images/generations', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-            'X-Anonymize': 'true',
-            'X-Data-Collection': 'deny',
-          },
-          body: JSON.stringify(agnesImgPayload),
-        });
-
-        const data: any = await resp.json().catch(() => ({}));
-
-        if (resp.ok && data?.data?.[0]) {
-          const imgItem = data.data[0];
-          const imgUrl = imgItem.url || imgItem.b64_json;
-          if (imgUrl) {
-            return res.json({
-              ok: true,
-              imageUrl: imgUrl,
-              proxyUrl: makeProxy(imgUrl),
-              prompt: cleanPrompt,
-              engine: 'agnes',
-              model: targetModel === 'agnes-image-2.0-flash' ? 'Agnes Image 2.0 Flash (Top 20 Mondial)' : 'Agnes Image 2.1 Flash',
-              aspectRatio,
-              seed,
-              freeTier: true,
-              creditInfo: '🌟 Agnes AI Image (ELO 1,184 Top 20 Mondial - 100% Inclus $0)',
-              revisedPrompt: imgItem.revised_prompt || null,
-              taskId: data.task_id,
-            });
-          }
-        }
-
-        const errMsg = data?.error?.message || data?.message || `Erreur Agnes Image (${resp.status})`;
-        return res.status(resp.status || 500).json({
-          ok: false,
-          error: `Échec du rendu Agnes AI : ${errMsg}`,
-          raw: data,
-        });
-      } catch (err: any) {
-        return res.status(500).json({
-          ok: false,
-          error: `Erreur Agnes Image : ${err?.message || 'Serveur indisponible'}`,
-        });
-      }
-    }
-
-    // 4. KLING H3 & CINEMATIC
-    if (engine === 'h3' || engine === 'kling') {
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        guardThirdPartyPrompt(cleanPrompt + ', Kling H3 cinema style, 70mm IMAX lens, anamorphic color grade, 8k masterpiece')
-      )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-
-      const fetched = await fetchAndEncodeImage(imageUrl, 25000);
-      if (fetched.ok) {
-        return res.json({
-          ok: true,
-          imageUrl: fetched.dataUrl,
-          proxyUrl: fetched.dataUrl,
-          prompt: cleanPrompt,
-          engine: 'h3',
-          model: 'Kling H3 Cinema Style',
-          aspectRatio,
-          seed,
-          freeTier: true,
-          creditInfo: '🟢 Inclus Gratuit (Vérifié)',
-        });
-      }
-
-      return res.status((fetched as any).status === 429 ? 429 : 503).json({
-        ok: false,
-        error:
-          (fetched as any).status === 429
-            ? `Cluster de rendu Kling saturé (429 - trop de requêtes simultanées). Veuillez réessayer dans 10 secondes.`
-            : `Échec du rendu Kling : ${(fetched as any).error}`,
-      });
-    }
-
-    // 5. FLUX.1 PRO & SDXL TURBO (100% GRATUIT & ILLIMITÉ)
-    const isTurbo = engine === 'turbo';
-    const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      guardThirdPartyPrompt(cleanPrompt)
-    )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-
-    const fetched = await fetchAndEncodeImage(imageUrl, 25000);
-    if (fetched.ok) {
+      const tier = tierOf(out.provider, out.model);
       return res.json({
-        ok: true,
-        imageUrl: fetched.dataUrl,
-        proxyUrl: fetched.dataUrl,
-        prompt: cleanPrompt,
-        engine: isTurbo ? 'turbo' : 'flux',
-        model: isTurbo ? 'SDXL Turbo Ultra-Rapide' : 'Flux.1 Pro High-Res',
-        aspectRatio,
-        seed,
-        freeTier: true,
-        creditInfo: '🟢 100% Gratuit & Illimité (0€)',
+        ok: true, imageUrl: out.image, proxyUrl: makeProxy(out.image), prompt: cleanPrompt,
+        engine: out.provider, model: out.model, aspectRatio, seed,
+        freeTier: tier === 'free', tier,
+        creditInfo: `${out.provider}/${out.model} · palier ${tier === 'free' ? 'gratuit' : 'PAYANT'}${out.attempts.length > 1 ? ` · ${out.attempts.length - 1} bascule(s)` : ''}`,
+        revisedPrompt: out.revisedPrompt ?? null, taskId: out.taskId,
+        attempts: [...preAttempts, ...out.attempts],
       });
+    } catch (e: any) {
+      if (e instanceof ImageChainError) {
+        console.warn('[generate-image] échec de la chaîne:', e.message.slice(0, 300));
+        return res.status(e.status).json({
+          ok: false,
+          error: e.message,
+          code: e.status === 429 ? 'QUOTA_EXHAUSTED' : e.status === 400 ? 'NO_IMAGE_KEY' : e.status === 401 ? 'AUTH' : 'RENDER_ERROR',
+          attempts: [...preAttempts, ...e.attempts],
+        });
+      }
+      throw e;
     }
-
-    return res.status((fetched as any).status === 429 ? 429 : 503).json({
-      ok: false,
-      error:
-        (fetched as any).status === 429
-          ? `La file de calcul du modèle ${isTurbo ? 'Turbo' : 'Flux.1'} est temporairement saturée (Erreur 429 - file d'attente pleine sur le cluster public). Veuillez patienter une vingtaine de secondes avant de réessayer.`
-          : `Échec du rendu ${isTurbo ? 'Turbo' : 'Flux.1'} : ${(fetched as any).error}`,
-      code: (fetched as any).status === 429 ? 'QUEUE_FULL_429' : 'RENDER_ERROR',
-    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de génération d’image';
     console.error('[API /api/media/generate-image error]:', msg);
@@ -5857,7 +5375,7 @@ app.post('/api/media/generate-video', async (req, res) => {
 
       for (const url of mmEndpoints) {
         try {
-          const resp = await fetch(url, {
+          const resp = await fetchT(url, {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${apiKey}`,
@@ -5945,7 +5463,7 @@ app.post('/api/media/generate-video', async (req, res) => {
           if (Array.isArray(req.body.videos) && req.body.videos.length > 0) agnesVideoPayload.videos = req.body.videos.slice(0, 1);
         }
 
-        const resp = await fetch('https://apihub.agnes-ai.com/v1/videos', {
+        const resp = await fetchT('https://apihub.agnes-ai.com/v1/videos', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -6029,7 +5547,7 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
     }
 
     const agnesUrl = `https://apihub.agnes-ai.com/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
-    const resp = await fetch(agnesUrl, {
+    const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -6113,7 +5631,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       if (first_frame) agnesVideoPayload.first_frame = first_frame;
       if (last_frame) agnesVideoPayload.last_frame = last_frame;
 
-      const resp = await fetch('https://apihub.agnes-ai.com/v1/videos', {
+      const resp = await fetchT('https://apihub.agnes-ai.com/v1/videos', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -6161,7 +5679,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       });
     }
 
-    const resp = await fetch('https://api.minimax.chat/v1/video_generation', {
+    const resp = await fetchT('https://api.minimax.chat/v1/video_generation', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -6213,7 +5731,7 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
     }
 
     const agnesUrl = `https://apihub.agnes-ai.com/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
-    const resp = await fetch(agnesUrl, {
+    const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -6274,7 +5792,7 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
 
     if (key) {
       try {
-        const resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
+        const resp = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${key}`,
@@ -6324,7 +5842,7 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
     // Fallback: Gemini Vision if configured
     if (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) && process.env.GEMINI_API_KEY) {
       try {
-        const geminiRes = await fetch(
+        const geminiRes = await fetchT(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
           {
             method: 'POST',
@@ -6399,7 +5917,7 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
 
     if (key) {
       try {
-        const resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
+        const resp = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${key}`,
@@ -8001,10 +7519,10 @@ function setupLiveApiWebSocket(server: http.Server) {
                     clientWs.send(JSON.stringify({ type: 'error', error: err?.message || 'Erreur de communication Live API' }));
                   }
                 },
-                onclose: () => {
+                onclose: (closeEvt: any) => {
                   isSessionActive = false;
                   if (clientWs.readyState === WebSocket.OPEN) {
-                    clientWs.send(JSON.stringify({ type: 'session_closed' }));
+                    clientWs.send(JSON.stringify({ type: 'session_closed', code: closeEvt?.code ?? null, reason: String(closeEvt?.reason ?? '').slice(0, 300) }));
                   }
                 },
               },

@@ -8,6 +8,7 @@
  * - Live bidirectional transcription tracking (user & model)
  */
 import { getServerIdToken } from './serverIdentity';
+import { describeLiveClose } from './liveSessionClose';
 import { sanitizeLiveVoice, type LiveVoiceName } from './liveVoice';
 
 export interface LiveApiClientConfig {
@@ -206,12 +207,12 @@ export class LiveApiClient {
               this.setState('listening');
             }
           } else if (data.type === 'session_closed') {
-            // Google a fermé la session (durée maximale atteinte) : sans ce traitement,
-            // le micro continuait d'émettre dans le vide et l'écran semblait « figé ».
+            // Google a fermé la session : sans ce traitement, le micro continuait d'émettre dans le vide.
+            // Le message dépend du code/motif réels (quota, clé, modèle, durée), jamais d'une cause supposée.
             this.cleanupAudio();
             this.setState('disconnected');
             if (!this.intentionalClose) {
-              this.callbacks.onError('Session Live terminée par Google (durée maximale). Touchez le micro pour reprendre la conversation.');
+              this.callbacks.onError(describeLiveClose({ code: data.code, reason: data.reason }));
             }
           } else if (data.type === 'error') {
             this.setState('error');

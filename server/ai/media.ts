@@ -1,10 +1,10 @@
 /**
  * Images et vidéos.
- *  - POST /api/ai/image : Cloudflare FLUX d'abord, Pollinations en secours (prompt masqué, image auto-évaluée).
+ *  - POST /api/ai/image : Cloudflare FLUX, puis Agnes image 2.0/2.1, puis Gemini image (prompt masqué ; aucun secours Pollinations).
  *  - POST /api/ai/video : fal Kling, tâche ASYNCHRONE ; GET /api/ai/video/:taskId pour le suivi.
  *
  * Règle media (choix explicite, à valider) : un prompt d'image est court et n'est pas une conversation.
- * Il est donc MASQUÉ avant envoi à un tiers gratuit (Cloudflare, Pollinations), et REFUSÉ s'il contient un secret.
+ * Il est donc MASQUÉ avant envoi à un tiers gratuit (Cloudflare, Agnes, Gemini), et REFUSÉ s'il contient un secret.
  * La rétention zéro ne exclut pas ces fournisseurs pour les images (sinon aucune image ne serait générable en mode strict).
  */
 import type { Express, Request, Response } from 'express';
@@ -15,6 +15,8 @@ import { resolveRequestAccountContext } from '../account/store';
 import * as cloudflare from './adapters/cloudflare';
 import * as fal from './adapters/fal';
 import { AiProviderError, type AiAdapterContext } from './types';
+import { generateImageChain, ImageChainError } from './imageChain';
+import { tierOf } from './freeTier';
 
 export interface ImageEvaluation {
   ok: boolean;
@@ -34,28 +36,6 @@ export function evaluateImage(bytes: Buffer, mimeHint: string): ImageEvaluation 
   if (bytes.length < 2048) reasons.push(`Image trop petite (${bytes.length} octets).`);
   if (mimeHint && !mimeHint.startsWith('image/') && mimeHint !== 'application/octet-stream') reasons.push(`Type annoncé non image : ${mimeHint}.`);
   return { ok: reasons.length === 0, mime: mime || mimeHint, bytes: bytes.length, reasons };
-}
-
-const POLLINATIONS_TIMEOUT_MS = 25_000;
-
-async function pollinationsImage(prompt: string, width: number, height: number, seed: number, fetchImpl: typeof fetch): Promise<{ bytes: Buffer; mime: string }> {
-  // Le prompt est masqué (ou refusé) AVANT d'entrer dans l'URL. Jamais de prompt en clair dans une URL tierce.
-  const safe = guardThirdPartyPrompt(prompt);
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(safe)}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), POLLINATIONS_TIMEOUT_MS);
-  try {
-    const res = await fetchImpl(url, { signal: controller.signal });
-    if (!res.ok) throw new AiProviderError('cloudflare', 'http', `Pollinations a répondu HTTP ${res.status}.`, { status: res.status });
-    const bytes = Buffer.from(await res.arrayBuffer());
-    return { bytes, mime: (res.headers.get('content-type') || '').split(';')[0].trim() };
-  } catch (err: any) {
-    if (err?.name === 'AbortError') throw new AiProviderError('cloudflare', 'timeout', 'Délai dépassé pour Pollinations.');
-    if (err instanceof AiProviderError) throw err;
-    throw new AiProviderError('cloudflare', 'network', 'Pollinations injoignable.');
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
@@ -83,7 +63,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       resolveRequestAccountContext(req),
     ]);
     const fallbacks: Array<{ provider: string; reason: string }> = [];
-    await deps.quota.prime(subject, ['cloudflare', 'pollinations']);
+    await deps.quota.prime(subject, ['cloudflare']);
 
     // 1. Cloudflare FLUX (clé du compte utilisateur ou clé serveur)
     const userCfToken =
@@ -137,29 +117,35 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       }
     }
 
-    // 2. Pollinations (secours) : prompt masqué, image auto-évaluée.
+    // 2. Agnes (2.0 puis 2.1) puis Gemini image : modèles réels, délais bornés, aucun secours silencieux.
     try {
-      const q = deps.quota.peek(subject, 'pollinations');
-      if (q.allowed === false) throw new AiProviderError('cloudflare', 'rate_limit', q.message, { retryAfterSec: q.retryAfterSec });
-      const img = await pollinationsImage(prompt, width, height, seed, deps.fetchImpl);
-      const ev = evaluateImage(img.bytes, img.mime);
-      if (!ev.ok) throw new AiProviderError('cloudflare', 'empty', `Image Pollinations rejetée : ${ev.reasons.join(' ')}`);
-      const quotaSource = await deps.quota.commit(subject, 'pollinations', { promptTokens: 0, completionTokens: 0, measured: false, costEur: 0 });
+      const agnesKey = accountCtx.apiKeys.agnes || (isServerAdminUser(req) ? deps.serverKeys.agnes : undefined) || '';
+      const geminiKey = accountCtx.apiKeys.gemini || (isServerAdminUser(req) ? deps.serverKeys.gemini : undefined) || '';
+      const safePrompt = guardThirdPartyPrompt(prompt);
+      const out = await generateImageChain({
+        prompt: safePrompt, width, height, agnesKey, geminiKey,
+        fetchImpl: deps.fetchImpl, timeoutMs: Math.max(deps.timeoutMs, 30_000), env: deps.env,
+      });
+      for (const a of out.attempts.filter((x) => !x.ok)) fallbacks.push({ provider: a.provider, reason: `${a.model} : ${a.reason}` });
+      const tier = tierOf(out.provider, out.model, deps.env);
       return res.json({
-        provider: 'pollinations',
-        model: 'pollinations',
-        mime: ev.mime,
-        dataUrl: `data:${ev.mime};base64,${img.bytes.toString('base64')}`,
-        evaluation: { ok: true, bytes: ev.bytes },
-        privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: guardThirdPartyPrompt(prompt) !== prompt, blocked: false },
+        provider: out.provider,
+        model: out.model,
+        tier,
+        url: out.image.startsWith('data:') ? undefined : out.image,
+        dataUrl: out.image.startsWith('data:') ? out.image : undefined,
+        privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: safePrompt !== prompt, blocked: false },
         fallbacks,
-        quota: { quotaSource },
       });
     } catch (err) {
       if (err instanceof PrivacyRefusalError) {
         return res.status(422).json({ error: err.message, code: err.code, blocked: true });
       }
-      fallbacks.push({ provider: 'pollinations', reason: err instanceof Error ? err.message : 'Erreur Pollinations.' });
+      if (err instanceof ImageChainError) {
+        for (const a of err.attempts) fallbacks.push({ provider: a.provider, reason: `${a.model} : ${a.reason}` });
+      } else {
+        fallbacks.push({ provider: 'image', reason: err instanceof Error ? err.message : 'Erreur image.' });
+      }
     }
 
     return res.status(502).json({
