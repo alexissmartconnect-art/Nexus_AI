@@ -8,6 +8,7 @@ import { dedupeSystemTemplate, parseRunBody } from '../server/ai/routes';
 import { runOrchestrated, AiOrchestratorError } from '../server/ai/orchestrator';
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 import type { ProviderId } from '../server/ai/types';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -114,7 +115,7 @@ describe('Budgets temps du chat (fin des attentes sans réponse)', () => {
 
   describe('deadline globale de l’orchestrateur serveur', () => {
     beforeEach(() => {
-      CircuitBreaker.reset();
+      CircuitBreaker.reset(); resetSharedAiState();
     });
 
     it('un fournisseur qui ne répond jamais n’empile pas les tentatives : 1 seul appel réseau', async () => {

@@ -35,7 +35,7 @@ export async function generateLinkedInPost(
   topic: string,
   tone: 'professional' | 'casual' | 'expert' = 'expert',
   apiKeys: ApiKeyRecord[],
-  selectedModel: string = 'gemini-3.8-flash'
+  selectedModel: string = 'gemini-3.5-flash'
 ): Promise<LinkedInPost> {
   const prompt = `Tu es un Copywriter LinkedIn numéro 1. Rédige un post LinkedIn viral et à forte valeur ajoutée sur : "${topic}".
 Ton : ${tone}.
@@ -94,7 +94,7 @@ HASHTAGS:
 export async function generateInstagramCarousel(
   topic: string,
   apiKeys: ApiKeyRecord[],
-  selectedModel: string = 'gemini-3.8-flash'
+  selectedModel: string = 'gemini-3.5-flash'
 ): Promise<InstagramCarousel> {
   const prompt = `Rédige un carrousel Instagram viral de 5 slides sur : "${topic}".
 Pour chaque slide, fournis :

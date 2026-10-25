@@ -72,7 +72,7 @@ export async function modifyProjectWithAi(opts: {
   apiKeys?: ApiKeyRecord[];
   onProgress?: (status: string) => void;
 }): Promise<AiModificationResult> {
-  const { instruction, currentFiles, model = 'gemini-3.7-flash', apiKeys = [], onProgress } = opts;
+  const { instruction, currentFiles, model = 'gemini-3.5-flash-lite', apiKeys = [], onProgress } = opts;
 
   onProgress?.('🧠 Analyse architecturale des fichiers et conception des modules...');
 
@@ -156,7 +156,7 @@ export async function generateWebsiteFromPrompt(opts: {
     category = 'saas',
     theme = 'dark',
     includeComponents = ['hero', 'features', 'payment', 'agenda', 'mail', 'pricing', 'testimonials', 'faq', 'dark_mode', 'chatbot'],
-    model = 'gemini-3.7-flash',
+    model = 'gemini-3.5-flash-lite',
     apiKeys = [],
     onProgress,
   } = opts;

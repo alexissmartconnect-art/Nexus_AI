@@ -188,7 +188,7 @@ export async function executeMultiAgentWebWorkflow(opts: {
   const {
     userInstruction,
     currentFiles,
-    selectedModel = 'gemini-3.7-flash',
+    selectedModel = 'gemini-3.5-flash-lite',
     apiKeys = [],
     activeRoleMode = 'moa_full',
     targetSelection = null,

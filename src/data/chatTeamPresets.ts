@@ -11,7 +11,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'member-architect',
         roleName: 'Iron Architect (Cadrage & Conception)',
-        modelId: 'openrouter/anthropic/claude-3.7-sonnet',
+        modelId: 'openrouter/anthropic/claude-sonnet-4.5',
         provider: 'openrouter',
         emoji: '🧠',
         systemInstruction: 'Tu es l’Architecte Logiciel et Stratège en Chef. Ton rôle est d’analyser en profondeur le besoin, d’en dégager les contraintes, de structurer l’architecture et de définir la feuille de route précise.',
@@ -27,7 +27,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'member-qa',
         roleName: 'Hulk SecOps (Audit & Optimisation)',
-        modelId: 'groq/llama-3.3-70b-versatile',
+        modelId: 'groq/openai/gpt-oss-120b',
         provider: 'groq',
         emoji: '🛡️',
         systemInstruction: 'Tu es l’Auditeur Qualité, Sécurité (OWASP) et Performance. Passe au crible la solution proposée, relève les points de vigilance, les optimisations de complexité et fournis la checklist finale.',
@@ -44,7 +44,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'council-gemini',
         roleName: 'Google Gemini 3.8 Flash (Vision & 1M Contexte)',
-        modelId: 'gemini-3.8-flash',
+        modelId: 'gemini-3.5-flash',
         provider: 'gemini',
         emoji: '🌐',
         enableWebSearch: true,
@@ -52,7 +52,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'council-deepseek',
         roleName: 'DeepSeek R1 / Claude 3.7 (OpenRouter)',
-        modelId: 'openrouter/deepseek/deepseek-r1',
+        modelId: 'openrouter/deepseek/deepseek-chat',
         provider: 'openrouter',
         emoji: '🀄',
       },
@@ -75,21 +75,21 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'arena-claude',
         roleName: 'Claude 3.7 Sonnet',
-        modelId: 'openrouter/anthropic/claude-3.7-sonnet',
+        modelId: 'openrouter/anthropic/claude-sonnet-4.5',
         provider: 'openrouter',
         emoji: '🧠',
       },
       {
         id: 'arena-gemini',
         roleName: 'Gemini 3.8 Flash',
-        modelId: 'gemini-3.8-flash',
+        modelId: 'gemini-3.5-flash',
         provider: 'gemini',
         emoji: '🌐',
       },
       {
         id: 'arena-groq',
         roleName: 'Groq Llama 3.3 70B',
-        modelId: 'groq/llama-3.3-70b-versatile',
+        modelId: 'groq/openai/gpt-oss-120b',
         provider: 'groq',
         emoji: '🚀',
       },
@@ -105,7 +105,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'researcher-web',
         roleName: 'Grounding Researcher (Web Live)',
-        modelId: 'gemini-3.8-flash',
+        modelId: 'gemini-3.5-flash',
         provider: 'gemini',
         emoji: '🌐',
         enableWebSearch: true,

@@ -10,11 +10,31 @@ export function parseRetryAfter(value: string | null): number | undefined {
   return undefined;
 }
 
+/** Durée de type « 1m30s », « 2.5s », « 120ms » ou nombre de secondes → secondes. */
+export function parseDurationSec(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const plain = Number(value);
+  if (Number.isFinite(plain)) return Math.ceil(plain);
+  let total = 0;
+  let matched = false;
+  for (const m of value.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    matched = true;
+    const n = Number(m[1]);
+    total += m[2] === 'h' ? n * 3600 : m[2] === 'm' ? n * 60 : m[2] === 's' ? n : n / 1000;
+  }
+  return matched ? Math.ceil(total) : undefined;
+}
+
 export function parseRemaining(headers: Headers): number | undefined {
   const raw = headers.get('x-ratelimit-remaining') ?? headers.get('x-ratelimit-remaining-requests');
   if (raw === null) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Délai avant réinitialisation de la fenêtre de quota, lu dans les en-têtes (Groq, OpenAI-like). */
+export function parseResetSec(headers: Headers): number | undefined {
+  return parseDurationSec(headers.get('x-ratelimit-reset-requests') ?? headers.get('x-ratelimit-reset'));
 }
 
 export interface JsonCallOptions {
@@ -34,14 +54,59 @@ export interface JsonCallResult {
   headers: Headers;
 }
 
+const CREDIT_PATTERN = /insufficient[_ ](?:quota|credit|funds)|no credits?|out of credits?|credit[s]? (?:exhausted|balance)|billing|payment required|requires? more credits|add credits/i;
+const NOT_FOUND_PATTERN = /model[^.]{0,40}(?:not found|does not exist|not available|is not supported|decommissioned|no longer)|no endpoints found|unknown model|invalid model/i;
+
+/** Erreurs transitoires pour lesquelles une nouvelle tentative a un sens (jamais 402/404/401). */
+export function isTransientKind(kind: AiErrorKind, status?: number): boolean {
+  if (kind === 'timeout' || kind === 'network') return true;
+  return kind === 'http' && [500, 502, 503, 504].includes(status ?? 0);
+}
+
+function backoffMs(attempt: number): number {
+  return Math.min(2000, 250 * 2 ** attempt) + Math.floor(Math.random() * 150);
+}
+
 /**
  * Appel HTTP JSON unique pour tous les adaptateurs. Toute erreur devient une AiProviderError
- * explicite : timeout, réseau, 429/402 (avec Retry-After), 401/403, 4xx/5xx, réponse non JSON.
+ * explicite : timeout, réseau, 429, 402/crédit, 404 modèle introuvable, 401/403, 4xx/5xx, réponse
+ * non JSON. Le délai ctx.timeoutMs est un budget TOTAL (corps de réponse compris) ; les erreurs
+ * transitoires (5xx, réseau, délai) sont retentées avec attente exponentielle dans ce budget, et les
+ * 429 uniquement si Retry-After est très court. 402 et 404 ne sont jamais retentés.
  */
 export async function callJson(ctx: AiAdapterContext, opts: JsonCallOptions): Promise<JsonCallResult> {
+  const maxAttempts = Math.max(1, ctx.maxAttempts ?? 2);
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const startedAt = Date.now();
+  let lastError: AiProviderError | undefined;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const remainingBudget = ctx.timeoutMs - (Date.now() - startedAt);
+    if (attempt > 0 && remainingBudget < 1000) break;
+    const isLast = attempt === maxAttempts - 1;
+    // Avec des tentatives restantes, la première n'avale pas tout le budget (60 %).
+    const attemptBudget = isLast ? Math.max(1, remainingBudget) : Math.max(1, Math.floor(remainingBudget * 0.6));
+    try {
+      return await singleCall(ctx, opts, attemptBudget);
+    } catch (err) {
+      if (!(err instanceof AiProviderError)) throw err;
+      lastError = err;
+      const shortRateLimit = err.kind === 'rate_limit' && err.retryAfterSec !== undefined && err.retryAfterSec <= 2;
+      if (isLast || !(isTransientKind(err.kind, err.status) || shortRateLimit)) throw err;
+      const wait = shortRateLimit ? (err.retryAfterSec as number) * 1000 : backoffMs(attempt);
+      if (wait >= ctx.timeoutMs - (Date.now() - startedAt) - 500) throw err;
+      await sleep(wait);
+    }
+  }
+  throw lastError ?? new AiProviderError(opts.provider, 'http', `${opts.provider} : aucune tentative possible.`);
+}
+
+async function singleCall(ctx: AiAdapterContext, opts: JsonCallOptions, budgetMs: number): Promise<JsonCallResult> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ctx.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+  const timeoutError = () =>
+    new AiProviderError(opts.provider, 'timeout', `Délai dépassé (${Math.round(budgetMs / 1000)} s) pour ${opts.provider}.`);
   let response: Response;
+  let raw: string;
   try {
     response = await ctx.fetchImpl(opts.url, {
       method: opts.method ?? 'POST',
@@ -49,34 +114,26 @@ export async function callJson(ctx: AiAdapterContext, opts: JsonCallOptions): Pr
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       signal: controller.signal,
     });
+    // Le minuteur reste armé pendant la lecture du corps : un corps qui n'arrive jamais ne bloque plus.
+    raw = await response.text();
   } catch (err: any) {
-    clearTimeout(timer);
-    if (err?.name === 'AbortError') {
-      throw new AiProviderError(opts.provider, 'timeout', `Délai dépassé (${Math.round(ctx.timeoutMs / 1000)} s) pour ${opts.provider}.`);
-    }
+    if (err?.name === 'AbortError' || controller.signal.aborted) throw timeoutError();
     throw new AiProviderError(opts.provider, 'network', `Connexion à ${opts.provider} impossible : ${err?.message || 'erreur réseau'}.`);
+  } finally {
+    clearTimeout(timer);
   }
-  clearTimeout(timer);
 
-  const raw = await response.text().catch(() => '');
+  const retryAfterSec = parseRetryAfter(response.headers.get('retry-after'));
+  const remaining = parseRemaining(response.headers);
+  const resetSec = parseResetSec(response.headers);
   if (!response.ok) {
     const status = response.status;
-    const retryAfterSec = parseRetryAfter(response.headers.get('retry-after'));
-    const remaining = parseRemaining(response.headers);
     const detail = extractErrorMessage(raw);
     const translated = opts.classify?.(status, raw) ?? null;
     if (translated) {
-      throw new AiProviderError(opts.provider, translated.kind, translated.message, { status, retryAfterSec, remaining });
+      throw new AiProviderError(opts.provider, translated.kind, translated.message, { status, retryAfterSec, remaining, resetSec });
     }
-    if (status === 429 || status === 402) {
-      const wait = retryAfterSec !== undefined ? ` Réessayez dans ${retryAfterSec} s.` : '';
-      throw new AiProviderError(opts.provider, 'rate_limit', `${opts.provider} : quota ou crédit atteint (HTTP ${status}).${wait}`, { status, retryAfterSec, remaining });
-    }
-    if (status === 401 || status === 403) {
-      const hint = opts.authHint ? ` ${opts.authHint}` : '';
-      throw new AiProviderError(opts.provider, 'auth', `${opts.provider} a refusé la clé (HTTP ${status}).${hint}${detail ? ` Détail : ${detail}` : ''}`, { status });
-    }
-    throw new AiProviderError(opts.provider, 'http', `${opts.provider} a répondu HTTP ${status}${detail ? ` : ${detail}` : ''}.`, { status, retryAfterSec, remaining });
+    throw classifyHttpFailure(opts, status, detail, { retryAfterSec, remaining, resetSec }, opts.authHint);
   }
 
   let json: any;
@@ -85,7 +142,45 @@ export async function callJson(ctx: AiAdapterContext, opts: JsonCallOptions): Pr
   } catch {
     throw new AiProviderError(opts.provider, 'http', `${opts.provider} a renvoyé une réponse non JSON.`, { status: response.status });
   }
+  // Certains agrégateurs (OpenRouter) répondent HTTP 200 avec un corps { error: { code, message } }.
+  const embedded = json && typeof json === 'object' ? json.error : undefined;
+  if (embedded && typeof embedded === 'object' && !Array.isArray(json.choices) && !json.output && !json.candidates) {
+    const code = Number(embedded.code);
+    const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 502;
+    const detail = typeof embedded.message === 'string' ? embedded.message.slice(0, 200) : '';
+    const translated = opts.classify?.(status, raw) ?? null;
+    if (translated) {
+      throw new AiProviderError(opts.provider, translated.kind, translated.message, { status, retryAfterSec, remaining, resetSec });
+    }
+    throw classifyHttpFailure(opts, status, detail, { retryAfterSec, remaining, resetSec }, opts.authHint);
+  }
   return { json, headers: response.headers };
+}
+
+/** Traduit un statut HTTP (réel ou porté par un corps 200) en erreur typée. */
+export function classifyHttpFailure(
+  opts: Pick<JsonCallOptions, 'provider'>,
+  status: number,
+  detail: string,
+  extra: { retryAfterSec?: number; remaining?: number; resetSec?: number },
+  authHint?: string
+): AiProviderError {
+  const meta = { status, ...extra };
+  if (status === 402 || (status === 429 && CREDIT_PATTERN.test(detail))) {
+    return new AiProviderError(opts.provider, 'credit', `${opts.provider} : crédit épuisé (HTTP ${status}).${detail ? ` Détail : ${detail}` : ''}`, meta);
+  }
+  if (status === 429) {
+    const wait = extra.retryAfterSec !== undefined ? ` Réessayez dans ${extra.retryAfterSec} s.` : '';
+    return new AiProviderError(opts.provider, 'rate_limit', `${opts.provider} : quota atteint (HTTP 429).${wait}${detail ? ` Détail : ${detail}` : ''}`, meta);
+  }
+  if (status === 401 || status === 403) {
+    const hint = authHint ? ` ${authHint}` : '';
+    return new AiProviderError(opts.provider, 'auth', `${opts.provider} a refusé la clé (HTTP ${status}).${hint}${detail ? ` Détail : ${detail}` : ''}`, meta);
+  }
+  if (status === 404 || (status === 400 && NOT_FOUND_PATTERN.test(detail))) {
+    return new AiProviderError(opts.provider, 'not_found', `${opts.provider} : modèle introuvable ou retiré (HTTP ${status}).${detail ? ` Détail : ${detail}` : ''}`, meta);
+  }
+  return new AiProviderError(opts.provider, 'http', `${opts.provider} a répondu HTTP ${status}${detail ? ` : ${detail}` : ''}.`, meta);
 }
 
 /** Message d'erreur lisible, sans jamais renvoyer le corps brut entier (limité à 200 caractères). */

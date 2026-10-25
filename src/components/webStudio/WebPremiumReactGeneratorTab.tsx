@@ -97,7 +97,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
     tagline: 'Solutions logicielles de nouvelle génération propulsées par l’IA',
     sector: 'saas',
     theme: 'dark_luxury',
-    selectedModel: 'gemini-3.7-flash',
+    selectedModel: 'gemini-3.5-flash-lite',
     modules: {
       contactForm: {
         enabled: true,
@@ -670,8 +670,8 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                   onChange={(e) => setConfig({ ...config, selectedModel: e.target.value })}
                   className="bg-[#0f1220] border border-white/[0.1] rounded-xl px-2.5 py-1 text-xs text-amber-300 font-semibold"
                 >
-                  <option value="gemini-3.7-flash">Gemini 3.7 Flash (Recommandé)</option>
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash (Recommandé)</option>
+                  <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
                   <option value="claude-3-7-sonnet">Claude 3.7 Sonnet (MOA)</option>
                   <option value="qwen-2.5-coder-32b">Qwen 2.5 Coder</option>
                 </select>

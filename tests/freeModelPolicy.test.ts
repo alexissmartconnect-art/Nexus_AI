@@ -10,13 +10,14 @@ import { candidatesFor, runOrchestrated } from '../server/ai/orchestrator';
 import { CAPABILITIES } from '../server/ai/capability';
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
+import { resetSharedAiState } from '../server/ai/freeTier';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 function makeDeps(fetchImpl: typeof fetch, keys: Record<string, string>) {
-  CircuitBreaker.reset();
+  CircuitBreaker.reset(); resetSharedAiState();
   return {
     quota: new AiQuota({ store: new MemoryQuotaStore(), budgetEurPerDay: 2 }),
     fetchImpl,
@@ -53,23 +54,22 @@ describe('Politique gratuit fiable — classification', () => {
     assert.equal(isFreeReliableModel('agnes', 'agnes-2.5-flash'), false);
   });
 
-  it('applyFreeFirstPolicy : gratuits d’abord, Agnes en secours, Pollinations dernier, payants retirés', () => {
+  it('applyFreeFirstPolicy : gratuits d’abord, Agnes en secours, Pollinations jamais silencieux, payants retirés', () => {
     const out = applyFreeFirstPolicy([
       { provider: 'openrouter', model: 'openrouter/auto' },
       { provider: 'agnes', model: 'agnes-2.5-flash' },
-      { provider: 'gemini', model: 'gemini-3.8-flash' },
+      { provider: 'gemini', model: 'gemini-3.5-flash' },
       { provider: 'openai', model: 'gpt-4o' },
-      { provider: 'groq', model: 'llama-3.3-70b-versatile' },
+      { provider: 'groq', model: 'openai/gpt-oss-120b' },
       { provider: 'gemini', model: 'gemini-3.1-pro-preview' },
       { provider: 'pollinations', model: 'pollinations/mistral-nemo' },
     ]);
     assert.deepEqual(
       out.map((c) => `${c.provider}:${c.model}`),
       [
-        'gemini:gemini-3.8-flash',
-        'groq:llama-3.3-70b-versatile',
+        'gemini:gemini-3.5-flash',
+        'groq:openai/gpt-oss-120b',
         'agnes:agnes-2.5-flash',
-        'pollinations:pollinations/mistral-nemo',
       ]
     );
   });

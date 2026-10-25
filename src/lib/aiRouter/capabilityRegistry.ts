@@ -9,25 +9,9 @@ import { ModelCapability, ModelMetadata } from './types';
 
 export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   // Google Gemini Native Models
-  'gemini-3.7-flash': {
-    id: 'gemini-3.7-flash',
-    name: 'Gemini 3.7 Flash',
-    provider: 'gemini',
-    capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'REASONING', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'AUDIO', 'TOOLS', 'STRUCTURED_OUTPUT', 'WEB'],
-    contextWindow: 1048576,
-    maxOutputTokens: 8192,
-    pricing: {
-      promptPerMillionEur: 0.14,
-      completionPerMillionEur: 0.55,
-      isVerifiedFree: true,
-    },
-    latencyScoreMs: 380,
-    tokensPerSec: 140,
-    status: 'active',
-  },
-  'gemini-3.8-flash': {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
+  'gemini-3.5-flash': {
+    id: 'gemini-3.5-flash',
+    name: 'Gemini 3.5 Flash',
     provider: 'gemini',
     capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'AUDIO', 'TOOLS', 'STRUCTURED_OUTPUT', 'WEB'],
     contextWindow: 1048576,
@@ -39,6 +23,22 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     },
     latencyScoreMs: 310,
     tokensPerSec: 165,
+    status: 'active',
+  },
+  'gemini-3.5-flash-lite': {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite',
+    provider: 'gemini',
+    capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'AUDIO', 'TOOLS', 'STRUCTURED_OUTPUT'],
+    contextWindow: 1048576,
+    maxOutputTokens: 8192,
+    pricing: {
+      promptPerMillionEur: 0.07,
+      completionPerMillionEur: 0.28,
+      isVerifiedFree: true,
+    },
+    latencyScoreMs: 600,
+    tokensPerSec: 280,
     status: 'active',
   },
   'gemini-3.1-pro-preview': {
@@ -58,9 +58,9 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     status: 'active',
   },
   // OpenRouter Free Models
-  'openrouter/meta-llama/llama-3.3-70b-instruct:free': {
-    id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',
-    name: 'Llama 3.3 70B (Free OpenRouter)',
+  'openrouter/free': {
+    id: 'openrouter/free',
+    name: 'OpenRouter Free (routeur gratuit)',
     provider: 'openrouter',
     capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'REASONING', 'LONG_CONTEXT', 'STRUCTURED_OUTPUT'],
     contextWindow: 131072,
@@ -108,8 +108,8 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   },
 
   // OpenRouter High-Performance Models
-  'openrouter/anthropic/claude-3.7-sonnet': {
-    id: 'openrouter/anthropic/claude-3.7-sonnet',
+  'openrouter/anthropic/claude-sonnet-4.5': {
+    id: 'openrouter/anthropic/claude-sonnet-4.5',
     name: 'Claude 3.7 Sonnet',
     provider: 'openrouter',
     capabilities: ['TEXT', 'CODE', 'REASONING', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'TOOLS', 'STRUCTURED_OUTPUT'],
@@ -122,22 +122,6 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     },
     latencyScoreMs: 650,
     tokensPerSec: 85,
-    status: 'active',
-  },
-  'openrouter/deepseek/deepseek-r1': {
-    id: 'openrouter/deepseek/deepseek-r1',
-    name: 'DeepSeek R1',
-    provider: 'openrouter',
-    capabilities: ['TEXT', 'CHEAP', 'CODE', 'REASONING', 'LONG_CONTEXT'],
-    contextWindow: 131072,
-    maxOutputTokens: 8192,
-    pricing: {
-      promptPerMillionEur: 0.50,
-      completionPerMillionEur: 2.02,
-      isVerifiedFree: false,
-    },
-    latencyScoreMs: 820,
-    tokensPerSec: 65,
     status: 'active',
   },
   'openrouter/deepseek/deepseek-chat': {
@@ -174,9 +158,9 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   },
 
   // Groq Ultra-Fast Models
-  'groq/llama-3.3-70b-versatile': {
-    id: 'groq/llama-3.3-70b-versatile',
-    name: 'Llama 3.3 70B (Groq)',
+  'groq/openai/gpt-oss-120b': {
+    id: 'groq/openai/gpt-oss-120b',
+    name: 'GPT-OSS 120B (Groq)',
     provider: 'groq',
     capabilities: ['TEXT', 'FAST', 'CODE', 'REASONING', 'LONG_CONTEXT', 'STRUCTURED_OUTPUT', 'TOOLS'],
     contextWindow: 131072,
@@ -224,6 +208,22 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     },
     latencyScoreMs: 310,
     tokensPerSec: 160,
+    status: 'active',
+  },
+  'agnes/agnes-3.0-flash': {
+    id: 'agnes/agnes-3.0-flash',
+    name: 'Agnes 3.0 Flash',
+    provider: 'agnes',
+    capabilities: ['TEXT', 'CODE', 'REASONING', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'STRUCTURED_OUTPUT'],
+    contextWindow: 524288,
+    maxOutputTokens: 8192,
+    pricing: {
+      promptPerMillionEur: 0.37,
+      completionPerMillionEur: 1.1,
+      isVerifiedFree: false,
+    },
+    latencyScoreMs: 900,
+    tokensPerSec: 130,
     status: 'active',
   },
 };

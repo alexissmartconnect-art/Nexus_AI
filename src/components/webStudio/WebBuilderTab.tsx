@@ -74,7 +74,7 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationProgress, setGenerationProgress] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.7-flash');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
 
   const toggleComponent = (id: string) => {
     setSelectedComponents((prev) =>
@@ -367,10 +367,10 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
               onChange={(e) => setSelectedModel(e.target.value)}
               className="w-full bg-[#080a12] border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-amber-300 focus:outline-none focus:border-amber-400 cursor-pointer"
             >
-              <option value="gemini-3.7-flash">🤖 Gemini 3.7 Flash (Recommandé - Ultra rapide &amp; Complet)</option>
-              <option value="openrouter/anthropic/claude-3.7-sonnet">🧠 Claude 3.7 Sonnet (Précision Architecturale)</option>
+              <option value="gemini-3.5-flash-lite">🤖 Gemini 3.5 Flash (Recommandé - Ultra rapide &amp; Complet)</option>
+              <option value="openrouter/anthropic/claude-sonnet-4.5">🧠 Claude Sonnet 4.5 (Précision Architecturale)</option>
               <option value="qwen/qwen3.8-max">🐦 Qwen 3.8 Max (DashScope Flagship)</option>
-              <option value="groq/llama-3.3-70b-versatile">🚀 Groq Llama 3.3 (Vitesse éclair)</option>
+              <option value="groq/openai/gpt-oss-120b">🚀 Groq GPT-OSS 120B (Vitesse éclair)</option>
             </select>
           </div>
 

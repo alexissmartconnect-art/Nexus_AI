@@ -151,19 +151,9 @@ describe('OpenRouter : filtre ZDR et erreurs honnêtes', () => {
 });
 
 describe('garde-fous (lisent le source)', () => {
-  it('aucune URL tierce Pollinations ne contient un prompt non masqué', () => {
-    const re = /pollinations\.ai\/[^`'"]*\$\{/g;
-    let m: RegExpExecArray | null;
-    let checked = 0;
-    while ((m = re.exec(SERVER_SRC))) {
-      checked++;
-      const window = SERVER_SRC.slice(Math.max(0, m.index - 300), m.index + 300);
-      assert.ok(
-        window.includes('guardThirdPartyPrompt('),
-        `URL Pollinations sans garde autour de l'index ${m.index}`
-      );
-    }
-    assert.ok(checked >= 5, `attendu au moins 5 URLs d'images gardées, trouvé ${checked}`);
+  it('plus aucune URL Pollinations côté serveur (secours silencieux supprimé : un prompt ne part jamais en URL tierce)', () => {
+    assert.equal((SERVER_SRC.match(/pollinations\.ai\//g) || []).length, 0);
+    assert.ok(!/gen\.pollinations|image\.pollinations/.test(SERVER_SRC));
   });
 
   it("aucun data_collection:'deny' en dur hors de la politique (une seule source)", () => {

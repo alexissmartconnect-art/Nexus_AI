@@ -73,7 +73,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Les meilleurs modèles polyvalents combinant précision, vitesse et contexte étendu.',
     cap: 'all',
     sort: 'recommended',
-    recommendedModelId: 'gemini-3.8-flash',
+    recommendedModelId: 'gemini-3.5-flash',
   },
   {
     id: 'speed',
@@ -83,7 +83,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Modèles conçus pour répondre instantanément sans temps d’attente (Groq LPU, Gemini Flash).',
     cap: 'fast',
     sort: 'speed_desc',
-    recommendedModelId: 'groq/llama-3.3-70b-versatile',
+    recommendedModelId: 'groq/openai/gpt-oss-120b',
   },
   {
     id: 'free',
@@ -113,7 +113,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Modèles à chaîne de pensée (Deep Think) parfaits pour la stratégie, les maths et la logique complexe.',
     cap: 'reasoning',
     sort: 'recommended',
-    recommendedModelId: 'openrouter/anthropic/claude-3.7-sonnet',
+    recommendedModelId: 'openrouter/anthropic/claude-sonnet-4.5',
   },
   {
     id: 'code',
@@ -133,7 +133,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     description: 'Lecture et compréhension avancée d’images, photos, diagrammes, PDF et captures.',
     cap: 'vision',
     sort: 'recommended',
-    recommendedModelId: 'gemini-3.8-flash',
+    recommendedModelId: 'gemini-3.5-flash',
   },
   {
     id: 'web',

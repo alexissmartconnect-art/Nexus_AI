@@ -12,6 +12,9 @@
 
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE, type LiveVoiceName } from './liveVoice';
 
+/** 12 s coupait des synthèses valides (le serveur laisse jusqu'à 25 s par essai). */
+export const TTS_FETCH_TIMEOUT_MS = 20_000;
+
 export interface SpeechControllerCallbacks {
   onStart?: () => void;
   onEnd?: () => void;
@@ -442,7 +445,7 @@ export class NexusSpeechSynthesizer {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), TTS_FETCH_TIMEOUT_MS);
     // Enregistré pour que stop() annule aussi les récupérations en vol.
     this.activeFetchControllers.add(controller);
 
@@ -461,6 +464,9 @@ export class NexusSpeechSynthesizer {
       });
 
       if (!res.ok) {
+        // Repli voix du navigateur voulu, mais la cause réelle (clé, crédit, quota…) est journalisée.
+        const info = await res.json().catch(() => ({} as any));
+        console.warn(`[TTS Gemini] HTTP ${res.status}${info?.code ? ` ${info.code}` : ''} — ${info?.error || 'sans détail'} (repli voix du navigateur)`);
         return null;
       }
 

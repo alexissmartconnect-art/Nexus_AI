@@ -250,7 +250,7 @@ export function openRouterPrivacyProvider(): { data_collection: 'deny'; zdr: tru
 export function interpretOpenRouterPolicyError(status: number, bodyText: string): string | null {
   const body = String(bodyText || '');
   const policyHit = /data policy|data_collection|zero data retention|zdr|no endpoints found matching/i.test(body);
-  if (!policyHit && !(status === 404 && /no endpoints/i.test(body))) return null;
+  if (!policyHit) return null;
   return (
     'Aucun endpoint OpenRouter ne respecte la politique de confidentialité exigée ' +
     '(data_collection=deny, zdr=true) pour ce modèle. La requête n’a pas été relancée sans protection. ' +

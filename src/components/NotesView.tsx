@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { NOTES_MODEL_OPTIONS, NOTES_EMPTY_RESULT_MESSAGE, describeNotesAiError } from '../lib/notesAi';
 import {
   BookMarked,
   Plus,
@@ -30,6 +31,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
     notes[0]?.id || 'n1'
   );
   const [isAiProcessing, setIsAiProcessing] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [previewMode, setPreviewMode] = useState<'edit' | 'preview'>('edit');
   const [selectedModel, setSelectedModel] = useState<string>('auto');
@@ -79,6 +81,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
   ) => {
     if (!activeNote?.content || isAiProcessing) return;
     setIsAiProcessing(true);
+    setAiError(null);
 
     try {
       const result = await executeOrchestratedChat({
@@ -95,11 +98,14 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
         systemInstruction: 'Tu es un assistant de prise de notes et synthèse de niveau supérieur. Rédige de manière percutante et claire.',
       });
 
-      if (result.text) {
+      if (result.text?.trim()) {
         handleUpdateContent(`${activeNote.content}\n\n---\n### 🤖 Résultat : ${actionName} (${selectedModel})\n\n${result.text}`);
+      } else {
+        setAiError(NOTES_EMPTY_RESULT_MESSAGE);
       }
     } catch (err) {
       console.error('Erreur Notes AI Assist:', err);
+      setAiError(describeNotesAiError(err));
     } finally {
       setIsAiProcessing(false);
     }
@@ -325,15 +331,19 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
                     onChange={(e) => setSelectedModel(e.target.value)}
                     className="bg-transparent font-medium text-white focus:outline-none cursor-pointer text-[11px]"
                   >
-                    <option value="auto" className="bg-[#121422] text-white">✨ Auto-Routeur</option>
-                    <option value="gemini-3.7-flash" className="bg-[#121422] text-white">Gemini 3.7 Flash</option>
-                    <option value="openrouter/anthropic/claude-3.7-sonnet" className="bg-[#121422] text-white">Claude 3.7 Sonnet</option>
-                    <option value="openrouter/deepseek/deepseek-r1" className="bg-[#121422] text-white">DeepSeek R1</option>
-                    <option value="openrouter/mistralai/mistral-large-2411" className="bg-[#121422] text-white">Mistral Large</option>
-                    <option value="openrouter/openai/gpt-4o-mini" className="bg-[#121422] text-white">GPT-4o Mini</option>
+                    {NOTES_MODEL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-[#121422] text-white">{opt.label}</option>
+                    ))}
                   </select>
                 </div>
               </div>
+
+              {aiError && (
+                <div role="alert" data-testid="notes-ai-error" className="flex items-start justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                  <span>{aiError}</span>
+                  <button type="button" onClick={() => setAiError(null)} className="shrink-0 text-red-300 hover:text-white" aria-label="Fermer le message d'erreur">✕</button>
+                </div>
+              )}
 
               {/* Textarea or Markdown Preview */}
               <div className="flex-1 relative min-h-[360px]">

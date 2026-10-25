@@ -46,7 +46,6 @@ interface Def {
 
 const DEFS: Def[] = [
   { id: 'gemini-banana', name: 'Gemini (texte, images)', type: 'image_and_text', envKeys: ['GEMINI_API_KEY'], isFree: false, badge: 'Clé serveur', link: 'https://aistudio.google.com', desc: 'Génération de texte et d’images via l’API Gemini.' },
-  { id: 'pollinations-flux', name: 'Pollinations (Flux)', type: 'image', envKeys: [], noKey: true, isFree: true, badge: 'Sans clé', link: 'https://pollinations.ai', desc: 'Aucune clé requise ; disponibilité et limites non garanties (file d’attente possible).' },
   { id: 'minimax-hailuo', name: 'MiniMax Image-01 & Hailuo', type: 'image_and_video', envKeys: ['MINIMAX_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://platform.minimax.io', desc: 'Images et vidéos via l’API MiniMax.' },
   { id: 'krea-studio', name: 'Krea.ai', type: 'image', envKeys: ['KREA_API_KEY'], isFree: false, badge: 'Token API', link: 'https://www.krea.ai/app/api/tokens', desc: 'Images via l’API Krea.' },
   { id: 'groq-cloud', name: 'Groq Cloud', type: 'text_llm', envKeys: ['GROQ_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.groq.com', desc: 'Texte via Groq ; limites selon votre palier.' },

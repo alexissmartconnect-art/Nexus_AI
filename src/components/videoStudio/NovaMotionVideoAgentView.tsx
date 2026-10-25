@@ -250,7 +250,7 @@ export const NovaMotionVideoAgentView: React.FC<NovaMotionVideoAgentViewProps> =
   const [selectedPreset, setSelectedPreset] = useState<NovaPresetTask>(NOVA_PRESETS[0]);
   const [customGoal, setCustomGoal] = useState('');
   const [renderQuality, setRenderQuality] = useState<'preview' | 'final'>('preview');
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.8-flash');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.5-flash');
   
   // Interactive Simulation Parameters
   const [particlesCount, setParticlesCount] = useState<number>(800);
@@ -958,12 +958,12 @@ export const NovaMotionVideoAgentView: React.FC<NovaMotionVideoAgentViewProps> =
                     isDark ? 'border-white/15 bg-black/40 text-zinc-200' : 'border-slate-300 bg-white text-slate-800'
                   }`}
                 >
-                  <option value="gemini-3.8-flash">Google Gemini 3.8 Flash (Recommandé)</option>
-                  <option value="anthropic/claude-3.7-sonnet">Claude 3.7 Sonnet (Raisonnement Code)</option>
+                  <option value="gemini-3.5-flash">Google Gemini 3.5 Flash (Recommandé)</option>
+                  <option value="anthropic/claude-sonnet-4.5">Claude Sonnet 4.5 (Raisonnement Code)</option>
                   <option value="openai/gpt-4o">OpenAI GPT-4o (Généraliste)</option>
                   <option value="mistral/codestral-latest">Mistral Codestral 256k</option>
-                  <option value="groq/llama-3.3-70b-versatile">Groq Llama 3.3 70B (Ultra-Rapide)</option>
-                  <option value="deepseek/deepseek-r1">DeepSeek R1 (Raisonnement Profond)</option>
+                  <option value="groq/openai/gpt-oss-120b">Groq GPT-OSS 120B (Ultra-Rapide)</option>
+                  <option value="deepseek/deepseek-chat">DeepSeek Chat (Raisonnement Profond)</option>
                 </select>
               </div>
 

@@ -1,5 +1,5 @@
 import type { AiAdapterContext, AiProviderResult, AiRunRequest, ProviderId } from '../types';
-import { callJson, contentToText, requireText } from './common';
+import { callJson, contentToText, parseRemaining, parseResetSec, requireText } from './common';
 
 /** Messages au format OpenAI (system inclus si fourni). */
 export function toOpenAiMessages(req: AiRunRequest): { role: string; content: string }[] {
@@ -20,7 +20,7 @@ export async function runOpenAiCompatible(
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
 
-  const { json } = await callJson(ctx, {
+  const { json, headers } = await callJson(ctx, {
     provider,
     url,
     headers: { Authorization: `Bearer ${ctx.apiKey}` },
@@ -39,6 +39,7 @@ export async function runOpenAiCompatible(
       totalTokens: num(u?.total_tokens),
       measured,
     },
+    rateLimit: { remaining: parseRemaining(headers), retryAfterSec: parseResetSec(headers) },
   };
 }
 

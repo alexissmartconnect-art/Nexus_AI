@@ -132,7 +132,7 @@ export class RouterEngine {
       });
     }
 
-    const selectedModel = ranked[0] || VERIFIED_MODELS_REGISTRY['gemini-3.8-flash'];
+    const selectedModel = ranked[0] || VERIFIED_MODELS_REGISTRY['gemini-3.5-flash'];
     const fallbackChain = this.buildFallbackChain(selectedModel, ranked, classification);
 
     const estCost = CostController.calculateEstimate(

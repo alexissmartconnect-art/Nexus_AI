@@ -88,7 +88,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'LinkedIn — Messages & Candidatures',
     prompt: 'Consultez mes messages non lus sur LinkedIn et rédigez des réponses personnalisées et courtoises à toutes les offres d\'emploi reçues.',
     initialUrl: 'https://linkedin.com/messaging',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
   {
     id: 'google_maps_sushi',
@@ -97,7 +97,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'Google Maps — Meilleurs Sushis',
     prompt: 'Trouvez les 5 meilleurs restaurants de sushi avec note supérieure à 4.5/5 près de chez moi sur Google Maps, extrayez les adresses, notes et horaires.',
     initialUrl: 'https://maps.google.com/?q=meilleurs+restaurants+sushi',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
   {
     id: 'twitter_post',
@@ -106,7 +106,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'Twitter / X — Publication Autonome',
     prompt: 'Connectez-vous à mon compte Twitter/X, et publiez : « Je viens de découvrir la fonctionnalité Opérateur de navigateur Manus pour Laptek Nexus IA. C\'est un véritable bouleversement pour la productivité alimentée par l\'IA ! »',
     initialUrl: 'https://twitter.com/compose/tweet',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
   {
     id: 'amazon_orders',
@@ -115,7 +115,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'Amazon — Historique & Factures',
     prompt: 'Accédez à mon historique de commandes Amazon et trouvez le numéro de commande, la date et le transporteur pour le livre que j\'ai acheté la semaine dernière.',
     initialUrl: 'https://amazon.fr/your-orders',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
   {
     id: 'remote_jobs',
@@ -124,7 +124,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'Postuler aux Jobs Dev Remote',
     prompt: 'Postulez aux emplois de développeur logiciel Full-Stack à distance sur Welcome to the Jungle et We Work Remotely en utilisant mon profil et mes compétences clés.',
     initialUrl: 'https://weworkremotely.com/remote-jobs',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
   {
     id: 'shoes_market_study',
@@ -133,7 +133,7 @@ const PRESET_MANUS_PROMPTS = [
     title: 'Données Pro — Comparatif Baskets',
     prompt: 'Accéder aux sources de données professionnelles : Comparez les caractéristiques, technologies d\'amorti, semelles et prix de 8 modèles phares de baskets de running sur Nike, Adidas et Asics avec un tableau comparatif exhaustif.',
     initialUrl: 'https://nike.com/fr/w/running-chaussures',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
   },
 ];
 
@@ -168,7 +168,7 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
   const [urlHistory, setUrlHistory] = useState<string[]>(['https://nike.com/fr/w/running-chaussures']);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [selectedAiModel, setSelectedAiModel] = useState<string>('gemini-3.7-flash');
+  const [selectedAiModel, setSelectedAiModel] = useState<string>('gemini-3.5-flash');
   const [useLocalIpTrust, setUseLocalIpTrust] = useState<boolean>(true);
   const [allowFormFilling, setAllowFormFilling] = useState<boolean>(true);
   const [allowClickNavigation, setAllowClickNavigation] = useState<boolean>(true);
@@ -669,7 +669,7 @@ if __name__ == "__main__":
                 onChange={(e) => setSelectedAiModel(e.target.value)}
                 className="bg-black/60 border border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-cyan-400"
               >
-                <option value="gemini-3.7-flash">Gemini 3.7 Flash (Ultra-rapide)</option>
+                <option value="gemini-3.5-flash">Gemini 3.5 Flash (Ultra-rapide)</option>
                 <option value="claude-3-7-sonnet-20250219">Claude 3.7 Sonnet (Raisonnement)</option>
                 <option value="deepseek/deepseek-chat">DeepSeek R1 / V3</option>
                 <option value="gpt-4o">OpenAI GPT-4o</option>

@@ -322,7 +322,7 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       key: 'gsk_personal-key',
       date: '15/10/2026',
     });
-    assert.equal(getOrchestratorLeadModel(groqKeys), 'groq/llama-3.3-70b-versatile');
+    assert.equal(getOrchestratorLeadModel(groqKeys), 'groq/openai/gpt-oss-120b');
 
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
@@ -458,7 +458,7 @@ describe('Synchronisation complète des préférences personnelles par compte', 
       budgetKillSwitchActive: true,
       budgetHardLimitEur: 55,
       theme: 'light' as const,
-      mainInternModel: 'groq/llama-3.3-70b-versatile',
+      mainInternModel: 'groq/openai/gpt-oss-120b',
       studioParams: {
         temperature: 0.4,
         topP: 0.9,
@@ -489,7 +489,7 @@ describe('Synchronisation complète des préférences personnelles par compte', 
     assert.equal(aliceStored.privacyCloakEnabled, true);
     assert.equal(aliceStored.budgetKillSwitchActive, true);
     assert.equal(aliceStored.budgetHardLimitEur, 55);
-    assert.equal(aliceStored.mainInternModel, 'groq/llama-3.3-70b-versatile');
+    assert.equal(aliceStored.mainInternModel, 'groq/openai/gpt-oss-120b');
     assert.equal(aliceStored.voiceOrbEngineMode, 'live_api');
     assert.equal(aliceStored.voiceOrbLiveVoice, 'Zephyr');
     assert.equal(aliceStored.voiceOrbLiveThinking, true);
@@ -505,7 +505,7 @@ describe('Synchronisation complète des préférences personnelles par compte', 
     assert.equal(ls.getItem('cockpit_budget_hard_limit'), '55');
     assert.equal(ls.getItem('laptek_studio_theme'), 'light');
     assert.equal(ls.getItem('nexus_theme_mode'), 'light');
-    assert.equal(ls.getItem('cockpit_main_intern_model_v1'), 'groq/llama-3.3-70b-versatile');
+    assert.equal(ls.getItem('cockpit_main_intern_model_v1'), 'groq/openai/gpt-oss-120b');
     assert.equal(ls.getItem('nexus_orb_engine_mode'), 'live_api');
     assert.equal(ls.getItem('nexus_orb_live_voice'), 'Zephyr');
     assert.equal(ls.getItem('nexus_orb_live_thinking'), 'true');

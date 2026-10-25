@@ -67,7 +67,8 @@ describe('Voix Gemini — source unique et stabilité', () => {
   it('serveur TTS : un seul modèle (pas de changement de timbre), langue épinglée', () => {
     const server = read('server.ts');
     assert.ok(!server.includes('ttsCandidateModels'));
-    assert.match(server, /const modelCandidate = 'gemini-3\.8-flash-lite-tts'/);
+    assert.match(read('server/ai/tts.ts'), /GEMINI_TTS_MODEL = 'gemini-3\.8-flash-lite-tts'/);
+    assert.match(server, /runGeminiTts\(/);
     assert.ok((server.match(/languageCode/g) || []).length >= 2);
     assert.match(server, /sanitizeLiveVoice\(voiceName\)/);
   });
