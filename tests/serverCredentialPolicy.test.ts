@@ -110,17 +110,9 @@ describe('Politique des clés API serveur en production', () => {
     assert.ok(dotenvImport >= 0 && authImport > dotenvImport);
   });
 
-  it('laisse la gestion du coffre personnel et les clés fournies par l’utilisateur passer la gate APP_API_KEY', () => {
-    const requests = [
-      { body: { customApiKey: 'personal-media-key' }, headers: {} },
-      { body: { apiKeys: { openrouter: 'personal-openrouter-key' } }, headers: {} },
-      { body: { apiKeys: [{ provider: 'agnes', key: 'personal-agnes-key' }] }, headers: {} },
-      { body: {}, headers: { 'x-gemini-api-key': 'personal-gemini-key' } },
-    ];
-    for (const req of requests) assert.equal(auth.hasUserProvidedApiKey(req as any), true);
-    assert.equal(auth.hasUserProvidedApiKey({ body: {}, headers: {} } as any), false);
-
-    // Le coffre garde sa propre authentification Firebase ; le reste passe par la barrière unique.
+  it('une clé fournie par la requête n’est plus un laissez-passer : seule une identité vérifiée ouvre /api/*', () => {
+    assert.equal((auth as Record<string, unknown>).hasUserProvidedApiKey, undefined, 'l’ancien contournement par clé plausible n’existe plus');
+    // /api/account/state garde sa propre authentification Firebase ; le reste passe par la barrière unique.
     assert.equal(auth.isPublicApiPath('/api/account/state'), true);
     const serverSource = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
     assert.ok(serverSource.includes('app.use(createApiAuthGate())'));

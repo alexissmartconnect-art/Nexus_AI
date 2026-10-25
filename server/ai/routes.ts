@@ -7,7 +7,8 @@
  * Aucun contenu de prompt n'est journalisé.
  */
 import type { Express, Request, Response } from 'express';
-import { idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
+import { getVerifiedUid, idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
+import { isProductionMode } from '../runtime/mode';
 import { probeAllProviders } from './providerProbe';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { registerMcpRoutes } from '../mcp/routes';
@@ -92,6 +93,8 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
 
 /** Sujet de quota : uid vérifié (signature RS256 via auth.ts) sinon IP. */
 export async function quotaSubjectOf(req: Request): Promise<string> {
+  const verifiedUid = getVerifiedUid(req);
+  if (verifiedUid) return `uid:${verifiedUid}`;
   const token = idTokenCandidateOf(req);
   if (token) {
     const claims = await verifyFirebaseIdToken(token).catch(() => null);
@@ -101,6 +104,19 @@ export async function quotaSubjectOf(req: Request): Promise<string> {
 }
 
 export class BadRequest extends Error {}
+
+/**
+ * Entrée d'orchestration d'une requête d'un compte : clés du coffre de CE compte (vérifié) complétées
+ * par celles de la requête (prioritaires), et quota rattaché à l'uid vérifié. Jamais de clé serveur ici.
+ */
+export async function withAccountKeys<T extends OrchestratorInput>(req: Request, input: T): Promise<T & { subject: string }> {
+  const [subject, ctx] = await Promise.all([quotaSubjectOf(req), resolveRequestAccountContext(req)]);
+  return {
+    ...input,
+    apiKeys: { ...(ctx.apiKeys as Partial<Record<ProviderId, string>>), ...(input.apiKeys || {}) },
+    subject: ctx.uid ? `uid:${ctx.uid}` : subject,
+  };
+}
 
 /**
  * Anti-doublon de template système : certains clients envoient le même prompt
@@ -237,7 +253,8 @@ function sendError(res: Response, err: unknown): void {
     res.status(err.kind === 'rate_limit' ? 429 : 502).json({ error: err.message, code: err.kind.toUpperCase(), provider: err.provider });
     return;
   }
-  const msg = err instanceof Error ? err.message : 'Erreur interne inattendue.';
+  // En production, le détail d'une erreur inattendue (chemins, SDK, requête) n'est pas renvoyé au navigateur.
+  const msg = isProductionMode() ? 'Erreur interne inattendue.' : err instanceof Error ? err.message : 'Erreur interne inattendue.';
   console.error('[api/ai/run] erreur interne :', err instanceof Error ? err.name : 'inconnue');
   res.status(500).json({ error: msg, code: 'INTERNAL' });
 }
@@ -351,8 +368,8 @@ export function legacyStream(provider: ProviderId | null) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Connection', 'keep-alive');
     try {
-      const subject = await quotaSubjectOf(req);
-      const out = await runOrchestrated({ ...input, subject }, aiDepsForRequest(req, deps));
+      const prepared = await withAccountKeys(req, input);
+      const out = await runOrchestrated(prepared, aiDepsForRequest(req, deps));
       res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
       res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, tier: out.tier, paidBudget: out.paidBudget, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
       res.write('data: [DONE]\n\n');
@@ -410,8 +427,8 @@ export function legacyProxy() {
       return sendError(res, err);
     }
     try {
-      const subject = await quotaSubjectOf(req);
-      const out = await runOrchestrated({ ...input, subject }, aiDepsForRequest(req, deps));
+      const prepared = await withAccountKeys(req, input);
+      const out = await runOrchestrated(prepared, aiDepsForRequest(req, deps));
       // Forme compatible OpenAI pour les anciens appelants, plus les champs normalisés.
       res.json({ ...out, choices: [{ message: { role: 'assistant', content: out.text } }] });
     } catch (err) {
@@ -507,8 +524,10 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
 
   // Diagnostic public : configuration uniquement. Aucun contenu utilisateur, aucune donnée personnelle,
   // aucune valeur de clé (seulement « configurée : oui/non »).
-  app.get('/api/health/privacy', (_req: Request, res: Response) => {
+  app.get('/api/health/privacy', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    // Les clés serveur ne sont visibles (même en booléen) que de l'administrateur.
+    const deps = aiDepsForRequest(req, req.app.locals.aiDeps as AiRouteDeps);
     res.json({
       policyVersion: 'ai-policy-1',
       zdrMode: readZdrMode(deps.env),
@@ -516,7 +535,7 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
       providerRetention: PROVIDER_RETENTION,
       quotaStore: deps.quota.storeKind,
       keysConfigured: Object.fromEntries(PROVIDERS.map((p) => [p, Boolean(deps.serverKeys[p])])),
-      cloudflareAccountConfigured: Boolean(deps.cloudflareAccountId),
+      cloudflareAccountConfigured: isServerAdminUser(req) && Boolean(deps.cloudflareAccountId),
       generatedAt: new Date().toISOString(),
     });
   });
