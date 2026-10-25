@@ -5,6 +5,8 @@
  * - LTX Video Clip Cue Sheet & Prompt Generation
  */
 
+import { buildSunoStyleFromAnalysis, composeLtxParagraph, LTX_SHOT_BY_ENERGY } from './promptStructures';
+
 export type SunoAnonymizePreset = 'subtle' | 'moderate' | 'aggressive' | 'instrumental';
 
 export interface AnonymizeOptions {
@@ -449,121 +451,142 @@ export type LtxVisualTheme =
 export const LTX_THEMES: Record<LtxVisualTheme, {
   label: string;
   icon: string;
+  /** Résumé lisible (UI, export) : look + décor. */
   baseAtmosphere: string;
+  /** Look visuel (fragment de phrase : « … in a <look> »). */
+  look: string;
+  /** Décor (groupe nominal). */
+  setting: string;
+  /** Mouvements de caméra : propositions verbales (« pushes in slowly … »), préfixées par « The camera ». */
   cameraStyles: string[];
+  /** Éclairage (groupe nominal, après « lit by »). */
   lightingStyles: string[];
 }> = {
   cinematic_movie: {
     label: 'Cinématique 35mm Film',
     icon: '🎬',
-    baseAtmosphere: 'Hollywood 35mm anamorphic footage, photorealistic film grain, moody natural tones, shallow depth of field',
+    look: 'live-action 35mm film look with visible grain, muted natural tones and shallow depth of field',
+    setting: 'a quiet city street with wet pavement',
+    baseAtmosphere: 'Live-action 35mm film look with visible grain, muted natural tones and shallow depth of field, in a quiet city street with wet pavement',
     cameraStyles: [
-      'slow cinematic camera push-in, low-angle perspective',
-      'smooth tracking gimbal shot following the subject',
-      'intense handheld camera motion with subtle shake',
-      'sweeping 360 crane orbit, dramatic elevation change',
-      'extreme close-up macro focus pulling to wide background',
+      'pushes in slowly from a low angle',
+      'tracks smoothly alongside the subject',
+      'moves handheld with a subtle shake',
+      'arcs around the subject while rising slowly',
+      'holds a tight close-up, then shifts focus to the background',
     ],
     lightingStyles: [
-      'golden hour volumetric side-lighting with soft haze',
-      'dramatic chiaroscuro lighting, deep shadows and rim light',
-      'overcast moody diffused daylight, cinematic palette',
+      'low golden-hour sunlight from the side with soft haze',
+      'a single hard key light with deep shadows and a thin rim light',
+      'soft overcast daylight with a muted palette',
     ],
   },
   cyberpunk_tokyo: {
     label: 'Cyberpunk & Néo-Néon',
     icon: '🌆',
-    baseAtmosphere: 'Blade Runner neon aesthetic, rainy reflective streets, holographic billboards, cybernetic glow, 4k render',
+    look: 'live-action night look with saturated neon colors and glossy reflections',
+    setting: 'a rainy neon-lit alley between tall buildings covered in glowing signs',
+    baseAtmosphere: 'Live-action night look with saturated neon colors and glossy reflections, in a rainy neon-lit alley between tall buildings covered in glowing signs',
     cameraStyles: [
-      'fast low-angle tracking shot through misty neon alleys',
-      'dynamic drone flythrough between towering glowing skyscrapers',
-      'Dutch angle camera rotation amidst neon sign reflections',
-      'rapid kinetic zoom-in with chromatic aberration effects',
+      'tracks fast at a low angle through the misty alley',
+      'flies forward between the glowing towers',
+      'rotates on a tilted angle while neon reflections slide across the lens',
+      'zooms in quickly on the subject',
     ],
     lightingStyles: [
-      'vibrant cyan and magenta neon backlighting casting wet reflections',
-      'flickering strobe holographic glow with rain particles',
-      'high-contrast electric purple rim lighting',
+      'cyan and magenta neon backlight casting wet reflections on the ground',
+      'flickering holographic glow with rain drops catching the light',
+      'hard purple rim light against a dark background',
     ],
   },
   dark_fantasy: {
     label: 'Dark Fantasy & Épique',
     icon: '🌌',
-    baseAtmosphere: 'Eldritch dark fantasy realm, mystical embers, ancient towering ruins, cinematic atmospheric fog, photorealistic',
+    look: 'live-action dark fantasy look with heavy fog and desaturated colors',
+    setting: 'ancient ruined stone arches in a misty valley with drifting embers',
+    baseAtmosphere: 'Live-action dark fantasy look with heavy fog and desaturated colors, in ancient ruined stone arches in a misty valley with drifting embers',
     cameraStyles: [
-      'slow ominous camera pan across towering gothic stone arches',
-      'ground-level creeping camera revealing glowing mystical runes',
-      'dramatic upward tilt towards an ominous blood-red lunar eclipse',
-      'dynamic sweeping tracking shot over misty enchanted ground',
+      'pans slowly across the tall stone arches',
+      'creeps along the ground toward glowing carved runes',
+      'tilts up slowly toward a dark red moon',
+      'tracks over the misty ground at a steady pace',
     ],
     lightingStyles: [
-      'ethereal turquoise fire glow against pitch-black shadows',
-      'golden divine light rays breaking through thunderous storm clouds',
-      'bioluminescent mist and floating magical particles',
+      'turquoise firelight against deep black shadows',
+      'shafts of golden light breaking through storm clouds',
+      'a faint blue glow in the mist with small floating sparks',
     ],
   },
   retro_vhs_90s: {
     label: 'Clip Musical Rétro VHS 90s',
     icon: '📼',
-    baseAtmosphere: 'Authentic 90s MTV music video, nostalgic analog tape distortion, scanlines, warm saturated colors, fisheye lens',
+    look: '1990s music-video look recorded on VHS tape, with scanlines, tape noise and warm saturated colors',
+    setting: 'a sunny suburban street with a vintage convertible parked at the curb',
+    baseAtmosphere: '1990s music-video look recorded on VHS tape, with scanlines, tape noise and warm saturated colors, on a sunny suburban street with a vintage convertible parked at the curb',
     cameraStyles: [
-      'wide fisheye skateboard-style dynamic camera swooping close',
-      'rapid glitch zoom cuts and tilt-pan retro music video transitions',
-      'slow handheld pan across sun-drenched retro convertible',
-      'canted angle tracking with vintage tape tracking jitter',
+      'swoops in close with a wide fisheye lens',
+      'pans and tilts with abrupt glitchy zooms',
+      'pans slowly and handheld across the convertible',
+      'tracks at a tilted angle with slight tape jitter',
     ],
     lightingStyles: [
-      'warm vintage sunset tungsten backlight, soft optical flares',
-      'saturated neon club strobes with analog phosphor trail',
-      'harsh flash on-camera aesthetic with heavy contrast',
+      'warm low sunset backlight with soft lens flares',
+      'colored club strobes leaving brief light trails',
+      'hard on-camera flash with strong contrast',
     ],
   },
   action_fpv: {
     label: 'Action & Drone FPV Rapide',
     icon: '🏎️',
-    baseAtmosphere: 'High-octane racing and action cinema, intense motion blur, hyper-kinetic energy, 8k crisp details',
+    look: 'fast live-action sports-film look with motion blur and crisp detail',
+    setting: 'a winding mountain road with a car drifting through the corners',
+    baseAtmosphere: 'Fast live-action sports-film look with motion blur and crisp detail, on a winding mountain road with a car drifting through the corners',
     cameraStyles: [
-      'ultra-fast FPV acrobatic drone dive skimming centimeters above ground',
-      'whip-pan rapid rotation matching dynamic vehicle drift',
-      'barrel-roll camera maneuver through tight obstacles',
-      'high-speed chase tracking shot locked onto subject',
+      'dives fast like an FPV drone and skims just above the ground',
+      'whip-pans to follow the car as it drifts',
+      'rolls through a tight gap between obstacles',
+      'chases the subject at high speed, locked onto it',
     ],
     lightingStyles: [
-      'blinding directional speed flares and asphalt sparks',
-      'strobe hazard lights and high-velocity headlight streaks',
-      'intense midday harsh sun with high-speed shutter look',
+      'hard directional sunlight with sparks flying off the asphalt',
+      'flashing hazard lights and streaks from headlights',
+      'harsh midday sun with a fast-shutter look',
     ],
   },
   anime_lofi: {
     label: 'Anime Ghibli & Lo-Fi Chill',
     icon: '🧘',
-    baseAtmosphere: 'Makoto Shinkai / Studio Ghibli masterwork anime aesthetic, hand-drawn detailing, soft pastel skies, peaceful mood',
+    look: 'hand-drawn 2D anime look with soft pastel colors and fine background paintings',
+    setting: 'a quiet countryside with cherry trees under a pastel sky',
+    baseAtmosphere: 'Hand-drawn 2D anime look with soft pastel colors and fine background paintings, in a quiet countryside with cherry trees under a pastel sky',
     cameraStyles: [
-      'gentle drifting camera following cherry blossom petals in the wind',
-      'peaceful slow push-in through a sunlit train window',
-      'panoramic slow pan across a breathtaking cloudy landscape at dusk',
-      'intimate focus on raindrops sliding down window pane',
+      'drifts gently after cherry-blossom petals carried by the wind',
+      'pushes in slowly through a sunlit train window',
+      'pans slowly across a cloudy landscape at dusk',
+      'holds close on raindrops sliding down a window pane',
     ],
     lightingStyles: [
-      'warm golden sunbeams illuminating floating dust motes',
-      'gentle pastel twilight gradients with twinkling distant stars',
-      'soft water reflections under overcast afternoon light',
+      'warm golden sunbeams lighting floating dust motes',
+      'pastel twilight gradients with a few distant stars',
+      'soft overcast afternoon light reflecting on water',
     ],
   },
   scifi_space: {
     label: 'Sci-Fi Spatial & Nébuleuses',
     icon: '🪐',
-    baseAtmosphere: 'Interstellar space odyssey, hyper-detailed cosmic nebulae, sleek titanium starship hull, zero-gravity physics',
+    look: 'live-action science-fiction look with crisp detail and deep black shadows',
+    setting: 'open space beside a titanium starship hull with a violet nebula in the distance',
+    baseAtmosphere: 'Live-action science-fiction look with crisp detail and deep black shadows, in open space beside a titanium starship hull with a violet nebula in the distance',
     cameraStyles: [
-      'weightless zero-gravity orbital camera rotation around massive spacecraft',
-      'dramatic pull-back from cockpit window into deep cosmic void',
-      'hyperspace camera acceleration with star-streak warping',
-      'flyby past swirling planetary ring particles in crisp detail',
+      'rotates weightlessly around the large spacecraft',
+      'pulls back from the cockpit window into the dark void',
+      'accelerates forward as stars stretch into streaks',
+      'flies past drifting particles of a planetary ring',
     ],
     lightingStyles: [
-      'harsh stark sunlight of deep space against endless void',
-      'glowing violet and stellar blue emission nebula backlighting',
-      'pulsing green cockpit telemetry reflections on astronaut visor',
+      'hard white sunlight against the black of space',
+      'violet and blue nebula glow from behind',
+      'pulsing green cockpit displays reflected in the astronaut\'s visor',
     ],
   },
 };
@@ -655,24 +678,15 @@ export function analyzeAudioAcoustics(buffer: AudioBuffer): AcousticAnalysis {
   else if (rms > 0.28) energyProfile = 'explosive';
   else if (rms > 0.18) energyProfile = 'high';
 
-  // 4. Generate Suno Recommended Prompt & Musical Structure
-  const tempoLabel = estimatedBpm >= 135 ? 'Fast Tempo' : estimatedBpm <= 90 ? 'Slow Downtempo' : 'Midtempo';
-  const energyDesc = energyProfile === 'explosive'
-    ? 'High dynamic drive, aggressive transient hits, punchy master grade'
-    : energyProfile === 'high'
-    ? 'Driving rhythm, warm bass presence, tight compression'
-    : energyProfile === 'low'
-    ? 'Intimate acoustic atmosphere, natural dynamics, spacious reverb'
-    : 'Balanced modern production, organic stereo spread';
-
-  const sunoRecommendedPrompt = `[Style: ${tempoLabel}, ${estimatedBpm} BPM] [Dynamics: ${energyProfile.toUpperCase()}, ${dynamicRangeDb.toFixed(1)} dB Dynamic Range] [Sound Design: ${energyDesc}]`;
+  // 4. Style Suno en texte simple (champ « Style of Music », sans crochets) + structure aux balises Suno canoniques
+  const sunoRecommendedPrompt = buildSunoStyleFromAnalysis(estimatedBpm, energyProfile);
 
   const musicalStructureSuggestion = [
-    `[00:00 - Intro] Atmosphere setup (${tempoLabel})`,
-    `[Couplet 1] Narration, instrumentation épurée`,
-    `[Montée / Build] Intensification percussive vers ${estimatedBpm} BPM`,
-    `[Refrain / Chorus] Dynamique maximale (${energyProfile})`,
-    `[Outro] Décroissance et fondu acoustique`,
+    '[Intro]',
+    '[Verse 1]',
+    '[Build]',
+    '[Chorus]',
+    '[Outro]',
   ];
 
   return {
@@ -761,43 +775,63 @@ export function generateLtxPromptsForChunks(
 
   const subjectSummary = userCustomContext.trim()
     ? userCustomContext.trim()
-    : 'a cinematic central character navigating an evolving visual atmosphere';
+    : 'a lone traveler moving through the scene';
+
+  const ACTION: Record<AudioSliceInfo['energyLevel'], { action: string; audio: string; fr: string }> = {
+    intro: {
+      action: 'The subject slowly comes into view and moves with small, deliberate gestures as the shot begins.',
+      audio: 'Soft ambient air and distant low sounds fill the space.',
+      fr: "Introduction & Plan d'ouverture : révélation progressive du sujet dans son décor.",
+    },
+    verse: {
+      action: 'The subject walks forward at a steady pace and looks around the environment.',
+      audio: 'Footsteps and light environmental sounds accompany the movement.',
+      fr: "Couplet & Narration : déplacement fluide du sujet dans l'environnement.",
+    },
+    build: {
+      action: 'The subject speeds up as wind and small particles pick up around the body.',
+      audio: 'A low rumble and rising wind grow steadily louder.',
+      fr: "Montée en tension : accélération du mouvement, particules et anticipation du pic d'énergie.",
+    },
+    chorus: {
+      action: 'The subject moves with wide, energetic motion, and the background stays sharp behind.',
+      audio: 'Rhythmic impacts and rushing air punctuate each movement.',
+      fr: 'Refrain & Point culminant : action physique intense au centre du plan.',
+    },
+    drop: {
+      action: 'The subject bursts forward in a sudden, powerful movement and dust and light scatter outward.',
+      audio: 'A sharp impact is followed by a wide rush of air.',
+      fr: 'Drop & Climax : mouvement maximal et impact visuel soudain.',
+    },
+    outro: {
+      action: 'The subject slows down, turns away and walks into the distance until only a silhouette remains.',
+      audio: 'The sounds fade slowly into quiet room tone.',
+      fr: "Outro & Conclusion : le sujet s'éloigne, silhouette qui se fond dans la pénombre.",
+    },
+  };
 
   return energyProgression.map((energy, idx) => {
-    const cam = themeDef.cameraStyles[idx % themeDef.cameraStyles.length];
+    const camClause = themeDef.cameraStyles[idx % themeDef.cameraStyles.length];
     const light = themeDef.lightingStyles[idx % themeDef.lightingStyles.length];
-
-    let action = '';
-    let descFr = '';
-    if (energy === 'intro') {
-      action = `Atmospheric opening sequence, subtle continuous motion, establishing shot revealing ${subjectSummary}`;
-      descFr = `Introduction & Plan d'ouverture : Révélation atmosphérique progressive du sujet dans son décor.`;
-    } else if (energy === 'verse') {
-      action = `Fluid character progression, determined movement, environmental storytelling with ${subjectSummary}`;
-      descFr = `Couplet & Narration : Déplacement fluide et immersion du personnage dans l'environnement.`;
-    } else if (energy === 'build') {
-      action = `Accelerating camera tension, rising kinetic movement, wind and environmental particles intensifying around ${subjectSummary}`;
-      descFr = `Montée en tension : Accélération du mouvement, particules et anticipation du pic d'énergie.`;
-    } else if (energy === 'chorus') {
-      action = `Explosive visual dynamism, high-octane physical motion, expressive focal action of ${subjectSummary} with crisp depth of field`;
-      descFr = `Refrain & Point culminant : Déferlement visuel dynamique et action physique intense au cœur du plan.`;
-    } else if (energy === 'drop') {
-      action = `Peak visual climax, hyper-kinetic motion synchronization, dynamic camera rotation, visual shockwave around ${subjectSummary}`;
-      descFr = `Drop & Climax : Effet cinétique maximal, rotation rapide de caméra et impact visuel saisissant.`;
-    } else {
-      action = `Slow poetic camera retreat, dissipating atmospheric particles, deep silhouette of ${subjectSummary} fading into distance`;
-      descFr = `Outro & Conclusion : Recul poétique de la caméra, silhouette dans la pénombre et fondu naturel.`;
-    }
-
-    // Classic LTX Video 2.0 / MiniMax prompt structure
-    const prompt = `[Camera Movement: ${cam}] [Subject & Physical Action: ${action}] [Environment & Atmosphere: ${themeDef.baseAtmosphere}] [Lighting & Lens Optics: ${light}, 35mm anamorphic lens, photorealistic 4k 24fps, zero morphing, continuous temporal motion physics]`;
+    const def = ACTION[energy] || ACTION.verse;
+    const cam = `The camera ${camClause}.`;
+    const prompt = composeLtxParagraph({
+      shot: LTX_SHOT_BY_ENERGY[energy] || LTX_SHOT_BY_ENERGY.verse,
+      look: themeDef.look,
+      setting: themeDef.setting,
+      lighting: light,
+      subject: subjectSummary,
+      action: def.action,
+      camera: cam,
+      audio: def.audio,
+    });
 
     return {
       prompt,
       energy,
-      sceneDescriptionFr: descFr,
+      sceneDescriptionFr: def.fr,
       cameraMovement: cam,
-      subjectAction: action,
+      subjectAction: def.action,
       lightingAtmosphere: `${themeDef.baseAtmosphere} • ${light}`,
     };
   });
@@ -838,10 +872,10 @@ export function chunkAudioBuffer(
     const timecode = `${formatTime(startTime)} - ${formatTime(endTime)}`;
     const custom = customPrompts?.[i];
     const fallback = fallbackPrompts[i] || {
-      prompt: `[LTX Video Clip ${i + 1}] Cinematic motion, high visual fidelity, 4k.`,
+      prompt: 'Medium shot in a live-action cinematic look, set in a quiet outdoor scene. The scene is lit by soft daylight. The main subject is a lone traveler moving through the scene. The subject walks forward at a steady pace. The camera tracks smoothly alongside the subject. Light environmental sounds accompany the movement.',
       energy: 'verse' as const,
       sceneDescriptionFr: `Séquence ${i + 1}`,
-      cameraMovement: 'Cinematic tracking shot',
+      cameraMovement: 'The camera tracks smoothly alongside the subject.',
       subjectAction: 'Continuous action',
       lightingAtmosphere: 'Cinematic daylight',
     };
