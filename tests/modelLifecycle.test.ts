@@ -61,7 +61,7 @@ describe('Gemini : modèles arrêtés', () => {
 
   it('un modèle arrêté demandé est redirigé, et la cascade ne le contient pas', () => {
     assert.equal(normalizeGeminiModel('gemini-2.0-flash'), VERIFIED_MODELS.gemini.flash);
-    assert.equal(normalizeGeminiModel('gemini-2.0-flash-lite'), 'gemini-3.1-flash-lite');
+    assert.equal(normalizeGeminiModel('gemini-2.0-flash-lite'), 'gemini-3.5-flash-lite');
     for (const req of ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-3-pro-preview']) {
       const c = getGeminiModelCascade(req);
       assert.ok(c.length >= 2);

@@ -3,6 +3,7 @@
  * Tout modèle référencé doit être vérifié contre la documentation officielle.
  */
 
+import { DEAD_MODEL_REDIRECTS, GEMINI_FLASH, GEMINI_FLASH_LITE, GROQ_GPT_OSS_120B, GROQ_GPT_OSS_20B, AGNES_FLASH, redirectDeadModel } from '../../src/lib/modelDefaults';
 import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_FAST_MODEL, ANTHROPIC_OPUS_MODEL } from '../../src/lib/anthropicModels';
 
 /**
@@ -11,37 +12,37 @@ import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_FAST_MODEL, ANTHROPIC_OPUS_MODEL } f
  * Ils ne doivent plus jamais être appelés : on redirige avant l'appel réseau.
  */
 export const RETIRED_GEMINI_MODELS: Record<string, string> = {
-  'gemini-2.0-flash': 'gemini-3.8-flash',
-  'gemini-2.0-flash-001': 'gemini-3.8-flash',
-  'gemini-2.0-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-2.0-flash-lite-001': 'gemini-3.1-flash-lite',
-  'gemini-2.0-flash-lite-preview': 'gemini-3.1-flash-lite',
-  'gemini-2.0-flash-lite-preview-02-05': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash': GEMINI_FLASH,
+  'gemini-2.0-flash-001': GEMINI_FLASH,
+  'gemini-2.0-flash-lite': GEMINI_FLASH_LITE,
+  'gemini-2.0-flash-lite-001': GEMINI_FLASH_LITE,
+  'gemini-2.0-flash-lite-preview': GEMINI_FLASH_LITE,
+  'gemini-2.0-flash-lite-preview-02-05': GEMINI_FLASH_LITE,
   'gemini-2.0-flash-live-001': 'gemini-3.8-live',
   'gemini-live-2.5-flash-preview': 'gemini-3.8-live',
-  'gemini-2.5-flash-preview-05-20': 'gemini-3.8-flash',
-  'gemini-2.5-flash-preview-09-25': 'gemini-3.8-flash',
-  'gemini-2.5-flash-lite-preview-09-2025': 'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-preview-05-20': GEMINI_FLASH,
+  'gemini-2.5-flash-preview-09-25': GEMINI_FLASH,
+  'gemini-2.5-flash-lite-preview-09-2025': GEMINI_FLASH_LITE,
   'gemini-2.5-flash-image-preview': 'gemini-3.1-flash-lite-image',
   'gemini-2.0-flash-preview-image-generation': 'gemini-3.1-flash-lite-image',
   'imagen-4.0-generate-001': 'gemini-3.1-flash-lite-image',
   'imagen-4.0-fast-generate-001': 'gemini-3.1-flash-lite-image',
   'imagen-4.0-ultra-generate-001': 'gemini-3.1-flash-lite-image',
   'gemini-3-pro-preview': 'gemini-3.1-pro-preview',
-  'gemini-3.1-flash-lite-preview': 'gemini-3.1-flash-lite',
+  'gemini-3.1-flash-lite-preview': GEMINI_FLASH_LITE,
 };
 
 export const VERIFIED_MODELS = {
   gemini: {
-    flash: 'gemini-3.8-flash',
-    flashLite: 'gemini-3.1-flash-lite',
+    flash: GEMINI_FLASH,
+    flashLite: GEMINI_FLASH_LITE,
     pro: 'gemini-3.1-pro-preview',
     live: 'gemini-3.8-live',
     image: 'gemini-3.1-flash-lite-image',
     tts: 'gemini-3.8-flash-lite-tts',
     cascade: [
-      'gemini-3.8-flash',
-      'gemini-3.1-flash-lite',
+      GEMINI_FLASH,
+      GEMINI_FLASH_LITE,
     ],
   },
   anthropic: {
@@ -66,10 +67,13 @@ export const VERIFIED_MODELS = {
     codestral: 'codestral-latest',
     small: 'mistral-small-latest',
   },
+  // Modèles Groq vérifiés le 25/10/2026 (llama-3.3-70b-versatile, llama-3.1-8b-instant → 404 ;
+  // mixtral-8x7b-32768 → décommissionné).
   groq: {
-    llama33_70b: 'llama-3.3-70b-versatile',
-    llama31_8b: 'llama-3.1-8b-instant',
-    mixtral8x7b: 'mixtral-8x7b-32768',
+    gptOss120b: GROQ_GPT_OSS_120B,
+    gptOss20b: GROQ_GPT_OSS_20B,
+    qwen3_27b: 'qwen/qwen3.8-27b',
+    whisper: 'whisper-large-v3-turbo',
   },
   qwen: {
     max: 'qwen-max',
@@ -81,23 +85,22 @@ export const VERIFIED_MODELS = {
     free: 'openrouter/free',
     auto: 'openrouter/auto',
     aliases: {
-      'claude-3.7-sonnet': 'anthropic/claude-3.7-sonnet',
-      'claude-3.5-sonnet': 'anthropic/claude-3.5-sonnet',
+      'claude-sonnet-4.5': 'anthropic/claude-sonnet-4.5',
       'claude-3.5-haiku': 'anthropic/claude-3.5-haiku',
       'gpt-4o': 'openai/gpt-4o',
       'gpt-4o-mini': 'openai/gpt-4o-mini',
       'o3-mini': 'openai/o3-mini',
-      'deepseek-r1': 'deepseek/deepseek-r1',
+      'deepseek-r1': 'deepseek/deepseek-chat',
       'deepseek-chat': 'deepseek/deepseek-chat',
-      'llama-3.3-70b': 'meta-llama/llama-3.3-70b-instruct',
       'qwen-2.5-coder-32b': 'qwen/qwen-2.5-coder-32b-instruct',
       'qwen-2.5-72b': 'qwen/qwen-2.5-72b-instruct',
-      'mistral-large': 'mistralai/mistral-large-2411',
+      'mistral-large': 'mistralai/mistral-large-4-0',
     } as Record<string, string>,
   },
   agnes: {
     flash25: 'agnes-2.5-flash',
-    flash20: 'agnes-2.0-flash',
+    flash30: AGNES_FLASH,
+    image20: 'agnes-image-2.0-flash',
     image21: 'agnes-image-2.1-flash',
     video25: 'agnes-video-2.5',
   },
@@ -121,7 +124,7 @@ export function resolveOpenRouterAlias(model: string): string {
 
 export function cleanOpenRouterModelName(model?: string): string {
   if (!model) return 'openrouter/free';
-  let m = model.trim().replace(/^https?:\/\/openrouter\.ai\//, '').replace(/^\/+|\/+$/g, '');
+  let m = redirectDeadModel(model.trim()).replace(/^https?:\/\/openrouter\.ai\//, '').replace(/^\/+|\/+$/g, '');
   while (m.startsWith('openrouter/openrouter/')) m = m.replace(/^openrouter\//, '');
   if (m === 'openrouter/free' || m === 'free') return 'openrouter/free';
   if (m === 'openrouter/auto' || m === 'auto') return 'openrouter/auto';
@@ -133,6 +136,8 @@ export function normalizeGeminiModel(model?: string): string {
   const requested = model.trim().replace(/^models\//i, '');
   const m = requested.toLowerCase();
   if (RETIRED_GEMINI_MODELS[m]) return RETIRED_GEMINI_MODELS[m];
+  // Modèles Gemini inutilisables constatés (3.8-flash, 3.7-flash, 3.1-flash-lite : timeout/503).
+  if (m.startsWith('gemini') && DEAD_MODEL_REDIRECTS[m]) return redirectDeadModel(m);
   // Resolve generic UI aliases, but preserve explicit API model IDs so any model
   // returned by Google's compatible-model listing can be selected and called.
   if (m === 'gemini-flash' || m === 'gemini-flash-latest') return VERIFIED_MODELS.gemini.flash;

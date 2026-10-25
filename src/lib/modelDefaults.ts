@@ -1,0 +1,174 @@
+/**
+ * Source unique des modèles par défaut et des chaînes de repli, PAR TÂCHE.
+ * Module pur (aucune dépendance) : utilisé par le client ET par le serveur.
+ *
+ * Choix issus des tests réels du 25/10/2026 (rapport nexus-tests-report.md) :
+ * - gemini-3.5-flash (~1,6 s) et gemini-3.5-flash-lite (~0,6 s) répondent ; les défauts précédents
+ *   gemini-3.8-flash / gemini-3.7-flash / gemini-3.1-flash-lite expiraient (timeout 40-45 s, 503).
+ * - Groq : seuls openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b répondent
+ *   (llama-3.3-70b-versatile, llama-3.1-8b-instant → 404, mixtral → décommissionné).
+ * - Agnes : agnes-2.5-flash et agnes-3.0-flash répondent ; agnes-2.0-flash / 1.5-flash → 500.
+ * - Aucun modèle retiré ne doit être appelé : on le redirige AVANT l'appel réseau (DEAD_MODEL_REDIRECTS).
+ */
+
+export type TaskKind = 'chat' | 'notes' | 'webStudio' | 'stt' | 'orbChat' | 'image';
+export type ChainProvider = 'gemini' | 'groq' | 'openrouter' | 'agnes' | 'mistral' | 'qwen';
+
+export interface ChainEntry {
+  provider: ChainProvider;
+  /** Identifiant tel qu'attendu par l'API du fournisseur (sans préfixe de routage « groq/ »). */
+  model: string;
+}
+
+export const GEMINI_FLASH = 'gemini-3.5-flash';
+export const GEMINI_FLASH_LITE = 'gemini-3.5-flash-lite';
+export const GEMINI_FLASH_PREVIEW = 'gemini-3-flash-preview';
+export const GROQ_GPT_OSS_120B = 'openai/gpt-oss-120b';
+export const GROQ_GPT_OSS_20B = 'openai/gpt-oss-20b';
+export const GROQ_WHISPER = 'whisper-large-v3-turbo';
+export const OPENROUTER_FALLBACK = 'openai/gpt-4o-mini';
+export const AGNES_FLASH = 'agnes-3.0-flash';
+export const AGNES_IMAGE_PRIMARY = 'agnes-image-2.0-flash';
+export const AGNES_IMAGE_SECONDARY = 'agnes-image-2.1-flash';
+
+/** Chaînes de repli par tâche (ordre de tentative). */
+export const TASK_CHAINS: Record<TaskKind, ChainEntry[]> = {
+  chat: [
+    { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'gemini', model: GEMINI_FLASH_LITE },
+    { provider: 'groq', model: GROQ_GPT_OSS_120B },
+    { provider: 'openrouter', model: OPENROUTER_FALLBACK },
+    { provider: 'agnes', model: AGNES_FLASH },
+  ],
+  notes: [
+    { provider: 'gemini', model: GEMINI_FLASH_LITE },
+    { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'groq', model: GROQ_GPT_OSS_120B },
+  ],
+  webStudio: [
+    { provider: 'gemini', model: GEMINI_FLASH_LITE },
+    { provider: 'gemini', model: GEMINI_FLASH_PREVIEW },
+  ],
+  // STT : le repli Groq est un modèle Whisper (endpoint audio), jamais un modèle de chat.
+  stt: [
+    { provider: 'gemini', model: GEMINI_FLASH_LITE },
+    { provider: 'groq', model: GROQ_WHISPER },
+  ],
+  orbChat: [
+    { provider: 'gemini', model: GEMINI_FLASH_LITE },
+    { provider: 'groq', model: GROQ_GPT_OSS_120B },
+  ],
+  // Images : Agnes d'abord (quota image Gemini épuisé lors des tests).
+  image: [
+    { provider: 'agnes', model: AGNES_IMAGE_PRIMARY },
+    { provider: 'agnes', model: AGNES_IMAGE_SECONDARY },
+  ],
+};
+
+export const MODEL_DEFAULTS = {
+  chat: GEMINI_FLASH,
+  notes: GEMINI_FLASH_LITE,
+  webStudio: GEMINI_FLASH_LITE,
+  stt: GEMINI_FLASH_LITE,
+  orbChat: GEMINI_FLASH_LITE,
+  live: 'gemini-3.8-live',
+  tts: 'gemini-3.8-flash-lite-tts',
+  image: AGNES_IMAGE_PRIMARY,
+} as const;
+
+/**
+ * Modèles morts ou inutilisables constatés → remplaçant vivant.
+ * Les clés sont en minuscules. Ni 404, ni timeout systématique ne doivent être tentés.
+ */
+export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
+  // Gemini : défauts précédents qui expirent / 503 (tests réels)
+  'gemini-3.8-flash': GEMINI_FLASH,
+  'gemini-3.7-flash': GEMINI_FLASH,
+  'gemini-3.1-flash-lite': GEMINI_FLASH_LITE,
+  // Gemini 2.x : arrêtés (404 « no longer available »)
+  'gemini-2.0-flash': GEMINI_FLASH,
+  'gemini-2.0-flash-001': GEMINI_FLASH,
+  'gemini-2.0-flash-lite': GEMINI_FLASH_LITE,
+  'gemini-2.0-flash-lite-001': GEMINI_FLASH_LITE,
+  'gemini-2.5-flash': GEMINI_FLASH,
+  'gemini-2.5-flash-lite': GEMINI_FLASH_LITE,
+  'gemini-2.5-pro': 'gemini-3.1-pro-preview',
+  // Groq : modèles retirés (404 / décommissionnés)
+  'llama-3.3-70b-versatile': GROQ_GPT_OSS_120B,
+  'llama-3.1-8b-instant': GROQ_GPT_OSS_20B,
+  'mixtral-8x7b-32768': GROQ_GPT_OSS_20B,
+  'groq/llama-3.3-70b-versatile': `groq/${GROQ_GPT_OSS_120B}`,
+  'groq/llama-3.1-8b-instant': `groq/${GROQ_GPT_OSS_20B}`,
+  'groq/mixtral-8x7b-32768': `groq/${GROQ_GPT_OSS_20B}`,
+  // OpenRouter : slugs morts (404)
+  'meta-llama/llama-3.3-70b-instruct:free': 'openrouter/free',
+  'openrouter/meta-llama/llama-3.3-70b-instruct:free': 'openrouter/free',
+  'anthropic/claude-3.7-sonnet': 'anthropic/claude-sonnet-4.5',
+  'openrouter/anthropic/claude-3.7-sonnet': 'openrouter/anthropic/claude-sonnet-4.5',
+  'deepseek/deepseek-r1': 'deepseek/deepseek-chat',
+  'openrouter/deepseek/deepseek-r1': 'openrouter/deepseek/deepseek-chat',
+  'mistralai/mistral-large-2411': 'mistralai/mistral-large-4-0',
+  'openrouter/mistralai/mistral-large-2411': 'openrouter/mistralai/mistral-large-4-0',
+  // Agnes : modèles en erreur 500 get_channel_failed
+  'agnes-2.0-flash': AGNES_FLASH,
+  'agnes-1.5-flash': AGNES_FLASH,
+  'agnes/agnes-2.0-flash': `agnes/${AGNES_FLASH}`,
+  'agnes/agnes-1.5-flash': `agnes/${AGNES_FLASH}`,
+};
+
+/** Remplace un modèle mort par son remplaçant vivant. Renvoie l'entrée telle quelle sinon. */
+export function redirectDeadModel(model: string | undefined | null): string {
+  const raw = String(model ?? '').trim();
+  if (!raw) return raw;
+  return DEAD_MODEL_REDIRECTS[raw.toLowerCase()] ?? raw;
+}
+
+export function isDeadModel(model: string | undefined | null): boolean {
+  const raw = String(model ?? '').trim().toLowerCase();
+  return raw !== '' && Object.prototype.hasOwnProperty.call(DEAD_MODEL_REDIRECTS, raw);
+}
+
+/**
+ * Déduit le fournisseur d'un identifiant de modèle (préfixe de routage, sinon forme du nom).
+ * Un slug OpenRouter `vendeur/modèle` (ex. openai/gpt-oss-120b) n'est PAS un modèle du fournisseur
+ * « vendeur » : seuls les préfixes de routage explicites (groq/, agnes/, mistral/ …) comptent.
+ * Les modèles `openai/gpt-oss-*` sont servis par Groq (ou OpenRouter via le préfixe openrouter/).
+ */
+export type InferredProvider =
+  | 'gemini' | 'groq' | 'openrouter' | 'agnes' | 'mistral' | 'qwen'
+  | 'openai' | 'anthropic' | 'deepseek' | 'venice' | 'cloudflare' | 'pollinations';
+
+export function inferProviderFromModelId(model: string | undefined | null): InferredProvider | null {
+  const m = String(model ?? '').trim().toLowerCase();
+  if (!m) return null;
+  if (m.startsWith('openrouter/') || m === 'free' || m.includes(':free')) return 'openrouter';
+  if (m.startsWith('groq/')) return 'groq';
+  if (m.startsWith('agnes/') || m.startsWith('agnes-')) return 'agnes';
+  if (m.startsWith('mistral/')) return 'mistral';
+  if (m.startsWith('qwen/') && !m.startsWith('qwen/qwen3.8-27b')) return 'qwen';
+  if (m.startsWith('dashscope/')) return 'qwen';
+  if (m.startsWith('venice/') || m.includes('venice')) return 'venice';
+  if (m.startsWith('deepseek/')) return 'deepseek';
+  if (m.startsWith('anthropic/')) return 'anthropic';
+  if (m.startsWith('google/') || m.startsWith('gemini')) return 'gemini';
+  if (m.startsWith('@cf/')) return 'cloudflare';
+  if (m.startsWith('pollinations/')) return 'pollinations';
+  // Modèles servis par Groq : gpt-oss, qwen3.8-27b, whisper, llama restants
+  if (m.startsWith('openai/gpt-oss') || m.startsWith('qwen/qwen3.8-27b') || m.startsWith('whisper-')) return 'groq';
+  // Slug « vendeur/modèle » sans préfixe de routage : passerelle OpenRouter.
+  if (m.includes('/')) return 'openrouter';
+  if (m.startsWith('claude')) return 'anthropic';
+  if (/^(gpt-|o1|o3|o4|chatgpt)/.test(m)) return 'openai';
+  if (m.startsWith('deepseek')) return 'deepseek';
+  if (m.startsWith('qwen')) return 'qwen';
+  if (/^(mistral|open-mistral|codestral|ministral|pixtral)/.test(m)) return 'mistral';
+  return null;
+}
+
+/** Retire le préfixe de routage « groq/ » : l'API Groq attend l'identifiant nu (ex. openai/gpt-oss-120b). */
+export function stripRoutingPrefix(model: string, provider: string): string {
+  // `openrouter/free` et `openrouter/auto` sont de vrais identifiants OpenRouter : on les garde.
+  if (provider === 'openrouter') return model;
+  const prefix = `${provider}/`;
+  return model.toLowerCase().startsWith(prefix) ? model.slice(prefix.length) : model;
+}
