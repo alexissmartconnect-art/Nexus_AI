@@ -71,3 +71,12 @@ describe('Live : fermeture de session décrite d\'après la vraie cause', () => 
     assert.match(readFileSync('server.ts', 'utf8'), /type: 'session_closed', code:/);
   });
 });
+
+describe('TTS client', () => {
+  it('délai client relevé (12 s coupait des synthèses valides) et cause journalisée', () => {
+    const src = readFileSync('src/lib/nexusSpeechSynthesis.ts', 'utf8');
+    assert.match(src, /TTS_FETCH_TIMEOUT_MS = 20_000/);
+    assert.ok(!/abort\(\), 12000\)/.test(src));
+    assert.match(src, /repli voix du navigateur/);
+  });
+});
