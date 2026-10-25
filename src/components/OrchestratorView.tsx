@@ -3470,20 +3470,20 @@ ${transcript}`,
                     <>
                       <button
                         type="button"
-                        onClick={() => handleSelectPromptStarter('Structure un prompt de musique complet pour Suno v3.5 : Style Synthwave Cyberpunk des années 80, mélodie de synthé analogique entraînante, voix masculine éthérée, couplets avec rimes et refrain puissant.')}
+                        onClick={() => handleSelectPromptStarter('Prépare le pack Suno v6 pour un morceau synthwave des années 80 : voix masculine éthérée, synthés analogiques, tempo 110 BPM. Donne Title, Style of Music (une ligne, 100–300 caractères, sans nom d\'artiste), Exclude Styles et Lyrics avec des balises seules sur leur ligne ([Intro], [Verse 1], [Chorus]…).')}
                         className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-xs hover:border-amber-500/40 hover:bg-amber-500/5 transition-all text-left group cursor-pointer"
                       >
                         <div className="font-semibold text-zinc-200 group-hover:text-amber-300 transition-colors">
-                          Composition Musicale Suno v3.5
+                          Pack Suno v6 (Style, Exclude, Lyrics)
                         </div>
                         <div className="text-[11px] text-zinc-400 mt-1 line-clamp-2">
-                          Structure complète avec balises [Verse], [Chorus], instrumentation et tags de mixage.
+                          Title, Style of Music, Exclude Styles et paroles balisées [Verse], [Chorus].
                         </div>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => handleSelectPromptStarter('Rédige un prompt cinématographique précis pour LTX-Video : Vue aérienne en drone plongeant au-dessus d’une mégalopole futuriste sous la pluie, néons dorés, reflets 4K hyper-réalistes.')}
+                        onClick={() => handleSelectPromptStarter('Rédige un prompt LTX-2 : un seul paragraphe en anglais, au présent, de 4 à 8 phrases (plan, décor et lumière, action, caméra, audio) pour une vue de drone plongeant au-dessus d\'une mégalopole futuriste sous la pluie, néons dorés, reflets sur la chaussée mouillée, avec le bruit de la pluie.')}
                         className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-xs hover:border-amber-500/40 hover:bg-amber-500/5 transition-all text-left group cursor-pointer"
                       >
                         <div className="font-semibold text-zinc-200 group-hover:text-amber-300 transition-colors">

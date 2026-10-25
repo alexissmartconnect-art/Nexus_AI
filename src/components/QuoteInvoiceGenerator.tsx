@@ -62,7 +62,7 @@ export const QuoteInvoiceGenerator: React.FC<QuoteInvoiceGeneratorProps> = () =>
     },
     {
       id: 'item-3',
-      description: 'Pack Média Haute Définition : Composition Sonore Suno v3.5 & B-Rolls Cinématiques LTX Video 4K',
+      description: 'Pack Média : Composition musicale Suno v6 & B-Rolls vidéo LTX-2',
       category: 'audio_suno',
       unitPrice: 450,
       quantity: 1,
