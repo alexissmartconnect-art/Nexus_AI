@@ -18,7 +18,7 @@ import {
   createStaticShieldMiddleware,
   enforceProductionSafety,
   isServerAdminUser,
-  hasUserProvidedApiKey,
+  createApiAuthGate,
   isAdminClaims,
   verifyFirebaseIdToken,
   isServerKeyFallbackEnabled,
@@ -47,7 +47,6 @@ import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, m
 
 const PORT = Number(process.env.PORT) || 3000;
 const ALLOW_SERVER_KEY_FALLBACK = isServerKeyFallbackEnabled();
-const APP_API_KEY = process.env.APP_API_KEY?.trim() || '';
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 120;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET?.trim() || '';
 
@@ -173,53 +172,8 @@ app.use((req, res, next) => {
 // précéder toute lecture de isServerAdminUser(), y compris la gate /api/* ci-dessous.
 app.use(createAdminAuthContextMiddleware());
 
-// Authentication Middleware on /api/* when APP_API_KEY is configured
-app.use((req, res, next) => {
-  if (!req.path.startsWith('/api/')) {
-    return next();
-  }
-
-  // The account vault authenticates a signed Firebase identity and scopes every operation by UID.
-  if (req.path === '/api/account/state') return next();
-
-  // Exempt public endpoints
-  if (
-    req.path === '/api/health' ||
-    req.path === '/api/media/image-proxy' ||
-    req.path.startsWith('/api/webhook') ||
-    req.path.startsWith('/api/agent/cockpit/webhook')
-  ) {
-    return next();
-  }
-
-  if (APP_API_KEY) {
-    const authHeader = (req.headers['authorization'] as string) || '';
-    const headerKey = (req.headers['x-app-key'] as string) || '';
-    const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const candidate = headerKey || bearerKey;
-
-    let hasValidAppKey = false;
-    if (candidate) {
-      const expectedBuf = Buffer.from(APP_API_KEY);
-      const candidateBuf = Buffer.from(candidate);
-      if (expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)) {
-        hasValidAppKey = true;
-      }
-    }
-
-    const isAdmin = isServerAdminUser(req);
-    const hasPersonalKey = hasUserProvidedApiKey(req);
-
-    if (!hasValidAppKey && !isAdmin && !hasPersonalKey) {
-      return res.status(401).json({
-        ok: false,
-        error: 'Authentification requise. Fournissez un en-tête x-app-key, connectez-vous avec un compte administrateur ou renseignez votre clé API.',
-      });
-    }
-  }
-
-  next();
-});
+// Barrière /api/* : toujours active (voir createApiAuthGate) — jamais d'API publique faute de APP_API_KEY.
+app.use(createApiAuthGate());
 
 // SSRF (Server-Side Request Forgery) Protection Helper & Approved Allowlist
 const APPROVED_AI_PROVIDERS = [

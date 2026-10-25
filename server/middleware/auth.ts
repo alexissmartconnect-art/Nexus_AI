@@ -102,7 +102,24 @@ export function isServerKeyFallbackEnabled(env: NodeJS.ProcessEnv = process.env)
     (env.NODE_ENV !== 'production' && env.ALLOW_SERVER_KEY_FALLBACK !== 'false');
 }
 
-/** Reconnaît les clés personnelles envoyées par les clients historiques et actuels. */
+const PLACEHOLDER_KEY_RE = /^(undefined|null|none|nan|true|false|changeme|change[-_ ]?me|your[-_ ]?(api[-_ ]?)?key|api[-_ ]?key|test|todo|x+|\*+|•+|\.+|-+)$/i;
+
+/**
+ * Une « clé personnelle » n'ouvre l'accès que si elle a au moins la forme d'une
+ * clé : 8 à 600 caractères visibles, sans espace ni caractère de contrôle, et
+ * pas un marqueur type « undefined » / « xxx ». Ce n'est qu'un filtre de forme :
+ * la validité réelle est vérifiée par le fournisseur à l'appel, et la barrière
+ * ne la concède que sur les routes BYOK (voir isByokRoute).
+ */
+export function isPlausibleUserKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const key = value.trim();
+  if (key.length < 8 || key.length > 600) return false;
+  if (/[\s\u0000-\u001f\u007f]/.test(key)) return false;
+  return !PLACEHOLDER_KEY_RE.test(key);
+}
+
+/** Reconnaît les clés personnelles (de forme plausible) envoyées par les clients historiques et actuels. */
 export function hasUserProvidedApiKey(req?: Request): boolean {
   if (!req) return false;
   const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
@@ -111,7 +128,7 @@ export function hasUserProvidedApiKey(req?: Request): boolean {
     'openRouterKey', 'openrouterKey', 'groqKey', 'mistralKey', 'deepseekKey',
     'qwenKey', 'geminiKey', 'openaiKey', 'anthropicKey', 'kreaApiKey', 'minimaxApiKey', 'agnesApiKey',
   ];
-  if (keyFields.some((field) => typeof body[field] === 'string' && (body[field] as string).trim())) return true;
+  if (keyFields.some((field) => isPlausibleUserKey(body[field]))) return true;
 
   const apiKeys = body.apiKeys;
   const entries = Array.isArray(apiKeys)
@@ -120,10 +137,10 @@ export function hasUserProvidedApiKey(req?: Request): boolean {
       ? Object.values(apiKeys as Record<string, unknown>)
       : [];
   if (entries.some((entry) => {
-    if (typeof entry === 'string') return Boolean(entry.trim());
+    if (typeof entry === 'string') return isPlausibleUserKey(entry);
     if (!entry || typeof entry !== 'object') return false;
     const key = (entry as { key?: unknown }).key;
-    return typeof key === 'string' && Boolean(key.trim());
+    return isPlausibleUserKey(key);
   })) return true;
 
   const keyHeaders = [
@@ -135,7 +152,7 @@ export function hasUserProvidedApiKey(req?: Request): boolean {
   ];
   return keyHeaders.some((header) => {
     const value = req.headers?.[header];
-    return typeof value === 'string' && Boolean(value.trim());
+    return isPlausibleUserKey(value);
   });
 }
 
@@ -438,21 +455,92 @@ export function createStaticShieldMiddleware(): RequestHandler {
   };
 }
 
+
+/* -------------------------------------------------------------------------- */
+/*  Barrière /api/*                                                           */
+/* -------------------------------------------------------------------------- */
+
+/** Routes publiques par conception (santé, proxy d'image, webhooks à secret propre, coffre à identité Firebase propre). */
+export function isPublicApiPath(path: string): boolean {
+  const p = path.toLowerCase();
+  return (
+    p === '/api/account/state' ||
+    p === '/api/health' ||
+    p === '/api/media/image-proxy' ||
+    p.startsWith('/api/webhook') ||
+    p.startsWith('/api/agent/cockpit/webhook')
+  );
+}
+
+/**
+ * Routes « BYOK » : le handler transmet la clé de l'utilisateur au fournisseur,
+ * qui la valide. Une clé personnelle plausible suffit donc à passer la barrière.
+ * Toute autre route /api/* (navigation, téléchargements, exports, Proton, Python,
+ * MCP, web-clone, cockpit…) consomme des ressources du serveur : elle exige la
+ * clé d'application ou un administrateur vérifié.
+ */
+const BYOK_ROUTE_PREFIXES = [
+  '/api/ai/run', '/api/ai/image', '/api/ai/video', '/api/ai/quota-status',
+  '/api/stream/', '/api/chat', '/api/proxy/chat', '/api/proxy/ping',
+  '/api/gemini/', '/api/openrouter/', '/api/pollinations/', '/api/qwen/',
+  '/api/krea/', '/api/minimax/',
+  '/api/media/generate-image', '/api/media/generate-video', '/api/media/agnes-video/',
+  '/api/media/storyboard/',
+  '/api/audio/transcribe-srt', '/api/transcribe-audio', '/api/video/analyze-viral',
+  '/api/health/provider', '/api/health/privacy', '/api/credits/status',
+];
+
+export function isByokRoute(path: string): boolean {
+  const p = path.toLowerCase();
+  return BYOK_ROUTE_PREFIXES.some((prefix) =>
+    prefix.endsWith('/') ? p.startsWith(prefix) : p === prefix || p.startsWith(`${prefix}/`),
+  );
+}
+
+/**
+ * Barrière d'authentification de TOUT /api/*. Toujours active, que APP_API_KEY
+ * soit définie ou non : sans clé d'application, seuls les administrateurs
+ * Firebase vérifiés et les routes BYOK avec clé plausible passent (refus 401
+ * explicite sinon). En développement (NODE_ENV != production) l'accès local reste ouvert.
+ * Le chemin est comparé en minuscules : Express route sans tenir compte de la casse.
+ */
+export function createApiAuthGate(): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.toLowerCase().startsWith('/api/')) return next();
+    if (isPublicApiPath(req.path)) return next();
+    if (hasValidAppKey(req) || isServerAdminUser(req)) return next();
+    if (isByokRoute(req.path) && hasUserProvidedApiKey(req)) return next();
+
+    const reason = APP_API_KEY
+      ? 'Fournissez un en-tête x-app-key valide, connectez-vous avec un compte administrateur'
+      : "Connectez-vous avec un compte administrateur (APP_API_KEY n'est pas configurée sur ce serveur)";
+    return res.status(401).json({
+      ok: false,
+      error: `Authentification requise. ${reason}${isByokRoute(req.path) ? ' ou renseignez une clé API personnelle valide.' : '. Cette route n\u2019accepte pas de simple clé personnelle.'}`,
+    });
+  };
+}
+
 /**
  * Contrôle de cohérence au démarrage. En production, l'absence de clé
- * d'application désactive la barrière partagée x-app-key, mais ne désactive pas
- * la vérification des ID Tokens Firebase. Les droits admin continuent d'exiger
- * un token signé et une adresse e-mail dans la liste blanche.
+ * d'application ne rend JAMAIS /api/* public : la barrière (createApiAuthGate)
+ * refuse en 401 tout appel sans administrateur Firebase vérifié (token signé +
+ * e-mail en liste blanche) ni clé personnelle sur une route BYOK.
  */
 export function enforceProductionSafety(): void {
   const hasAppKey = Boolean(APP_API_KEY);
 
   if (IS_PRODUCTION && !hasAppKey) {
-    console.warn(
-      '\n[SECURITY] APP_API_KEY absente : la barrière partagée x-app-key est désactivée.' +
-        ' Les droits administrateur Firebase restent vérifiés cryptographiquement ;' +
-        ' vérifiez aussi que chaque route sensible a son propre contrôle d’accès.' +
+    console.error(
+      '\n[SECURITY] APP_API_KEY absente : /api/* reste FERMÉ (401) pour tout appel sans administrateur Firebase vérifié' +
+        ' ni clé personnelle sur les routes BYOK. Les scripts/CI x-app-key ne fonctionneront pas tant que la clé n’est pas définie.' +
         " Générer une clé : node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n",
+    );
+  }
+  if (IS_PRODUCTION && !process.env.ACCOUNT_VAULT_SECRET?.trim() && !hasAppKey) {
+    console.error(
+      '[SECURITY] ACCOUNT_VAULT_SECRET absent (et APP_API_KEY aussi) : le coffre de comptes répondra 503 jusqu’à ce qu’un secret soit défini.' +
+        " Générer : openssl rand -base64 48",
     );
   }
   if (IS_PRODUCTION && process.env.ALLOW_SERVER_KEY_FALLBACK === 'true') {
