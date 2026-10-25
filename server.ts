@@ -18,7 +18,7 @@ import {
   createStaticShieldMiddleware,
   enforceProductionSafety,
   isServerAdminUser,
-  hasUserProvidedApiKey,
+  createApiAuthGate,
   isAdminClaims,
   verifyFirebaseIdToken,
   isServerKeyFallbackEnabled,
@@ -39,11 +39,14 @@ import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys } from './server/account/store';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
+import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from './server/runtime/errorHandling';
+import { buildCreditsStatus } from './server/credits/status';
+import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
+import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ALLOW_SERVER_KEY_FALLBACK = isServerKeyFallbackEnabled();
-const APP_API_KEY = process.env.APP_API_KEY?.trim() || '';
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX) || 120;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET?.trim() || '';
 
@@ -79,180 +82,23 @@ export function sanitizeApiKey(raw: unknown): string | undefined {
   return clean.length > 0 ? clean : undefined;
 }
 
-// SSRF & Host Validation Helpers (Zero Trust & Anti-Evasion Hardened)
-export function isPrivateOrMetadataHost(hostname: string): boolean {
-  if (!hostname) return true;
-  const host = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-
-  // 1. Block known dangerous names & cloud metadata endpoints
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    host === 'instance-data' ||
-    host === '0.0.0.0' ||
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host === '::1' ||
-    host === '::' ||
-    host.endsWith('.internal') ||
-    host.endsWith('.local') ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.onion')
-  ) {
-    return true;
-  }
-
-  // 2. Reject integer / hex / octal IP notation evasion attempts (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
-  if (/^(0x[0-9a-f]+|\d+)$/i.test(host)) {
-    return true;
-  }
-  if (/\b0\d+/g.test(host)) {
-    return true;
-  }
-
-  // 3. IPv4 range checks
-  const ipVersion = net.isIP(host);
-  if (ipVersion === 4) {
-    const parts = host.split('.').map(Number);
-    if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) {
-      return true;
-    }
-    const [a, b, c, d] = parts;
-    if (a === 0) return true; // 0.0.0.0/8 (Current network)
-    if (a === 127) return true; // 127.0.0.0/8 (Loopback)
-    if (a === 10) return true; // 10.0.0.0/8 (Private network)
-    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (Link-local & cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (Private network)
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (Private network)
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (Carrier-grade NAT)
-    if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
-    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark network
-    if (a >= 224) return true; // Multicast & reserved
-    if (a === 255 && b === 255 && c === 255 && d === 255) return true; // Broadcast
-
-    return false;
-  }
-
-  // 4. IPv6 range checks
-  if (ipVersion === 6) {
-    if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1') return true;
-    if (host.startsWith('::ffff:')) {
-      const mappedIpv4 = host.replace('::ffff:', '');
-      return isPrivateOrMetadataHost(mappedIpv4);
-    }
-    if (/^fe[89ab]/i.test(host)) return true; // Link-local fe80::/10
-    if (/^f[cd]/i.test(host)) return true; // Unique-local fc00::/7
-    if (/^ff/i.test(host)) return true; // Multicast
-    if (host.startsWith('100:') || host.startsWith('2001:db8:')) return true;
-
-    return false;
-  }
-
-  return false;
-}
-
-export function isCloudMetadataHost(hostname: string): boolean {
-  if (!hostname) return true;
-  const host = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    host === 'instance-data' ||
-    host.endsWith('.internal') ||
-    host.startsWith('169.254.') ||
-    host === '0.0.0.0'
-  ) {
-    return true;
-  }
-  return false;
-}
-
-export function isSafeUrl(urlStr: string): boolean {
-  try {
-    const parsed = new URL(urlStr);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (parsed.username || parsed.password) return false;
-    return !isPrivateOrMetadataHost(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
-export function isSafeProtonHost(hostname: string): boolean {
-  if (!hostname) return false;
-  const host = hostname.toLowerCase().trim();
-  if (isCloudMetadataHost(host)) return false;
-  return host === '127.0.0.1' || host === 'localhost';
-}
-
-// Redirect-Protected & Safe Fetch helper with standard timeout and SSRF re-validation per hop
-export async function safeFetchWithTimeout(
-  urlStr: string,
-  options: RequestInit = {},
-  timeoutMs = 25000,
-  maxRedirects = 4
-): Promise<Response> {
-  let currentUrl = urlStr;
-  let remainingRedirects = maxRedirects;
-
-  while (true) {
-    if (!isSafeUrl(currentUrl)) {
-      throw new Error(`Accès refusé vers une URL non sécurisée ou interne (SSRF): ${currentUrl}`);
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    if (options.signal) {
-      options.signal.addEventListener('abort', () => controller.abort());
-    }
-
-    let response: Response;
-    try {
-      response = await fetch(currentUrl, {
-        ...options,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    // Step-by-step redirect validation (protecting against redirect-based SSRF)
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
-      if (!location) {
-        return response;
-      }
-      if (remainingRedirects <= 0) {
-        throw new Error('Trop de redirections HTTP (limite de sécurité atteinte).');
-      }
-      remainingRedirects--;
-
-      try {
-        currentUrl = new URL(location, currentUrl).href;
-      } catch {
-        throw new Error(`En-tête de redirection HTTP invalide: ${location}`);
-      }
-      continue;
-    }
-
-    return response;
-  }
-}
-
-// Fetch helper with standard timeout and abort propagation
-export async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = 25000
-): Promise<Response> {
-  return safeFetchWithTimeout(url, options, timeoutMs);
-}
+// Helpers SSRF extraits dans server/security/ssrf.ts (testables sans démarrer le serveur).
+export {
+  isPrivateOrMetadataHost,
+  isCloudMetadataHost,
+  isSafeUrl,
+  isSafeProtonHost,
+  safeFetchWithTimeout,
+  fetchWithTimeout,
+} from './server/security/ssrf';
+import {
+  isPrivateOrMetadataHost,
+  isCloudMetadataHost,
+  isSafeUrl,
+  isSafeProtonHost,
+  safeFetchWithTimeout,
+  fetchWithTimeout,
+} from './server/security/ssrf';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -260,8 +106,9 @@ app.set('trust proxy', 1);
 // Contrôles de sécurité au démarrage (alerte si APP_API_KEY est absente, bypass dev neutralisé en production).
 enforceProductionSafety();
 
-process.on('unhandledRejection', (reason, promise) => { console.error('Unhandled Rejection:', reason); });
-process.on('uncaughtException', (error) => { console.error('Uncaught Exception:', error); });
+// Exceptions/rejets globaux : journalisés ; une exception non interceptée arrête proprement le processus (voir server/runtime/errorHandling.ts).
+let httpServerRef: http.Server | null = null;
+installProcessHandlers({ onFatal: () => { httpServerRef?.close(); } });
 
 // Security Headers Middleware (Permissive for AI Studio iframe embedding & Vite dev modules)
 app.use((req, res, next) => {
@@ -325,53 +172,8 @@ app.use((req, res, next) => {
 // précéder toute lecture de isServerAdminUser(), y compris la gate /api/* ci-dessous.
 app.use(createAdminAuthContextMiddleware());
 
-// Authentication Middleware on /api/* when APP_API_KEY is configured
-app.use((req, res, next) => {
-  if (!req.path.startsWith('/api/')) {
-    return next();
-  }
-
-  // The account vault authenticates a signed Firebase identity and scopes every operation by UID.
-  if (req.path === '/api/account/state') return next();
-
-  // Exempt public endpoints
-  if (
-    req.path === '/api/health' ||
-    req.path === '/api/media/image-proxy' ||
-    req.path.startsWith('/api/webhook') ||
-    req.path.startsWith('/api/agent/cockpit/webhook')
-  ) {
-    return next();
-  }
-
-  if (APP_API_KEY) {
-    const authHeader = (req.headers['authorization'] as string) || '';
-    const headerKey = (req.headers['x-app-key'] as string) || '';
-    const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const candidate = headerKey || bearerKey;
-
-    let hasValidAppKey = false;
-    if (candidate) {
-      const expectedBuf = Buffer.from(APP_API_KEY);
-      const candidateBuf = Buffer.from(candidate);
-      if (expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)) {
-        hasValidAppKey = true;
-      }
-    }
-
-    const isAdmin = isServerAdminUser(req);
-    const hasPersonalKey = hasUserProvidedApiKey(req);
-
-    if (!hasValidAppKey && !isAdmin && !hasPersonalKey) {
-      return res.status(401).json({
-        ok: false,
-        error: 'Authentification requise. Fournissez un en-tête x-app-key, connectez-vous avec un compte administrateur ou renseignez votre clé API.',
-      });
-    }
-  }
-
-  next();
-});
+// Barrière /api/* : toujours active (voir createApiAuthGate) — jamais d'API publique faute de APP_API_KEY.
+app.use(createApiAuthGate());
 
 // SSRF (Server-Side Request Forgery) Protection Helper & Approved Allowlist
 const APPROVED_AI_PROVIDERS = [
@@ -1069,7 +871,7 @@ app.post('/api/health/provider', async (req, res) => {
 
 // SSE Streaming Route for Anthropic (Claude) with Tool-Use & Reliable Fallback
 app.post('/api/stream/anthropic', async (req, res) => {
-  const { messages, model = 'claude-3-7-sonnet-20250219', systemInstruction, apiKey, tools, tool_choice } = req.body;
+  const { messages, model = ANTHROPIC_DEFAULT_MODEL, systemInstruction, apiKey, tools, tool_choice } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -1086,14 +888,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
       return res.end();
     }
 
-    const cleanModel =
-      model.includes('claude-3-7') || model.includes('3.7')
-        ? 'claude-3-7-sonnet-20250219'
-        : model.includes('claude-3-5-haiku') || model.includes('haiku')
-        ? 'claude-3-5-haiku-20241022'
-        : model.includes('claude-3-5-sonnet') || model.includes('3.5')
-        ? 'claude-3-5-sonnet-20241022'
-        : model.replace(/^anthropic\//, '') || 'claude-3-7-sonnet-20250219';
+    const cleanModel = resolveAnthropicModel(typeof model === 'string' ? model : undefined);
 
     const hasTools = Array.isArray(tools) && tools.length > 0;
 
@@ -3478,20 +3273,26 @@ async function extractTikTokVideoData(url: string) {
     resolvedUrl: url,
   };
 
+  // Garde SSRF : l'URL doit être une vraie URL TikTok (hôte ancré), jamais une URL interne
+  // qui contiendrait « tiktok.com » dans son chemin ou sa query.
+  if (!isTikTokVideoUrl(url)) {
+    throw new Error('URL TikTok invalide ou non autorisée (hôte attendu : tiktok.com).');
+  }
   let targetUrl = url.trim();
 
   // 1. Follow shortlink redirects (e.g. vm.tiktok.com, vt.tiktok.com)
-  if (/tiktok\.com\/(t\/|@[\w.-]+\/video|[\w.-]+)/i.test(targetUrl) || /vm\.tiktok\.com|vt\.tiktok\.com/i.test(targetUrl)) {
+  {
     try {
-      const headRes = await fetch(targetUrl, {
+      // safeFetchWithTimeout : redirections suivies saut par saut, chaque saut revalidé (SSRF), timeout 10 s.
+      const headRes = await safeFetchWithTimeout(targetUrl, {
         method: 'HEAD',
-        redirect: 'follow',
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         },
-      });
-      if (headRes.url && headRes.url !== targetUrl && !headRes.url.endsWith('/?_r=1')) {
-        targetUrl = headRes.url;
+      }, 10000);
+      const finalUrl = (headRes as any).url as string | undefined;
+      if (finalUrl && finalUrl !== targetUrl && !finalUrl.endsWith('/?_r=1') && isTikTokVideoUrl(finalUrl)) {
+        targetUrl = finalUrl;
         result.resolvedUrl = targetUrl;
       }
     } catch (e) {
@@ -3502,11 +3303,11 @@ async function extractTikTokVideoData(url: string) {
   // 2. High-speed Direct TikWM API Resolver (extracts real MP4 stream, views, likes, shares, sound, description)
   try {
     const tikwmApiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}`;
-    const tikwmRes = await fetch(tikwmApiUrl, {
+    const tikwmRes = await safeFetchWithTimeout(tikwmApiUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-    });
+    }, 15000);
 
     if (tikwmRes.ok) {
       const data = await tikwmRes.json();
@@ -3531,11 +3332,11 @@ async function extractTikTokVideoData(url: string) {
 
           // Attempt to download the actual MP4 stream (if size is under 20MB) for Gemini multimodal inspection
           try {
-            const vidRes = await fetch(mp4StreamUrl, {
+            const vidRes = await safeFetchWithTimeout(mp4StreamUrl, {
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
               },
-            });
+            }, 30000);
             if (vidRes.ok) {
               const contentLength = Number(vidRes.headers.get('content-length') || 0);
               if (!contentLength || contentLength <= 25 * 1024 * 1024) {
@@ -3561,11 +3362,11 @@ async function extractTikTokVideoData(url: string) {
   // 3. Fallback: Official TikTok oEmbed
   try {
     const oembedUrl = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`;
-    const oembedRes = await fetch(oembedUrl, {
+    const oembedRes = await safeFetchWithTimeout(oembedUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-    });
+    }, 10000);
     if (oembedRes.ok) {
       const oembedData = await oembedRes.json();
       if (oembedData.title || oembedData.author_name) {
@@ -3583,13 +3384,13 @@ async function extractTikTokVideoData(url: string) {
 
   // 4. Fallback: Direct HTML OpenGraph & Twitter tags extraction
   try {
-    const htmlRes = await fetch(targetUrl, {
+    const htmlRes = await safeFetchWithTimeout(targetUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
       },
-    });
+    }, 15000);
     if (htmlRes.ok) {
       const html = await htmlRes.text();
       const ogTitle = html.match(/<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i)?.[1] ||
@@ -3810,7 +3611,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     let platformMeta: any = null;
 
     // 1. If a TikTok URL is supplied, perform high-speed server extraction (real video stream + metrics)
-    const isTikTokUrl = videoUrl && /tiktok\.com/i.test(videoUrl);
+    const isTikTokUrl = isTikTokVideoUrl(videoUrl);
     if (isTikTokUrl) {
       try {
         console.log(`[Video Viral Analyzer] Extracting TikTok details from: ${videoUrl}`);
@@ -3828,7 +3629,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     }
 
     // 2. If a YouTube URL is supplied, perform direct oEmbed and video metadata extraction
-    const isYouTubeUrl = videoUrl && /(?:youtu\.be\/|youtube\.com\/(?:watch\?|embed\/|v\/|shorts\/))/i.test(videoUrl);
+    const isYouTubeUrl = isYouTubeVideoUrl(videoUrl);
     if (isYouTubeUrl && !platformMeta) {
       try {
         console.log(`[Video Viral Analyzer] Extracting YouTube details from: ${videoUrl}`);
@@ -3853,7 +3654,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     // 2bis. Transcription YouTube auto-extraite (sous-titres timedtext officiels)
     // quand aucune transcription brute n'a été fournie — transforme l'URL en
     // contenu textuel réel et évite l'analyse « métadonnées seules » (hallucinations).
-    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && /(?:youtu\.be\/|youtube\.com\/(?:watch\?|embed\/|v\/|shorts\/))/i.test(videoUrl)) {
+    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && isYouTubeVideoUrl(videoUrl)) {
       try {
         const ytTranscript = await fetchYouTubeTranscript(videoUrl.trim());
         if (ytTranscript && ytTranscript.text.trim().length > 0) {
@@ -6645,12 +6446,12 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
       }
     }
 
-    // Default safe fallback if upstream times out
-    return res.json({
-      ok: true,
-      score: 82,
-      verdict: 'ok',
-      issues: 'aucun écart majeur détecté',
+    // Aucun faux succès : sans clé ou si le fournisseur échoue, on le dit.
+    return res.status(key ? 502 : 503).json({
+      ok: false,
+      error: key
+        ? 'La vérification QA a échoué : le fournisseur n’a pas renvoyé de résultat exploitable.'
+        : 'Vérification QA indisponible : aucune clé Agnes configurée.',
       sceneIndex,
     });
   } catch (err: any) {
@@ -6658,113 +6459,12 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
   }
 });
 
-// Real-Time Credits & Quotas Status API (Free & Paid Tiers)
-app.get('/api/credits/status', async (req, res) => {
+// Statut des services IA : présence des clés uniquement, aucun solde ni « illimité » inventé (voir server/credits/status.ts).
+app.get('/api/credits/status', (_req, res) => {
   try {
-    const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.length > 15);
-    const hasKreaKey = Boolean(process.env.KREA_API_KEY && process.env.KREA_API_KEY.length > 10);
-    const hasMinimaxKey = Boolean(process.env.MINIMAX_API_KEY && process.env.MINIMAX_API_KEY.length > 8);
-    const hasGroqKey = Boolean(process.env.GROQ_API_KEY);
-    const hasMistralKey = Boolean(process.env.MISTRAL_API_KEY);
-    const hasOpenRouterKey = Boolean(process.env.OPENROUTER_API_KEY);
-
-    const creditsData = {
-      timestamp: new Date().toISOString(),
-      summary: {
-        allFreeServicesReady: true,
-        activeGeneratorsCount: 8,
-      },
-      services: [
-        {
-          id: 'gemini-banana',
-          name: 'Gemini Nano Banana & Imagen 3',
-          type: 'image_and_text',
-          status: hasGeminiKey ? 'active' : 'ready',
-          isFree: true,
-          quota: hasGeminiKey ? '🟢 Quota Gemini Studio Actif (Inclus)' : '⚡ Prêt avec clé serveur',
-          creditBalance: 'Illimité (Tier Actif)',
-          badge: 'Inclus',
-          link: 'https://aistudio.google.com',
-          desc: 'Génération d’images Banana & Imagen 3 haute fidélité.',
-        },
-        {
-          id: 'pollinations-flux',
-          name: 'Flux.1 Pro & SDXL Turbo',
-          type: 'image',
-          status: 'active',
-          isFree: true,
-          quota: '🟢 100% Gratuit & Illimité (0€)',
-          creditBalance: 'Illimité Sans Clé',
-          badge: '100% Gratuit',
-          link: 'https://pollinations.ai',
-          desc: 'Aucune clé requise. Rendu instantané et qualité 8k.',
-        },
-        {
-          id: 'minimax-hailuo',
-          name: 'MiniMax Image-01 & Hailuo AI',
-          type: 'image_and_video',
-          status: hasMinimaxKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🎁 Crédits Gratuits à l’inscription',
-          creditBalance: hasMinimaxKey ? 'Clé Active' : 'Offre Nouveaux Inscrits',
-          badge: 'Crédits Offerts',
-          link: 'https://platform.minimax.io',
-          desc: 'Crédits gratuits fournis dès l’inscription sur platform.minimax.io.',
-        },
-        {
-          id: 'krea-studio',
-          name: 'Krea.ai 1 Pro & Flux Dev',
-          type: 'image',
-          status: hasKreaKey ? 'active' : 'ready',
-          isFree: false,
-          quota: hasKreaKey ? '🔑 Token Krea.ai Connecté' : 'Token requis',
-          creditBalance: hasKreaKey ? 'Connecté' : 'À configurer',
-          badge: 'Token API',
-          link: 'https://www.krea.ai/app/api/tokens',
-          desc: 'Accès API haute performance Krea 1.',
-        },
-        {
-          id: 'minimax-video',
-          name: 'MiniMax Video-01 (Hailuo AI Video)',
-          type: 'video',
-          status: hasMinimaxKey ? 'active' : 'ready',
-          isFree: true,
-          quota: hasMinimaxKey ? '🟢 Clé MiniMax active' : '🎁 Crédits offerts à l’inscription',
-          creditBalance: hasMinimaxKey ? 'Clé Active' : 'Offre Nouveaux Inscrits',
-          badge: 'Vidéo IA Réelle',
-          link: 'https://platform.minimax.io',
-          desc: 'Génération de vidéos IA réelles 720p/1080p avec physique fluide via MiniMax API.',
-        },
-        {
-          id: 'groq-cloud',
-          name: 'Groq Cloud (Llama 3.3 70B)',
-          type: 'text_llm',
-          status: hasGroqKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🟢 Free Tier 30 RPM (Gratuit)',
-          creditBalance: '0€ (Free Tier)',
-          badge: 'Ultra-Rapide',
-          link: 'https://console.groq.com',
-          desc: 'Vitesse de génération fulgurante à ~800 tokens/sec.',
-        },
-        {
-          id: 'openrouter-free',
-          name: 'OpenRouter Free Models',
-          type: 'text_llm',
-          status: hasOpenRouterKey ? 'active' : 'ready',
-          isFree: true,
-          quota: '🟢 Modèles :free sans limite',
-          creditBalance: 'Gratuit',
-          badge: 'Gratuit',
-          link: 'https://openrouter.ai',
-          desc: 'Accès gratuit aux modèles DeepSeek R1, Qwen 2.5, Llama 3.',
-        },
-      ],
-    };
-
-    res.json({ ok: true, data: creditsData });
+    res.json({ ok: true, data: buildCreditsStatus(process.env) });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Erreur crédits';
+    const msg = err instanceof Error ? err.message : 'Erreur statut services';
     res.status(500).json({ ok: false, error: msg });
   }
 });
@@ -8355,6 +8055,9 @@ function setupLiveApiWebSocket(server: http.Server) {
 
 // Vite Middleware for SPA development & Production static serving
 async function startServer() {
+  // Toute route /api/* non déclarée renvoie un 404 JSON (jamais le HTML de l'application avec un 200).
+  // Les routes /api/* sont toutes enregistrées au chargement du module, donc avant cet appel.
+  app.use(apiNotFoundHandler);
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: {
@@ -8388,7 +8091,11 @@ async function startServer() {
     });
   }
 
+  // Dernier middleware : toute erreur de route devient une réponse JSON avec le vrai message.
+  app.use(globalErrorHandler);
+
   const httpServer = http.createServer(app);
+  httpServerRef = httpServer;
   setupLiveApiWebSocket(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {

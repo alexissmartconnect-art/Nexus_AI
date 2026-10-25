@@ -114,9 +114,7 @@ describe('Budgets temps du chat (fin des attentes sans réponse)', () => {
 
   describe('deadline globale de l’orchestrateur serveur', () => {
     beforeEach(() => {
-      for (const p of ['openrouter', 'gemini', 'groq', 'mistral', 'cloudflare'] as ProviderId[]) {
-        CircuitBreaker.recordSuccess(p);
-      }
+      CircuitBreaker.reset();
     });
 
     it('un fournisseur qui ne répond jamais n’empile pas les tentatives : 1 seul appel réseau', async () => {

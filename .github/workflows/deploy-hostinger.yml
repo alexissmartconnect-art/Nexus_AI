@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - master
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 concurrency:
@@ -31,6 +35,9 @@ jobs:
 
       - name: Typecheck & Code Validation
         run: npm run lint
+
+      - name: Run Test Suite (bloque le déploiement si rouge)
+        run: npm test
 
       - name: Compile Full-Stack Application (Vite + Express Backend)
         run: npm run build

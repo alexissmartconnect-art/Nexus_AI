@@ -16,6 +16,7 @@ import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
 import { applyZeroRetentionToPayload, getZeroRetentionHeaders } from './zeroRetention';
 import { QualityGate } from './aiRouter';
+import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './anthropicModels';
 import { VERIFIED_MODELS_REGISTRY } from './aiRouter/capabilityRegistry';
 import { estimateLexicalAgreement } from './textAgreement';
 import {
@@ -785,14 +786,7 @@ async function callAnthropic(
   attachments?: Attachment[],
   signal?: AbortSignal
 ): Promise<OrchestratorResult> {
-  const claudeModel =
-    model.includes('claude-3-7') || model.includes('3.7')
-      ? 'claude-3-7-sonnet-20250219'
-      : model.includes('claude-3-5-haiku') || model.includes('haiku')
-      ? 'claude-3-5-haiku-20241022'
-      : model.includes('claude-3-5-sonnet') || model.includes('3.5')
-      ? 'claude-3-5-sonnet-20241022'
-      : model.replace(/^anthropic\//, '') || 'claude-3-7-sonnet-20250219';
+  const claudeModel = resolveAnthropicModel(model);
 
   const anthropicMessages: Array<{ role: string; content: any }> = [];
   messages.forEach((m, idx) => {
@@ -1941,15 +1935,15 @@ export async function executeOrchestratedChat(
     });
   }
 
-  // 7. Anthropic Claude (Sonnet 3.7)
+  // 7. Anthropic Claude (modèle courant, voir anthropicModels.ts)
   if (anthropicKey && requestedProvider !== 'anthropic' && !candidates.some((c) => c.provider === 'anthropic')) {
     candidates.push({
       provider: 'anthropic',
-      model: 'claude-3-7-sonnet-20250219',
+      model: ANTHROPIC_DEFAULT_MODEL,
       key: anthropicKey,
       executor: () =>
         callAnthropic(
-          'claude-3-7-sonnet-20250219',
+          ANTHROPIC_DEFAULT_MODEL,
           messages,
           anthropicKey,
           systemInstruction,
@@ -2394,10 +2388,13 @@ export interface CreditsServiceItem {
   id: string;
   name: string;
   type: string;
-  status: 'active' | 'ready' | 'limited';
+  status: 'configured' | 'not_configured' | 'no_key_required';
   isFree: boolean;
   quota: string;
+  /** Toujours null : le solde réel n'est pas mesuré. */
+  balance: null;
   creditBalance: string;
+  measured: false;
   badge: string;
   link?: string;
   desc: string;
@@ -2408,8 +2405,10 @@ export interface CreditsStatusResponse {
   data: {
     timestamp: string;
     summary: {
-      allFreeServicesReady: boolean;
-      activeGeneratorsCount: number;
+      configuredCount: number;
+      totalCount: number;
+      measured: false;
+      note: string;
     };
     services: CreditsServiceItem[];
   };

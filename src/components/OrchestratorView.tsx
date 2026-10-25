@@ -1341,8 +1341,8 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       // 1. Check Credits / Quotas Command
       if (lowerText === '/credits' || lowerText === '/credit' || lowerText === '/quota' || lowerText === '/solde') {
         const creditsData = await fetchCreditsStatus();
-        let creditsSummary = `💳 **Statut des Crédits & Quotas IA en Direct**\n\n`;
-        creditsSummary += `> Tous les générateurs gratuits sont **100% opérationnels**.\n\n`;
+        let creditsSummary = `💳 **Statut des services IA (clés présentes côté serveur)**\n\n`;
+        creditsSummary += `> ${creditsData.summary.note}\n\n`;
         creditsData.services.forEach((s) => {
           creditsSummary += `- **${s.name}** : \`${s.quota}\` (${s.creditBalance})\n`;
         });

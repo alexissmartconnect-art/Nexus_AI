@@ -3,30 +3,51 @@
  * Tout modèle référencé doit être vérifié contre la documentation officielle.
  */
 
+import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_FAST_MODEL, ANTHROPIC_OPUS_MODEL } from '../../src/lib/anthropicModels';
+
+/**
+ * Modèles Gemini ARRÊTÉS (shutdown passé au 25/10/2026, source :
+ * https://ai.google.dev/gemini-api/docs/deprecations) → remplaçant recommandé.
+ * Ils ne doivent plus jamais être appelés : on redirige avant l'appel réseau.
+ */
+export const RETIRED_GEMINI_MODELS: Record<string, string> = {
+  'gemini-2.0-flash': 'gemini-3.8-flash',
+  'gemini-2.0-flash-001': 'gemini-3.8-flash',
+  'gemini-2.0-flash-lite': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash-lite-001': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash-lite-preview': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash-lite-preview-02-05': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash-live-001': 'gemini-3.8-live',
+  'gemini-live-2.5-flash-preview': 'gemini-3.8-live',
+  'gemini-2.5-flash-preview-05-20': 'gemini-3.8-flash',
+  'gemini-2.5-flash-preview-09-25': 'gemini-3.8-flash',
+  'gemini-2.5-flash-lite-preview-09-2025': 'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-image-preview': 'gemini-3.1-flash-lite-image',
+  'gemini-2.0-flash-preview-image-generation': 'gemini-3.1-flash-lite-image',
+  'imagen-4.0-generate-001': 'gemini-3.1-flash-lite-image',
+  'imagen-4.0-fast-generate-001': 'gemini-3.1-flash-lite-image',
+  'imagen-4.0-ultra-generate-001': 'gemini-3.1-flash-lite-image',
+  'gemini-3-pro-preview': 'gemini-3.1-pro-preview',
+  'gemini-3.1-flash-lite-preview': 'gemini-3.1-flash-lite',
+};
+
 export const VERIFIED_MODELS = {
   gemini: {
     flash: 'gemini-3.8-flash',
     flashLite: 'gemini-3.1-flash-lite',
     pro: 'gemini-3.1-pro-preview',
-    flash2: 'gemini-2.0-flash',
-    flash2Lite: 'gemini-2.0-flash-lite',
-    live: 'gemini-live-2.5-flash-preview',
-    image: 'gemini-2.5-flash-image-preview',
-    imagen: 'imagen-4.0-generate-001',
-    tts: 'gemini-2.5-flash-preview-tts',
+    live: 'gemini-3.8-live',
+    image: 'gemini-3.1-flash-lite-image',
+    tts: 'gemini-3.8-flash-lite-tts',
     cascade: [
       'gemini-3.8-flash',
       'gemini-3.1-flash-lite',
-      'gemini-2.0-flash',
-      'gemini-2.0-flash-lite',
     ],
   },
   anthropic: {
-    sonnet: 'claude-sonnet-4-5',
-    haiku: 'claude-haiku-4-5',
-    sonnet35: 'claude-3-5-sonnet-20241022',
-    haiku35: 'claude-3-5-haiku-20241022',
-    sonnet37: 'claude-3-7-sonnet-20250219',
+    sonnet: ANTHROPIC_DEFAULT_MODEL,
+    haiku: ANTHROPIC_FAST_MODEL,
+    opus: ANTHROPIC_OPUS_MODEL,
   },
   openai: {
     gpt4o: 'gpt-4o',
@@ -111,6 +132,7 @@ export function normalizeGeminiModel(model?: string): string {
   if (!model) return VERIFIED_MODELS.gemini.flash;
   const requested = model.trim().replace(/^models\//i, '');
   const m = requested.toLowerCase();
+  if (RETIRED_GEMINI_MODELS[m]) return RETIRED_GEMINI_MODELS[m];
   // Resolve generic UI aliases, but preserve explicit API model IDs so any model
   // returned by Google's compatible-model listing can be selected and called.
   if (m === 'gemini-flash' || m === 'gemini-flash-latest') return VERIFIED_MODELS.gemini.flash;
@@ -126,7 +148,7 @@ export function getGeminiModelCascade(requested: string): string[] {
   const isPro = (requested || '').toLowerCase().includes('pro');
   const b = VERIFIED_MODELS.gemini;
   const cascade = isPro
-    ? [normalized, b.pro, b.flash, b.flashLite, b.flash2]
-    : [normalized, b.flash, b.flashLite, b.flash2, b.flash2Lite];
+    ? [normalized, b.pro, b.flash, b.flashLite]
+    : [normalized, b.flash, b.flashLite];
   return Array.from(new Set(cascade.filter(Boolean)));
 }

@@ -331,7 +331,7 @@ Les variables `.env` côté serveur sont **100 % facultatives** et ne servent qu
 | Variable | Description | Obligatoire |
 |---|---|---|
 | `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
-| `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte (auto-générée si absente) | Optionnel |
+| `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte. **Obligatoire en production** (503 explicite sinon) ; en dev, secret aléatoire local dans `.data/accounts/.vault-secret` | Prod : obligatoire |
 | `GEMINI_API_KEY` | Clé Google AI Studio de secours (réservée admin) | Optionnel |
 | `OPENROUTER_API_KEY` | Clé OpenRouter de secours (réservée admin) | Optionnel |
 | `ANTHROPIC_API_KEY` | Clé Anthropic Claude de secours | Optionnel |
@@ -342,7 +342,7 @@ Les variables `.env` côté serveur sont **100 % facultatives** et ne servent qu
 | `QWEN_API_KEY` | Clé Qwen / DashScope de secours | Optionnel |
 | `AGNES_API_KEY` | Clé Agnes AI de secours | Optionnel |
 | `ALLOW_SERVER_KEY_FALLBACK` | Autorise explicitement le recours aux clés serveur (admin vérifié ou `x-app-key` uniquement ; désactivé par défaut en production) | Optionnel |
-| `APP_API_KEY` | Clé d'application Zero Trust pour scripts CI / fonctions admin | Optionnel |
+| `APP_API_KEY` | Clé d'application Zero Trust pour scripts CI / fonctions admin. Sans elle, `/api/*` reste fermé en production (401) ; seuls un admin Firebase vérifié ou une clé personnelle de forme valide sur les routes BYOK passent | Recommandé |
 
 ---
 
@@ -431,6 +431,7 @@ reporte plus de copie). Trois points d'entrée, par ordre de confiance :
 |---|---|---|
 | Clé d'application | `x-app-key` (ou `Authorization: Bearer`) comparé à `APP_API_KEY`, **temps constant** | Partout |
 | Firebase ID Token | **Signature RS256 vérifiée** contre les certificats Google + `iss`/`aud`/`exp` + email dans la liste blanche | Partout |
+| Clé personnelle (BYOK) | Clé de forme plausible (8–600 car., pas de placeholder) **et** route BYOK (IA/média/stream) ; le fournisseur la valide à l'appel. Jamais sur navigation, export, Proton, Python, MCP, cockpit | Routes BYOK |
 | Développement local | `NODE_ENV !== 'production'` (sans `APP_API_KEY`) | Dev seulement |
 
 Anti‑règressions verrouillées par 16 tests (`npm test` → `tests/serverAuth.test.ts`) :
