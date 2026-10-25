@@ -346,7 +346,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       }
 
       const rawModel =
-        selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'gemini-3.8-flash';
+        selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'gemini-3.5-flash';
 
       // 0. Smart Assistant Intent & Platform Guide Dispatching (e.g., "fait moi un site de vente de kiwi")
       const intent = analyzeAssistantIntent(cleanPrompt);

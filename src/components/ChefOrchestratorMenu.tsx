@@ -294,7 +294,7 @@ export const ChefOrchestratorMenu: React.FC<ChefOrchestratorMenuProps> = ({
             className="w-full rounded-xl border border-white/15 bg-[#121422] px-3 py-2 text-xs font-semibold text-zinc-200 focus:border-cyan-400 focus:outline-none"
             id="chefFallbackSelect"
           >
-            <option value="groq/llama-3.3-70b-versatile">
+            <option value="groq/openai/gpt-oss-120b">
               ⚡ Groq Llama 3.3 70B (Ultra-Rapide & Quota généreux gratuit)
             </option>
             <option value="openrouter/free">
@@ -303,7 +303,7 @@ export const ChefOrchestratorMenu: React.FC<ChefOrchestratorMenuProps> = ({
             <option value="openrouter/qwen/qwen3.8-27b:free">
               💻 Qwen 3.8 27B Free (Spécialiste Code Gratuit)
             </option>
-            <option value="gemini-3.8-flash">
+            <option value="gemini-3.5-flash">
               🌐 Gemini 3.8 Flash (Vision & 1M Contexte Gratuit)
             </option>
             <option value="mistral/codestral-2501">

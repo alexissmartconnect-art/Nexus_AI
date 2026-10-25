@@ -868,7 +868,7 @@ export const testCloudSessionConnection = async (
       title: 'Session Diagnostic Cloud',
       test: true,
       timestamp,
-      model: 'gemini-3.8-flash',
+      model: 'gemini-3.5-flash',
       messages: [{ role: 'system', content: 'Vérification de la liaison et isolation Cloud Firestore.' }],
     });
     writeMs = Math.round(performance.now() - tWriteStart);

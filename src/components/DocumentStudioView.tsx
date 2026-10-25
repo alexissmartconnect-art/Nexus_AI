@@ -247,10 +247,10 @@ Renvoie UNIQUEMENT le JSON strict au même format exact :
               <option value="agnes/agnes-3.0-flash" className="bg-[#121422] text-fuchsia-300 font-bold">🌸 Agnes 3.0 Flash (Multimodal &amp; Raisonnement)</option>
               <option value="agnes/agnes-2.5-pro" className="bg-[#121422] text-fuchsia-300">🌸 Agnes 2.5 Pro (Deep Agentic)</option>
               <option value="auto" className="bg-[#121422] text-white">✨ Auto-Routeur Intelligent</option>
-              <option value="gemini-3.7-flash" className="bg-[#121422] text-white">Gemini 3.7 Flash</option>
+              <option value="gemini-3.5-flash" className="bg-[#121422] text-white">Gemini 3.5 Flash</option>
               <option value="gemini-3.1-pro-preview" className="bg-[#121422] text-white">Gemini 3.1 Pro (Raisonnement)</option>
-              <option value="openrouter/anthropic/claude-3.7-sonnet" className="bg-[#121422] text-white">Claude 3.7 Sonnet</option>
-              <option value="openrouter/deepseek/deepseek-r1" className="bg-[#121422] text-white">DeepSeek R1</option>
+              <option value="openrouter/anthropic/claude-sonnet-4.5" className="bg-[#121422] text-white">Claude Sonnet 4.5</option>
+              <option value="openrouter/deepseek/deepseek-chat" className="bg-[#121422] text-white">DeepSeek Chat</option>
             </select>
           </div>
         </div>

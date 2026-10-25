@@ -52,7 +52,7 @@ function getGroupedCatalog(catalog: ModelSpec[]) {
     {
       label: '⭐ Modèles Phares & Recommandés',
       models: catalog.filter((m) =>
-        ['gemini-3.7-flash', 'claude-3-7-sonnet', 'gpt-4o', 'deepseek-r1', 'gemini-3.1-pro-preview', 'mistral-large-latest'].includes(m.id)
+        ['gemini-3.5-flash', 'gpt-4o', 'gemini-3.1-pro-preview', 'mistral-large-latest'].includes(m.id)
       ),
     },
     {
@@ -102,7 +102,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
   
   // Arena Matchup State (2 or 3 models)
   const [numFighters, setNumFighters] = useState<2 | 3>(3);
-  const [modelA, setModelA] = useState('gemini-3.7-flash');
+  const [modelA, setModelA] = useState('gemini-3.5-flash');
   const [modelB, setModelB] = useState('claude-3-7-sonnet');
   const [modelC, setModelC] = useState('openrouter/qwen/qwen3.8-27b:free');
   

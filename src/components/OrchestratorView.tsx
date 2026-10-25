@@ -604,27 +604,27 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const initialInputTextRef = useRef<string>('');
 
   const QUICK_THEMES = [
-    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.8-flash', emoji: '⭐' },
+    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.5-flash', emoji: '⭐' },
     { id: 'free', label: 'Gratuit', description: 'OpenRouter · modèles libres', modelId: 'openrouter/free', emoji: '🆓' },
-    { id: 'fast', label: 'Rapide', description: 'Llama 3.3 via Groq', modelId: 'groq/llama-3.3-70b-versatile', emoji: '🚀' },
+    { id: 'fast', label: 'Rapide', description: 'GPT-OSS 120B via Groq', modelId: 'groq/openai/gpt-oss-120b', emoji: '🚀' },
     { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-3.5-haiku', emoji: '⚖️' },
     { id: 'code', label: 'Code', description: 'Mistral Codestral', modelId: 'mistral/codestral-latest', emoji: '⚡' },
     { id: 'mistral_large', label: 'Souverain', description: 'Mistral Large · Europe', modelId: 'mistral/mistral-large-latest', emoji: '🇪🇺' },
     { id: 'gemini_pro', label: 'Gemini Pro', description: 'Contexte étendu', modelId: 'gemini-3.1-pro-preview', emoji: '📚' },
-    { id: 'groq_mixtral', label: 'Mixtral', description: 'Groq · multi-expert', modelId: 'groq/mixtral-8x7b-32768', emoji: '⚡' },
-    { id: 'reasoning', label: 'Raisonnement', description: 'Claude Sonnet', modelId: 'openrouter/anthropic/claude-3.7-sonnet', emoji: '🧠' },
+    { id: 'groq_mixtral', label: 'GPT-OSS 20B', description: 'Groq · multi-expert', modelId: 'groq/openai/gpt-oss-20b', emoji: '⚡' },
+    { id: 'reasoning', label: 'Raisonnement', description: 'Claude Sonnet', modelId: 'openrouter/anthropic/claude-sonnet-4.5', emoji: '🧠' },
     { id: 'agnes', label: 'Confidentiel', description: 'Agnes · zéro rétention', modelId: 'agnes/agnes-2.5-flash', emoji: '🌸' },
   ];
 
   const CHEF_PRESETS = [
-    { id: 'gemini-3.8-flash', label: '🌐 Gemini 3.8 Flash (Chef Vision & 1M Tokens)', desc: 'Vision multimodale HD, 1M de contexte et coordination de toutes les API' },
+    { id: 'gemini-3.5-flash', label: '🌐 Gemini 3.5 Flash (Chef Vision & 1M Tokens)', desc: 'Vision multimodale HD, 1M de contexte et coordination de toutes les API' },
     { id: 'gemini-3.1-pro-preview', label: '👑 Gemini 3.1 Pro (2M Tokens)', desc: 'Contexte XXL 2M tokens, analyse profonde et grand raisonnement' },
     { id: 'openrouter/free', label: '🆓 OpenRouter Free (Routeur Gratuit)', desc: 'Bascule auto gratuite : DeepSeek, Llama 3.3, Qwen' },
-    { id: 'groq/llama-3.3-70b-versatile', label: '🚀 Groq Llama 3.3 70B', desc: 'Inférence LPU ultra-rapide 500+ tok/s' },
+    { id: 'groq/openai/gpt-oss-120b', label: '🚀 Groq GPT-OSS 120B', desc: 'Inférence LPU ultra-rapide 500+ tok/s' },
     { id: 'mistral/codestral-latest', label: '⚡ Mistral Codestral', desc: 'Architecture logicielle & dev 256k' },
     { id: 'mistral/mistral-large-latest', label: '🇪🇺 Mistral Large 2', desc: 'IA souveraine européenne et conformité RGPD' },
-    { id: 'groq/mixtral-8x7b-32768', label: '⚡ Groq Mixtral 8x7B', desc: 'MoE haute cadence sur processeur LPU' },
-    { id: 'openrouter/anthropic/claude-3.7-sonnet', label: '🧠 Claude 3.7 Sonnet', desc: 'Raisonnement hybride via OpenRouter' },
+    { id: 'groq/openai/gpt-oss-20b', label: '⚡ Groq GPT-OSS 20B', desc: 'MoE haute cadence sur processeur LPU' },
+    { id: 'openrouter/anthropic/claude-sonnet-4.5', label: '🧠 Claude Sonnet 4.5', desc: 'Raisonnement hybride via OpenRouter' },
     { id: 'agnes/agnes-2.5-flash', label: '🌸 Agnes 2.5 Flash', desc: 'Zéro rétention de données & contexte 512k' },
   ];
 
@@ -1709,7 +1709,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         isAutoRouting ||
         selectedModel === 'auto' ||
         selectedModel === 'smart-auto' ||
-        (isDelegationActive && (selectedModel === activeChefLead || selectedModel === 'gemini-3.8-flash'));
+        (isDelegationActive && (selectedModel === activeChefLead || selectedModel === 'gemini-3.5-flash'));
 
       if (shouldChefDelegate) {
         dispatchDecision = determineSmartAutoRoute(
@@ -2299,7 +2299,7 @@ ${transcript}`,
               time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
             },
           ],
-          model: 'gemini-3.7-flash',
+          model: 'gemini-3.5-flash',
           created: new Date().toISOString(),
           profileId: currentProfId,
         };

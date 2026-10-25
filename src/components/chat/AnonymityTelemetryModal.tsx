@@ -268,7 +268,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {/* Ultra Fast */}
               <button
-                onClick={() => onSelectModel?.('groq/llama-3.3-70b-versatile')}
+                onClick={() => onSelectModel?.('groq/openai/gpt-oss-120b')}
                 className="flex flex-col text-left rounded-xl border border-cyan-500/30 bg-cyan-950/20 p-3 hover:border-cyan-400 hover:bg-cyan-900/30 transition-all group"
               >
                 <div className="flex items-center justify-between mb-1.5">
@@ -312,7 +312,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
 
               {/* Deep Reasoning */}
               <button
-                onClick={() => onSelectModel?.('anthropic/claude-3.7-sonnet')}
+                onClick={() => onSelectModel?.('anthropic/claude-sonnet-4.5')}
                 className="flex flex-col text-left rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 hover:border-amber-400 hover:bg-amber-900/30 transition-all group"
               >
                 <div className="flex items-center justify-between mb-1.5">

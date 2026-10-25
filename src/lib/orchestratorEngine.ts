@@ -10,6 +10,7 @@ import {
   getChefFallbackModel,
   getStoredApiKeysFromStorage,
 } from './pricing';
+import { GROQ_GPT_OSS_120B, redirectDeadModel, stripRoutingPrefix } from './modelDefaults';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
 import { applyFreeFirstPolicy, FREE_OPENROUTER_MODEL, isFreeOpenRouterModel } from './freeModelPolicy';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
@@ -432,7 +433,7 @@ async function callOpenRouter(
   userEmail?: string,
   fallbackModelsChain?: string[]
 ): Promise<OrchestratorResult> {
-  let raw = (model || 'openrouter/free').trim();
+  let raw = redirectDeadModel((model || 'openrouter/free').trim());
   if (raw.startsWith('https://openrouter.ai/')) {
     raw = raw.replace(/^https?:\/\/openrouter\.ai\//, '');
   }
@@ -455,14 +456,12 @@ async function callOpenRouter(
   } else {
     if (openRouterModel.startsWith('groq/')) {
       const gRaw = openRouterModel.replace('groq/', '');
-      if (gRaw.includes('llama-3.3-70b') || gRaw.includes('70b')) openRouterModel = 'meta-llama/llama-3.3-70b-instruct:free';
-      else if (gRaw.includes('llama-3.1-8b') || gRaw.includes('8b')) openRouterModel = 'meta-llama/llama-3.1-8b-instruct:free';
-      else if (gRaw.includes('mixtral')) openRouterModel = 'mistralai/mixtral-8x7b-instruct';
+      if (gRaw.includes('gpt-oss')) openRouterModel = gRaw;
       else openRouterModel = FREE_OPENROUTER_MODEL;
     } else if (openRouterModel.startsWith('mistral/')) {
       const mRaw = openRouterModel.replace('mistral/', '');
       if (mRaw.includes('small')) openRouterModel = 'mistralai/mistral-small-24b-instruct-2501';
-      else if (mRaw.includes('large')) openRouterModel = 'mistralai/mistral-large-2411';
+      else if (mRaw.includes('large')) openRouterModel = 'mistralai/mistral-large-4-0';
       else if (mRaw.includes('codestral')) openRouterModel = 'mistralai/codestral-2501';
       else openRouterModel = `mistralai/${mRaw}`;
     } else if (!openRouterModel.includes('/')) {
@@ -599,10 +598,12 @@ async function callGroq(
   attachments?: Attachment[],
   signal?: AbortSignal
 ): Promise<OrchestratorResult> {
-  const groqModel =
-    model.includes('llama') || model.includes('groq')
-      ? model.replace('groq/', '')
-      : 'llama-3.3-70b-versatile';
+  // Modèle mort (llama-3.3, mixtral…) → remplaçant vivant AVANT l'appel ; un modèle non servi par
+  // Groq (ex. gemini) ne doit pas partir chez Groq : on prend le défaut gpt-oss-120b.
+  const redirectedGroq = stripRoutingPrefix(redirectDeadModel(model), 'groq');
+  const groqModel = /gpt-oss|llama|qwen|whisper|groq\//i.test(redirectedGroq) || (model || '').startsWith('groq/')
+    ? redirectedGroq
+    : GROQ_GPT_OSS_120B;
 
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
 
@@ -1025,40 +1026,6 @@ async function callVenice(
   };
 }
 
-// Fallback Pollinations (Gratuit 100% via Proxy Serveur)
-async function callPollinations(
-  messages: Message[],
-  systemInstruction?: string,
-  signal?: AbortSignal
-): Promise<OrchestratorResult> {
-  const res = await fetch('/api/pollinations/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messages,
-      systemInstruction,
-    }),
-    signal,
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Erreur Pollinations (${res.status})`);
-  }
-
-  const text = data.text || '';
-  return {
-    text,
-    model: 'pollinations/mistral-nemo',
-    provider: 'pollinations',
-    usage: {
-      promptTokens: Math.round(JSON.stringify(messages).length / 4),
-      candidatesTokens: Math.round(text.length / 4),
-      totalTokens: 0,
-    },
-  };
-}
-
 // Execute Agnes AI (Unified Multimodal & Agents) via Secure Anonymizing Proxy
 async function callAgnesAI(
   model: string,
@@ -1269,7 +1236,7 @@ export async function streamOrchestratedChat(
         firstByte.cleanup();
         return streamOrchestratedChat(
           'groq',
-          'llama-3.3-70b-versatile',
+          GROQ_GPT_OSS_120B,
           messages,
           apiKeys,
           systemInstruction,
@@ -1434,10 +1401,10 @@ export async function executeOrchestratedChat(
   // Conductor & Worker Delegation Dispatch:
   // If targetModel is missing (all tools across the app), or auto, or matches the active lead while delegation is enabled:
   // The Chef d'Orchestre analyzes the task and delegates to the worker API so the Chef's personal quota is preserved!
-  const activeLead = getOrchestratorLeadModel(apiKeys) || 'gemini-3.8-flash';
+  const activeLead = getOrchestratorLeadModel(apiKeys) || 'gemini-3.5-flash';
   const isDelegationActive = isChefDelegationModeEnabled();
   const isAutoOrUndefined = !targetModel || targetModel === 'auto' || targetModel === 'smart-auto' || targetModel === 'chef' || targetModel === 'conductor';
-  const isLeadWithDelegation = isDelegationActive && (targetModel === activeLead || targetModel === 'gemini-3.8-flash');
+  const isLeadWithDelegation = isDelegationActive && (targetModel === activeLead || targetModel === 'gemini-3.5-flash');
 
   if (isAutoOrUndefined || isLeadWithDelegation) {
     const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
@@ -1478,7 +1445,7 @@ export async function executeOrchestratedChat(
 
   // Build the execution chain candidates
   interface Candidate {
-    provider: AIProviderId | 'pollinations';
+    provider: AIProviderId;
     model: string;
     key?: string;
     executor: () => Promise<OrchestratorResult>;
@@ -1764,14 +1731,14 @@ export async function executeOrchestratedChat(
   }
 
   // 1. 🥇 Google AI / Gemini (Leader mondial quotas & contexte 1M-2M tokens & Vision HD) - Toujours actif via serveur ou clé
-  if (!candidates.some((c) => c.model === 'gemini-3.8-flash') && targetModel !== 'gemini-3.8-flash') {
+  if (!candidates.some((c) => c.model === 'gemini-3.5-flash') && targetModel !== 'gemini-3.5-flash') {
     candidates.push({
       provider: 'gemini',
-      model: 'gemini-3.8-flash',
+      model: 'gemini-3.5-flash',
       key: googleKey,
       executor: () =>
         callGemini(
-          'gemini-3.8-flash',
+          'gemini-3.5-flash',
           messages,
           googleKey,
           systemInstruction,
@@ -1826,11 +1793,11 @@ export async function executeOrchestratedChat(
   if (groqKey && !candidates.some((c) => c.provider === 'groq')) {
     candidates.push({
       provider: 'groq',
-      model: 'llama-3.3-70b-versatile',
+      model: GROQ_GPT_OSS_120B,
       key: groqKey,
       executor: () =>
         callGroq(
-          'llama-3.3-70b-versatile',
+          GROQ_GPT_OSS_120B,
           messages,
           groqKey || '',
           systemInstruction,
@@ -1982,23 +1949,18 @@ export async function executeOrchestratedChat(
     });
   }
 
-  // 10. Ultime secours : Pollinations gratuit
-  candidates.push({
-    provider: 'pollinations',
-    model: 'pollinations/mistral-nemo',
-    executor: () => callPollinations(messages, systemInstruction, signal),
-  });
+  // Plus de « secours » Pollinations silencieux : si tous les fournisseurs configurés échouent,
+  // l'erreur finale ci-dessous liste chaque tentative (AGENTS.md : aucun faux succès).
 
   // Politique « gratuits fiables d'abord » : les bascules automatiques ne
-  // tentent que des modèles gratuits ; Agnes passe en secours (juste avant
-  // Pollinations) ; aucun modèle payant n'est essayé en silence. Seul le
+  // tentent que des modèles gratuits ; Agnes passe en secours (en fin de liste) ; aucun modèle payant n'est essayé en silence. Seul le
   // modèle explicitement choisi par l'utilisateur (hors mode auto/délégation)
   // est conservé en tête, même s'il est payant : c'est son choix délibéré.
   const policyCandidates = applyFreeFirstPolicy(candidates, {
     preserveFirst: !(isAutoOrUndefined || isLeadWithDelegation),
   });
 
-  // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste ni bloquer Pollinations)
+  // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste)
   const healthyCandidates = filterHealthyCandidates(policyCandidates);
   // « Web Actif » : seuls Gemini (grounding Google) et OpenRouter (plugin web)
   // savent réellement chercher. Ils passent devant pour que la demande web
@@ -2229,7 +2191,7 @@ export async function executeSecondOpinionChat(
   const t0 = Date.now();
   const primaryModel =
     opts.selectedModel === 'auto' || opts.selectedModel === 'smart-auto'
-      ? 'gemini-3.8-flash'
+      ? 'gemini-3.5-flash'
       : opts.selectedModel;
   const secondaryList = chooseSecondOpinionModels(primaryModel, opts.secondaryModels || []);
 
@@ -2302,7 +2264,7 @@ Ne donne PAS de pourcentage de confiance : un accord de formulation ne prouve pa
   try {
     const synthRes = await executeOrchestratedChat({
       ...opts,
-      selectedModel: 'gemini-3.8-flash',
+      selectedModel: 'gemini-3.5-flash',
       messages: [{ id: 'synth', role: 'user', content: synthesisPrompt }],
       attachments: undefined,
       suppressMcpTools: true,

@@ -77,8 +77,8 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
       'OpenRouter Free router must exist'
     );
     assert.ok(
-      MASTER_MODELS_CATALOG.some((m) => m.id === 'groq/llama-3.3-70b-versatile'),
-      'Groq Llama 3.3 70B must exist'
+      MASTER_MODELS_CATALOG.some((m) => m.id === 'groq/openai/gpt-oss-120b'),
+      'Groq GPT-OSS 120B must exist'
     );
     assert.ok(
       MASTER_MODELS_CATALOG.some((m) => m.id === 'mistral/codestral-latest' || m.id.includes('codestral')),

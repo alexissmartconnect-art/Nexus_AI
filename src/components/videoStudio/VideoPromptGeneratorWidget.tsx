@@ -351,7 +351,7 @@ ${subjectAction} --camera ${cameraMovement.toLowerCase()} --optics ${lensOptics}
 
             {onSendToOrchestrator && (
               <button
-                onClick={() => onSendToOrchestrator(generatedPrompt, 'gemini-3.8-flash')}
+                onClick={() => onSendToOrchestrator(generatedPrompt, 'gemini-3.5-flash')}
                 className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-md shadow-rose-600/30 transition-all cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />

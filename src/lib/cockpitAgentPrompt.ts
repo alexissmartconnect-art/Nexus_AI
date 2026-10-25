@@ -122,7 +122,7 @@ Lorsque l'action est confirmée par l'utilisateur ou lancée en mode automatique
       "capability": "ai_chat",
       "action": "analyze",
       "params": {
-        "model": "gemini-3.8-flash",
+        "model": "gemini-3.5-flash",
         "prompt": "Analyse le résultat ci-dessus et synthétise les points clés."
       },
       "timeout": 20

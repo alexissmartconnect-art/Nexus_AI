@@ -652,14 +652,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const resetModelPriority = () => {
     const defaultOrder = [
-      'gemini-3.8-flash',
-      'groq/llama-3.3-70b-versatile',
+      'gemini-3.5-flash',
+      'groq/openai/gpt-oss-120b',
       'mistral/codestral-latest',
       'openrouter/free',
-      'openrouter/anthropic/claude-3.7-sonnet',
+      'openrouter/anthropic/claude-sonnet-4.5',
       'gemini-3.1-pro-preview',
       'mistral/mistral-large-latest',
-      'groq/mixtral-8x7b-32768',
+      'groq/openai/gpt-oss-20b',
       'agnes/agnes-2.5-flash',
     ];
     setCustomPriority(defaultOrder);
@@ -911,29 +911,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="rounded-xl border border-amber-500/40 bg-[#16192a] px-3 py-2 text-xs font-bold text-amber-200 focus:border-amber-400 focus:outline-none"
                       id="settingsChefLeadSelect"
                     >
-                      <option value="gemini-3.8-flash">🌐 Google Gemini 3.8 Flash (Chef Vision & 1M Tokens · Gratuit)</option>
+                      <option value="gemini-3.5-flash">🌐 Google Gemini 3.5 Flash (Chef Vision & 1M Tokens · Gratuit)</option>
                       <option value="gemini-3.1-pro-preview">👑 Google Gemini 3.1 Pro (Contexte 2M XXL & Raisonnement)</option>
-                      <option value="gemini-3.1-flash-lite">⚡ Google Gemini 3.1 Flash Lite (Ultra-Rapide 1M)</option>
+                      <option value="gemini-3.5-flash-lite">⚡ Google Gemini 3.5 Flash Lite (Ultra-Rapide 1M)</option>
                       <option value="openrouter/free">🆓 OpenRouter Free (Catalogue Gratuit)</option>
-                      <option value="groq/llama-3.3-70b-versatile">🚀 Groq Llama 3.3 70B (Ultra-Rapide LPU)</option>
+                      <option value="groq/openai/gpt-oss-120b">🚀 Groq GPT-OSS 120B (Ultra-Rapide LPU)</option>
                       <option value="mistral/codestral-latest">⚡ Mistral Codestral (Code & Architecture 256k)</option>
                       <option value="mistral/mistral-large-latest">🇪🇺 Mistral Large 2 (Souveraineté & RGPD)</option>
-                      <option value="groq/mixtral-8x7b-32768">⚡ Groq Mixtral 8x7B (MoE Temps Réel)</option>
-                      <option value="openrouter/anthropic/claude-3.7-sonnet">🧠 Claude 3.7 Sonnet (via OpenRouter)</option>
+                      <option value="groq/openai/gpt-oss-20b">⚡ Groq GPT-OSS 20B (MoE Temps Réel)</option>
+                      <option value="openrouter/anthropic/claude-sonnet-4.5">🧠 Claude Sonnet 4.5 (via OpenRouter)</option>
                       <option value="agnes/agnes-2.5-flash">🌸 Agnes AI 2.5 Flash (Zéro Rétention 512k)</option>
                       {MASTER_MODELS_CATALOG.filter(
                         (m) =>
                           ['gemini', 'google', 'openrouter', 'mistral', 'groq', 'agnes'].includes(m.provider) &&
                           ![
-                            'gemini-3.8-flash',
+                            'gemini-3.5-flash',
                             'gemini-3.1-pro-preview',
-                            'gemini-3.1-flash-lite',
+                            'gemini-3.5-flash-lite',
                             'openrouter/free',
-                            'groq/llama-3.3-70b-versatile',
+                            'groq/openai/gpt-oss-120b',
                             'mistral/codestral-latest',
                             'mistral/mistral-large-latest',
-                            'groq/mixtral-8x7b-32768',
-                            'openrouter/anthropic/claude-3.7-sonnet',
+                            'groq/openai/gpt-oss-20b',
+                            'openrouter/anthropic/claude-sonnet-4.5',
                             'agnes/agnes-2.5-flash',
                           ].includes(m.id)
                       ).map((m) => (
@@ -943,9 +943,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ))}
                     </select>
 
-                    {orchestratorLead !== 'gemini-3.8-flash' && (
+                    {orchestratorLead !== 'gemini-3.5-flash' && (
                       <button
-                        onClick={() => handleLeadChange('gemini-3.8-flash')}
+                        onClick={() => handleLeadChange('gemini-3.5-flash')}
                         className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-2.5 py-2 text-xs font-bold text-cyan-300 transition-all shrink-0"
                         title="Basculer instantanément sur Gemini 3.8 Flash (Chef Suprême Vision)"
                       >
@@ -1009,13 +1009,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="rounded-lg border border-white/10 bg-[#121422] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 focus:border-cyan-400 focus:outline-none"
                       id="settingsFallbackSelect"
                     >
-                      <option value="groq/llama-3.3-70b-versatile">
+                      <option value="groq/openai/gpt-oss-120b">
                         ⚡ Groq Llama 3.3 70B (Ultra-Rapide & Quota généreux)
                       </option>
                       <option value="openrouter/free">
                         🆓 OpenRouter Free Cascade (100% Zéro token payant)
                       </option>
-                      <option value="gemini-3.8-flash">
+                      <option value="gemini-3.5-flash">
                         🤖 Gemini 3.8 Flash (Vision & Raisonnement 1M)
                       </option>
                       <option value="mistral/codestral-latest">

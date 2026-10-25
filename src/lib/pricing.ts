@@ -1,4 +1,5 @@
 import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
+import { inferProviderFromModelId } from './modelDefaults';
 
 export const USD_TO_EUR = 0.92;
 
@@ -144,7 +145,7 @@ export const PROVIDER_METADATA: Partial<
     keyUrl: 'https://openrouter.ai/keys',
   },
   anthropic: {
-    label: 'Anthropic Claude (3.7 Sonnet & Haiku)',
+    label: 'Anthropic Claude (Sonnet & Haiku)',
     emoji: '🧠',
     region: 'USA / Global',
     hint: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet et Claude 3.5 Haiku.',
@@ -162,7 +163,7 @@ export const PROVIDER_METADATA: Partial<
     keyUrl: 'https://platform.openai.com/api-keys',
   },
   deepseek: {
-    label: 'DeepSeek (V3 & R1 Reasoning)',
+    label: 'DeepSeek (V3 Chat & Reasoner)',
     emoji: '🐳',
     region: 'Asie / Global',
     hint: 'Raisonnement CoT ouvert (DeepSeek R1) et codage haute précision (DeepSeek V3) à tarif ultra-compétitif.',
@@ -180,7 +181,7 @@ export const PROVIDER_METADATA: Partial<
     keyUrl: 'https://console.mistral.ai/api-keys',
   },
   groq: {
-    label: 'Groq Cloud (Llama 3.3 70B & Mixtral)',
+    label: 'Groq Cloud (GPT-OSS 120B & 20B)',
     emoji: '⚡',
     region: 'Inférence LPU Haute Vitesse',
     hint: 'Inférence ultra-rapide (>500 tokens/sec) sur processeurs LPU avec Llama 3.3 70B et Mixtral 8x7B. Quotas gratuits très généreux.',
@@ -258,8 +259,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
   // 1. GOOGLE GEMINI (API DIRECTE OFFICIELLE)
   // ==========================================
   {
-    id: 'gemini-3.8-flash',
-    label: 'Gemini 3.8 Flash (Chef d’Orchestre IA · Vision Native & 1M Contexte)',
+    id: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash (Défaut chat · Vision Native & 1M Contexte)',
     provider: 'gemini',
     caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'web', 'code', 'reasoning'],
     tier: 1,
@@ -314,8 +315,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite (Google Direct · 1M Contexte)',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite (Notes · Web Studio · ORB · 1M Contexte)',
     provider: 'gemini',
     caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'code'],
     tier: 1,
@@ -588,8 +589,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'openrouter/anthropic/claude-3.7-sonnet',
-    label: 'Claude 3.7 Sonnet (Anthropic via OpenRouter)',
+    id: 'openrouter/anthropic/claude-sonnet-4.5',
+    label: 'Claude Sonnet 4.5 (Anthropic via OpenRouter)',
     provider: 'openrouter',
     caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long'],
     tier: 4,
@@ -602,7 +603,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     freeTier: false,
     openRouterTier: 'paid_model',
     priorityOrder: 9,
-    description: 'Réflexion hybride de pointe (Thinking) et excellence en ingénierie de code via la passerelle OpenRouter.',
+    description: 'Raisonnement et ingénierie de code de pointe via la passerelle OpenRouter.',
     pricing: { promptPerM: 3.0, completionPerM: 15.0 },
     capabilitiesDetailed: {
       vision: true,
@@ -696,33 +697,6 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'openrouter/deepseek/deepseek-r1',
-    label: 'DeepSeek R1 (DeepSeek via OpenRouter)',
-    provider: 'openrouter',
-    caps: ['text', 'code', 'reasoning', 'long'],
-    tier: 4,
-    cost: 'cheap',
-    contextWindow: '128K tokens',
-    contextWindowNum: 128000,
-    maxOutputTokens: 8192,
-    speedTps: 70,
-    status: 'available',
-    freeTier: false,
-    openRouterTier: 'paid_model',
-    priorityOrder: 13,
-    description: 'Champion open-weights du raisonnement mathématique et de la chaîne de pensée (CoT) via OpenRouter.',
-    pricing: { promptPerM: 0.55, completionPerM: 2.19 },
-    capabilitiesDetailed: {
-      vision: false,
-      audio: false,
-      video: false,
-      code: true,
-      reasoning: true,
-      toolCalling: true,
-      agent: true,
-    },
-  },
-  {
     id: 'openrouter/deepseek/deepseek-chat',
     label: 'DeepSeek V3 (DeepSeek via OpenRouter)',
     provider: 'openrouter',
@@ -739,33 +713,6 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     priorityOrder: 14,
     description: 'Modèle généraliste ultra-économique pour rédaction et code via OpenRouter.',
     pricing: { promptPerM: 0.14, completionPerM: 0.28 },
-    capabilitiesDetailed: {
-      vision: false,
-      audio: false,
-      video: false,
-      code: true,
-      reasoning: true,
-      toolCalling: true,
-      agent: true,
-    },
-  },
-  {
-    id: 'openrouter/meta-llama/llama-3.3-70b-instruct:free',
-    label: 'Llama 3.3 70B Instruct (Free OpenRouter)',
-    provider: 'openrouter',
-    caps: ['text', 'code', 'reasoning', 'long', 'fast'],
-    tier: 1,
-    cost: 'free',
-    contextWindow: '128K tokens',
-    contextWindowNum: 128000,
-    maxOutputTokens: 8192,
-    speedTps: 130,
-    status: 'available',
-    freeTier: true,
-    openRouterTier: 'free_model',
-    priorityOrder: 15,
-    description: 'Modèle Meta Llama 3.3 70B de référence pour le raisonnement et l’analyse générale. 100% gratuit.',
-    pricing: { promptPerM: 0, completionPerM: 0 },
     capabilitiesDetailed: {
       vision: false,
       audio: false,
@@ -808,8 +755,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
   // 4. GROQ LPU & LOCAL / UTILITAIRE
   // ==========================================
   {
-    id: 'groq/llama-3.3-70b-versatile',
-    label: 'Llama 3.3 70B (Groq LPU Ultra-Rapide)',
+    id: 'groq/openai/gpt-oss-120b',
+    label: 'GPT-OSS 120B (Groq LPU Ultra-Rapide)',
     provider: 'groq',
     caps: ['text', 'code', 'fast', 'reasoning', 'long'],
     tier: 2,
@@ -821,7 +768,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     status: 'available',
     freeTier: true,
     priorityOrder: 17,
-    description: 'Inférence instantanée sur processeurs Groq LPU (> 500 tokens/seconde) avec quota gratuit généreux.',
+    description: 'Modèle ouvert 120B sur Groq LPU (repli n°3 du chat), quota gratuit. Remplace Llama 3.3 70B (retiré par Groq).',
     pricing: { promptPerM: 0.59, completionPerM: 0.79 },
     capabilitiesDetailed: {
       vision: false,
@@ -834,20 +781,20 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'groq/mixtral-8x7b-32768',
-    label: 'Mixtral 8x7B (Groq LPU · 32k Contexte)',
+    id: 'groq/openai/gpt-oss-20b',
+    label: 'GPT-OSS 20B (Groq LPU · Ultra-Rapide)',
     provider: 'groq',
     caps: ['text', 'code', 'fast', 'reasoning'],
     tier: 2,
     cost: 'free',
-    contextWindow: '32K tokens',
-    contextWindowNum: 32000,
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
     maxOutputTokens: 8192,
     speedTps: 450,
     status: 'available',
     freeTier: true,
     priorityOrder: 18,
-    description: 'Mixture-of-Experts 8x7B exécuté sur Groq LPU avec débit élevé et quota gratuit généreux.',
+    description: 'Modèle ouvert 20B sur Groq LPU, très rapide, quota gratuit. Remplace Mixtral 8x7B (décommissionné).',
     pricing: { promptPerM: 0.24, completionPerM: 0.24 },
     capabilitiesDetailed: {
       vision: false,
@@ -890,7 +837,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'agnes/Agnes-3.0-Flash',
+    id: 'agnes/agnes-3.0-flash',
     label: 'Agnes 3.0 Flash (Agnes AI · Raisonnement Avancé)',
     provider: 'agnes',
     caps: ['text', 'code', 'reasoning', 'vision', 'long'],
@@ -907,6 +854,111 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     pricing: { promptPerM: 0.40, completionPerM: 1.20 },
     capabilitiesDetailed: {
       vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'gemini-3-flash-preview',
+    label: 'Gemini 3 Flash Preview (Google Direct · repli Web Studio)',
+    provider: 'gemini',
+    caps: ['text', 'vision', 'pdf', 'long', 'fast', 'code'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '1M tokens',
+    contextWindowNum: 1048576,
+    maxOutputTokens: 8192,
+    speedTps: 200,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 4,
+    description: 'Repli du Web Studio quand gemini-3.5-flash-lite est indisponible.',
+    pricing: { promptPerM: 0.15, completionPerM: 0.6 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'openrouter/openai/gpt-4o-mini',
+    label: 'GPT-4o mini (OpenAI via OpenRouter · repli chat)',
+    provider: 'openrouter',
+    caps: ['text', 'vision', 'fast', 'code'],
+    tier: 1,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 150,
+    status: 'available',
+    freeTier: false,
+    openRouterTier: 'paid_model',
+    priorityOrder: 16,
+    description: 'Repli n°4 du chat (≈ 0,15 $/M tokens), testé OK. Facturé sur le solde OpenRouter.',
+    pricing: { promptPerM: 0.15, completionPerM: 0.6 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'groq/qwen/qwen3.8-27b',
+    label: 'Qwen 3.8 27B (Groq LPU)',
+    provider: 'groq',
+    caps: ['text', 'code', 'fast', 'reasoning'],
+    tier: 2,
+    cost: 'free',
+    contextWindow: '128K tokens',
+    contextWindowNum: 128000,
+    maxOutputTokens: 8192,
+    speedTps: 400,
+    status: 'available',
+    freeTier: true,
+    priorityOrder: 18,
+    description: 'Qwen 3.8 27B sur Groq (testé OK le 25/10/2026).',
+    pricing: { promptPerM: 0.2, completionPerM: 0.6 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
+    id: 'qwen3.8-flash',
+    label: 'Qwen 3.8 Flash (Alibaba DashScope Direct)',
+    provider: 'qwen',
+    caps: ['text', 'code', 'fast', 'reasoning'],
+    tier: 1,
+    cost: 'cheap',
+    contextWindow: '128K tokens',
+    contextWindowNum: 131072,
+    maxOutputTokens: 8192,
+    speedTps: 150,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 18,
+    description: 'Seul modèle Qwen répondant avec la clé actuelle (les autres sont hors quota gratuit).',
+    pricing: { promptPerM: 0.05, completionPerM: 0.4 },
+    capabilitiesDetailed: {
+      vision: false,
       audio: false,
       video: false,
       code: true,
@@ -1041,8 +1093,8 @@ export function filterAndSortModels(
       return spdB - spdA;
     }
     // 'recommended' default: Gemini / top models first, then tier
-    if (a.id === 'gemini-3.8-flash') return -1;
-    if (b.id === 'gemini-3.8-flash') return 1;
+    if (a.id === 'gemini-3.5-flash') return -1;
+    if (b.id === 'gemini-3.5-flash') return 1;
     return (b.tier || 1) - (a.tier || 1);
   });
 
@@ -1050,17 +1102,15 @@ export function filterAndSortModels(
 }
 
 // CUSTOM DYNAMIC MODEL PRIORITY ORDER MANAGEMENT & CONDUCTOR (CHEF D'ORCHESTRE)
-// Hiérarchie de basculement prioritaire : Gemini 3.8 Flash (Direct) > OpenRouter Free > Groq > Mistral
+// Hiérarchie de basculement prioritaire : Gemini 3.5 Flash (Direct) > OpenRouter Free > Groq > Mistral
 // Priorité par défaut : MODÈLES GRATUITS FIABLES uniquement (chat + analyse).
 // Agnes figure en toute fin : secours texte, jamais en bascule ordinaire.
 const DEFAULT_PRIORITY_ORDER = [
-  'gemini-3.8-flash',
-  'gemini-3.1-flash-lite',
-  'groq/llama-3.3-70b-versatile',
-  'openrouter/free',
-  'openrouter/meta-llama/llama-3.3-70b-instruct:free',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'groq/openai/gpt-oss-120b',
   'mistral/codestral-latest',
-  'agnes/agnes-2.5-flash',
+  'agnes/agnes-3.0-flash',
 ];
 
 export interface ChefPreset {
@@ -1076,7 +1126,7 @@ export interface ChefPreset {
 
 export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
   {
-    id: 'gemini-3.8-flash',
+    id: 'gemini-3.5-flash',
     name: 'Gemini 3.8 Flash (Google Direct)',
     provider: 'Google AI Direct',
     badge: 'Chef Vision & 1M Tokens · Gratuit',
@@ -1136,7 +1186,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
     recommendedRole: 'Chef universel auto-adaptatif',
   },
   {
-    id: 'openrouter/anthropic/claude-3.7-sonnet',
+    id: 'openrouter/anthropic/claude-sonnet-4.5',
     name: 'Claude 3.7 Sonnet (via OpenRouter)',
     provider: 'OpenRouter / Anthropic',
     badge: 'Maître Architecte (Thinking)',
@@ -1146,7 +1196,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
     recommendedRole: 'Chef haute précision & architecture logicielle',
   },
   {
-    id: 'openrouter/deepseek/deepseek-r1',
+    id: 'openrouter/deepseek/deepseek-chat',
     name: 'DeepSeek R1 (via OpenRouter)',
     provider: 'OpenRouter / DeepSeek',
     badge: 'Raisonnement Économique',
@@ -1166,7 +1216,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
     recommendedRole: 'Chef de projet & gouvernance',
   },
   {
-    id: 'groq/llama-3.3-70b-versatile',
+    id: 'groq/openai/gpt-oss-120b',
     name: 'Llama 3.3 70B (Groq LPU)',
     provider: 'Groq',
     badge: 'Ultra-Vitesse (Gratuit)',
@@ -1270,7 +1320,7 @@ export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
   // Politique gratuit d'abord : seuls des modèles à palier gratuit sont éligibles
   // automatiquement ; Agnes reste le dernier recours avant le routeur free.
   const getBestAlternativeLead = (): string => {
-    if (hasGroqKey) return 'groq/llama-3.3-70b-versatile';
+    if (hasGroqKey) return 'groq/openai/gpt-oss-120b';
     if (hasOpenRouterKey) return 'openrouter/free';
     if (hasMistralKey) return 'mistral/codestral-latest';
     if (hasAgnesKey) return 'agnes/agnes-2.5-flash';
@@ -1296,7 +1346,7 @@ export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
   }
 
   // Si clé Gemini disponible
-  return 'gemini-3.8-flash';
+  return 'gemini-3.5-flash';
 }
 
 /**
@@ -1350,7 +1400,7 @@ export function getChefFallbackModel(): string {
     const saved = localStorage.getItem('cockpit_chef_fallback_model');
     if (saved && saved.trim()) return saved.trim();
   } catch {}
-  return 'gemini-3.8-flash';
+  return 'gemini-3.5-flash';
 }
 
 export function setChefFallbackModel(modelId: string): void {
@@ -1457,13 +1507,7 @@ export function determineSmartAutoRoute(
   const findProviderForModel = (modelId: string): AIProviderId | string => {
     const spec = catalog.find((m) => m.id === modelId);
     if (spec?.provider) return spec.provider;
-    if (modelId.startsWith('openrouter/')) return 'openrouter';
-    if (modelId.startsWith('groq/')) return 'groq';
-    if (modelId.startsWith('mistral/')) return 'mistral';
-    if (modelId.startsWith('deepseek/')) return 'deepseek';
-    if (modelId.startsWith('anthropic/')) return 'anthropic';
-    if (modelId.includes('gemini')) return 'gemini';
-    return 'openrouter';
+    return inferProviderFromModelId(modelId) ?? 'openrouter';
   };
 
   const leadProvider = findProviderForModel(activeLead);
@@ -1482,18 +1526,18 @@ export function determineSmartAutoRoute(
     if (!isDelegationActive) return activeLead;
     if (preferCode) {
       if (hasMistral) return 'mistral/codestral-2501';
-      if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+      if (hasGroq) return 'groq/openai/gpt-oss-120b';
       if (hasOpenRouter) return 'openrouter/free';
       return activeLead;
     }
     if (preferSpeed) {
-      if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+      if (hasGroq) return 'groq/openai/gpt-oss-120b';
       if (hasOpenRouter) return 'openrouter/free';
       if (hasMistral) return 'mistral/codestral-2501';
       return activeLead;
     }
     // General / balanced
-    if (hasGroq) return 'groq/llama-3.3-70b-versatile';
+    if (hasGroq) return 'groq/openai/gpt-oss-120b';
     if (hasOpenRouter) return 'openrouter/free';
     if (hasMistral) return 'mistral/codestral-2501';
     return activeLead;
@@ -1530,7 +1574,7 @@ export function determineSmartAutoRoute(
       fallbackChain: [
         worker,
         activeLead,
-        'gemini-3.8-flash',
+        'gemini-3.5-flash',
         'openrouter/google/gemma-4-31b-it:free',
         'openrouter/free',
       ].filter((v, i, a) => a.indexOf(v) === i),
@@ -1576,7 +1620,7 @@ export function determineSmartAutoRoute(
 
   // 0. NATURAL HUMAN CONVERSATION / LIVE 3.8
   if (isCasualChat) {
-    const worker = hasGoogle ? 'gemini-3.8-flash' : activeLead;
+    const worker = hasGoogle ? 'gemini-3.5-flash' : activeLead;
     return {
       category: '💬 Dialogue Humain & Voix Live 3.8',
       reason: 'Échange naturel direct avec l\'Orbe Live 3.8. Réponse chaleureuse, empathique et fluide.',
@@ -1589,9 +1633,9 @@ export function determineSmartAutoRoute(
       fallbackChain: [
         worker,
         activeLead,
-        'gemini-3.8-flash',
+        'gemini-3.5-flash',
         'openrouter/free',
-        'groq/llama-3.3-70b-versatile',
+        'groq/openai/gpt-oss-120b',
       ].filter((v, i, a) => a.indexOf(v) === i),
       provider: findProviderForModel(worker),
       detectedCaps: ['text', 'fast'],
@@ -1616,8 +1660,8 @@ export function determineSmartAutoRoute(
         worker,
         activeLead,
         'openrouter/free',
-        'gemini-3.8-flash',
-        'groq/llama-3.3-70b-versatile',
+        'gemini-3.5-flash',
+        'groq/openai/gpt-oss-120b',
       ].filter((v, i, a) => a.indexOf(v) === i),
       provider: findProviderForModel(worker),
       detectedCaps: ['video', 'web', 'fast'],
@@ -1642,8 +1686,8 @@ export function determineSmartAutoRoute(
         worker,
         activeLead,
         'openrouter/free',
-        'gemini-3.8-flash',
-        'groq/llama-3.3-70b-versatile',
+        'gemini-3.5-flash',
+        'groq/openai/gpt-oss-120b',
       ].filter((v, i, a) => a.indexOf(v) === i),
       provider: findProviderForModel(worker),
       detectedCaps: ['audio', 'fast'],
@@ -1667,7 +1711,7 @@ export function determineSmartAutoRoute(
       fallbackChain: [
         worker,
         activeLead,
-        'gemini-3.8-flash',
+        'gemini-3.5-flash',
         'openrouter/free',
       ].filter((v, i, a) => a.indexOf(v) === i),
       provider: findProviderForModel(worker),
@@ -1692,7 +1736,7 @@ export function determineSmartAutoRoute(
       fallbackChain: [
         worker,
         activeLead,
-        'groq/llama-3.3-70b-versatile',
+        'groq/openai/gpt-oss-120b',
         'openrouter/free',
       ].filter((v, i, a) => a.indexOf(v) === i),
       provider: findProviderForModel(worker),
@@ -1717,7 +1761,7 @@ export function determineSmartAutoRoute(
       fallbackChain: [
         worker,
         hasOpenRouter ? 'openrouter/qwen/qwen3.8-27b:free' : null,
-        hasGroq ? 'groq/llama-3.3-70b-versatile' : null,
+        hasGroq ? 'groq/openai/gpt-oss-120b' : null,
         activeLead,
         hasOpenRouter ? 'openrouter/free' : null,
       ].filter((v): v is string => Boolean(v)).filter((v, i, a) => a.indexOf(v) === i),
@@ -1743,10 +1787,10 @@ export function determineSmartAutoRoute(
     estimatedTokensSaved: 1200,
     fallbackChain: [
       worker,
-      hasGroq ? 'groq/llama-3.3-70b-versatile' : null,
+      hasGroq ? 'groq/openai/gpt-oss-120b' : null,
       hasOpenRouter ? 'openrouter/free' : null,
       activeLead,
-      'gemini-3.8-flash',
+      'gemini-3.5-flash',
       hasMistral ? 'mistral/codestral-latest' : null,
     ].filter((v): v is string => Boolean(v)).filter((v, i, a) => a.indexOf(v) === i),
     provider: findProviderForModel(worker),

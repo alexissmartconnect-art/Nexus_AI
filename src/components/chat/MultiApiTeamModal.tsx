@@ -58,7 +58,7 @@ export const MultiApiTeamModal: React.FC<MultiApiTeamModalProps> = ({
     const newMember: ChatTeamMember = {
       id: `member_${Date.now()}`,
       roleName: `Co-pilote IA ${teamMembers.length + 1}`,
-      modelId: 'gemini-3.7-flash',
+      modelId: 'gemini-3.5-flash',
       provider: 'gemini',
       emoji: '🤖',
       systemInstruction: '',

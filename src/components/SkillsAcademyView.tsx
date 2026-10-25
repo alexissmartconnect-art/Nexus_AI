@@ -351,10 +351,10 @@ ${testPrompt}`;
                 <option value="openrouter/free" className="bg-[#121422] text-white">
                   🟢 OpenRouter Free (100% Gratuit)
                 </option>
-                <option value="groq/llama-3.3-70b-versatile" className="bg-[#121422] text-white">
+                <option value="groq/openai/gpt-oss-120b" className="bg-[#121422] text-white">
                   ⚡ Groq Llama 3.3 (Ultra-rapide)
                 </option>
-                <option value="gemini-3.8-flash" className="bg-[#121422] text-white">
+                <option value="gemini-3.5-flash" className="bg-[#121422] text-white">
                   ✨ Gemini 3.8 Flash
                 </option>
                 <option value="openrouter/qwen/qwen3.8-27b:free" className="bg-[#121422] text-white">

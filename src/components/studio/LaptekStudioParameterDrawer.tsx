@@ -36,7 +36,7 @@ export interface StudioParametersState {
 }
 
 export const DEFAULT_STUDIO_PARAMETERS: StudioParametersState = {
-  modelId: 'gemini-3.8-flash',
+  modelId: 'gemini-3.5-flash',
   systemInstruction: 'Tu es un assistant IA expert et rigoureux, spécialisé dans l\'architecture logicielle, la rédaction de précision et l\'analyse technique.',
   temperature: 0.7,
   topP: 0.95,
@@ -108,26 +108,26 @@ export const LaptekStudioParameterDrawer: React.FC<LaptekStudioParameterDrawerPr
 
   // Filter curated models from MASTER_MODELS_CATALOG strictly aligned with the 5 official providers
   const curatedModelIds = [
-    'gemini-3.8-flash',
+    'gemini-3.5-flash',
     'gemini-3.1-pro-preview',
     'gemini-2.0-flash',
     'openrouter/free',
     'openrouter/auto',
-    'openrouter/anthropic/claude-3.7-sonnet',
+    'openrouter/anthropic/claude-sonnet-4.5',
     'openrouter/anthropic/claude-3.5-sonnet',
     'openrouter/openai/gpt-4o',
     'openrouter/openai/o3-mini',
-    'openrouter/deepseek/deepseek-r1',
     'openrouter/deepseek/deepseek-chat',
-    'openrouter/meta-llama/llama-3.3-70b-instruct:free',
+    'openrouter/deepseek/deepseek-chat',
+    'openrouter/free',
     'openrouter/qwen/qwen-2.5-coder-32b-instruct',
     'mistral/mistral-large-latest',
     'mistral/codestral-latest',
     'mistral/ministral-8b-latest',
-    'groq/llama-3.3-70b-versatile',
-    'groq/mixtral-8x7b-32768',
+    'groq/openai/gpt-oss-120b',
+    'groq/openai/gpt-oss-20b',
     'agnes/agnes-2.5-flash',
-    'agnes/Agnes-3.0-Flash',
+    'agnes/agnes-3.0-flash',
   ];
 
   const availableModels: ModelSpec[] = curatedModelIds

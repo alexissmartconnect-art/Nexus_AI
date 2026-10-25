@@ -124,7 +124,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [selectedFilePath, setSelectedFilePath] = useState<string>(() => files[0]?.path || 'index.html');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isZipImportModalOpen, setIsZipImportModalOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('gemini-3.7-flash');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
   const [activeRoleMode, setActiveRoleMode] = useState<'moa_full' | SpecializedAgentRole>('moa_full');
   const [isChatCollapsed, setIsChatCollapsed] = useState(false);
 
@@ -844,10 +844,10 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
                   onChange={(e) => setSelectedModel(e.target.value)}
                   className="bg-white/5 border border-white/10 rounded-lg px-2 py-0.5 text-[11px] text-zinc-300 focus:outline-none"
                 >
-                  <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                  <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash</option>
+                  <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
                   <option value="openrouter/qwen/qwen3.8-27b:free">Qwen 3.8 (Gratuit)</option>
-                  <option value="openrouter/deepseek/deepseek-r1:free">DeepSeek R1 (Gratuit)</option>
+                  <option value="openrouter/deepseek/deepseek-chat:free">DeepSeek Chat (Gratuit)</option>
                 </select>
 
                 <button

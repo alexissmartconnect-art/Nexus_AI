@@ -107,7 +107,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'PC / Motion Design',
     target: 'pc',
     goal: 'Lancer l\'Agent Nova pour générer une animation procédurale de 800 particules en spirale galactique dorée, 8 s, 1080p30, MP4 H.264 avec prévisualisation --preview et inspection ffprobe.',
-    suggestedModel: 'gemini-3.8-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'deep_pipeline',
   },
   {
@@ -115,7 +115,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'PC / Dev',
     target: 'pc',
     goal: 'Analyser une architecture logicielle TypeScript / Node.js, identifier les failles de sécurité et goulots d’étranglement, puis générer le plan de refactoring avec le code corrigé.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'deep_pipeline',
   },
   {
@@ -123,7 +123,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'PC / Recherche',
     target: 'pc',
     goal: 'Mener une recherche approfondie sur le marché des agents IA généralistes (Manus, Devin, Claude Computer Use), synthétiser les modèles de tarification, stacks techniques et avantages compétitifs dans un rapport exécutif.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'self_refining',
   },
   {
@@ -131,7 +131,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'PC / Vidéo IA',
     target: 'pc',
     goal: 'Générer un prompt cinématique ultra-réaliste pour Pinokio (Wan 2.1 / HunyuanVideo) d\'un banc de poissons tropicaux luminescents dans un récif de corail 4K avec réglages optimaux (CFG, Steps, FPS, Motion).',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'express',
   },
   {
@@ -139,7 +139,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'PC / Système',
     target: 'pc',
     goal: 'Écrire et valider un script Python sécurisé pour trier, renommer et nettoyer automatiquement tous les fichiers d\'un dossier de téléchargements selon leur extension et date.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'deep_pipeline',
   },
   // Mobile Centric Templates
@@ -148,7 +148,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'Mobile / Marketing',
     target: 'mobile',
     goal: 'Créer une stratégie de 5 scripts de vidéos courtes (TikTok / Reels / Shorts) au format vertical 9:16 avec hooks percutants, minutage audio et descriptions avec hashtags tendance.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'express',
   },
   {
@@ -156,7 +156,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'Mobile / CRM',
     target: 'mobile',
     goal: 'Concevoir un flux de qualification automatique des prospects avec arbres de décision, templates de messages d\'accueil et déclencheurs d\'alertes commerciales.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'self_refining',
   },
   {
@@ -164,7 +164,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'Mobile / Productivité',
     target: 'mobile',
     goal: 'Extraire les décisions clés, les responsables désignés et la to-do list priorisée d\'une transcription audio de réunion, formatée pour lecture rapide sur smartphone.',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'express',
   },
   {
@@ -172,7 +172,7 @@ const AGENT_SMITH_TEMPLATES: AgentGoalTemplate[] = [
     category: 'Mobile / UI/UX',
     target: 'mobile',
     goal: 'Concevoir la structure complète d\'une application mobile tactile moderne en Tailwind CSS (navigation basse fixe, cartes gestuelles, dark mode haute lisibilité et composants réactifs).',
-    suggestedModel: 'gemini-3.7-flash',
+    suggestedModel: 'gemini-3.5-flash',
     suggestedPipelineMode: 'deep_pipeline',
   },
 ];
@@ -258,7 +258,7 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
 
   // Manus Agent Execution State
   const [missionGoal, setMissionGoal] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.7-flash');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash');
   const [pipelineMode, setPipelineMode] = useState<PipelineMode>('deep_pipeline');
   const [reasoningBudget, setReasoningBudget] = useState<'fast' | 'deep' | 'ultra'>('deep');
   

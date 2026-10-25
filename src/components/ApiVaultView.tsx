@@ -254,8 +254,8 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
             if (!exists) {
               // Automatic switch to a supported default (e.g. Gemini 2.5 flash or Groq 70b)
               const fallback = storedModel.startsWith('groq/')
-                ? 'groq/llama-3.3-70b-versatile'
-                : 'gemini-3.8-flash';
+                ? 'groq/openai/gpt-oss-120b'
+                : 'gemini-3.5-flash';
               localStorage.setItem('orchestrator_selected_model', fallback);
               window.dispatchEvent(new CustomEvent('cockpit-model-switched', { detail: { from: storedModel, to: fallback } }));
               showToast(`ℹ️ Le modèle ${storedModel} n'est plus actif. Bascule automatique vers ${fallback}`);
