@@ -62,7 +62,7 @@ export async function probeProvider(provider: ProviderId, apiKey: string, deps: 
   };
   try {
     const res = await dispatchText(
-      { provider, model, messages: [{ role: 'user', content: 'Réponds par le seul mot : ok' }], maxOutputTokens: 64, temperature: 0 },
+      { provider, model, messages: [{ role: 'user', content: 'Réponds par le seul mot : ok' }], maxOutputTokens: 512, temperature: 0 },
       ctx,
     );
     if (!res.text?.trim()) return { ...base, ok: false, latencyMs: now() - started, kind: 'empty', message: 'Réponse vide.' };
