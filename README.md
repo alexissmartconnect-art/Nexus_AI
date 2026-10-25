@@ -304,8 +304,12 @@ npm test
 ### 6. Compiler pour la production
 ```bash
 npm run build      # client Vite -> dist/ ; serveur Node -> build/server.cjs
-npm start          # NODE_ENV=production node build/server.cjs
+npm start          # production (ACCOUNT_VAULT_SECRET requis, voir « Configuration »)
 ```
+
+> **Mode d'exécution.** Le serveur est en **production par défaut** : sans `NODE_ENV=development` ou `test`,
+> aucun raccourci de développement n'est actif (pas de middleware Vite, pas d'identité non vérifiée, pas de secret de coffre généré).
+> `npm run dev` (via `scripts/dev.mjs`) et `lancer-windows.bat` positionnent `NODE_ENV=development` pour vous.
 
 > `dist/` est la **seule** racine servie au navigateur. Le bundle serveur reste dans
 > `build/` : ni `server.cjs` ni sa source map ne sont donc téléchargeables. Un build
@@ -326,10 +330,29 @@ qu'à son ouverture. Aucun `chunkSizeWarningLimit` n'est posé : le seuil d'aler
 
 **Toutes les clés API et tous les paramètres IA (Routeur, Zéro Rétention, DLP, Budget, Médias) se configurent directement dans l'interface une fois connecté à votre compte personnel.** Chaque compte dispose de son propre coffre chiffré (LocalStorage + Coffre Serveur AES-256-GCM `/api/account/state` + Cloud Firestore).
 
-Les variables `.env` côté serveur sont **100 % facultatives** et ne servent que de clés de secours pour les comptes administrateurs :
+### Modèle multi-utilisateurs « apportez vos clés » (BYOK)
+
+- Chacun se connecte avec **son propre compte Google (Firebase)** et enregistre **ses propres clés**. Le serveur vérifie cryptographiquement le jeton (`x-id-token`, signature RS256) : tout compte vérifié accède aux routes IA/média avec **uniquement ses clés** (coffre chiffré ou clés envoyées par son navigateur).
+- Les clés serveur du `.env` ne servent **jamais** à un compte ordinaire : seuls les administrateurs (`ADMIN_EMAILS`, e-mail vérifié) ou `x-app-key` peuvent les utiliser. Votre crédit n'est donc jamais consommé par un autre utilisateur.
+- Un en-tête ou une clé « de forme plausible » ne suffit plus à passer la barrière `/api/*` : il faut un compte vérifié.
+- Routes réservées à l'administrateur (état ou ressources partagés du serveur) : `/api/python/*`, `/api/proton/*`, `/api/agent/cockpit/*`, `/api/health/system`, `/api/health/providers`, `/api/export/*`, `/api/download/hostinger-zip`.
+- Limite de débit **par compte** (`USER_RATE_LIMIT_MAX`) en plus de la limite par IP : un compte ne peut pas épuiser le quota d'un autre, même derrière la même IP.
 
 | Variable | Description | Obligatoire |
 |---|---|---|
+| `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
+| `ACCOUNT_VAULT_SECRET` | Secret du coffre chiffré par compte (AES-256-GCM, clé dérivée HKDF par compte, nom de fichier HMAC). **Obligatoire en production**, ≥ 24 caractères, aléatoire (`openssl rand -base64 48`). **Ne le changez jamais** : les coffres existants deviendraient illisibles (le serveur répond alors 503 explicite sans rien écraser ; remettre l'ancien secret restaure tout). Jamais déduit de `APP_API_KEY`. Le dossier `.data/accounts` doit être persistant (hors webroot, non servi). | **Prod : obligatoire** |
+| `ADMIN_EMAILS` | E-mails administrateurs supplémentaires (séparés par des virgules ; e-mail Google vérifié exigé). Les règles `firestore.rules` ont leurs propres adresses : à tenir à jour séparément | Optionnel |
+| `APP_API_KEY` | Clé d'application pour **scripts / CI uniquement** (`x-app-key`). Les utilisateurs de l'application n'en ont pas besoin. Sans elle, `/api/*` reste fermé aux anonymes (401) | Optionnel |
+| `USER_RATE_LIMIT_MAX` | Requêtes `/api` par minute et par compte vérifié | Optionnel |
+| `RATE_LIMIT_MAX` | Requêtes `/api` par minute et par IP (×5 toléré pour un compte vérifié, réseaux partagés) | Optionnel |
+| `ALLOWED_ORIGINS` | Origines autorisées à appeler l'API depuis un autre site (CORS fermé par défaut ; WebSocket `/api/live` soumis à la même règle) | Optionnel |
+| `ALLOWED_FRAME_ANCESTORS` | Origines autorisées à intégrer l'app en iframe (défaut : `'self'`) | Optionnel |
+| `WEBHOOK_SECRET` | Secret du webhook du cockpit ; en production, sans lui le webhook répond 503 | Optionnel |
+| `ALLOW_SERVER_KEY_FALLBACK` | Autorise le recours aux clés serveur **pour l'administrateur** (désactivé par défaut en production) | Optionnel |
+| `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `QWEN_API_KEY`, `AGNES_API_KEY` | Clés de secours **réservées à l'administrateur** | Optionnel |
+
+---|---|---|
 | `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
 | `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte. **Obligatoire en production** (503 explicite sinon) ; en dev, secret aléatoire local dans `.data/accounts/.vault-secret` | Prod : obligatoire |
 | `GEMINI_API_KEY` | Clé Google AI Studio de secours (réservée admin) | Optionnel |
@@ -430,9 +453,9 @@ reporte plus de copie). Trois points d'entrée, par ordre de confiance :
 | Chemin | Preuve exigée | Disponible |
 |---|---|---|
 | Clé d'application | `x-app-key` (ou `Authorization: Bearer`) comparé à `APP_API_KEY`, **temps constant** | Partout |
-| Firebase ID Token | **Signature RS256 vérifiée** contre les certificats Google + `iss`/`aud`/`exp` + email dans la liste blanche | Partout |
-| Clé personnelle (BYOK) | Clé de forme plausible (8–600 car., pas de placeholder) **et** route BYOK (IA/média/stream) ; le fournisseur la valide à l'appel. Jamais sur navigation, export, Proton, Python, MCP, cockpit | Routes BYOK |
-| Développement local | `NODE_ENV !== 'production'` (sans `APP_API_KEY`) | Dev seulement |
+| Firebase ID Token (admin) | **Signature RS256 vérifiée** contre les certificats Google + `iss`/`aud`/`exp` + e-mail vérifié dans la liste blanche | Partout |
+| Compte Google vérifié (BYOK) | Même vérification RS256, sans liste blanche : accès aux routes IA/média avec **ses seules clés** ; 403 `ADMIN_ONLY` sur les routes d'administration | Partout |
+| Développement local | `NODE_ENV=development` ou `test` (sans `APP_API_KEY`) | Dev seulement |
 
 Anti‑règressions verrouillées par 16 tests (`npm test` → `tests/serverAuth.test.ts`) :
 
@@ -466,7 +489,8 @@ n'embarque plus jamais de `.map`.
 
 1. **Aucun secret exposé** : Les clés API transitent exclusivement via des routes proxy serveur sécurisées (`/api/*`).
 2. **Fichiers sensibles exclus** : Le fichier `.gitignore` protège systématiquement les fichiers `.env*`, `cookies.txt`, sessions, bases de données et binaires locaux.
-3. **Protection contre le spoofing & injections** : Validation Zod des requêtes, headers Helmet, et limitation de débit IP stricte via `express-rate-limit`.
+3. **Protection contre le spoofing & injections** : validation Zod des requêtes, en-têtes de sécurité (`server/security/headers.ts` : nosniff, anti-clickjacking, HSTS, `Cache-Control: no-store` sur `/api`), CORS fermé, limitation de débit par IP **et par compte**.
+4. **Comptes hermétiques** : identité (`uid`) lue uniquement dans le jeton vérifié (jamais dans le body, la query ou un en-tête libre) ; coffre chiffré par compte ; clés jamais journalisées (`server/security/redact.ts`), jamais renvoyées dans les erreurs ; en production, aucune stack ni chemin serveur dans les réponses. Tests : `tests/hermeticAccounts.test.ts`, `tests/accountVaultIsolation.test.ts`, `tests/securityHardening.test.ts`.
 
 ---
 
