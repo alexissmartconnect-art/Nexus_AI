@@ -11,6 +11,7 @@ import {
   getStoredApiKeysFromStorage,
 } from './pricing';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
+import { applyFreeFirstPolicy, FREE_OPENROUTER_MODEL, isFreeOpenRouterModel } from './freeModelPolicy';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
 import { applyZeroRetentionToPayload, getZeroRetentionHeaders } from './zeroRetention';
@@ -248,6 +249,17 @@ export function withMcpToolsPromptOnce(systemInstruction?: string): string | und
 }
 
 /**
+ * Erreur d'annulation utilisateur (bouton Stop), reconnue par les interfaces
+ * via `err.name === 'AbortError'` pour un arrêt silencieux — pas de bulle
+ * d'erreur « échec de génération » quand c'est l'utilisateur qui a stoppé.
+ */
+export function createUserAbortError(): Error {
+  const err = new Error('Génération interrompue par l’utilisateur');
+  err.name = 'AbortError';
+  return err;
+}
+
+/**
  * Signal d'annulation borné dans le temps, chaîné au signal externe (bouton Stop).
  * Sans cela, un fournisseur qui ne répond pas peut geler le chat plusieurs minutes :
  * chaque tentative hérite désormais d'un délai maximal puis bascule.
@@ -442,10 +454,10 @@ async function callOpenRouter(
   } else {
     if (openRouterModel.startsWith('groq/')) {
       const gRaw = openRouterModel.replace('groq/', '');
-      if (gRaw.includes('llama-3.3-70b') || gRaw.includes('70b')) openRouterModel = 'meta-llama/llama-3.3-70b-instruct';
-      else if (gRaw.includes('llama-3.1-8b') || gRaw.includes('8b')) openRouterModel = 'meta-llama/llama-3.1-8b-instruct';
+      if (gRaw.includes('llama-3.3-70b') || gRaw.includes('70b')) openRouterModel = 'meta-llama/llama-3.3-70b-instruct:free';
+      else if (gRaw.includes('llama-3.1-8b') || gRaw.includes('8b')) openRouterModel = 'meta-llama/llama-3.1-8b-instruct:free';
       else if (gRaw.includes('mixtral')) openRouterModel = 'mistralai/mixtral-8x7b-instruct';
-      else openRouterModel = 'meta-llama/llama-3.3-70b-instruct';
+      else openRouterModel = FREE_OPENROUTER_MODEL;
     } else if (openRouterModel.startsWith('mistral/')) {
       const mRaw = openRouterModel.replace('mistral/', '');
       if (mRaw.includes('small')) openRouterModel = 'mistralai/mistral-small-24b-instruct-2501';
@@ -453,11 +465,11 @@ async function callOpenRouter(
       else if (mRaw.includes('codestral')) openRouterModel = 'mistralai/codestral-2501';
       else openRouterModel = `mistralai/${mRaw}`;
     } else if (!openRouterModel.includes('/')) {
-      if (openRouterModel.includes('gemini')) openRouterModel = 'openrouter/auto';
+      if (openRouterModel.includes('gemini')) openRouterModel = FREE_OPENROUTER_MODEL;
       else if (openRouterModel.includes('claude')) openRouterModel = 'anthropic/claude-sonnet-5.5';
       else if (openRouterModel.includes('gpt')) openRouterModel = 'openai/gpt-6.1-sol';
       else if (openRouterModel.includes('llama')) openRouterModel = 'openrouter/free';
-      else if (openRouterModel.includes('deepseek')) openRouterModel = 'openrouter/auto';
+      else if (openRouterModel.includes('deepseek')) openRouterModel = FREE_OPENROUTER_MODEL;
       else openRouterModel = 'openrouter/free';
     }
 
@@ -475,7 +487,7 @@ async function callOpenRouter(
     } else if (openRouterModel.includes('qwen3-coder') || openRouterModel.includes('qwen-2.5-coder')) {
       openRouterModel = 'qwen/qwen3.8-27b:free';
     } else if (openRouterModel.includes('deepseek-r1') || openRouterModel.includes('deepseek-chat')) {
-      openRouterModel = 'openrouter/auto';
+      openRouterModel = FREE_OPENROUTER_MODEL;
     } else if (openRouterModel.includes('nemotron-3')) {
       openRouterModel = 'nvidia/nemotron-3.5-lightning:free';
     }
@@ -488,17 +500,18 @@ async function callOpenRouter(
         .map((m) => {
           let clean = m.replace(/^(openrouter\/)+/, '').trim();
           if (clean === 'free') clean = 'openrouter/free';
-          if (clean === 'auto') clean = 'openrouter/auto';
-          if (clean.includes('claude-3.7') || clean.includes('claude-3.5-sonnet')) clean = 'anthropic/claude-sonnet-5.5';
-          if (clean.includes('gpt-4o')) clean = 'openai/gpt-6.1-sol';
+          if (clean === 'auto') clean = FREE_OPENROUTER_MODEL;
           if (clean.includes('nemotron-3')) clean = 'nvidia/nemotron-3.5-lightning:free';
           if (clean.includes('qwen3-coder') || clean.includes('qwen-2.5-coder')) clean = 'qwen/qwen3.8-27b:free';
           if (clean.includes('llama-3.3-70b-instruct:free')) clean = 'openrouter/free';
-          if (clean.includes('deepseek-r1')) clean = 'openrouter/auto';
+          if (clean.includes('deepseek-r1')) clean = FREE_OPENROUTER_MODEL;
           return clean;
         })
         .filter(Boolean)
         .filter((m) => m !== openRouterModel)
+        // Chaîne de repli OpenRouter : uniquement des modèles gratuits,
+        // jamais de bascule silencieuse vers un modèle payant.
+        .filter((m) => isFreeOpenRouterModel(m))
         .slice(0, 2)
     : undefined;
 
@@ -1247,7 +1260,7 @@ export async function streamOrchestratedChat(
         firstByte.cleanup();
         return streamOrchestratedChat(
           'openrouter',
-          'openrouter/auto',
+          FREE_OPENROUTER_MODEL,
           messages,
           apiKeys,
           systemInstruction,
@@ -1332,7 +1345,7 @@ export async function streamOrchestratedChat(
         firstByte.cleanup();
         return streamOrchestratedChat(
           'openrouter',
-          'openrouter/auto',
+          FREE_OPENROUTER_MODEL,
           messages,
           apiKeys,
           systemInstruction,
@@ -1387,6 +1400,12 @@ export async function executeOrchestratedChat(
   // tous les exécuteurs en aval lisent ces variables déjà normalisées.
   const webSearch: boolean | undefined = Boolean(webSearchOpt || enableWebSearchOpt) || undefined;
   const enableWebSearch: boolean | undefined = webSearch;
+
+  // Stop déjà demandé avant même de commencer (ex. repli après un flux annulé) :
+  // on ne relance ni routage ni cascade — arrêt immédiat et silencieux.
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
+  }
 
   // Signal « courant » lu par les exécuteurs au moment de l'appel : remplacé à
   // chaque tentative par un signal borné (délai par fournisseur + budget global).
@@ -1976,8 +1995,17 @@ export async function executeOrchestratedChat(
     executor: () => callPollinations(messages, systemInstruction, signal),
   });
 
+  // Politique « gratuits fiables d'abord » : les bascules automatiques ne
+  // tentent que des modèles gratuits ; Agnes passe en secours (juste avant
+  // Pollinations) ; aucun modèle payant n'est essayé en silence. Seul le
+  // modèle explicitement choisi par l'utilisateur (hors mode auto/délégation)
+  // est conservé en tête, même s'il est payant : c'est son choix délibéré.
+  const policyCandidates = applyFreeFirstPolicy(candidates, {
+    preserveFirst: !(isAutoOrUndefined || isLeadWithDelegation),
+  });
+
   // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste ni bloquer Pollinations)
-  const healthyCandidates = filterHealthyCandidates(candidates);
+  const healthyCandidates = filterHealthyCandidates(policyCandidates);
   // « Web Actif » : seuls Gemini (grounding Google) et OpenRouter (plugin web)
   // savent réellement chercher. Ils passent devant pour que la demande web
   // n'aboutisse pas chez un modèle hors-ligne qui refusera de répondre.
@@ -1994,7 +2022,7 @@ export async function executeOrchestratedChat(
 
   for (const candidate of executionCandidates) {
     if (externalSignal?.aborted) {
-      throw new Error('Génération interrompue par l’utilisateur');
+      throw createUserAbortError();
     }
     // Budget temps global : au-delà, on arrête d'empiler les tentatives lentes.
     const elapsedBeforeAttempt = Date.now() - t0;
@@ -2122,6 +2150,12 @@ export async function executeOrchestratedChat(
       attemptIdx++;
       console.warn(`[Orchestrator Failover] Tentative ${attemptIdx} échouée sur ${candidate.provider}: ${msg}. Bascule vers le fournisseur suivant...`);
     }
+  }
+
+  // Si l'utilisateur a stoppé pendant la cascade, l'arrêt prime sur le
+  // rapport d'échecs : arrêt silencieux plutôt qu'une bulle d'erreur.
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
   }
 
   throw new Error(
@@ -2514,6 +2548,10 @@ export async function executeOrchestratedChatParallel(
   opts: OrchestratorOptions
 ): Promise<OrchestratorResult> {
   const { messages, selectedModel, attachments } = opts;
+  // Stop déjà pressé : ne pas servir une réponse (même en cache) après annulation.
+  if (opts.signal?.aborted) {
+    throw createUserAbortError();
+  }
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
 
   // 1. Check cache first (< 10ms) — jamais quand la recherche web est demandée :

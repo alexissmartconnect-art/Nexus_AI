@@ -99,6 +99,7 @@ import { parseUploadedDocument } from '../lib/documentExtractor';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
 import { formatLatencyMs } from '../lib/formatLatency';
+import { GEMINI_VOICES, getStoredLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { AgentExecutionCard } from './AgentExecutionCard';
 import {
   MASTER_MODELS_CATALOG,
@@ -114,6 +115,7 @@ import {
 } from '../lib/pricing';
 import { generateStyledDocumentPDF } from '../lib/pdfGenerator';
 import {
+  createUserAbortError,
   executeOrchestratedChat,
   executeOrchestratedChatParallel,
   streamOrchestratedChat,
@@ -244,13 +246,10 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [orbState, setOrbState] = useState<NexusOrbState>('idle');
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [isOrbBannerOpen, setIsOrbBannerOpen] = useState<boolean>(true);
-  const [selectedVoice, setSelectedVoice] = useState<'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr'>(() => {
-    try {
-      return (localStorage.getItem('nexus_orb_live_voice') as any) || 'Puck';
-    } catch {
-      return 'Puck';
-    }
-  });
+  // Voix unique partagée avec l'orbe vocal (même clé, même défaut) : avant,
+  // le chat démarrait sur « Puck » pendant que l'orbe/serveur utilisaient
+  // « Zephyr » — la voix semblait changer toute seule d'un écran à l'autre.
+  const [selectedVoice, setSelectedVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
   const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('nexus_auto_tts') === 'true';
@@ -314,9 +313,11 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     }
   };
 
-  const handleSelectVoice = (voice: 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr') => {
+  const handleSelectVoice = (voice: LiveVoiceName) => {
     setSelectedVoice(voice);
-    localStorage.setItem('nexus_orb_live_voice', voice);
+    storeLiveVoice(voice);
+    // Applique immédiatement la nouvelle voix aux prochaines lectures.
+    synthRef.current?.setOptions({ voiceName: voice });
   };
 
   const handleToggleAutoTts = () => {
@@ -1691,7 +1692,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       // Chef d'Orchestre Intelligent Dispatch & Worker Delegation:
       // The Conductor (Chef) commands specialized or free worker APIs to write the heavy response,
       // preserving 100% of the Conductor's quota and token pool!
-      const activeChefLead = getOrchestratorLeadModel(apiKeys) || 'openrouter/auto';
+      const activeChefLead = getOrchestratorLeadModel(apiKeys) || 'openrouter/free';
       const isDelegationActive = isChefDelegationModeEnabled();
 
       let dispatchDecision: SmartRouteDecision | undefined = undefined;
@@ -1836,9 +1837,17 @@ Règles :
         }
       }
 
+      // Bouton Stop : si l'utilisateur a interrompu, on ne relance SURTOUT pas
+      // la cascade de repli (c'était elle qui « continuait la conversation »
+      // après le stop, ou affichait une erreur trompeuse).
+      const userAborted = abortControllerRef.current?.signal.aborted === true;
+      if (userAborted && !streamedText.trim()) {
+        throw createUserAbortError();
+      }
+
       // If streaming didn't produce content or was bypassed, run parallel/sequential orchestration
       let result;
-      if (!isStreamSuccessful || !streamedText.trim()) {
+      if (!userAborted && (!isStreamSuccessful || !streamedText.trim())) {
         result = await executeOrchestratedChatParallel({
           messages: updatedMessages,
           selectedModel: effectiveExecutionModel,
@@ -1851,7 +1860,9 @@ Règles :
         });
       } else {
         result = {
-          text: streamedText,
+          text: userAborted && streamedText.trim()
+            ? `${streamedText}\n\n_⏹ Réponse interrompue par l’utilisateur._`
+            : streamedText,
           model: effectiveExecutionModel,
           provider: executionModelSpec.provider as string,
           latency: Date.now() - t0,
@@ -2886,19 +2897,19 @@ ${transcript}`,
                     <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5">
                       <span>Voix Google :</span>
                       <div className="flex items-center gap-1">
-                        {(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'] as const).map((v) => (
+                        {GEMINI_VOICES.map((voice) => (
                           <button
-                            key={v}
+                            key={voice.name}
                             type="button"
-                            onClick={() => handleSelectVoice(v)}
+                            onClick={() => handleSelectVoice(voice.name)}
                             className={`px-1.5 py-0.2 rounded text-[10px] font-semibold transition-all ${
-                              selectedVoice === v
+                              selectedVoice === voice.name
                                 ? 'bg-cyan-500/30 text-cyan-200 border border-cyan-400/50 font-bold'
                                 : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/5'
                             }`}
-                            title={`Sélectionner la voix ${v}`}
+                            title={`${voice.label} — ${voice.description}`}
                           >
-                            {v}
+                            {voice.label}
                           </button>
                         ))}
                       </div>
@@ -3067,23 +3078,19 @@ ${transcript}`,
                       <Volume2 className="h-3.5 w-3.5 text-cyan-400" />
                       Voix Humaine :
                     </span>
-                    {(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const).map((vName) => (
+                    {GEMINI_VOICES.map((voice) => (
                       <button
-                        key={vName}
+                        key={voice.name}
                         type="button"
-                        onClick={() => {
-                          setSelectedVoice(vName);
-                          try {
-                            localStorage.setItem('nexus_orb_live_voice', vName);
-                          } catch {}
-                        }}
+                        onClick={() => handleSelectVoice(voice.name)}
                         className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                          selectedVoice === vName
+                          selectedVoice === voice.name
                             ? 'bg-cyan-500 text-black font-bold shadow-md shadow-cyan-500/30 ring-1 ring-cyan-300'
                             : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white border border-white/5'
                         }`}
+                        title={`${voice.label} — ${voice.description}`}
                       >
-                        {vName}
+                        {voice.label}
                       </button>
                     ))}
                   </div>
@@ -3164,23 +3171,19 @@ ${transcript}`,
                     <Volume2 className="h-3.5 w-3.5 text-cyan-400" />
                     Voix Humaine :
                   </span>
-                  {(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const).map((vName) => (
+                  {GEMINI_VOICES.map((voice) => (
                     <button
-                      key={vName}
+                      key={voice.name}
                       type="button"
-                      onClick={() => {
-                        setSelectedVoice(vName);
-                        try {
-                          localStorage.setItem('nexus_orb_live_voice', vName);
-                        } catch {}
-                      }}
+                      onClick={() => handleSelectVoice(voice.name)}
                       className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
-                        selectedVoice === vName
+                        selectedVoice === voice.name
                           ? 'bg-cyan-500 text-black font-bold shadow-md shadow-cyan-500/30 ring-1 ring-cyan-300'
                           : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white border border-white/5'
                       }`}
+                      title={`${voice.label} — ${voice.description}`}
                     >
-                      {vName}
+                      {voice.label}
                     </button>
                   ))}
                 </div>

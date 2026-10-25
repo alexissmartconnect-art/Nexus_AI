@@ -14,6 +14,7 @@ import { assessRequest, messagesToText, paidProvidersFromEnv, PrivacyRefusalErro
 import { PROVIDER_RETENTION } from './policy';
 import type { AiQuota, PeekDecision, QuotaSource } from './quota';
 import { supportsWebSearch } from './webSearch';
+import { CAPABILITIES } from './capability';
 import * as gemini from './adapters/gemini';
 import * as openrouter from './adapters/openrouter';
 import * as groq from './adapters/groq';
@@ -42,7 +43,7 @@ export const TEXT_PROVIDERS: ProviderId[] = [
 function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
   switch (provider) {
     case 'gemini': return env.AI_MODEL_GEMINI_FLASH || 'gemini-3.8-flash';
-    case 'openrouter': return 'openrouter/auto';
+    case 'openrouter': return 'openrouter/free';
     case 'groq': return env.AI_MODEL_GROQ || 'llama-3.3-70b-versatile';
     case 'mistral': return env.AI_MODEL_MISTRAL || 'mistral-small-latest';
     case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
@@ -51,7 +52,7 @@ function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.
     case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
     case 'agnes': return env.AI_MODEL_AGNES || 'agnes-2.5-flash';
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
-    default: return 'openrouter/auto';
+    default: return 'openrouter/free';
   }
 }
 
@@ -93,10 +94,13 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       ];
     case 'BALANCED':
     default:
+      // Politique gratuit fiable : la cascade par défaut (chat + analyse)
+      // n'utilise que des paliers gratuits. `openrouter/auto` (souvent payant)
+      // est remplacé par le routeur gratuit.
       return [
         { provider: 'gemini', model: geminiFlash },
-        { provider: 'openrouter', model: orAuto },
         { provider: 'groq', model: groqModel },
+        { provider: 'openrouter', model: orFree },
       ];
   }
 }
@@ -250,12 +254,19 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 
   // 3. ORDRE DES CANDIDATS.
   let candidates = candidatesFor(strategy, env);
-  // Si l'utilisateur dispose de clés personnelles pour d'autres fournisseurs (ex. openai, anthropic, deepseek, qwen, agnes, mistral),
-  // les ajouter en candidats de secours s'ils n'y figurent pas encore.
+  // Clés personnelles : seuls les fournisseurs à PALIER GRATUIT rejoignent la
+  // cascade automatique (chat + analyse gratuits uniquement — aucune dépense
+  // silencieuse sur une clé payante). Un fournisseur payant reste utilisable
+  // s'il est explicitement demandé (input.provider/model ci-dessous).
   for (const p of personalProviders as ProviderId[]) {
-    if (TEXT_PROVIDERS.includes(p) && !candidates.some((c) => c.provider === p)) {
+    if (TEXT_PROVIDERS.includes(p) && CAPABILITIES[p]?.freeTier && !candidates.some((c) => c.provider === p)) {
       candidates.push({ provider: p, model: defaultModelFor(p, env) });
     }
+  }
+  // Agnes AI : SECOURS texte uniquement — ajouté en toute fin de cascade quand
+  // une clé est disponible (personnelle ou serveur), jamais en position ordinaire.
+  if ((personalProviders.includes('agnes') || deps.serverKeys?.agnes) && !candidates.some((c) => c.provider === 'agnes')) {
+    candidates.push({ provider: 'agnes', model: defaultModelFor('agnes', env) });
   }
   if (input.provider) {
     const hasPreferred = candidates.some((c) => c.provider === input.provider);
@@ -276,6 +287,16 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = [
       ...candidates.filter((c) => supportsWebSearch(c.provider)),
       ...candidates.filter((c) => !supportsWebSearch(c.provider)),
+    ];
+  }
+
+  // 3c. AGNES = SECOURS : quoi qu'il arrive (ordre personnalisé, recherche web),
+  // Agnes reste en fin de cascade texte — sauf demande explicite d'Agnes.
+  const agnesExplicit = input.provider === 'agnes' || (input.model ? inferProvider(input.model) === 'agnes' : false);
+  if (!agnesExplicit && candidates.some((c) => c.provider === 'agnes')) {
+    candidates = [
+      ...candidates.filter((c) => c.provider !== 'agnes'),
+      ...candidates.filter((c) => c.provider === 'agnes'),
     ];
   }
 

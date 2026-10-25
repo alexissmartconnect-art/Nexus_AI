@@ -10,6 +10,8 @@
  * 6. Instant interruption & mute controls
  */
 
+import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE, type LiveVoiceName } from './liveVoice';
+
 export interface SpeechControllerCallbacks {
   onStart?: () => void;
   onEnd?: () => void;
@@ -18,7 +20,7 @@ export interface SpeechControllerCallbacks {
 }
 
 export interface SpeechSynthesizerOptions {
-  voiceName?: 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+  voiceName?: LiveVoiceName;
   apiKey?: string;
   userEmail?: string;
 }
@@ -26,7 +28,7 @@ export interface SpeechSynthesizerOptions {
 export interface StreamingSpeechSessionOptions {
   lang?: string;
   rate?: number;
-  voiceName?: 'Zephyr' | 'Puck' | 'Charon' | 'Kore' | 'Fenrir';
+  voiceName?: LiveVoiceName;
   apiKey?: string;
   userEmail?: string;
 }
@@ -159,6 +161,15 @@ export class NexusSpeechSynthesizer {
   private streamSessionEnded = false;
   private geminiAvailable = true;
 
+  // Arrêt fiable (bouton Stop) : chaque stop()/nouvelle session invalide les
+  // lectures et récupérations audio encore en vol de la génération précédente.
+  // Sans ce verrou, un fetch TTS qui se terminait APRÈS le stop relançait la voix.
+  private playbackGeneration = 0;
+  private activeFetchControllers = new Set<AbortController>();
+  // Moteur vocal verrouillé pour la réponse en cours : empêche d'alterner
+  // voix Gemini / voix robotique du navigateur d'une phrase à l'autre.
+  private lockedTtsEngine: 'gemini' | 'browser' | null = null;
+
   constructor(callbacks: SpeechControllerCallbacks = {}, options: SpeechSynthesizerOptions = {}) {
     this.callbacks = callbacks;
     this.options = options;
@@ -180,6 +191,9 @@ export class NexusSpeechSynthesizer {
 
   public setOptions(options: Partial<SpeechSynthesizerOptions>) {
     this.options = { ...this.options, ...options };
+    if (options.voiceName !== undefined) {
+      this.options.voiceName = sanitizeLiveVoice(options.voiceName);
+    }
   }
 
   public setMuted(muted: boolean) {
@@ -240,16 +254,17 @@ export class NexusSpeechSynthesizer {
     this.stop();
 
     const mergedOptions: StreamingSpeechSessionOptions = {
-      voiceName: sessionOptions.voiceName || this.options.voiceName || 'Zephyr',
+      voiceName: sanitizeLiveVoice(sessionOptions.voiceName || this.options.voiceName),
       apiKey: sessionOptions.apiKey || this.options.apiKey,
       userEmail: sessionOptions.userEmail || this.options.userEmail,
-      lang: sessionOptions.lang || 'fr-FR',
+      lang: sessionOptions.lang || LIVE_SPEECH_LANGUAGE,
       rate: sessionOptions.rate || 1.05,
     };
 
     this.audioQueue = [];
     this.streamSessionEnded = false;
     this.isProcessingQueue = false;
+    this.lockedTtsEngine = null;
     this.abortController = new AbortController();
 
     const session = new StreamingSpeechSession(this, mergedOptions);
@@ -265,7 +280,8 @@ export class NexusSpeechSynthesizer {
     if (this.isMuted) return;
 
     // Immediately start fetching audio in parallel for zero-gap playback
-    if (this.geminiAvailable) {
+    // (sauf si cette réponse est déjà verrouillée sur la voix du navigateur).
+    if (this.geminiAvailable && this.lockedTtsEngine !== 'browser') {
       chunk.audioBufferPromise = this.fetchPcmAudioBuffer(chunk.text, chunk.options).catch((err) => {
         console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
         return null;
@@ -296,11 +312,20 @@ export class NexusSpeechSynthesizer {
   private async processAudioQueue() {
     if (this.isProcessingQueue || this.isMuted) return;
     this.isProcessingQueue = true;
+    const generation = this.playbackGeneration;
+    const isStale = () => generation !== this.playbackGeneration || this.abortController?.signal.aborted;
 
     try {
       while (this.audioQueue.length > 0) {
         const item = this.audioQueue.shift()!;
-        if (this.abortController?.signal.aborted) break;
+        if (isStale()) break;
+
+        // Réponse déjà verrouillée sur la voix du navigateur : on y reste pour
+        // TOUTES les phrases (une seule voix par réponse, pas d'alternance).
+        if (this.lockedTtsEngine === 'browser') {
+          await this.speakWithBrowserTts(item.text, item.options.lang || LIVE_SPEECH_LANGUAGE, item.options.rate || 1.05);
+          continue;
+        }
 
         let audioBuffer: AudioBuffer | null = null;
 
@@ -310,24 +335,39 @@ export class NexusSpeechSynthesizer {
           audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
         }
 
-        if (this.abortController?.signal.aborted) break;
+        // Un échec isolé (quota transitoire, timeout) ne doit ni changer de voix
+        // ni faire disparaître la phrase : un second essai avec la même voix.
+        if (!audioBuffer && this.geminiAvailable && !isStale()) {
+          audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
+        }
+
+        if (isStale()) break;
 
         if (audioBuffer) {
+          this.lockedTtsEngine = 'gemini';
           // Play via Web Audio PCM with real-time AnalyserNode envelope
           await this.playAudioBuffer(audioBuffer);
+        } else if (this.lockedTtsEngine === null) {
+          // Rien n'a encore été prononcé avec la voix Gemini : bascule complète
+          // et définitive de CETTE réponse vers la voix du navigateur.
+          this.lockedTtsEngine = 'browser';
+          await this.speakWithBrowserTts(item.text, item.options.lang || LIVE_SPEECH_LANGUAGE, item.options.rate || 1.05);
         } else {
-          // Fallback to browser SpeechSynthesis for this sentence
-          await this.speakWithBrowserTts(item.text, item.options.lang || 'fr-FR', item.options.rate || 1.05);
+          // La voix Gemini a déjà commencé cette réponse : mieux vaut sauter
+          // l'audio de cette phrase que de changer de timbre en plein milieu.
+          console.warn('[NexusSpeechSynthesizer] Phrase sans audio (échec TTS répété) — voix conservée, phrase ignorée à l’oral.');
         }
       }
     } catch (err) {
       console.warn('[NexusSpeechSynthesizer] Queue processing notice:', err);
       this.callbacks.onError?.(err);
     } finally {
-      this.isProcessingQueue = false;
-      if (this.streamSessionEnded && this.audioQueue.length === 0) {
-        this.cleanup();
-        this.callbacks.onEnd?.();
+      if (generation === this.playbackGeneration) {
+        this.isProcessingQueue = false;
+        if (this.streamSessionEnded && this.audioQueue.length === 0) {
+          this.cleanup();
+          this.callbacks.onEnd?.();
+        }
       }
     }
   }
@@ -346,6 +386,7 @@ export class NexusSpeechSynthesizer {
     if (!clean) return false;
 
     this.stop();
+    const generation = this.playbackGeneration;
 
     let lang = 'fr-FR';
     let effectiveOptions: StreamingSpeechSessionOptions = { ...this.options };
@@ -362,6 +403,9 @@ export class NexusSpeechSynthesizer {
     try {
       const audioBuffer = await this.fetchPcmAudioBuffer(clean, effectiveOptions);
 
+      // Stop demandé pendant la récupération : ne surtout pas commencer à parler.
+      if (generation !== this.playbackGeneration) return false;
+
       if (audioBuffer) {
         await this.playAudioBuffer(audioBuffer);
         this.cleanup();
@@ -371,6 +415,8 @@ export class NexusSpeechSynthesizer {
     } catch (geminiErr) {
       console.warn('[NexusSpeechSynthesizer] Gemini Neural TTS notice, switching to browser TTS:', geminiErr);
     }
+
+    if (generation !== this.playbackGeneration) return false;
 
     // 2. Fallback to Browser Speech Synthesis
     const ok = await this.speakWithBrowserTts(clean, lang, rate);
@@ -397,6 +443,8 @@ export class NexusSpeechSynthesizer {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
+    // Enregistré pour que stop() annule aussi les récupérations en vol.
+    this.activeFetchControllers.add(controller);
 
     try {
       const res = await fetch('/api/gemini/tts', {
@@ -404,14 +452,13 @@ export class NexusSpeechSynthesizer {
         headers,
         body: JSON.stringify({
           text: text.slice(0, 1500),
-          voiceName: options.voiceName || this.options.voiceName || 'Zephyr',
+          voiceName: sanitizeLiveVoice(options.voiceName || this.options.voiceName),
+          languageCode: options.lang || LIVE_SPEECH_LANGUAGE,
           apiKey: options.apiKey || this.options.apiKey,
           userEmail: options.userEmail || this.options.userEmail,
         }),
         signal: controller.signal,
       });
-
-      clearTimeout(timeout);
 
       if (!res.ok) {
         return null;
@@ -424,8 +471,10 @@ export class NexusSpeechSynthesizer {
 
       return this.decodePcmBase64ToAudioBuffer(data.audio);
     } catch (fetchErr) {
-      clearTimeout(timeout);
       return null;
+    } finally {
+      clearTimeout(timeout);
+      this.activeFetchControllers.delete(controller);
     }
   }
 
@@ -628,6 +677,14 @@ export class NexusSpeechSynthesizer {
    * Instantly stops audio playback, cancels in-flight network requests, and resets state.
    */
   public stop() {
+    // Invalide immédiatement toute lecture/récupération en vol : après cet
+    // incrément, plus aucun son de la génération précédente ne peut démarrer.
+    this.playbackGeneration += 1;
+    this.activeFetchControllers.forEach((controller) => {
+      try { controller.abort(); } catch {}
+    });
+    this.activeFetchControllers.clear();
+
     if (this.currentStreamSession) {
       this.currentStreamSession.abort();
       this.currentStreamSession = null;
@@ -641,6 +698,7 @@ export class NexusSpeechSynthesizer {
     this.audioQueue = [];
     this.streamSessionEnded = false;
     this.isProcessingQueue = false;
+    this.lockedTtsEngine = null;
 
     if (this.currentSource) {
       try {

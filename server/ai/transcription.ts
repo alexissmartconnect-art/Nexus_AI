@@ -81,14 +81,13 @@ export async function transcribeAudioWithFallbacks(input: {
     }
   }
 
-  // 2) Repli Whisper compatible : Groq (gratuit) puis OpenAI.
+  // 2) Repli Whisper compatible : Groq uniquement (palier gratuit).
+  // Politique gratuit : Whisper OpenAI (payant à la minute) n'est plus tenté
+  // automatiquement pour l'analyse/transcription.
   const audioBuffer = Buffer.from(base64Data, 'base64');
-  const whisperCandidates: Array<{ provider: 'groq' | 'openai'; baseUrl: string; models: string[] }> = [];
+  const whisperCandidates: Array<{ provider: 'groq'; baseUrl: string; models: string[] }> = [];
   if (providerKeys.groq) {
     whisperCandidates.push({ provider: 'groq', baseUrl: 'https://api.groq.com/openai/v1', models: ['whisper-large-v3-turbo', 'whisper-large-v3'] });
-  }
-  if (providerKeys.openai) {
-    whisperCandidates.push({ provider: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['whisper-1'] });
   }
   for (const candidate of whisperCandidates) {
     for (const model of candidate.models) {
@@ -122,12 +121,12 @@ export async function transcribeAudioWithFallbacks(input: {
   }
 
   // 3) Aucun fournisseur n’a pu transcrire : erreur honnête et actionnable.
-  if (!providerKeys.gemini && !providerKeys.groq && !providerKeys.openai) {
+  if (!providerKeys.gemini && !providerKeys.groq) {
     return {
       status: 400,
       body: {
         ok: false,
-        error: 'Aucune clé de transcription configurée (Gemini, Groq ou OpenAI).',
+        error: 'Aucune clé de transcription gratuite configurée (Gemini ou Groq).',
         code: 'MISSING_TRANSCRIPTION_KEY',
         hint: 'Micro 100 % gratuit : sur Google Chrome ou Microsoft Edge, la reconnaissance vocale intégrée au navigateur fonctionne sans aucune clé. Sinon, ajoutez une clé Groq gratuite (console.groq.com) ou une clé Gemini gratuite (AI Studio) dans le Coffre API.',
         actionUrl: GROQ_CONSOLE_URL,

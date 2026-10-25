@@ -39,7 +39,8 @@ import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
 import { ModelSelectorModal } from './ModelSelectorModal';
 import { Conversation, Message, ApiKeyRecord } from '../types';
-import { streamOrchestratedChat, executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { createUserAbortError, streamOrchestratedChat, executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { getStoredLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { getOrchestratorLeadModel, MASTER_MODELS_CATALOG } from '../lib/pricing';
 import { getCacheStats } from '../lib/semanticCache';
 import { useTaskTracker } from '../context/TaskActivityContext';
@@ -154,13 +155,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
     }
   });
 
-  const [liveVoice, setLiveVoice] = useState<string>(() => {
-    try {
-      return localStorage.getItem('nexus_orb_live_voice') || 'Zephyr';
-    } catch {
-      return 'Zephyr';
-    }
-  });
+  const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
 
   // Dedicated AI Thinking State & Cognitive Pipeline
   const [thinkingDuration, setThinkingDuration] = useState<number>(0);
@@ -304,7 +299,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         },
       },
       {
-        voiceName: (liveVoice as any) || 'Zephyr',
+        voiceName: liveVoice,
         apiKey: geminiKey,
         userEmail: userEmail || undefined,
       }
@@ -469,6 +464,9 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
       // 2. Prepare Abort Controller & Switch to Thinking
       abortControllerRef.current = new AbortController();
+      // Capture locale : le Stop met le ref à null ; tout le reste de la
+      // requête doit lire ce contrôleur-ci (sinon repli relancé après arrêt).
+      const queryController = abortControllerRef.current;
       dispatchOrbAction({ type: 'START_THINKING' });
       startThinkingTimer();
 
@@ -476,7 +474,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
 
       const activeExecutionModel = (rawModel.includes('gemini') && !hasGoogle && hasOpenRouter)
-        ? 'openrouter/auto'
+        ? 'openrouter/free'
         : rawModel;
 
       try {
@@ -516,7 +514,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
             (errStr) => {
               console.warn('[NexusOrbHome] Stream warning:', errStr);
             },
-            abortControllerRef.current.signal,
+            queryController.signal,
             userEmail
           );
 
@@ -524,11 +522,20 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
             await streamTtsSession.endStream();
           }
         } catch (streamErr: any) {
-          console.warn('[NexusOrbHome] Flux SSE interrompu ou indisponible, repli sur orchestrateur direct :', streamErr?.message);
           if (streamTtsSession) {
             streamTtsSession.abort();
             streamTtsSession = null;
           }
+          // Stop pressé pendant le flux : arrêt net, aucun repli relancé.
+          if (queryController.signal.aborted) {
+            throw createUserAbortError();
+          }
+          console.warn('[NexusOrbHome] Flux SSE interrompu ou indisponible, repli sur orchestrateur direct :', streamErr?.message);
+        }
+
+        if (queryController.signal.aborted) {
+          streamTtsSession?.abort();
+          throw createUserAbortError();
         }
 
         // Si le flux direct n'a rien produit, tenter l'orchestration complète avec cascade
@@ -540,17 +547,22 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
             systemInstruction:
               conversation.systemPrompt ||
               "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
-            signal: abortControllerRef.current.signal,
+            signal: queryController.signal,
             userEmail,
           });
           replyText = directResult?.text?.trim() || '';
 
-          if (isVoiceOutputEnabled && speechSynthesizerRef.current && replyText) {
+          if (!queryController.signal.aborted && isVoiceOutputEnabled && speechSynthesizerRef.current && replyText) {
             const spokenText = extractSpokenAssistantResponse(replyText);
             if (spokenText) {
               speechSynthesizerRef.current.speak(spokenText);
             }
           }
+        }
+
+        // Réponse annulée par le Stop : ni parlée ni ajoutée à la conversation.
+        if (queryController.signal.aborted) {
+          throw createUserAbortError();
         }
 
         stopThinkingTimer();
@@ -1163,7 +1175,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       <ModelSelectorModal
         isOpen={isModelSelectorOpen}
         onClose={() => setIsModelSelectorOpen(false)}
-        selectedModelId={selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/auto'}
+        selectedModelId={selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/free'}
         onSelectModel={(modelId) => {
           if (onSelectModel) {
             onSelectModel(modelId);
