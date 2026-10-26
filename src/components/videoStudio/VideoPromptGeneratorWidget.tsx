@@ -19,6 +19,7 @@ import { H3CameraType, H3_CAMERA_TYPES } from '../../lib/promptStructures';
 import { AspectRatio, VideoEngine, buildVideoPrompt } from '../../lib/videoPromptBuilder';
 import { Fl2vaGenerateResult, generateFl2vaPrompt } from '../../lib/fl2vaGenerate';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
+import { StoryWindowsPanel } from './StoryWindowsPanel';
 
 interface VideoPromptGeneratorWidgetProps {
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
@@ -62,6 +63,8 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [aiResult, setAiResult] = useState<Fl2vaGenerateResult | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [h3Mode, setH3Mode] = useState<'scene' | 'story'>('scene');
+  const storyMode = engine === 'minimax_h3' && h3Mode === 'story';
 
   const handleFormalise = async () => {
     setAiBusy(true);
@@ -251,6 +254,19 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
       </div>
 
       {engine === 'minimax_h3' && (
+        <div role="tablist" className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/40 border border-white/10 text-xs">
+          <button role="tab" aria-selected={h3Mode === 'scene'} onClick={() => setH3Mode('scene')} className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${h3Mode === 'scene' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'}`}>
+            Scène unique
+          </button>
+          <button role="tab" aria-selected={h3Mode === 'story'} onClick={() => setH3Mode('story')} className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${h3Mode === 'story' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'}`}>
+            Histoire → fenêtres
+          </button>
+        </div>
+      )}
+
+      {storyMode && <StoryWindowsPanel apiKeys={apiKeys} defaultModel={defaultModel} />}
+
+      {engine === 'minimax_h3' && !storyMode && (
         <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
           <label className="font-semibold text-amber-200 flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5" />
@@ -307,6 +323,8 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         </div>
       )}
 
+      {!storyMode && (
+      <>
       {/* Quick Scenario Presets */}
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-zinc-400 flex items-center gap-1.5">
@@ -497,6 +515,8 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
           <p className="text-[11px] text-emerald-300">✅ Structure vérifiée (format officiel du moteur).</p>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

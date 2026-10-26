@@ -1,4 +1,5 @@
 import type { PromptItem } from '../types';
+import { STORY_METHOD_RULES } from '../lib/storyToWindowsPrompt';
 import {
   FL2VA_FORMAT_RULES,
   KLING_FORMAT_RULES,
@@ -53,7 +54,13 @@ Texte lisible à l'écran éventuel (ou "aucun") : [TEXTE À L'ÉCRAN]
 
 Livre uniquement le prompt final dans UN seul bloc de code (le contenu du bloc est le texte brut, rien d'autre), puis une ligne "Réglages : durée, ratio". Le nom "Video-01" désigne l'ancien modèle MiniMax : il ne s'applique pas à H3. Mes répliques et textes à l'écran sont recopiés mot pour mot.
 
-${FL2VA_FORMAT_RULES}`,
+SI JE TE DONNE UNE HISTOIRE, UN SCRIPT, UNE IDÉE OU UN ÉPISODE (au lieu d'une seule scène), applique le MODE HISTOIRE → FENÊTRES ci-dessous : une SÉRIE de prompts indépendants, un bloc de code par fenêtre, chacun au formalisme FL2VA.
+Mon histoire : [HISTOIRE]
+Nombre de fenêtres et durée cible (ou "auto", 12 s par défaut) : [NOMBRE ET DURÉE]
+
+${FL2VA_FORMAT_RULES}
+
+${STORY_METHOD_RULES}`,
   },
   {
     id: 'p_krea2_realtime',

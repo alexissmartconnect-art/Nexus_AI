@@ -650,6 +650,8 @@ export function fl2vaLanguageName(input: string): string {
 }
 
 const squash = (s: string) => (s || '').replace(/\s+/g, ' ').trim();
+/** « N/A » est une valeur valide de non_diegetic_music (scène sans musique). */
+export const MUSIC_NA = /^N\/A\.?$/i;
 /** Phrase terminée par . ! ? ou … (jamais de double ponctuation). */
 const endSentence = (s: string) => {
   const t = squash(s).replace(/[\s,;:]+$/, '');
@@ -724,7 +726,7 @@ export function composeFl2vaPrompt(spec: Fl2vaSpec): string {
     const closing = i === lastIdx ? (spec.shots.length === 1 ? FL2VA_ONE_SCENE : FL2VA_LAST_SHOT_END) : FL2VA_CUT;
     blocks.push(`${endSentence(shot.ending)} ${closing}`);
   });
-  blocks.push('overall_soundscape', endSentence(spec.soundscape), 'non_diegetic_music', endSentence(spec.music));
+  blocks.push('overall_soundscape', endSentence(spec.soundscape), 'non_diegetic_music', MUSIC_NA.test(spec.music.trim()) ? 'N/A' : endSentence(spec.music));
   return blocks.join('\n\n');
 }
 
@@ -733,6 +735,8 @@ export function composeFl2vaPrompt(spec: Fl2vaSpec): string {
 export interface Fl2vaParseOptions {
   /** Une image de référence (<Picture 1>) accompagne la demande. */
   hasReference?: boolean;
+  /** Nombre maximal de sujets référencés par une image (les suivants sont définis par le texte). Défaut : tous. */
+  maxReferences?: number;
   /** Langue forcée des répliques (nom FR/EN/code). */
   language?: string;
   /** false : aucune réplique ni phrase de voix. */
@@ -764,7 +768,7 @@ export function parseFl2vaSpec(raw: unknown, opts: Fl2vaParseOptions = {}): { sp
     if (appearance.length < 40) errors.push(`subjects[${i}].appearance trop court (description physique et vêtements détaillée, ≥ 40 caractères).`);
     const g = str(s.gender).toLowerCase();
     const o = str(s.speaks ?? s.organ).toLowerCase();
-    const hasReference = !!opts.hasReference && refs === i;
+    const hasReference = !!opts.hasReference && refs === i && refs < (opts.maxReferences ?? Infinity);
     if (hasReference) refs += 1;
     subjects.push({
       name, appearance,
@@ -829,7 +833,7 @@ export function parseFl2vaSpec(raw: unknown, opts: Fl2vaParseOptions = {}): { sp
   const music = str(raw.music);
   if (globalStyle.length < 10) errors.push('globalStyle manquant (genre, éclairage cinématographique, animation expressive, synchro labiale précise).');
   if (soundscape.length < 30) errors.push('soundscape manquant (ambiances, bruitages synchronisés, voix prépondérante, intelligible et synchronisée).');
-  if (music.length < 20) errors.push('music manquant (thème, évolution, coupure ou sting).');
+  if (music.length < 20 && !MUSIC_NA.test(music)) errors.push('music manquant (thème, évolution, coupure ou sting, ou « N/A »).');
   if (errors.length) throw new Error(errors.slice(0, 8).join(' ; '));
   if (withDialogue && !shots.some((s) => s.beats.some((b) => 'dialogue' in b))) warnings.push('Aucune réplique : la scène sera muette côté dialogue.');
   return { spec: { globalStyle, subjects, shots, soundscape, music }, warnings };
@@ -956,7 +960,7 @@ export function validateFl2vaPrompt(text: string, opts: Fl2vaCheckOptions = {}):
     errors.push('Fin attendue : « overall_soundscape » (titre seul) + paragraphe, puis « non_diegetic_music » (titre seul) + paragraphe, dans cet ordre.');
   } else {
     if (sections[1].length < 30 || /\n/.test(sections[1])) errors.push('overall_soundscape : un seul paragraphe (ambiances, bruitages, voix).');
-    if (sections[3].length < 20 || /\n/.test(sections[3])) errors.push('non_diegetic_music : un seul paragraphe (thème, évolution, coupure).');
+    if ((sections[3].length < 20 && !MUSIC_NA.test(sections[3])) || /\n/.test(sections[3])) errors.push('non_diegetic_music : un seul paragraphe (thème, évolution, coupure) ou « N/A ».');
     if (dialogues && !/\bvoice\b/i.test(sections[1])) warnings.push('overall_soundscape : mentionner la voix (prépondérante, intelligible, synchronisée).');
   }
   return finish(errors, warnings);
