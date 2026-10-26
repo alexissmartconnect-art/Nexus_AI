@@ -27,6 +27,7 @@ import {
   X,
   Check,
   ArrowRight,
+  MoreHorizontal,
 } from 'lucide-react';
 import { WebProjectFile, ConsoleLogEntry } from './webStudioTypes';
 import { VisualCorrectionModal } from './VisualCorrectionModal';
@@ -73,6 +74,7 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
   const [isConsoleOpen, setIsConsoleOpen] = useState<boolean>(false);
   const [consoleLogs, setConsoleLogs] = useState<ConsoleLogEntry[]>([]);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState<boolean>(false);
 
   // Visual Live Inspector Controller
   const [internalInspectorActive, setInternalInspectorActive] = useState<boolean>(false);
@@ -623,256 +625,133 @@ html, body {
         isFullscreen ? 'fixed inset-0 z-[99999] rounded-none w-screen h-screen' : ''
       }`}
     >
-      {/* Top Browser Chrome */}
-      <div className="flex flex-wrap items-center justify-between px-3.5 py-2.5 bg-[#0e111d] border-b border-white/10 shrink-0 gap-2">
-        {/* Left: Window Traffic Dots, History Buttons & Device Pickers */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 pr-2 border-r border-white/10">
-            <span className="h-3 w-3 rounded-full bg-red-500/80 hover:opacity-100 transition-opacity"></span>
-            <span className="h-3 w-3 rounded-full bg-amber-500/80 hover:opacity-100 transition-opacity"></span>
-            <span className="h-3 w-3 rounded-full bg-emerald-500/80 hover:opacity-100 transition-opacity"></span>
-          </div>
-
-          {/* Back / Forward Buttons */}
-          <div className="flex items-center gap-1">
-            <button
-              onClick={handleBack}
-              disabled={historyIndex <= 0}
-              className="p-1 rounded-lg text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:text-zinc-400 cursor-pointer transition-colors"
-              title="Page précédente"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              onClick={handleForward}
-              disabled={historyIndex >= navHistory.length - 1}
-              className="p-1 rounded-lg text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:text-zinc-400 cursor-pointer transition-colors"
-              title="Page suivante"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          {/* Device switch tabs */}
-          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-white/5 border border-white/10">
-            <button
-              onClick={() => setDeviceMode('desktop')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                deviceMode === 'desktop'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="Aperçu Bureau Fluide (100%)"
-            >
-              <Monitor className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Desktop</span>
-            </button>
-
-            <button
-              onClick={() => setDeviceMode('laptop')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                deviceMode === 'laptop'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="Aperçu Ordinateur Portable (1200px)"
-            >
-              <Laptop className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Laptop</span>
-            </button>
-
-            <button
-              onClick={() => setDeviceMode('tablet')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                deviceMode === 'tablet'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="Aperçu Tablette (768px)"
-            >
-              <Tablet className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Tablette</span>
-            </button>
-
-            <button
-              onClick={() => setDeviceMode('mobile')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                deviceMode === 'mobile'
-                  ? 'bg-amber-500 text-black shadow-md'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="Aperçu Mobile Smartphone (375px)"
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Mobile</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Center: Live Address Bar & Page Selector */}
-        <div className="flex-1 max-w-md hidden md:flex items-center justify-between px-3 py-1 rounded-xl bg-black/40 border border-white/10 text-xs font-mono text-zinc-400 min-w-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-            <span className="text-zinc-500 shrink-0">https://</span>
-            {htmlFiles.length > 1 ? (
-              <select
-                value={currentPagePath}
-                onChange={(e) => navigateToPage(e.target.value)}
-                className="bg-transparent text-amber-300 font-semibold focus:outline-none cursor-pointer text-xs truncate max-w-[200px]"
+      {/* Barre simple : appareils, rechargement, menu d'outils */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0e111d] px-3 py-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-white/5 p-0.5" role="group" aria-label="Taille de l'aperçu">
+            {([
+              ['desktop', Monitor, 'Ordinateur'],
+              ['tablet', Tablet, 'Tablette'],
+              ['mobile', Smartphone, 'Mobile'],
+            ] as const).map(([mode, Icon, label]) => (
+              <button
+                key={mode}
+                onClick={() => setDeviceMode(mode)}
+                aria-pressed={deviceMode === mode}
+                className={`inline-flex h-7 w-8 items-center justify-center rounded-md transition cursor-pointer ${
+                  deviceMode === mode ? 'bg-violet-600 text-white' : 'text-zinc-400 hover:text-white'
+                }`}
+                title={label}
+                aria-label={label}
               >
-                {htmlFiles.map((hf) => (
-                  <option key={hf.path} value={hf.path} className="bg-slate-900 text-white">
-                    studio-live.local/{hf.path}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="text-zinc-200 truncate" title={`studio-live.local/${currentPagePath}`}>
-                studio-live.local/{currentPagePath}
-              </span>
-            )}
+                <Icon className="h-4 w-4" />
+              </button>
+            ))}
           </div>
-          <span className="text-[10px] text-amber-400 font-sans font-bold uppercase tracking-wider bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20 shrink-0 ml-2">
-            Direct DOM
-          </span>
+
+          {navHistory.length > 1 && (
+            <div className="flex items-center">
+              <button onClick={handleBack} disabled={historyIndex <= 0} className="p-1 rounded-lg text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Page précédente" aria-label="Page précédente">
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button onClick={handleForward} disabled={historyIndex >= navHistory.length - 1} className="p-1 rounded-lg text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Page suivante" aria-label="Page suivante">
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {htmlFiles.length > 1 && (
+            <select
+              value={currentPagePath}
+              onChange={(e) => navigateToPage(e.target.value)}
+              aria-label="Page affichée"
+              className="max-w-[180px] truncate rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-zinc-200 focus:outline-none"
+            >
+              {htmlFiles.map((hf) => (
+                <option key={hf.path} value={hf.path} className="bg-slate-900 text-white">
+                  {hf.path}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
-        {/* Right: Actions & Tools */}
-        <div className="flex items-center gap-1.5">
-          {/* Zoom controls */}
-          <div className="hidden lg:flex items-center gap-1 px-1.5 py-0.5 rounded-xl bg-white/5 border border-white/10 text-xs">
-            <button
-              onClick={() => setZoomLevel((z) => Math.max(50, z - 10))}
-              className="p-1 text-zinc-400 hover:text-white cursor-pointer"
-              title="Dézoomer"
-            >
-              <ZoomOut className="h-3 w-3" />
-            </button>
-            <span className="font-mono text-[11px] text-zinc-300 w-9 text-center">{zoomLevel}%</span>
-            <button
-              onClick={() => setZoomLevel((z) => Math.min(150, z + 10))}
-              className="p-1 text-zinc-400 hover:text-white cursor-pointer"
-              title="Zoomer"
-            >
-              <ZoomIn className="h-3 w-3" />
-            </button>
-          </div>
-
-          {/* Refresh button */}
+        <div className="flex items-center gap-1">
+          {effectiveInspectorActive && (
+            <span className="mr-1 inline-flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+              <Crosshair className="h-3 w-3" /> Sélection active
+            </span>
+          )}
           <button
             onClick={handleHardRefresh}
-            className={`p-1.5 rounded-xl border border-white/10 bg-white/5 text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer ${
-              isRefreshing ? 'animate-spin text-amber-400' : ''
-            }`}
-            title="Recharger le bac à sable"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white cursor-pointer ${isRefreshing ? 'animate-spin' : ''}`}
+            title="Recharger l'aperçu"
+            aria-label="Recharger l'aperçu"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-4 w-4" />
           </button>
 
-          {/* Visual Live Inspector Button */}
-          <button
-            type="button"
-            onClick={() => handleToggleInspector(!effectiveInspectorActive)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all shadow-md cursor-pointer ${
-              effectiveInspectorActive
-                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-black border-amber-300 ring-2 ring-amber-400/40 shadow-amber-500/20'
-                : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 hover:text-white'
-            }`}
-            title="Activer l'Inspecteur Visuel Live (cliquez sur n'importe quel élément pour le cibler dans le Chat)"
-          >
-            <Crosshair className={`h-3.5 w-3.5 ${effectiveInspectorActive ? 'animate-pulse' : ''}`} />
-            <span>{effectiveInspectorActive ? 'Inspecteur Actif' : 'Inspecter'}</span>
-            {effectiveInspectorActive && (
-              <span className="h-2 w-2 rounded-full bg-black animate-ping" />
+          <div className="relative">
+            <button
+              onClick={() => setIsToolsMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={isToolsMenuOpen}
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white cursor-pointer"
+              title="Outils de l'aperçu"
+              aria-label="Outils de l'aperçu"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              {consoleLogs.some((l) => l.type === 'error') && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-rose-500" />}
+            </button>
+            {isToolsMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsToolsMenuOpen(false)} />
+                <div role="menu" className="absolute right-0 top-9 z-50 w-72 rounded-xl border border-white/15 bg-[#12131e] p-1.5 shadow-2xl">
+                  <button role="menuitem" onClick={() => { handleToggleInspector(!effectiveInspectorActive); setIsToolsMenuOpen(false); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
+                    <Crosshair className="mt-0.5 h-4 w-4 text-violet-300" />
+                    <span><span className="block text-xs font-semibold text-white">{effectiveInspectorActive ? 'Arrêter la sélection' : 'Choisir un élément à modifier'}</span><span className="block text-[11px] text-zinc-400">Clique sur une partie du site pour la cibler dans le chat.</span></span>
+                  </button>
+                  <button role="menuitem" disabled={isCapturingSnapshot} onClick={() => { setIsToolsMenuOpen(false); handleCaptureVisualInspection(); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 disabled:opacity-50 cursor-pointer">
+                    {isCapturingSnapshot ? <Loader2 className="mt-0.5 h-4 w-4 animate-spin text-violet-300" /> : <Eye className="mt-0.5 h-4 w-4 text-violet-300" />}
+                    <span><span className="block text-xs font-semibold text-white">Vérifier le rendu et corriger</span><span className="block text-[11px] text-zinc-400">L'IA regarde la page et propose des corrections (Vision IA).</span></span>
+                  </button>
+                  <button role="menuitem" onClick={() => { setIsConsoleOpen((v) => !v); setIsToolsMenuOpen(false); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
+                    <Terminal className="mt-0.5 h-4 w-4 text-violet-300" />
+                    <span><span className="block text-xs font-semibold text-white">Messages d'erreur (console){consoleLogs.length > 0 ? ` · ${consoleLogs.length}` : ''}</span><span className="block text-[11px] text-zinc-400">Voir ce que le navigateur signale sur la page.</span></span>
+                  </button>
+                  <button role="menuitem" onClick={() => { setIsToolsMenuOpen(false); handleOpenNewTab(); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
+                    <ExternalLink className="mt-0.5 h-4 w-4 text-violet-300" />
+                    <span><span className="block text-xs font-semibold text-white">Ouvrir dans un nouvel onglet</span><span className="block text-[11px] text-zinc-400">Le site seul, sans le studio.</span></span>
+                  </button>
+                  <button role="menuitem" onClick={() => { setIsFullscreen((v) => !v); setIsToolsMenuOpen(false); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
+                    {isFullscreen ? <Minimize2 className="mt-0.5 h-4 w-4 text-violet-300" /> : <Maximize2 className="mt-0.5 h-4 w-4 text-violet-300" />}
+                    <span><span className="block text-xs font-semibold text-white">{isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}</span><span className="block text-[11px] text-zinc-400">Échap pour revenir.</span></span>
+                  </button>
+                  <div className="mt-1 flex items-center justify-between border-t border-white/10 px-2.5 pb-1 pt-2 text-xs text-zinc-300">
+                    <span>Zoom</span>
+                    <span className="flex items-center gap-1">
+                      <button onClick={() => setZoomLevel((z) => Math.max(50, z - 10))} className="rounded p-1 hover:bg-white/10 cursor-pointer" aria-label="Dézoomer"><ZoomOut className="h-3.5 w-3.5" /></button>
+                      <span className="w-10 text-center font-mono text-[11px]">{zoomLevel}%</span>
+                      <button onClick={() => setZoomLevel((z) => Math.min(150, z + 10))} className="rounded p-1 hover:bg-white/10 cursor-pointer" aria-label="Zoomer"><ZoomIn className="h-3.5 w-3.5" /></button>
+                    </span>
+                  </div>
+                </div>
+              </>
             )}
-          </button>
-
-          {/* Vision IA & Auto-Correction Button */}
-          <button
-            type="button"
-            onClick={handleCaptureVisualInspection}
-            disabled={isCapturingSnapshot}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-violet-600/30 via-indigo-600/30 to-cyan-500/30 hover:from-violet-600/50 hover:to-cyan-500/50 text-cyan-200 text-xs font-bold transition-all shadow-md shadow-cyan-950/40 cursor-pointer disabled:opacity-50 group"
-            title="Inspecter visuellement le rendu réel et corriger avec la Vision IA"
-          >
-            {isCapturingSnapshot ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300" />
-            ) : (
-              <Eye className="h-3.5 w-3.5 text-cyan-300 group-hover:scale-110 transition-transform" />
-            )}
-            <span className="hidden sm:inline">Vision IA &amp; Auto-Correction</span>
-            <span className="sm:hidden">Vision</span>
-            {consoleLogs.some((l) => l.type === 'error') && (
-              <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping" />
-            )}
-          </button>
-
-          {/* Console Drawer toggle */}
-          <button
-            onClick={() => setIsConsoleOpen((v) => !v)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-              isConsoleOpen
-                ? 'bg-violet-600 border-violet-500 text-white shadow-md'
-                : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10'
-            }`}
-            title="Ouvrir la console de logs du navigateur"
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Console</span>
-            {consoleLogs.length > 0 && (
-              <span className="rounded-full bg-violet-400/20 text-violet-300 px-1.5 py-0.2 text-[10px] font-mono font-bold">
-                {consoleLogs.length}
-              </span>
-            )}
-          </button>
-
-          {/* Open in New Tab */}
-          <button
-            onClick={handleOpenNewTab}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs font-semibold transition-all shadow-sm cursor-pointer"
-            title="Ouvrir l'application dans un nouvel onglet autonome"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Nouvel Onglet</span>
-          </button>
-
-          {/* Fullscreen Adaptive Toggle */}
-          <button
-            onClick={() => setIsFullscreen((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all shadow-md cursor-pointer ${
-              isFullscreen
-                ? 'bg-amber-500 text-black border-amber-400 hover:bg-amber-400 ring-2 ring-amber-400/30'
-                : 'border-white/20 bg-white/10 text-zinc-200 hover:text-white hover:bg-white/20'
-            }`}
-            title={isFullscreen ? 'Quitter le plein écran (Échap)' : 'Agrandir l’aperçu à la taille totale de l’écran (Adaptatif 100%)'}
-          >
-            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{isFullscreen ? 'Réduire' : 'Plein Écran'}</span>
-          </button>
+          </div>
         </div>
       </div>
 
-      {/* Inspector Mode Active Banner */}
       {effectiveInspectorActive && (
-        <div className="flex items-center justify-between px-3 sm:px-4 py-2 bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-transparent border-b border-amber-500/30 text-xs shrink-0 min-w-0">
-          <div className="flex items-center gap-2 text-amber-200 min-w-0 flex-1">
-            <span className="flex h-2 w-2 rounded-full bg-amber-400 animate-ping shrink-0" />
-            <span className="font-bold shrink-0">Mode Inspecteur Actif :</span>
-            <span className="text-zinc-300 hidden sm:inline truncate">
-              Survolez et cliquez sur n'importe quel élément du site pour le cibler dans le Chat.
-            </span>
+        <div className="flex items-center justify-between gap-2 border-b border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs shrink-0 min-w-0">
+          <span className="truncate text-violet-100">
+            Clique sur une partie du site pour la cibler.
             {hoveredElementInfo && (
-              <span className="hidden md:inline font-mono text-[11px] bg-black/50 px-2 py-0.5 rounded border border-white/10 text-cyan-300 truncate max-w-xs" title={`<${hoveredElementInfo.tagName.toLowerCase()}> ${hoveredElementInfo.selector}`}>
-                &lt;{hoveredElementInfo.tagName.toLowerCase()}&gt; {hoveredElementInfo.selector}
-              </span>
+              <span className="ml-2 font-mono text-[11px] text-violet-300">&lt;{hoveredElementInfo.tagName.toLowerCase()}&gt;</span>
             )}
-          </div>
-          <button
-            onClick={() => handleToggleInspector(false)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold transition-all cursor-pointer shrink-0 ml-2"
-          >
-            <X className="h-3 w-3" />
-            <span>Fermer</span>
+          </span>
+          <button onClick={() => handleToggleInspector(false)} className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/10 cursor-pointer">
+            Terminer
           </button>
         </div>
       )}

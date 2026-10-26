@@ -1,0 +1,126 @@
+import React from 'react';
+import { ChevronDown, Globe, Loader2, Sparkles, X } from 'lucide-react';
+import { detectIntent } from '../../lib/webStudioFree';
+import { TEMPLATE_PRESETS } from './webTemplatesData';
+import { WebAdvancedOptions, type RoleMode } from './WebAdvancedOptions';
+import type { UsedModel } from './WebModelBadge';
+import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from './webStudioUi';
+
+interface Props {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+  busy: boolean;
+  status: string;
+  error: string;
+  used: UsedModel | null;
+  model: string;
+  onModelChange: (v: string) => void;
+  role: RoleMode;
+  onRoleChange: (v: RoleMode) => void;
+  onTemplate: (id: string) => void;
+  onImportZip: () => void;
+  advancedOpen: boolean;
+  onAdvancedToggle: (open: boolean) => void;
+}
+
+const IDEAS = [
+  'Site vitrine pour un restaurant italien à Lyon',
+  'Portfolio d’une photographe indépendante',
+  'Page de lancement pour une application mobile',
+];
+
+export const WebCreateHero: React.FC<Props> = (p) => {
+  const intent = detectIntent(p.value);
+  const hint =
+    intent.kind === 'clone'
+      ? `Adresse détectée : je copie la structure et le style de ${new URL(intent.url).hostname}.`
+      : intent.kind === 'generate'
+      ? 'Je rédige et construis le site à partir de ta description.'
+      : 'Décris ton site, ou colle l’adresse d’un site à copier.';
+
+  return (
+    <div className="flex h-full w-full items-start justify-center overflow-y-auto px-4 py-10 sm:py-16">
+      <div className="w-full max-w-2xl space-y-6">
+        <div className="space-y-2 text-center">
+          <h1 className="text-2xl font-bold text-white sm:text-3xl">Quel site veux-tu créer ?</h1>
+          <p className="text-sm text-zinc-400">Une phrase suffit. Le modèle et la mise en page sont choisis pour toi.</p>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-[#12131e] p-4 shadow-xl space-y-3">
+          <div className="flex items-center justify-between">
+            <label htmlFor="web-create-input" className="text-xs font-semibold text-zinc-300">Ton idée ou l’adresse d’un site</label>
+          </div>
+          <div className="relative">
+            <textarea
+              id="web-create-input"
+              rows={3}
+              value={p.value}
+              disabled={p.busy}
+              onChange={(e) => p.onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  p.onSubmit();
+                }
+              }}
+              placeholder="Ex. Site vitrine pour une boulangerie artisanale à Bordeaux, ou https://stripe.com"
+              className={`${INPUT} resize-none pr-9`}
+            />
+            {intent.kind === 'clone' && <Globe className="absolute right-3 top-3 h-4 w-4 text-violet-300" />}
+          </div>
+          <p className="text-[11px] text-zinc-500">{hint}</p>
+
+          {p.error && (
+            <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {p.error}
+            </div>
+          )}
+
+          {p.busy ? (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/30 px-4 py-3">
+              <span className="flex items-center gap-2 text-sm text-white"><Loader2 className="h-4 w-4 animate-spin text-violet-300" />{p.status || 'Création en cours…'}</span>
+              <button onClick={p.onCancel} className={BTN_SECONDARY}><X className="h-3.5 w-3.5" />Annuler</button>
+            </div>
+          ) : (
+            <button onClick={p.onSubmit} disabled={!p.value.trim()} className={`${BTN_PRIMARY} w-full py-3.5`}>
+              <Sparkles className="h-4 w-4" /> Créer mon site
+            </button>
+          )}
+        </div>
+
+        {!p.busy && !p.value.trim() && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {IDEAS.map((idea) => (
+              <button key={idea} onClick={() => p.onChange(idea)} className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10 hover:text-white cursor-pointer">
+                {idea}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <details open={p.advancedOpen} onToggle={(e) => p.onAdvancedToggle((e.currentTarget as HTMLDetailsElement).open)} className="group rounded-xl border border-white/10 bg-black/20 p-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-zinc-300">
+            <span>Options <span className="font-normal text-zinc-500">(facultatif)</span></span>
+            <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+          </summary>
+          <div className="mt-4 space-y-4">
+            <WebAdvancedOptions model={p.model} onModelChange={p.onModelChange} role={p.role} onRoleChange={p.onRoleChange} idPrefix="hero" />
+            <div>
+              <div className="mb-1.5 text-xs font-semibold text-zinc-300">Partir d’un modèle</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {TEMPLATE_PRESETS.map((t) => (
+                  <button key={t.id} onClick={() => p.onTemplate(t.id)} disabled={p.busy} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10 disabled:opacity-40 cursor-pointer">
+                    {t.title.split(' — ')[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button onClick={p.onImportZip} disabled={p.busy} className={BTN_SECONDARY}>Importer un site existant (ZIP)</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  );
+};

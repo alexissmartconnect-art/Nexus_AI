@@ -44,6 +44,7 @@ export interface WebChatMessage {
   content: string;
   timestamp: number;
   modelUsed?: string;
+  providerUsed?: string;
   modifiedFiles?: string[];
   tokens?: number;
   isThinking?: boolean;

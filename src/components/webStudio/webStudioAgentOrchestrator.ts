@@ -13,6 +13,8 @@ export interface MultiAgentExecutionResult {
   summary: string;
   modifiedFilePaths: string[];
   modelUsed: string;
+  /** Fournisseur réellement utilisé (jamais le choix demandé). */
+  providerUsed?: string;
   tokensUsed?: number;
   steps: AgentTaskStep[];
   moaPlan?: {
@@ -184,15 +186,17 @@ export async function executeMultiAgentWebWorkflow(opts: {
   activeRoleMode?: 'moa_full' | SpecializedAgentRole;
   targetSelection?: VisualSelection | null;
   onStepUpdate?: (steps: AgentTaskStep[], currentMessage: string) => void;
+  signal?: AbortSignal;
 }): Promise<MultiAgentExecutionResult> {
   const {
     userInstruction,
     currentFiles,
-    selectedModel = 'gemini-3.5-flash-lite',
+    selectedModel = 'auto',
     apiKeys = [],
     activeRoleMode = 'moa_full',
     targetSelection = null,
     onStepUpdate,
+    signal,
   } = opts;
 
   // Initialize pipeline steps
@@ -325,6 +329,8 @@ Orchestre la production, intègre les modules haut de gamme demandés et génèr
     systemInstruction,
     selectedModel,
     apiKeys,
+    signal,
+    suppressMcpTools: true,
   });
 
   let responseText = aiResult.text || '';
@@ -404,6 +410,8 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
         systemInstruction,
         selectedModel,
         apiKeys,
+        signal,
+        suppressMcpTools: true,
       });
 
       if (fixResult.text) {
@@ -493,7 +501,8 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
     updatedFiles: candidateFiles,
     summary,
     modifiedFilePaths: modifiedPaths,
-    modelUsed: selectedModel,
+    modelUsed: aiResult.model || selectedModel,
+    providerUsed: aiResult.provider ? String(aiResult.provider) : undefined,
     tokensUsed: aiResult.usage?.totalTokens,
     steps: currentSteps,
     moaPlan,
