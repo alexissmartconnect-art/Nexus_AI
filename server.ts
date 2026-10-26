@@ -1584,7 +1584,9 @@ app.post('/api/gemini/tts', async (req, res) => {
     const languageCode = /^[a-z]{2}-[A-Z]{2}$/.test(String(req.body?.languageCode || '')) ? String(req.body.languageCode) : LIVE_SPEECH_LANGUAGE;
 
     // UN SEUL modèle TTS (timbre stable). Les erreurs gardent leur vraie cause (voir server/ai/tts.ts).
-    const { audio, model } = await runGeminiTts({
+    const { audio, model, mimeType } = await runGeminiTts({
+      // Phrase courte (cas ORB en streaming) : 10 s par essai suffisent ; au-delà de 20 s le client a déjà basculé.
+      timeoutMs: cleanText.length <= 400 ? 10_000 : 25_000,
       generate: (modelName, signal) =>
         ai.models.generateContent({
           model: modelName,
@@ -1600,7 +1602,7 @@ app.post('/api/gemini/tts', async (req, res) => {
         }),
     });
 
-    return res.json({ ok: true, audio, voiceName: chosenVoice, model });
+    return res.json({ ok: true, audio, voiceName: chosenVoice, model, mimeType });
   } catch (error: any) {
     const ttsErr = toTtsError(error);
     console.error('[API /api/gemini/tts error]:', ttsErr.code, ttsErr.message);
@@ -7469,9 +7471,13 @@ function setupLiveApiWebSocket(server: http.Server) {
                   if (clientWs.readyState !== WebSocket.OPEN) return;
 
                   // Model audio chunk (PCM 24kHz)
-                  const audioPart = liveMsg.serverContent?.modelTurn?.parts?.[0];
-                  if (audioPart?.inlineData?.data) {
-                    clientWs.send(JSON.stringify({ type: 'audio', audio: audioPart.inlineData.data }));
+                  // TOUTES les parties audio du message sont relayées (avant : seulement parts[0] → morceaux de
+                  // phrase perdus = trous et claquements à chaque raccord).
+                  for (const part of liveMsg.serverContent?.modelTurn?.parts ?? []) {
+                    const mime = String(part?.inlineData?.mimeType ?? 'audio/pcm');
+                    if (part?.inlineData?.data && mime.startsWith('audio/')) {
+                      clientWs.send(JSON.stringify({ type: 'audio', audio: part.inlineData.data }));
+                    }
                   }
 
                   // Interruption notice

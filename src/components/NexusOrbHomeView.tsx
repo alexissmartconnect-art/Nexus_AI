@@ -1,3 +1,5 @@
+import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory } from '../lib/voiceLatency';
+import { VoiceStageTimer } from '../lib/voiceAudioCore';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -210,6 +212,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
   const voiceRecorderRef = useRef<VoiceAudioRecorder | null>(null);
   const speechSynthesizerRef = useRef<NexusSpeechSynthesizer | null>(null);
+  const voiceTimerRef = useRef<VoiceStageTimer | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const animFrameIdRef = useRef<number | null>(null);
   const orbStateRef = useRef<NexusOrbState>(orbState);
@@ -274,9 +277,13 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
     const synth = new NexusSpeechSynthesizer(
       {
         onStart: () => {
+          voiceTimerRef.current?.mark('first_audio');
           dispatchOrbAction({ type: 'START_SPEAKING' });
         },
         onEnd: () => {
+          voiceTimerRef.current?.mark('speech_end');
+          voiceTimerRef.current?.log(); // console seulement, durées en ms, aucune donnée personnelle
+          voiceTimerRef.current = null;
           dispatchOrbAction({ type: 'STOP_SPEAKING' });
           setAudioLevel(0);
           // Continuous Hands-Free Discussion: Automatically re-listen after speech ends
@@ -308,7 +315,9 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
     speechSynthesizerRef.current = synth;
 
     return () => {
-      synth.stop();
+      // dispose() ferme aussi l'AudioContext : sans cela chaque recréation du synthétiseur laissait un contexte
+      // ouvert (sortie audio active en permanence → souffle, limite de contextes du navigateur).
+      synth.dispose();
     };
   }, [apiKeys, liveVoice, userEmail, continuousMode, isVoiceOutputEnabled]);
 
@@ -473,9 +482,21 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       const hasGoogle = apiKeys.some((k) => (k.provider === 'google' || k.provider === 'gemini') && k.key?.trim());
       const hasOpenRouter = apiKeys.some((k) => k.provider === 'openrouter' && k.key?.trim());
 
-      const activeExecutionModel = (rawModel.includes('gemini') && !hasGoogle && hasOpenRouter)
+      // Voix : modèle RAPIDE (préférence `nexus_voice_model` > modèle déjà rapide > Flash-Lite/gpt-oss-20b/free
+      // selon les clés). Le modèle de chat global (souvent « raisonnement ») ajoutait plusieurs secondes.
+      const hasGroq = apiKeys.some((k) => k.provider === 'groq' && k.key?.trim());
+      const voiceModel = pickVoiceModel({
+        selectedModel: rawModel,
+        voiceModelPreference: readVoiceModelPreference(),
+        hasGoogleKey: hasGoogle,
+        hasGroqKey: hasGroq,
+        hasOpenRouterKey: hasOpenRouter,
+      });
+      const activeExecutionModel = (voiceModel.includes('gemini') && !hasGoogle && hasOpenRouter)
         ? 'openrouter/free'
-        : rawModel;
+        : voiceModel;
+      const stageTimer = new VoiceStageTimer();
+      voiceTimerRef.current = stageTimer;
 
       try {
         let replyText = '';
@@ -499,11 +520,13 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           await streamOrchestratedChat(
             executionProvider,
             activeExecutionModel,
-            updatedMessages,
+            trimVoiceHistory(updatedMessages),
             apiKeys,
-            conversation.systemPrompt ||
-              "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
+            buildVoiceSystemPrompt(
+              conversation.systemPrompt || "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide."
+              ),
             (chunk: string) => {
+              if (!replyText) stageTimer.mark('llm_first_token');
               replyText += chunk;
               streamSuccess = true;
               setThinkingStreamedText((prev) => prev + chunk);
@@ -515,8 +538,11 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
               console.warn('[NexusOrbHome] Stream warning:', errStr);
             },
             queryController.signal,
-            userEmail
+            userEmail,
+            undefined,
+            { maxOutputTokens: VOICE_MAX_OUTPUT_TOKENS, firstByteTimeoutMs: VOICE_FIRST_BYTE_TIMEOUT_MS }
           );
+          stageTimer.mark('llm_done');
 
           if (streamTtsSession && streamSuccess) {
             await streamTtsSession.endStream();
@@ -541,12 +567,13 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         // Si le flux direct n'a rien produit, tenter l'orchestration complète avec cascade
         if (!streamSuccess || !replyText.trim()) {
           const directResult = await executeOrchestratedChat({
-            messages: updatedMessages,
+            messages: trimVoiceHistory(updatedMessages),
             selectedModel: activeExecutionModel,
             apiKeys,
             systemInstruction:
-              conversation.systemPrompt ||
-              "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide.",
+              buildVoiceSystemPrompt(
+              conversation.systemPrompt || "Tu es NEXUS, une intelligence artificielle d'élite conversationnelle, directe, précise, naturelle et concise. Réponds en français fluide."
+              ),
             signal: queryController.signal,
             userEmail,
           });

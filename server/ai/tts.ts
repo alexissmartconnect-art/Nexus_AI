@@ -42,7 +42,7 @@ export function toTtsError(err: unknown): TtsError {
 }
 
 /** Retourne l'audio base64 ; lève TtsError (cause réelle) sinon. Réessaie une fois sur erreur transitoire seulement. */
-export async function runGeminiTts(deps: TtsDeps): Promise<{ audio: string; model: string }> {
+export async function runGeminiTts(deps: TtsDeps): Promise<{ audio: string; model: string; mimeType?: string }> {
   const attempts = deps.attempts ?? 2;
   const timeoutMs = deps.timeoutMs ?? 25_000;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -56,8 +56,13 @@ export async function runGeminiTts(deps: TtsDeps): Promise<{ audio: string; mode
         new Promise<never>((_, rej) => controller.signal.addEventListener('abort', () => rej(new Error('délai dépassé')))),
       ]);
       const parts = response?.candidates?.[0]?.content?.parts ?? [];
-      const audio = parts.map((p: any) => p?.inlineData?.data).find((d: unknown) => typeof d === 'string' && d);
-      if (audio) return { audio, model: GEMINI_TTS_MODEL };
+      const audioPart = parts.find((p: any) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      const audio: string | undefined = audioPart?.inlineData?.data;
+      // mimeType (ex. audio/L16;codec=pcm;rate=24000) : le client en lit la fréquence réelle au lieu de supposer 24 kHz.
+      if (audio) {
+        const mimeType = audioPart?.inlineData?.mimeType;
+        return typeof mimeType === 'string' ? { audio, model: GEMINI_TTS_MODEL, mimeType } : { audio, model: GEMINI_TTS_MODEL };
+      }
       last = new TtsError(502, 'TTS_EMPTY', `Le modèle ${GEMINI_TTS_MODEL} n'a renvoyé aucun audio.`);
     } catch (err) {
       last = toTtsError(err);

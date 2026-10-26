@@ -11,8 +11,26 @@
  */
 
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE, type LiveVoiceName } from './liveVoice';
+import {
+  TTS_PCM_RATE,
+  TtsBreaker,
+  base64ToBytes,
+  findSpeechBoundary,
+  parsePcmMimeRate,
+  prepareUtterance,
+} from './voiceAudioCore';
 
-/** 12 s coupait des synthèses valides (le serveur laisse jusqu'à 25 s par essai). */
+/** Rampe de coupure (Stop / interruption) : 10 ms évitent le « clac » d'un arrêt à amplitude non nulle. */
+const STOP_FADE_SEC = 0.01;
+/** Nombre de phrases synthétisées d'avance (au-delà : file d'attente du quota Gemini TTS → 429). */
+const TTS_PREFETCH_AHEAD = 2;
+/** Délai avant de suspendre l'AudioContext inactif (libère la sortie audio : plus de souffle entre les réponses). */
+const IDLE_SUSPEND_MS = 1_500;
+
+/** Disjoncteur partagé entre toutes les instances (les écrans recréent leur synthétiseur). */
+const sharedTtsBreaker = new TtsBreaker();
+
+/** 12 s coupait des synthèses valides. Serveur : 10 s/essai (phrase courte) ×2 essais ≈ 20,4 s. */
 export const TTS_FETCH_TIMEOUT_MS = 20_000;
 
 export interface SpeechControllerCallbacks {
@@ -88,22 +106,9 @@ export class StreamingSpeechSession {
     // Pattern to identify natural sentence & clause boundaries
     // (. ! ? : \n or commas after reaching reasonable clause length)
     while (this.textBuffer.length > 0) {
-      let boundaryIndex = -1;
-      let boundaryLen = 1;
-
-      // 1. Check for standard sentence terminators
-      const match = this.textBuffer.match(/([.!?\n]+)(\s+|$)/);
-      if (match && match.index !== undefined) {
-        boundaryIndex = match.index + match[1].length;
-        boundaryLen = match[0].length;
-      } else if (this.textBuffer.length > 80) {
-        // If text is long without sentence marks, break at natural pauses (semicolon, comma, dash, colon)
-        const pauseMatch = this.textBuffer.slice(40).match(/([,;:\-—])(\s+)/);
-        if (pauseMatch && pauseMatch.index !== undefined) {
-          boundaryIndex = 40 + pauseMatch.index + 1;
-          boundaryLen = pauseMatch[0].length;
-        }
-      }
+      // 1re phrase : coupe dès la première virgule (≥ ~24 car.) pour un premier son plus tôt.
+      const boundary = findSpeechBoundary(this.textBuffer, this.chunkIndex === 0);
+      const boundaryIndex = boundary ? boundary.end : -1;
 
       if (boundaryIndex !== -1) {
         const rawSentence = this.textBuffer.slice(0, boundaryIndex).trim();
@@ -154,6 +159,8 @@ export class NexusSpeechSynthesizer {
   private audioContext: AudioContext | null = null;
   private analyserNode: AnalyserNode | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
+  private currentGain: GainNode | null = null;
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController: AbortController | null = null;
   private options: SpeechSynthesizerOptions = {};
 
@@ -282,19 +289,29 @@ export class NexusSpeechSynthesizer {
   public enqueueStreamChunk(chunk: QueuedAudioChunk) {
     if (this.isMuted) return;
 
-    // Immediately start fetching audio in parallel for zero-gap playback
-    // (sauf si cette réponse est déjà verrouillée sur la voix du navigateur).
-    if (this.geminiAvailable && this.lockedTtsEngine !== 'browser') {
-      chunk.audioBufferPromise = this.fetchPcmAudioBuffer(chunk.text, chunk.options).catch((err) => {
-        console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
-        return null;
-      });
-    }
-
     this.audioQueue.push(chunk);
+    // Synthèse en avance (fenêtre bornée) pour une lecture sans trou, sans saturer le quota TTS.
+    this.prefetchUpcoming();
 
     if (!this.isProcessingQueue) {
       this.processAudioQueue();
+    }
+  }
+
+  /** Gemini TTS utilisable maintenant (pas coupé par le disjoncteur quota/panne). */
+  private canUseGemini(): boolean {
+    return this.geminiAvailable && !sharedTtsBreaker.isOpen();
+  }
+
+  /** Lance la synthèse des TTS_PREFETCH_AHEAD prochaines phrases (sauf voix navigateur verrouillée). */
+  private prefetchUpcoming() {
+    if (!this.canUseGemini() || this.lockedTtsEngine === 'browser') return;
+    for (const queued of this.audioQueue.slice(0, TTS_PREFETCH_AHEAD)) {
+      if (queued.audioBufferPromise) continue;
+      queued.audioBufferPromise = this.fetchPcmAudioBuffer(queued.text, queued.options).catch((err) => {
+        console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
+        return null;
+      });
     }
   }
 
@@ -322,6 +339,7 @@ export class NexusSpeechSynthesizer {
       while (this.audioQueue.length > 0) {
         const item = this.audioQueue.shift()!;
         if (isStale()) break;
+        this.prefetchUpcoming(); // la file avance : synthèse de la phrase suivante pendant la lecture
 
         // Réponse déjà verrouillée sur la voix du navigateur : on y reste pour
         // TOUTES les phrases (une seule voix par réponse, pas d'alternance).
@@ -334,13 +352,14 @@ export class NexusSpeechSynthesizer {
 
         if (item.audioBufferPromise) {
           audioBuffer = await item.audioBufferPromise;
-        } else if (this.geminiAvailable) {
+        } else if (this.canUseGemini()) {
           audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
         }
 
         // Un échec isolé (quota transitoire, timeout) ne doit ni changer de voix
         // ni faire disparaître la phrase : un second essai avec la même voix.
-        if (!audioBuffer && this.geminiAvailable && !isStale()) {
+        // Pas de 2e essai si le disjoncteur s'est ouvert (quota/clé/panne) : il ne ferait qu'ajouter 20 s d'attente.
+        if (!audioBuffer && this.canUseGemini() && !isStale()) {
           audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
         }
 
@@ -433,6 +452,8 @@ export class NexusSpeechSynthesizer {
    */
   private async fetchPcmAudioBuffer(text: string, options: StreamingSpeechSessionOptions): Promise<AudioBuffer | null> {
     if (!text.trim()) return null;
+    // Quota / clé / panne constatés il y a peu : voix du navigateur immédiatement (pas d'attente de 20 s).
+    if (sharedTtsBreaker.isOpen()) return null;
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -445,7 +466,8 @@ export class NexusSpeechSynthesizer {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), TTS_FETCH_TIMEOUT_MS);
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, TTS_FETCH_TIMEOUT_MS);
     // Enregistré pour que stop() annule aussi les récupérations en vol.
     this.activeFetchControllers.add(controller);
 
@@ -467,6 +489,7 @@ export class NexusSpeechSynthesizer {
         // Repli voix du navigateur voulu, mais la cause réelle (clé, crédit, quota…) est journalisée.
         const info = await res.json().catch(() => ({} as any));
         console.warn(`[TTS Gemini] HTTP ${res.status}${info?.code ? ` ${info.code}` : ''} — ${info?.error || 'sans détail'} (repli voix du navigateur)`);
+        sharedTtsBreaker.recordFailure(res.status);
         return null;
       }
 
@@ -475,8 +498,12 @@ export class NexusSpeechSynthesizer {
         return null;
       }
 
-      return this.decodePcmBase64ToAudioBuffer(data.audio);
+      const decoded = this.decodePcmBase64ToAudioBuffer(data.audio, parsePcmMimeRate(data.mimeType, TTS_PCM_RATE));
+      if (decoded) sharedTtsBreaker.recordSuccess();
+      return decoded;
     } catch (fetchErr) {
+      // Un Stop utilisateur n'est pas une panne ; un timeout, si.
+      if (timedOut) sharedTtsBreaker.recordFailure(0);
       return null;
     } finally {
       clearTimeout(timeout);
@@ -485,23 +512,15 @@ export class NexusSpeechSynthesizer {
   }
 
   /**
-   * Decodes Base64 PCM 24kHz into a Web Audio AudioBuffer.
+   * Décode du PCM 16 bits base64 en AudioBuffer : alignement sûr (octet impair), en-tête WAV ignoré,
+   * silences de bord retirés, rampes 6/10 ms anti-clic (cf. voiceAudioCore).
    */
-  private decodePcmBase64ToAudioBuffer(base64Data: string): AudioBuffer {
+  private decodePcmBase64ToAudioBuffer(base64Data: string, sampleRate = TTS_PCM_RATE): AudioBuffer | null {
     const ctx = this.getOrCreateAudioContext();
-    const binary = atob(base64Data);
-    const buffer = new ArrayBuffer(binary.length);
-    const bytes = new Uint8Array(buffer);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const int16 = new Int16Array(buffer);
-
-    const audioBuffer = ctx.createBuffer(1, int16.length, 24000);
-    const channelData = audioBuffer.getChannelData(0);
-    for (let i = 0; i < int16.length; i++) {
-      channelData[i] = int16[i] / 32768.0;
-    }
+    const { samples } = prepareUtterance(base64ToBytes(base64Data), sampleRate);
+    if (samples.length === 0) return null;
+    const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
+    audioBuffer.getChannelData(0).set(samples);
     return audioBuffer;
   }
 
@@ -522,10 +541,20 @@ export class NexusSpeechSynthesizer {
           this.analyserNode.connect(ctx.destination);
         }
 
+        if (this.idleSuspendTimer) {
+          clearTimeout(this.idleSuspendTimer);
+          this.idleSuspendTimer = null;
+        }
+
         const source = ctx.createBufferSource();
         source.buffer = audioBuffer;
-        source.connect(this.analyserNode);
+        // Un gain par source : permet de couper en 10 ms sans clic (stop) sans toucher aux autres sources.
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        source.connect(gain);
+        gain.connect(this.analyserNode);
         this.currentSource = source;
+        this.currentGain = gain;
 
         if (!this.isSpeaking) {
           this.isSpeaking = true;
@@ -534,7 +563,11 @@ export class NexusSpeechSynthesizer {
         }
 
         source.onended = () => {
-          this.currentSource = null;
+          try { source.disconnect(); gain.disconnect(); } catch {}
+          if (this.currentSource === source) {
+            this.currentSource = null;
+            this.currentGain = null;
+          }
           resolve();
         };
 
@@ -707,11 +740,22 @@ export class NexusSpeechSynthesizer {
     this.lockedTtsEngine = null;
 
     if (this.currentSource) {
+      const source = this.currentSource;
+      const gain = this.currentGain;
       try {
-        this.currentSource.stop();
-        this.currentSource.disconnect();
+        if (gain && this.audioContext && this.audioContext.state === 'running') {
+          // Coupure douce : rampe à 0 en 10 ms puis arrêt (un stop() brut claque).
+          const t = this.audioContext.currentTime;
+          gain.gain.cancelScheduledValues(t);
+          gain.gain.setValueAtTime(gain.gain.value, t);
+          gain.gain.linearRampToValueAtTime(0, t + STOP_FADE_SEC);
+          source.stop(t + STOP_FADE_SEC + 0.002);
+        } else {
+          source.stop();
+        }
       } catch {}
       this.currentSource = null;
+      this.currentGain = null;
     }
 
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -730,5 +774,35 @@ export class NexusSpeechSynthesizer {
       this.animId = null;
     }
     this.callbacks.onAudioLevel?.(0);
+    this.scheduleIdleSuspend();
+  }
+
+  /**
+   * Suspend l'AudioContext quand plus rien ne joue : un contexte « ouvert mais muet » garde la sortie
+   * audio active (souffle sur certains casques/Bluetooth, bascule de profil à chaque ouverture du micro).
+   * La lecture suivante le reprend via ctx.resume().
+   */
+  private scheduleIdleSuspend() {
+    if (this.idleSuspendTimer) clearTimeout(this.idleSuspendTimer);
+    if (!this.audioContext) return;
+    this.idleSuspendTimer = setTimeout(() => {
+      this.idleSuspendTimer = null;
+      const ctx = this.audioContext;
+      if (!ctx || this.isSpeaking || this.currentSource || ctx.state !== 'running') return;
+      ctx.suspend().catch(() => {});
+    }, IDLE_SUSPEND_MS);
+  }
+
+  /** Libère définitivement l'AudioContext (démontage du composant : sinon un contexte fuit à chaque recréation). */
+  public dispose() {
+    this.stop();
+    if (this.idleSuspendTimer) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+    const ctx = this.audioContext;
+    this.audioContext = null;
+    this.analyserNode = null;
+    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
   }
 }

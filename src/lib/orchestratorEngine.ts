@@ -1103,6 +1103,12 @@ async function callAgnesAI(
   }
 }
 
+/** Options facultatives du flux (voix : réponse courte, repli rapide). */
+export interface StreamChatOptions {
+  maxOutputTokens?: number;
+  firstByteTimeoutMs?: number;
+}
+
 // STREAMING SSE DISPATCHER
 export async function streamOrchestratedChat(
   provider: string,
@@ -1114,7 +1120,8 @@ export async function streamOrchestratedChat(
   onError?: (error: string) => void,
   signal?: AbortSignal,
   userEmail?: string,
-  onTelemetry?: (telemetry: RequestTelemetry) => void
+  onTelemetry?: (telemetry: RequestTelemetry) => void,
+  options?: StreamChatOptions
 ): Promise<void> {
   // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA (une seule fois).
   systemInstruction = withMcpToolsPromptOnce(systemInstruction);
@@ -1181,10 +1188,11 @@ export async function streamOrchestratedChat(
   // Chien de garde « premier octet » : si le flux ne démarre pas (fournisseur lent,
   // SSE bufferisé par le proxy Hostinger…), on coupe et l'appelant bascule au lieu
   // d'attendre indéfiniment une réponse qui ne viendra peut-être jamais.
+  const firstByteTimeoutMs = options?.firstByteTimeoutMs ?? STREAM_FIRST_BYTE_TIMEOUT_MS;
   const firstByte = createAttemptSignal(
     signal,
-    STREAM_FIRST_BYTE_TIMEOUT_MS,
-    `Aucun premier octet reçu après ${Math.round(STREAM_FIRST_BYTE_TIMEOUT_MS / 1000)} s (${normProv}) — bascule automatique.`
+    firstByteTimeoutMs,
+    `Aucun premier octet reçu après ${Math.round(firstByteTimeoutMs / 1000)} s (${normProv}) — bascule automatique.`
   );
   try {
     const res = await fetch(endpoint, {
@@ -1201,6 +1209,8 @@ export async function streamOrchestratedChat(
         apiKey,
         userEmail: activeEmail,
         ...(runProvider ? { provider: runProvider, stream: true } : {}),
+        // Réponses vocales : plafonne la longueur générée (moins de tokens = fin plus tôt = moins de TTS).
+        ...(runProvider && options?.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
       }),
       signal: firstByte.signal,
     });
@@ -1230,7 +1240,8 @@ export async function streamOrchestratedChat(
           onError,
           signal,
           userEmail,
-          onTelemetry
+          onTelemetry,
+          options
         );
       } else if (normProv !== 'groq' && findApiKey(apiKeys, 'groq')) {
         console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers Groq...`);
@@ -1245,7 +1256,8 @@ export async function streamOrchestratedChat(
           onError,
           signal,
           userEmail,
-          onTelemetry
+          onTelemetry,
+          options
         );
       }
 
@@ -1315,7 +1327,8 @@ export async function streamOrchestratedChat(
           onError,
           signal,
           userEmail,
-          onTelemetry
+          onTelemetry,
+          options
         );
       }
       const emptyErr = 'Aucun contenu textuel généré par le flux. Vérifiez la disponibilité du fournisseur ou la validité de vos clés.';
