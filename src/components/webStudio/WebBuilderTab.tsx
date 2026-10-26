@@ -30,6 +30,7 @@ import { ApiKeyRecord } from '../../types';
 import { SiteTemplatePreset, WebProjectFile } from './webStudioTypes';
 import { generateWebsiteFromPrompt } from './webStudioAiService';
 import { TEMPLATE_PRESETS } from './webTemplatesData';
+import { WEB_MODEL_OPTIONS } from '../../lib/webStudioFree';
 
 interface WebBuilderTabProps {
   onProjectCreated: (files: WebProjectFile[], name: string) => void;
@@ -74,7 +75,7 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationProgress, setGenerationProgress] = useState('');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite');
+  const [selectedModel, setSelectedModel] = useState('auto');
 
   const toggleComponent = (id: string) => {
     setSelectedComponents((prev) =>
@@ -367,10 +368,9 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
               onChange={(e) => setSelectedModel(e.target.value)}
               className="w-full bg-[#080a12] border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-amber-300 focus:outline-none focus:border-amber-400 cursor-pointer"
             >
-              <option value="gemini-3.5-flash-lite">🤖 Gemini 3.5 Flash (Recommandé - Ultra rapide &amp; Complet)</option>
-              <option value="openrouter/anthropic/claude-sonnet-4.5">🧠 Claude Sonnet 4.5 (Précision Architecturale)</option>
-              <option value="qwen/qwen3.8-max">🐦 Qwen 3.8 Max (DashScope Flagship)</option>
-              <option value="groq/openai/gpt-oss-120b">🚀 Groq GPT-OSS 120B (Vitesse éclair)</option>
+              {WEB_MODEL_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
             </select>
           </div>
 

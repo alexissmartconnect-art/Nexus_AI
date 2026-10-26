@@ -72,7 +72,7 @@ export async function modifyProjectWithAi(opts: {
   apiKeys?: ApiKeyRecord[];
   onProgress?: (status: string) => void;
 }): Promise<AiModificationResult> {
-  const { instruction, currentFiles, model = 'gemini-3.5-flash-lite', apiKeys = [], onProgress } = opts;
+  const { instruction, currentFiles, model = 'auto', apiKeys = [], onProgress } = opts;
 
   onProgress?.('🧠 Analyse architecturale des fichiers et conception des modules...');
 
@@ -118,6 +118,7 @@ Génère les versions complètes mises à jour des fichiers nécessaires en resp
     systemInstruction,
     selectedModel: model,
     apiKeys,
+    suppressMcpTools: true,
   });
 
   const responseText = aiResult.text || '';
@@ -156,7 +157,7 @@ export async function generateWebsiteFromPrompt(opts: {
     category = 'saas',
     theme = 'dark',
     includeComponents = ['hero', 'features', 'payment', 'agenda', 'mail', 'pricing', 'testimonials', 'faq', 'dark_mode', 'chatbot'],
-    model = 'gemini-3.5-flash-lite',
+    model = 'auto',
     apiKeys = [],
     onProgress,
   } = opts;
@@ -259,6 +260,7 @@ Fournis le code complet et irréprochable des fichiers sans aucune troncature en
     systemInstruction,
     selectedModel: model,
     apiKeys,
+    suppressMcpTools: true,
   });
 
   const responseText = aiResult.text || '';
@@ -376,6 +378,7 @@ Génère tous les fichiers structurés de l'application React/Tailwind en respec
       systemInstruction,
       selectedModel: config.selectedModel,
       apiKeys,
+      suppressMcpTools: true,
     });
     responseText = aiResult.text || '';
     modelUsed = aiResult.model || config.selectedModel;
