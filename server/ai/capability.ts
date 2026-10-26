@@ -61,6 +61,10 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     id: 'agnes', label: 'Agnes AI', freeTier: false, retention: PROVIDER_RETENTION.agnes,
     modalities: ['text'], streaming: false, tools: false, contextTokens: 512_000, keyEnv: 'AGNES_API_KEY',
   },
+  pollinations: {
+    id: 'pollinations', label: 'Pollinations (public, image uniquement)', freeTier: true, retention: PROVIDER_RETENTION.pollinations,
+    modalities: ['image'], streaming: false, tools: false, contextTokens: null, keyEnv: '',
+  },
   cloudflare: {
     id: 'cloudflare', label: 'Cloudflare Workers AI', freeTier: true, retention: PROVIDER_RETENTION.cloudflare,
     modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: null, keyEnv: 'CLOUDFLARE_API_TOKEN',
