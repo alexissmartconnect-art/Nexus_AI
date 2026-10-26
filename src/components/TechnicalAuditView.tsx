@@ -88,7 +88,7 @@ const PROVIDERS_CONFIG: Array<{
   { id: 'openrouter', name: 'OpenRouter (Catalogue Multi-IA 300+ & Routeur Gratuit)', category: 'llm_cloud', icon: '🌐', providerKey: 'openrouter', docUrl: 'https://openrouter.ai/keys' },
   { id: 'mistral', name: 'Mistral AI (Large 2 & Codestral 256k - Souveraineté)', category: 'llm_cloud', icon: '🌪️', providerKey: 'mistral', docUrl: 'https://console.mistral.ai/api-keys' },
   { id: 'groq', name: 'Groq Cloud (Llama 3.3 70B & Mixtral - LPU >500 tok/s)', category: 'llm_cloud', icon: '⚡', providerKey: 'groq', docUrl: 'https://console.groq.com/keys' },
-  { id: 'agnes', name: 'Agnes AI (Zéro Rétention, Contexte 512k, Multimodal)', category: 'llm_cloud', icon: '🌸', providerKey: 'agnes', docUrl: 'https://agnes-ai.com/' },
+  { id: 'agnes', name: 'Agnes AI (Zéro Rétention, Contexte 512k, Multimodal)', category: 'llm_cloud', icon: '🌸', providerKey: 'agnes', docUrl: 'https://www.agnes-ai.com/en/docs/overview' },
 ];
 
 export const TechnicalAuditView: React.FC<TechnicalAuditViewProps> = ({

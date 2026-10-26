@@ -1,5 +1,6 @@
 import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
 import { inferProviderFromModelId } from './modelDefaults';
+import { providerKeyUrl } from './providerUrls';
 
 export const USD_TO_EUR = 0.92;
 
@@ -113,8 +114,8 @@ export const CAPABILITY_METADATA: Record<
 
 export const PROVIDER_METADATA: Partial<
   Record<
-    AIProviderId,
-    { label: string; emoji: string; region: string; hint: string; hasFreeTier: boolean; directBrowserCORS: boolean; keyUrl: string }
+    AIProviderId | 'cloudflare' | 'fal',
+    { label: string; emoji: string; region: string; hint: string; hasFreeTier: boolean; directBrowserCORS: boolean; keyUrl: string; description?: string; docsUrl?: string; pricingUrl?: string }
   >
 > = {
   gemini: {
@@ -124,7 +125,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Prêt à l’emploi via le backend natif de l’application ou votre clé API. Multimodal natif (vision, code, audio, vidéo) avec contexte 1M-2M tokens.',
     hasFreeTier: true,
     directBrowserCORS: true,
-    keyUrl: 'https://aistudio.google.com/apikey',
+    keyUrl: providerKeyUrl('gemini'),
+    description: "Gratuit (quota généreux) avec une clé Google AI Studio ; payant au-delà.",
   },
   google: {
     label: 'Google Gemini (Serveur ou Clé Perso)',
@@ -133,7 +135,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Prêt à l’emploi via le backend natif de l’application ou votre clé API. Multimodal natif (vision, code, audio, vidéo) avec contexte 1M-2M tokens.',
     hasFreeTier: true,
     directBrowserCORS: true,
-    keyUrl: 'https://aistudio.google.com/apikey',
+    keyUrl: providerKeyUrl('gemini'),
+    description: "Gratuit (quota généreux) avec une clé Google AI Studio ; payant au-delà.",
   },
   openrouter: {
     label: 'OpenRouter (Catalogue Multi-IA 300+)',
@@ -142,7 +145,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Passerelle universelle donnant accès à 300+ modèles (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Qwen 2.5 Coder, Llama 3.3...) avec une seule clé.',
     hasFreeTier: true,
     directBrowserCORS: true,
-    keyUrl: 'https://openrouter.ai/keys',
+    keyUrl: providerKeyUrl('openrouter'),
+    description: "Modèles « :free » gratuits (quota limité) ; sinon crédits prépayés.",
   },
   anthropic: {
     label: 'Anthropic Claude (Sonnet & Haiku)',
@@ -151,7 +155,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet et Claude 3.5 Haiku.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://console.anthropic.com/settings/keys',
+    keyUrl: providerKeyUrl('anthropic'),
+    description: "Payant uniquement (pas d’offre gratuite) ; crédits prépayés.",
   },
   openai: {
     label: 'OpenAI (GPT-4o & o3-mini)',
@@ -160,7 +165,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Génération de texte et raisonnement scientifique avec GPT-4o, GPT-4o-mini et o3-mini.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://platform.openai.com/api-keys',
+    keyUrl: providerKeyUrl('openai'),
+    description: "Payant uniquement ; crédits prépayés.",
   },
   deepseek: {
     label: 'DeepSeek (V3 Chat & Reasoner)',
@@ -169,7 +175,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Raisonnement CoT ouvert (DeepSeek R1) et codage haute précision (DeepSeek V3) à tarif ultra-compétitif.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyUrl: providerKeyUrl('deepseek'),
+    description: "Payant, très bon marché ; recharge prépayée.",
   },
   mistral: {
     label: 'Mistral AI (Large 2 & Codestral)',
@@ -178,7 +185,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Champion français de l’IA. Modèles souverains Mistral Large 2, Codestral 256k et Ministral pour le code et le raisonnement.',
     hasFreeTier: true,
     directBrowserCORS: false,
-    keyUrl: 'https://console.mistral.ai/api-keys',
+    keyUrl: providerKeyUrl('mistral'),
+    description: "Palier gratuit d’expérimentation (limité) ; payant au-delà.",
   },
   groq: {
     label: 'Groq Cloud (GPT-OSS 120B & 20B)',
@@ -187,7 +195,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Inférence ultra-rapide (>500 tokens/sec) sur processeurs LPU avec Llama 3.3 70B et Mixtral 8x7B. Quotas gratuits très généreux.',
     hasFreeTier: true,
     directBrowserCORS: false,
-    keyUrl: 'https://console.groq.com/keys',
+    keyUrl: providerKeyUrl('groq'),
+    description: "Palier gratuit généreux (limites de débit) ; payant à la demande.",
   },
   qwen: {
     label: 'Qwen / DashScope (2.5 Coder & Max)',
@@ -196,7 +205,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Modèles de référence pour le code (Qwen 2.5 Coder 32B) et la logique mathématique.',
     hasFreeTier: true,
     directBrowserCORS: false,
-    keyUrl: 'https://dashscope.console.aliyun.com/',
+    keyUrl: providerKeyUrl('qwen'),
+    description: "Quota gratuit par modèle (puis payant) ; la clé dépend de la région choisie.",
   },
   agnes: {
     label: 'Agnes AI (Agent Intelligent & Multimodal)',
@@ -205,7 +215,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Orchestration d’agents d’élite, raisonnement scientifique et modèles Agnes 2.5 Flash (512k) avec confidentialité absolue.',
     hasFreeTier: true,
     directBrowserCORS: false,
-    keyUrl: 'https://agnes-ai.com/',
+    keyUrl: providerKeyUrl('agnes'),
+    description: "Quota gratuit limité ; payant au-delà.",
   },
   venice: {
     label: 'Venice AI (Zero Censorship & Privacy)',
@@ -214,7 +225,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Inférence décentralisée et respect absolu de la vie privée sans conservation des logs.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://venice.ai/settings/api',
+    keyUrl: providerKeyUrl('venice'),
+    description: "Payant (abonnement Pro ou crédits) ; modèles non censurés.",
   },
   pollinations: {
     label: 'Pollinations AI (Génération Visuelle Libre)',
@@ -223,7 +235,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Génération d’images et modèles ouverts en accès libre sans clé requise.',
     hasFreeTier: true,
     directBrowserCORS: true,
-    keyUrl: 'https://pollinations.ai/',
+    keyUrl: providerKeyUrl('pollinations'),
+    description: "Gratuit ; la clé est facultative.",
   },
   krea: {
     label: 'Krea AI (Génération & Retouche Visuelle)',
@@ -232,7 +245,8 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Studio visuel et génération d’images photoréalistes en temps réel.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://www.krea.ai/',
+    keyUrl: providerKeyUrl('krea'),
+    description: "Payant (solde API prépayé).",
   },
   minimax: {
     label: 'MiniMax Video & Audio',
@@ -241,7 +255,28 @@ export const PROVIDER_METADATA: Partial<
     hint: 'Synthèse vidéo et audio de qualité cinématographique.',
     hasFreeTier: false,
     directBrowserCORS: false,
-    keyUrl: 'https://www.minimax.io/',
+    keyUrl: providerKeyUrl('minimax'),
+    description: "Crédits à l’achat ; la clé dépend de la région (International ≠ Chine).",
+  },
+  cloudflare: {
+    label: 'Cloudflare Workers AI (Images & Texte)',
+    emoji: '☁️',
+    region: 'Global',
+    hint: 'Modèles ouverts (FLUX, Llama…) sur le réseau Cloudflare. Il faut un jeton API (permission « Workers AI ») ET l’Account ID du compte.',
+    hasFreeTier: true,
+    directBrowserCORS: false,
+    keyUrl: providerKeyUrl('cloudflare'),
+    description: "Gratuit jusqu’à un quota quotidien ; nécessite un jeton API et l’Account ID.",
+  },
+  fal: {
+    label: 'fal.ai (Images & Vidéo)',
+    emoji: '🚀',
+    region: 'Global',
+    hint: 'Plateforme d’inférence média (images, vidéo) avec modèles FLUX, Kling, etc.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: providerKeyUrl('fal'),
+    description: 'Payant à l’usage (crédits prépayés).',
   },
   other: {
     label: 'Clé Personnalisée / Autre API',
@@ -526,33 +561,6 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     pricing: { promptPerM: 2.5, completionPerM: 10.0 },
     capabilitiesDetailed: {
       vision: true,
-      audio: false,
-      video: false,
-      code: true,
-      reasoning: true,
-      toolCalling: true,
-      agent: true,
-    },
-  },
-  {
-    id: 'openrouter/qwen/qwen3.8-27b:free',
-    label: 'Qwen 3.8 27B Free (OpenRouter Free Tier)',
-    provider: 'openrouter',
-    caps: ['text', 'code', 'reasoning', 'fast', 'long'],
-    tier: 1,
-    cost: 'free',
-    contextWindow: '262K tokens',
-    contextWindowNum: 262144,
-    maxOutputTokens: 8192,
-    speedTps: 180,
-    status: 'available',
-    freeTier: true,
-    openRouterTier: 'free_model',
-    priorityOrder: 7.2,
-    description: 'Modèle Alibaba Qwen 3.8 27B 100% gratuit en direct sur OpenRouter. Excellent en code, synthèse et français.',
-    pricing: { promptPerM: 0, completionPerM: 0 },
-    capabilitiesDetailed: {
-      vision: false,
       audio: false,
       video: false,
       code: true,
@@ -1760,7 +1768,6 @@ export function determineSmartAutoRoute(
       estimatedTokensSaved: 3500,
       fallbackChain: [
         worker,
-        hasOpenRouter ? 'openrouter/qwen/qwen3.8-27b:free' : null,
         hasGroq ? 'groq/openai/gpt-oss-120b' : null,
         activeLead,
         hasOpenRouter ? 'openrouter/free' : null,

@@ -63,6 +63,7 @@ import {
   setDlpScrubbingActive,
   PROVIDER_PRIVACY_SPECS,
 } from '../lib/zeroRetention';
+import { providerApiBase, healKeyUrl, providerKeyUrl } from '../lib/providerUrls';
 
 export interface DiagnosticLogEntry {
   id: string;
@@ -214,7 +215,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           ...k,
           provider: 'openrouter',
           service: k.service || 'OpenRouter (Catalogue Multi-IA)',
-          providerUrl: k.providerUrl || 'https://openrouter.ai/keys',
+          providerUrl: healKeyUrl('openrouter', k.providerUrl),
         };
         onSaveKey(repaired);
       }
@@ -701,11 +702,11 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       const key = item.key;
 
       let epName = '/api/health/provider';
-      if (pId === 'openrouter') epName = 'https://openrouter.ai/api/v1/auth/key';
-      else if (pId === 'gemini') epName = 'https://generativelanguage.googleapis.com/v1beta/models';
-      else if (pId === 'groq') epName = 'https://api.groq.com/openai/v1/models';
-      else if (pId === 'mistral') epName = 'https://api.mistral.ai/v1/models';
-      else if (pId === 'agnes') epName = 'https://apihub.agnes-ai.com/v1/models';
+      if (pId === 'openrouter') epName = `${providerApiBase('openrouter')}/auth/key`;
+      else if (pId === 'gemini') epName = `${providerApiBase('gemini')}/models`;
+      else if (pId === 'groq') epName = `${providerApiBase('groq')}/models`;
+      else if (pId === 'mistral') epName = `${providerApiBase('mistral')}/models`;
+      else if (pId === 'agnes') epName = `${providerApiBase('agnes')}/models`;
 
       addLog({
         provider: pId,
@@ -2015,7 +2016,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                           )}
 
                           {(() => {
-                            const pUrl = k.providerUrl || providerInfo?.keyUrl;
+                            const pUrl = healKeyUrl(String(k.provider), k.providerUrl) || providerInfo?.keyUrl;
                             if (!pUrl) return null;
                             return (
                               <a
@@ -2123,7 +2124,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                       </button>
 
                       {(() => {
-                        const pUrl = k.providerUrl || providerInfo?.keyUrl;
+                        const pUrl = healKeyUrl(String(k.provider), k.providerUrl) || providerInfo?.keyUrl;
                         if (!pUrl) return null;
                         return (
                           <a

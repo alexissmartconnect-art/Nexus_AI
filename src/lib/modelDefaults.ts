@@ -107,6 +107,13 @@ export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
   'openrouter/anthropic/claude-3.7-sonnet': 'openrouter/anthropic/claude-sonnet-4.5',
   'deepseek/deepseek-r1': 'deepseek/deepseek-chat',
   'openrouter/deepseek/deepseek-r1': 'openrouter/deepseek/deepseek-chat',
+  'qwen/qwen3.8-27b:free': 'openrouter/free', // absent du catalogue OpenRouter au 26/10/2026
+  'openrouter/qwen/qwen3.8-27b:free': 'openrouter/free',
+  'anthropic/claude-3.5-haiku': 'anthropic/claude-haiku-4.5',
+  'openrouter/anthropic/claude-3.5-haiku': 'openrouter/anthropic/claude-haiku-4.5',
+  // OpenAI / Qwen : retirés (404 model_not_found, vérifiés le 26/10/2026)
+  'o1-mini': 'o4-mini',
+  'qwen-vl-max': 'qwen3-vl-plus',
   'mistralai/mistral-large-2411': 'mistralai/mistral-large-4-0',
   'openrouter/mistralai/mistral-large-2411': 'openrouter/mistralai/mistral-large-4-0',
   // Agnes : modèles en erreur 500 get_channel_failed

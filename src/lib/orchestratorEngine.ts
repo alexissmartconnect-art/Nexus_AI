@@ -27,6 +27,7 @@ import {
   formatMcpToolCallOutcomes,
   type McpToolCallOutcome,
 } from './mcpConnectors';
+import { providerApiBase } from './providerUrls';
 
 export interface OrchestratorResult {
   text: string;
@@ -486,7 +487,7 @@ async function callOpenRouter(
     } else if (openRouterModel.includes('llama-3.3-70b-instruct:free') || openRouterModel.includes('llama-3:free')) {
       openRouterModel = 'openrouter/free';
     } else if (openRouterModel.includes('qwen3-coder') || openRouterModel.includes('qwen-2.5-coder')) {
-      openRouterModel = 'qwen/qwen3.8-27b:free';
+      openRouterModel = 'openrouter/free';
     } else if (openRouterModel.includes('deepseek-r1') || openRouterModel.includes('deepseek-chat')) {
       openRouterModel = FREE_OPENROUTER_MODEL;
     } else if (openRouterModel.includes('nemotron-3')) {
@@ -503,7 +504,7 @@ async function callOpenRouter(
           if (clean === 'free') clean = 'openrouter/free';
           if (clean === 'auto') clean = FREE_OPENROUTER_MODEL;
           if (clean.includes('nemotron-3')) clean = 'nvidia/nemotron-3.5-lightning:free';
-          if (clean.includes('qwen3-coder') || clean.includes('qwen-2.5-coder')) clean = 'qwen/qwen3.8-27b:free';
+          if (clean.includes('qwen3-coder') || clean.includes('qwen-2.5-coder')) clean = 'openrouter/free';
           if (clean.includes('llama-3.3-70b-instruct:free')) clean = 'openrouter/free';
           if (clean.includes('deepseek-r1')) clean = FREE_OPENROUTER_MODEL;
           return clean;
@@ -517,7 +518,7 @@ async function callOpenRouter(
     : undefined;
 
   const zeroHeaders = getZeroRetentionHeaders('openrouter');
-  const payload = applyZeroRetentionToPayload('openrouter', 'https://openrouter.ai/api/v1/chat/completions', {
+  const payload = applyZeroRetentionToPayload('openrouter', `${providerApiBase('openrouter')}/chat/completions`, {
     apiKey,
     model: openRouterModel,
     ...(cleanFallbackModels && cleanFallbackModels.length > 0 ? { models: cleanFallbackModels } : {}),
@@ -622,7 +623,7 @@ async function callGroq(
   }
 
   try {
-    const groqPayload = applyZeroRetentionToPayload('groq', 'https://api.groq.com/openai/v1/chat/completions', {
+    const groqPayload = applyZeroRetentionToPayload('groq', `${providerApiBase('groq')}/chat/completions`, {
       model: groqModel,
       messages: standardMessages,
       temperature: 0.7,
@@ -632,7 +633,7 @@ async function callGroq(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        endpoint: `${providerApiBase('groq')}/chat/completions`,
         headers: {
           Authorization: `Bearer ${apiKey}`,
         },
@@ -689,7 +690,7 @@ async function callOpenAI(
 
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
 
-  const openaiBody = applyZeroRetentionToPayload('openai', 'https://api.openai.com/v1/chat/completions', {
+  const openaiBody = applyZeroRetentionToPayload('openai', `${providerApiBase('openai')}/chat/completions`, {
     model: openaiModel,
     messages: standardMessages,
     store: false,
@@ -699,7 +700,7 @@ async function callOpenAI(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: 'https://api.openai.com/v1/chat/completions',
+      endpoint: `${providerApiBase('openai')}/chat/completions`,
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
@@ -742,7 +743,7 @@ async function callMistral(
       : 'mistral-small-latest';
 
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
-  const mistralPayload = applyZeroRetentionToPayload('mistral', 'https://api.mistral.ai/v1/chat/completions', {
+  const mistralPayload = applyZeroRetentionToPayload('mistral', `${providerApiBase('mistral')}/chat/completions`, {
     model: mistralModel,
     messages: standardMessages,
   });
@@ -751,7 +752,7 @@ async function callMistral(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: 'https://api.mistral.ai/v1/chat/completions',
+      endpoint: `${providerApiBase('mistral')}/chat/completions`,
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
@@ -826,7 +827,7 @@ async function callAnthropic(
     }
   });
 
-  const anthropicPayload = applyZeroRetentionToPayload('anthropic', 'https://api.anthropic.com/v1/messages', {
+  const anthropicPayload = applyZeroRetentionToPayload('anthropic', `${providerApiBase('anthropic')}/messages`, {
     model: claudeModel,
     max_tokens: 8192,
     system: systemInstruction || undefined,
@@ -837,7 +838,7 @@ async function callAnthropic(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: 'https://api.anthropic.com/v1/messages',
+      endpoint: `${providerApiBase('anthropic')}/messages`,
       headers: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
@@ -883,7 +884,7 @@ async function callDeepSeek(
 ): Promise<OrchestratorResult> {
   const cleanModel = model.replace(/^deepseek\//, '') || 'deepseek-chat';
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
-  const deepseekPayload = applyZeroRetentionToPayload('deepseek', 'https://api.deepseek.com/chat/completions', {
+  const deepseekPayload = applyZeroRetentionToPayload('deepseek', `${providerApiBase('deepseek')}/chat/completions`, {
     model: cleanModel,
     messages: standardMessages,
   });
@@ -892,7 +893,7 @@ async function callDeepSeek(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: 'https://api.deepseek.com/chat/completions',
+      endpoint: `${providerApiBase('deepseek')}/chat/completions`,
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
@@ -990,7 +991,7 @@ async function callVenice(
       : model || 'venice-uncensored';
 
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
-  const venicePayload = applyZeroRetentionToPayload('venice', 'https://api.venice.ai/api/v1/chat/completions', {
+  const venicePayload = applyZeroRetentionToPayload('venice', `${providerApiBase('venice')}/chat/completions`, {
     model: veniceModel,
     messages: standardMessages,
   });
@@ -999,7 +1000,7 @@ async function callVenice(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      endpoint: 'https://api.venice.ai/api/v1/chat/completions',
+      endpoint: `${providerApiBase('venice')}/chat/completions`,
       headers: {
         Authorization: `Bearer ${apiKey}`,
       },
@@ -1053,7 +1054,7 @@ async function callAgnesAI(
   }
 
   try {
-    const agnesPayload = applyZeroRetentionToPayload('agnes', 'https://apihub.agnes-ai.com/v1/chat/completions', {
+    const agnesPayload = applyZeroRetentionToPayload('agnes', `${providerApiBase('agnes')}/chat/completions`, {
       model: agnesModel,
       messages: standardMessages,
       temperature: 0.7,
@@ -1067,7 +1068,7 @@ async function callAgnesAI(
         ...(activeEmail ? { 'x-user-email': activeEmail } : {}),
       },
       body: JSON.stringify({
-        endpoint: 'https://apihub.agnes-ai.com/v1/chat/completions',
+        endpoint: `${providerApiBase('agnes')}/chat/completions`,
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'X-Anonymize': 'true',

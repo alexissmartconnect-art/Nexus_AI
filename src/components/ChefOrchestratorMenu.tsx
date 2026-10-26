@@ -300,9 +300,6 @@ export const ChefOrchestratorMenu: React.FC<ChefOrchestratorMenuProps> = ({
             <option value="openrouter/free">
               🆓 OpenRouter Free Cascade (100% Zéro token payant)
             </option>
-            <option value="openrouter/qwen/qwen3.8-27b:free">
-              💻 Qwen 3.8 27B Free (Spécialiste Code Gratuit)
-            </option>
             <option value="gemini-3.5-flash">
               🌐 Gemini 3.8 Flash (Vision & 1M Contexte Gratuit)
             </option>

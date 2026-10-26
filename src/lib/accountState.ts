@@ -15,7 +15,11 @@ export const OFFICIAL_PROVIDER_IDS = [
 
 export type OfficialProviderId = (typeof OFFICIAL_PROVIDER_IDS)[number];
 
+/** Région choisie par fournisseur (clés NON interchangeables entre régions). */
+export type ProviderRegionsState = Record<string, { region?: string; workspaceId?: string }>;
+
 export interface UserAccountSettings {
+  providerRegions?: ProviderRegionsState;
   orchestratorLead?: string;
   chefDelegationMode?: 'economical_free' | 'balanced' | 'lead_only';
   chefFallbackModel?: string;

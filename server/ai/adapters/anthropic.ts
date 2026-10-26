@@ -1,3 +1,4 @@
+import { providerApiBase } from '../../config/providerUrls';
 import { anthropicRejectsSamplingParams, resolveAnthropicModel } from '../../../src/lib/anthropicModels';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { callJson, contentToText, parseRemaining, requireText } from './common';
@@ -32,7 +33,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
 
   const { json, headers } = await callJson(ctx, {
     provider: 'anthropic',
-    url: 'https://api.anthropic.com/v1/messages',
+    url: `${providerApiBase('anthropic')}/messages`,
     headers: {
       'x-api-key': ctx.apiKey,
       'anthropic-version': '2023-06-01',

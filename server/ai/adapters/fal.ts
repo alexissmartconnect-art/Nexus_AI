@@ -1,3 +1,4 @@
+import { providerApiBase } from '../../config/providerUrls';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
 import { callJson } from './common';
@@ -7,7 +8,7 @@ export async function run(_req: AiRunRequest, _ctx: AiAdapterContext): Promise<A
   throw new AiProviderError('fal', 'unsupported', 'fal.ai ne sert ici que la génération vidéo (POST /api/ai/video).');
 }
 
-const QUEUE = 'https://queue.fal.run';
+const QUEUE = providerApiBase('fal');
 const MODEL_RE = /^fal-ai\/[a-z0-9][a-z0-9._/-]{2,120}$/;
 const REQUEST_RE = /^[0-9a-f-]{20,64}$/i;
 

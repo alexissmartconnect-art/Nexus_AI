@@ -56,7 +56,7 @@ export const VERIFIED_MODELS = {
     gpt41: 'gpt-4.1',
     gpt41Mini: 'gpt-4.1-mini',
     o3Mini: 'o3-mini',
-    o1Mini: 'o1-mini',
+    o4Mini: 'o4-mini', // o1-mini : 404 model_not_found (vérifié le 26/10/2026)
   },
   deepseek: {
     chat: 'deepseek-chat',
@@ -79,14 +79,14 @@ export const VERIFIED_MODELS = {
     max: 'qwen-max',
     plus: 'qwen-plus',
     turbo: 'qwen-turbo',
-    vlMax: 'qwen-vl-max',
+    vl: 'qwen3-vl-plus', // qwen-vl-max : 404 model_not_found (vérifié le 26/10/2026)
   },
   openrouter: {
     free: 'openrouter/free',
     auto: 'openrouter/auto',
     aliases: {
       'claude-sonnet-4.5': 'anthropic/claude-sonnet-4.5',
-      'claude-3.5-haiku': 'anthropic/claude-3.5-haiku',
+      'claude-3.5-haiku': 'anthropic/claude-haiku-4.5',
       'gpt-4o': 'openai/gpt-4o',
       'gpt-4o-mini': 'openai/gpt-4o-mini',
       'o3-mini': 'openai/o3-mini',

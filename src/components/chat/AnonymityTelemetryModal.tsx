@@ -290,7 +290,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
 
               {/* Balanced */}
               <button
-                onClick={() => onSelectModel?.('anthropic/claude-3.5-haiku')}
+                onClick={() => onSelectModel?.('anthropic/claude-haiku-4.5')}
                 className="flex flex-col text-left rounded-xl border border-violet-500/30 bg-violet-950/20 p-3 hover:border-violet-400 hover:bg-violet-900/30 transition-all group"
               >
                 <div className="flex items-center justify-between mb-1.5">

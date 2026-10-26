@@ -6,6 +6,8 @@
  * Aucune réponse simulée : une erreur réelle devient un code HTTP explicite.
  * Aucun contenu de prompt n'est journalisé.
  */
+import { providerHostPairs, providerHasRegions, normalizeProviderRegion, isValidWorkspaceId } from '../config/providerUrls';
+import { sharedLiveCatalog, startCatalogSweeper, type LiveModelCatalog } from './liveCatalog';
 import type { Express, Request, Response } from 'express';
 import { getVerifiedUid, idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
 import { isProductionMode } from '../runtime/mode';
@@ -46,6 +48,7 @@ export interface AiRouteDeps {
   env: NodeJS.ProcessEnv;
   /** Catalogue vivant OpenRouter gratuit (production uniquement ; absent avec un fetch injecté). */
   freeCatalog?: OpenRouterCatalog;
+  liveCatalog?: LiveModelCatalog;
 }
 
 /** In production, server-owned provider credentials require a verified admin or the application key. */
@@ -89,8 +92,11 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
     cloudflareAccountId: (env.CLOUDFLARE_ACCOUNT_ID || '').trim() || undefined,
     env,
     ...(fetchImpl === globalThis.fetch && env.AI_OR_LIVE_CATALOG !== '0' ? { freeCatalog: sharedFreeCatalog(fetchImpl) } : {}),
+    ...(fetchImpl === globalThis.fetch && env.AI_LIVE_CATALOG !== '0' ? { liveCatalog: sharedLiveCatalog } : {}),
   };
 }
+
+startCatalogSweeper();
 
 /** Sujet de quota : uid vérifié (signature RS256 via auth.ts) sinon IP. */
 export async function quotaSubjectOf(req: Request): Promise<string> {
@@ -107,6 +113,22 @@ export async function quotaSubjectOf(req: Request): Promise<string> {
 export class BadRequest extends Error {}
 
 /**
+ * Régions par fournisseur lues dans les réglages du compte (coffre) : valeurs validées contre le registre,
+ * jamais une URL libre (un identifiant d'espace invalide est ignoré).
+ */
+export function sanitizeProviderRegions(raw: unknown): Record<string, { region?: string; workspaceId?: string }> {
+  const out: Record<string, { region?: string; workspaceId?: string }> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [provider, value] of Object.entries(raw as Record<string, any>)) {
+    if (!providerHasRegions(provider)) continue;
+    const region = normalizeProviderRegion(provider, value?.region);
+    if (!region) continue;
+    out[provider] = { region, ...(isValidWorkspaceId(value?.workspaceId) ? { workspaceId: String(value.workspaceId).trim().toLowerCase() } : {}) };
+  }
+  return out;
+}
+
+/**
  * Entrée d'orchestration d'une requête d'un compte : clés du coffre de CE compte (vérifié) complétées
  * par celles de la requête (prioritaires), et quota rattaché à l'uid vérifié. Jamais de clé serveur ici.
  */
@@ -114,6 +136,7 @@ export async function withAccountKeys<T extends OrchestratorInput>(req: Request,
   const [subject, ctx] = await Promise.all([quotaSubjectOf(req), resolveRequestAccountContext(req)]);
   return {
     ...input,
+    providerRegions: { ...sanitizeProviderRegions(ctx.settings?.providerRegions), ...(input.providerRegions || {}) },
     apiKeys: { ...(ctx.apiKeys as Partial<Record<ProviderId, string>>), ...(input.apiKeys || {}) },
     subject: ctx.uid ? `uid:${ctx.uid}` : subject,
   };
@@ -333,19 +356,10 @@ export function inferProviderFromModel(model: string | undefined): ProviderId {
   return 'groq';
 }
 
-const ENDPOINT_HOSTS: Array<[string, ProviderId]> = [
-  ['openrouter.ai', 'openrouter'],
-  ['api.groq.com', 'groq'],
-  ['api.mistral.ai', 'mistral'],
-  ['generativelanguage.googleapis.com', 'gemini'],
-  ['api.openai.com', 'openai'],
-  ['api.anthropic.com', 'anthropic'],
-  ['api.deepseek.com', 'deepseek'],
-  ['dashscope-intl.aliyuncs.com', 'qwen'],
-  ['dashscope.aliyuncs.com', 'qwen'],
-  ['apihub.agnes-ai.com', 'agnes'],
-  ['api.agnes-ai.com', 'agnes'],
-];
+/** Hôtes autorisés pour les routes de compatibilité : dérivés de la source unique des URLs fournisseurs. */
+const ENDPOINT_HOSTS: Array<[string, ProviderId]> = providerHostPairs().filter(([, id]) =>
+  (PROVIDERS as readonly string[]).includes(id)
+) as Array<[string, ProviderId]>;
 
 /** Alias /api/stream/<fournisseur>. @deprecated — utiliser POST /api/ai/run. */
 export function legacyStream(provider: ProviderId | null) {

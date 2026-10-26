@@ -1,8 +1,9 @@
+import { providerApiBase } from '../../config/providerUrls';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
 import { callJson, requireText } from './common';
 
-const BASE = 'https://api.cloudflare.com/client/v4/accounts';
+const BASE = providerApiBase('cloudflare');
 const AUTH_HINT = 'Vérifiez que le jeton possède la permission « Workers AI » (un jeton de déploiement seul renvoie 403).';
 
 function accountOrThrow(ctx: AiAdapterContext): string {

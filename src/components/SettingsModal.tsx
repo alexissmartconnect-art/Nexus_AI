@@ -85,6 +85,21 @@ import {
   type McpServerConfig,
   type McpToolDefinition,
 } from '../lib/mcpConnectors';
+import {
+  providerKeyUrl,
+  healKeyUrl,
+  providerHasRegions,
+  listProviderRegions,
+  defaultProviderRegion,
+  normalizeProviderRegion,
+  regionLabel,
+  CLOUDFLARE_TOKEN_HELP_URL,
+  CLOUDFLARE_ACCOUNT_ID_HELP_URL,
+  regionNeedsWorkspaceId,
+  type ProviderRegionId,
+} from '../lib/providerUrls';
+import type { ProviderRegionsState } from '../lib/accountState';
+import { PROVIDER_METADATA } from '../lib/pricing';
 
 export interface OfficialProviderItem {
   id: AIProviderId;
@@ -110,7 +125,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-cyan-400',
     borderColor: 'border-cyan-500/30',
     bgLight: 'bg-cyan-500/10',
-    keyUrl: 'https://aistudio.google.com/apikey',
+    keyUrl: providerKeyUrl('gemini'),
     tagline: 'Inférence multimodale native (Vision, Audio, Vidéo, Code, PDF) avec contexte 1M à 2M tokens.',
     modelsSummary: 'Gemini 3.8 Flash, Gemini 3.1 Pro, Gemini 2.0 Flash',
     placeholder: 'AIzaSy... (laissez vide pour utiliser le serveur natif)',
@@ -124,7 +139,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-violet-400',
     borderColor: 'border-violet-500/30',
     bgLight: 'bg-violet-500/10',
-    keyUrl: 'https://openrouter.ai/keys',
+    keyUrl: providerKeyUrl('openrouter'),
     tagline: 'Passerelle universelle donnant accès à 300+ modèles IA et au Routeur Gratuit via une seule clé.',
     modelsSummary: 'Routeur Gratuit (:free), Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Llama 3.3',
     placeholder: 'sk-or-v1-...',
@@ -138,7 +153,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-amber-400',
     borderColor: 'border-amber-500/30',
     bgLight: 'bg-amber-500/10',
-    keyUrl: 'https://console.anthropic.com/settings/keys',
+    keyUrl: providerKeyUrl('anthropic'),
     tagline: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet.',
     modelsSummary: 'Claude 3.7 Sonnet, Claude 3.5 Haiku',
     placeholder: 'sk-ant-api...',
@@ -152,7 +167,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-emerald-400',
     borderColor: 'border-emerald-500/30',
     bgLight: 'bg-emerald-500/10',
-    keyUrl: 'https://platform.openai.com/api-keys',
+    keyUrl: providerKeyUrl('openai'),
     tagline: 'Génération de texte et raisonnement scientifique avec GPT-4o et o3-mini.',
     modelsSummary: 'GPT-4o, GPT-4o-mini, o3-mini',
     placeholder: 'sk-proj-... ou sk-...',
@@ -166,7 +181,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-blue-400',
     borderColor: 'border-blue-500/30',
     bgLight: 'bg-blue-500/10',
-    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyUrl: providerKeyUrl('deepseek'),
     tagline: 'Raisonnement CoT ouvert et codage haute précision à très bas coût.',
     modelsSummary: 'DeepSeek V3, DeepSeek R1 Reasoning',
     placeholder: 'sk-...',
@@ -180,7 +195,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-amber-400',
     borderColor: 'border-amber-500/30',
     bgLight: 'bg-amber-500/10',
-    keyUrl: 'https://console.mistral.ai/api-keys',
+    keyUrl: providerKeyUrl('mistral'),
     tagline: 'IA souveraine européenne et conformité RGPD. Modèles d’élite pour le code 256k et le raisonnement.',
     modelsSummary: 'Mistral Large 2, Codestral 256k, Ministral 8B',
     placeholder: 'mis_...',
@@ -194,7 +209,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-rose-400',
     borderColor: 'border-rose-500/30',
     bgLight: 'bg-rose-500/10',
-    keyUrl: 'https://console.groq.com/keys',
+    keyUrl: providerKeyUrl('groq'),
     tagline: 'Inférence ultra-rapide (>500 tokens/s) sur processeur LPU avec quotas gratuits généreux.',
     modelsSummary: 'Llama 3.3 70B Versatile, Mixtral 8x7B (Temps Réel)',
     placeholder: 'gsk_...',
@@ -208,7 +223,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-teal-400',
     borderColor: 'border-teal-500/30',
     bgLight: 'bg-teal-500/10',
-    keyUrl: 'https://dashscope.console.aliyun.com/',
+    keyUrl: providerKeyUrl('qwen'),
     tagline: 'Modèles spécialisés dans le code et la logique mathématique.',
     modelsSummary: 'Qwen 2.5 Coder 32B, Qwen Max',
     placeholder: 'sk-...',
@@ -222,10 +237,38 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     color: 'text-pink-400',
     borderColor: 'border-pink-500/30',
     bgLight: 'bg-pink-500/10',
-    keyUrl: 'https://agnes-ai.com/',
+    keyUrl: providerKeyUrl('agnes'),
     tagline: 'Inférence anonymisée zéro rétention de données, contexte 512k, co-édition et agents d’élite.',
     modelsSummary: 'Agnes 2.5 Flash (512k), Agnes 3.0 Flash, Agnes 2.0 Flash',
     placeholder: 'agn_... ou clé API Agnes AI',
+    isServerCapable: false,
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax',
+    badge: 'Images & Vidéo Hailuo',
+    emoji: '🎬',
+    color: 'text-orange-400',
+    borderColor: 'border-orange-500/30',
+    bgLight: 'bg-orange-500/10',
+    keyUrl: providerKeyUrl('minimax'),
+    tagline: 'Génération d’images (image-01) et de vidéos (Hailuo). Console et clés distinctes pour l’International et la Chine.',
+    modelsSummary: 'image-01, Hailuo 02, MiniMax-M2',
+    placeholder: 'eyJ... ou clé API MiniMax',
+    isServerCapable: false,
+  },
+  {
+    id: 'krea',
+    name: 'Krea',
+    badge: 'Images (Krea 3, FLUX, Nano Banana)',
+    emoji: '🖌️',
+    color: 'text-fuchsia-400',
+    borderColor: 'border-fuchsia-500/30',
+    bgLight: 'bg-fuchsia-500/10',
+    keyUrl: providerKeyUrl('krea'),
+    tagline: 'API de génération d’images asynchrone (jobs) : jeton à créer dans Réglages > API tokens.',
+    modelsSummary: 'Krea 3, FLUX.1 dev, Nano Banana',
+    placeholder: 'Jeton API Krea',
     isServerCapable: false,
   },
 ];
@@ -334,6 +377,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return s.falApiKey || '';
   });
   const [accountSettingsSaved, setAccountSettingsSaved] = useState(false);
+  const [providerRegions, setProviderRegions] = useState<ProviderRegionsState>(() =>
+    loadLocalAccountSettings(currentUser?.uid).providerRegions || {}
+  );
+
+  const regionFor = (providerId: string): ProviderRegionId | undefined =>
+    normalizeProviderRegion(providerId, providerRegions[providerId]?.region) || defaultProviderRegion(providerId);
+
+  /** Enregistre immédiatement la région (par compte) : les clés ne sont pas interchangeables entre régions. */
+  const updateProviderRegion = (providerId: string, patch: { region?: string; workspaceId?: string }) => {
+    const next: ProviderRegionsState = {
+      ...providerRegions,
+      [providerId]: { ...(providerRegions[providerId] || {}), ...patch },
+    };
+    setProviderRegions(next);
+    const updated = saveLocalAccountSettings(currentUser?.uid, { providerRegions: next });
+    if (currentUser?.uid) {
+      void syncAccountStateToServer(currentUser.uid, { settings: updated });
+    }
+  };
 
   // ===== Connecteurs MCP (Model Context Protocol) — isolation par compte =====
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>(() =>
@@ -465,6 +527,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setCloudflareAccountId(s.cloudflareAccountId || '');
     setCloudflareApiToken(s.cloudflareApiToken || '');
     setFalApiKey(s.falApiKey || '');
+    setProviderRegions(s.providerRegions || {});
   }, [apiKeys, isOpen, currentUser?.uid]);
 
   const cleanKeyInput = (val: string): string => {
@@ -498,6 +561,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         body: JSON.stringify({
           provider: providerId,
           apiKey: apiKey || undefined,
+          region: providerHasRegions(providerId) ? regionFor(providerId) : undefined,
+          workspaceId: providerRegions[providerId]?.workspaceId || undefined,
         }),
       });
       const data = await res.json();
@@ -544,7 +609,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       key: draft,
       notes: existing?.notes || meta?.tagline,
       date: new Date().toLocaleDateString('fr-FR'),
-      providerUrl: existing?.providerUrl || meta?.keyUrl,
+      providerUrl: healKeyUrl(providerId, existing?.providerUrl, regionFor(providerId)) || meta?.keyUrl,
     };
     onSaveKey?.(rec);
     setSaveFeedback((prev) => ({ ...prev, [providerId]: true }));
@@ -600,7 +665,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       key: '',
       notes: existing?.notes || meta?.tagline,
       date: new Date().toLocaleDateString('fr-FR'),
-      providerUrl: existing?.providerUrl || meta?.keyUrl,
+      providerUrl: healKeyUrl(providerId, existing?.providerUrl, regionFor(providerId)) || meta?.keyUrl,
     };
     onSaveKey?.(rec);
     setTestResults((prev) => {
@@ -1408,7 +1473,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
                           {statusBadge}
                           <a
-                            href={provider.keyUrl}
+                            href={providerKeyUrl(provider.id, regionFor(provider.id)) || provider.keyUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:text-white transition-colors"
@@ -1424,6 +1489,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="text-[11px] text-zinc-400 leading-relaxed">
                         {provider.tagline}
                       </div>
+                      {PROVIDER_METADATA[provider.id]?.description && (
+                        <div className="text-[11px] text-emerald-300/80" data-testid={`provider-description-${provider.id}`}>
+                          {PROVIDER_METADATA[provider.id]?.description}
+                        </div>
+                      )}
+                      {providerHasRegions(provider.id) && (
+                        <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/30 p-2" data-testid={`provider-region-${provider.id}`}>
+                          <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+                            <span className="shrink-0">Région :</span>
+                            <select
+                              value={regionFor(provider.id)}
+                              onChange={(e) => updateProviderRegion(provider.id, { region: e.target.value })}
+                              className="flex-1 rounded-md border border-white/15 bg-black/50 px-2 py-1 text-xs text-white"
+                            >
+                              {listProviderRegions(provider.id).map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {regionNeedsWorkspaceId(provider.id, regionFor(provider.id)) && (
+                            <input
+                              type="text"
+                              value={providerRegions[provider.id]?.workspaceId || ''}
+                              onChange={(e) => updateProviderRegion(provider.id, { workspaceId: e.target.value.trim() })}
+                              placeholder="Workspace ID (Model Studio Europe)"
+                              className="w-full rounded-md border border-white/15 bg-black/50 px-2 py-1 text-xs font-mono text-white placeholder-zinc-500"
+                            />
+                          )}
+                          <p className="text-[10px] text-amber-300/80">
+                            Les clés ne sont pas interchangeables d’une région à l’autre : crée la clé dans la console de « {regionLabel(provider.id, regionFor(provider.id))} ».
+                          </p>
+                        </div>
+                      )}
 
                       {/* Key Input & Controls */}
                       <div className="space-y-1.5">
@@ -1937,6 +2037,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <div className="space-y-1">
                     <label className="block text-[10px] text-zinc-400">Cloudflare Account ID (Images)</label>
+                    <a href={CLOUDFLARE_ACCOUNT_ID_HELP_URL} target="_blank" rel="noreferrer" className="block text-[10px] text-cyan-300 hover:underline">Où trouver l’Account ID ?</a>
                     <input
                       type="text"
                       value={cloudflareAccountId}
@@ -1947,6 +2048,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div className="space-y-1">
                     <label className="block text-[10px] text-zinc-400">Cloudflare API Token (Images)</label>
+                    <a href={providerKeyUrl('cloudflare')} target="_blank" rel="noreferrer" className="block text-[10px] text-cyan-300 hover:underline">Créer le jeton (permission Workers AI)</a>
                     <input
                       type="password"
                       value={cloudflareApiToken}
@@ -1957,6 +2059,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div className="space-y-1">
                     <label className="block text-[10px] text-zinc-400">Clé API fal.ai (Vidéo Kling)</label>
+                    <a href={providerKeyUrl('fal')} target="_blank" rel="noreferrer" className="block text-[10px] text-cyan-300 hover:underline">Obtenir la clé fal.ai</a>
                     <input
                       type="password"
                       value={falApiKey}

@@ -29,6 +29,7 @@ import { ApiKeyRecord } from '../../types';
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
 import { generateStyledDocumentPDF } from '../../lib/pdfGenerator';
 import { MarkdownRenderer } from '../MarkdownRenderer';
+import { providerApiBase } from '../../lib/providerUrls';
 
 export type AssetOutputType = 'document' | 'clip' | 'photo' | 'illustration';
 
@@ -102,7 +103,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
     if (outputType === 'document') {
       return {
         targetService: 'Agnes AI Omni-Reasoning Gateway',
-        endpoint: 'https://apihub.agnes-ai.com/v1/chat/completions',
+        endpoint: `${providerApiBase('agnes')}/chat/completions`,
         method: 'POST',
         headers: {
           Authorization: 'Bearer AGNES_API_KEY',
@@ -137,7 +138,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
       const isLandscape = clipAspectRatio === '16:9' || clipAspectRatio === '21:9';
       return {
         targetService: 'Agnes AI Video Motion Gateway',
-        endpoint: 'https://apihub.agnes-ai.com/v1/videos',
+        endpoint: `${providerApiBase('agnes')}/videos`,
         method: 'POST',
         headers: {
           Authorization: 'Bearer AGNES_API_KEY',
@@ -182,7 +183,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
 
       return {
         targetService: 'Agnes AI Image Generation Hub (ELO 1,184)',
-        endpoint: 'https://apihub.agnes-ai.com/v1/images/generations',
+        endpoint: `${providerApiBase('agnes')}/images/generations`,
         method: 'POST',
         headers: {
           Authorization: 'Bearer AGNES_API_KEY',
@@ -213,7 +214,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
 
     return {
       targetService: 'Agnes AI Image Generation Hub (Stylized)',
-      endpoint: 'https://apihub.agnes-ai.com/v1/images/generations',
+      endpoint: `${providerApiBase('agnes')}/images/generations`,
       method: 'POST',
       headers: {
         Authorization: 'Bearer AGNES_API_KEY',

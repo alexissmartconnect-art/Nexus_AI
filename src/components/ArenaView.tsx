@@ -104,7 +104,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
   const [numFighters, setNumFighters] = useState<2 | 3>(3);
   const [modelA, setModelA] = useState('gemini-3.5-flash');
   const [modelB, setModelB] = useState('claude-3-7-sonnet');
-  const [modelC, setModelC] = useState('openrouter/qwen/qwen3.8-27b:free');
+  const [modelC, setModelC] = useState('openrouter/free');
   
   const [prompt, setPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
