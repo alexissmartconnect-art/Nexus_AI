@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { imageRequestExtras } from '../../lib/studioFree';
 import {
   Factory,
   Sparkles,
@@ -338,6 +339,7 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
                   model: 'agnes-image-2.0-flash',
                   aspectRatio: photoItem.aspectRatio || '16:9',
                   customApiKey: agnesApiKey,
+                ...imageRequestExtras(),
                 }),
               });
               if (res.ok) {

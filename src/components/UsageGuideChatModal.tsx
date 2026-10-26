@@ -385,14 +385,14 @@ const MODULE_GUIDES: Record<
     ],
   },
   creative_studio: {
-    title: 'Studio Créatif & Génération Image (Flux.1 Pro)',
+    title: 'Studio créatif (images, documents, vidéos)',
     icon: Wand2,
     complexity: 'Facile',
     badgeColor: 'bg-pink-500/20 text-pink-300 border-pink-500/30',
     description:
-      'Générateur d\'images haute définition, visuels pour réseaux sociaux (LinkedIn, Instagram, TikTok) et création de présentations slides.',
+      'Créer des images, des visuels pour réseaux sociaux (LinkedIn, Instagram, TikTok), des documents et des présentations. Les services gratuits sont essayés en premier.',
     securityInfo:
-      'Génération via modèle Flux.1 Pro & Krea. Protégé contre les générations de contenus inappropriés.',
+      'Le service gratuit utilisé est affiché sous chaque image. Vos secrets (clés, mots de passe) sont retirés du texte avant envoi à un service externe.',
     prerequisites: ['Clé API OpenRouter, Krea ou Flux configurée.'],
     steps: [
       {

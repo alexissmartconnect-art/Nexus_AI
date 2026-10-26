@@ -1,4 +1,5 @@
 import { ApiKeyRecord, Attachment, Message, WebSource, AIProviderId, RequestTelemetry } from '../types';
+import { imageRequestExtras } from './studioFree';
 import {
   MASTER_MODELS_CATALOG,
   PROVIDER_METADATA,
@@ -2394,7 +2395,7 @@ export async function generateMediaImage(
   const resp = await fetch('/api/media/generate-image', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(options),
+    body: JSON.stringify({ ...imageRequestExtras(), ...options }),
     signal,
   });
 

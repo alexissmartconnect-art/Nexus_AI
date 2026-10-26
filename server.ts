@@ -5205,7 +5205,7 @@ app.post('/api/media/generate-image', async (req, res) => {
 
     // Clés : Coffre du compte d'abord, clé fournie à la volée pour le moteur Agnes, clé serveur pour les admins seulement.
     const userKey = typeof customApiKey === 'string' ? customApiKey.trim() : '';
-    const isAgnesEngine = engine === 'agnes' || engine === 'agnes-image';
+    const isAgnesEngine = engine === 'agnes' || engine === 'agnes-image' || engine === 'auto';
     const accountCtx = await resolveRequestAccountContext(req);
     const keys = resolveImageKeys({
       accountKeys: accountCtx.apiKeys,

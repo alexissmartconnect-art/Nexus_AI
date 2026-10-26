@@ -1,4 +1,5 @@
 import { ApiKeyRecord } from '../types';
+import { imageRequestExtras } from './studioFree';
 import { executeOrchestratedChat } from './orchestratorEngine';
 
 export type TemplateType =
@@ -144,7 +145,7 @@ export async function generateDocumentFromTemplate(
   });
 
   let fullMarkdown = `# ${topic}\n\n`;
-  fullMarkdown += `*Rapport exécutif généré via le Studio Visuel & Documents — ${template.name} | ${now}*\n\n---\n\n`;
+  fullMarkdown += `*Rapport exécutif généré via le Studio créatif — ${template.name} | ${now}*\n\n---\n\n`;
 
   // Generate sections sequentially / in parallel with Agnes 2.5 Flash
   const sectionResults = await Promise.all(
@@ -188,6 +189,7 @@ Rédige en français avec un ton professionnel, structuré, chiffré si pertinen
             model: 'agnes-image-2.0-flash',
             aspectRatio: '16:9',
             customApiKey: agnesApiKey,
+                ...imageRequestExtras(),
           }),
         });
 
@@ -196,7 +198,7 @@ Rédige en français avec un ton professionnel, structuré, chiffré si pertinen
           if (imgData.ok && (imgData.imageUrl || imgData.proxyUrl)) {
             const finalUrl = imgData.proxyUrl || imgData.imageUrl;
             imagesGenerated.push({ section: sec.title, url: finalUrl, prompt: imgPrompt });
-            fullMarkdown += `![Visualisation : ${sec.title}](${finalUrl})\n*Illustration HD Agnes Image 2.0 Flash (Top 20 Mondial — ELO 1,184)*\n\n`;
+            fullMarkdown += `![Visualisation : ${sec.title}](${finalUrl})\n*Illustration générée par IA (${imgData.label || imgData.model || 'modèle gratuit'})*\n\n`;
           }
         }
       } catch {
