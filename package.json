@@ -41,9 +41,9 @@
     "jspdf": "^4.2.1",
     "jszip": "^3.10.1",
     "lucide-react": "^0.546.0",
-    "mailparser": "^3.9.23",
+    "mailparser": "^3.12.4",
     "motion": "^12.23.24",
-    "nodemailer": "^10.1.4",
+    "nodemailer": "^10.2.1",
     "pptxgenjs": "^4.0.1",
     "prismjs": "^1.30.0",
     "qs": "^6.16.0",
@@ -67,6 +67,10 @@
     "qs": "^6.16.0",
     "esbuild": "^0.28.1",
     "@grpc/grpc-js": "^1.13.6",
-    "image-size": "^2.0.3"
+    "image-size": "^2.0.3",
+    "body-parser": "^1.20.9",
+    "undici": "^8.12.2",
+    "fast-uri": "^3.1.9",
+    "serialize-javascript": "^7.1.4"
   }
 }
