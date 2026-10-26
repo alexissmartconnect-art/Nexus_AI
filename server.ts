@@ -48,6 +48,7 @@ import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from '
 import { buildCreditsStatus } from './server/credits/status';
 import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
 import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
+import { registerAgentRoutes } from './server/agent/routes';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -187,6 +188,7 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Route IA unique (POST /api/ai/run) + alias @deprecated — voir server/ai/routes.ts
 const aiDeps = registerAiRoutes(app);
 registerMediaRoutes(app, aiDeps);
+registerAgentRoutes(app, aiDeps);
 
 // Validation helper for Gemini API key
 function isValidGeminiApiKey(key?: string | null): boolean {

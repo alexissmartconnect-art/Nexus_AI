@@ -166,6 +166,10 @@ export interface OrchestratorInput {
   /** Clés fournies par l'utilisateur (coffre). Prioritaires sur les clés serveur. */
   apiKeys?: Partial<Record<ProviderId, string>>;
   subject: string;
+  /** Palier gratuit UNIQUEMENT : tout candidat payant est retiré de la cascade (mini-agent : aucune dépense silencieuse). */
+  freeOnly?: boolean;
+  /** Couples fournisseur+modèle à ne pas utiliser (bascule de modèle après une sortie invalide). */
+  excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
 }
 
 export interface OrchestratorDeps {
@@ -343,6 +347,12 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   if (strategy !== 'MAX_QUALITY') {
     const pinned = input.model ? 1 : input.provider ? candidates.filter((c) => c.provider === input.provider).length : 0;
     candidates = rotateFree(orderFreeFirst(candidates, env, pinned), env, pinned);
+  }
+
+  if (input.freeOnly) candidates = candidates.filter((c) => tierOf(c.provider, c.model, env) === 'free');
+  if (input.excludeCandidates?.length) {
+    const banned = input.excludeCandidates;
+    candidates = candidates.filter((c) => !banned.some((b) => b.provider === c.provider && b.model === c.model));
   }
 
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
