@@ -42,6 +42,9 @@ import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
 import { LiveApiClient, LiveClientState } from '../lib/liveApiClient';
 import { Conversation, Message, ApiKeyRecord } from '../types';
+import { useAgentRun, type SpeakKind } from '../hooks/useAgentRun';
+import { useAgentHandlers } from '../hooks/useAgentHandlers';
+import { parseSpokenConfirmation } from '../lib/agent/voice';
 import { createUserAbortError, executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
 import { GEMINI_VOICES, getStoredLiveVoice, sanitizeLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
@@ -49,6 +52,9 @@ import {
   analyzeAssistantIntent,
   extractSpokenAssistantResponse,
 } from '../lib/assistantIntentRouter';
+
+// Mini-agent : chargé à la demande (ne pèse pas sur l'ouverture de l'Orbe).
+const AgentBox = React.lazy(() => import('./agent/AgentBox').then((m) => ({ default: m.AgentBox })));
 
 export type VoiceEngineMode = 'live_api' | 'transcribe' | 'orchestrated';
 // Réexport pour compatibilité : la définition canonique vit dans liveVoice.ts.
@@ -64,6 +70,8 @@ export interface NexusVoiceOrbScreenProps {
   selectedModel?: string;
   userEmail?: string;
   onNavigateTab?: (tab: string) => void;
+  /** Mini-agent : crée une note sans quitter l'Orbe. */
+  onAgentCreateNote?: (title: string, content: string) => void;
   onOpenToolsHub?: () => void;
 }
 
@@ -77,6 +85,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   selectedModel,
   userEmail,
   onNavigateTab,
+  onAgentCreateNote,
   onOpenToolsHub,
 }) => {
   // Engine Mode
@@ -210,6 +219,61 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   orbStateRef.current = orbState;
   const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
 
+  // ---- Mode Agent vocal : STT → exécution de l'agent → voix (progression, résultat, oui/non) ----
+  const [agentMode, setAgentMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_orb_agent_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const agentActive = agentMode && engineMode === 'orchestrated';
+  const agentActiveRef = useRef<boolean>(agentActive);
+  agentActiveRef.current = agentActive;
+  const agentAwaitingRef = useRef<boolean>(false);
+  const agentRunningRef = useRef<boolean>(false);
+  const agentSpeak = (text: string, kind: SpeakKind) => {
+    if (!agentActiveRef.current || !isOpenRef.current) return;
+    if (kind === 'confirm') agentAwaitingRef.current = true;
+    speechSynthesizerRef.current?.speak(text, 'fr-FR', speechSpeed);
+  };
+  const agentHandlers = useAgentHandlers(apiKeys, onAgentCreateNote);
+  const agent = useAgentRun({ handlers: agentHandlers, speak: agentSpeak });
+  const agentRef = useRef(agent);
+  agentRef.current = agent;
+  agentRunningRef.current = agent.running;
+  useEffect(() => {
+    agentAwaitingRef.current = !!agent.state.pending;
+  }, [agent.state.pending]);
+
+  const handleAgentUtterance = useCallback((text: string) => {
+    const a = agentRef.current;
+    const say = (t: string) => speechSynthesizerRef.current?.speak(t, 'fr-FR', speechSpeed);
+    if (a.state.pending) {
+      const answer = parseSpokenConfirmation(text);
+      if (answer === 'unknown') {
+        agentAwaitingRef.current = true;
+        say('Je n’ai pas compris. Dites oui pour confirmer, ou non pour annuler.');
+        return;
+      }
+      agentAwaitingRef.current = false;
+      void a.confirm(answer === 'yes');
+      dispatchOrbAction({ type: 'SET_IDLE' });
+      return;
+    }
+    if (a.running) {
+      if (parseSpokenConfirmation(text) === 'no') {
+        a.cancel();
+        say('C’est annulé.');
+      } else {
+        say('Je suis encore en train de travailler. Dites stop pour annuler.');
+      }
+      return;
+    }
+    dispatchOrbAction({ type: 'SET_IDLE' });
+    void a.start(text);
+  }, [speechSpeed]);
+
   // Sync settings to localStorage
   const handleToggleVoiceOutput = () => {
     setIsVoiceOutputEnabled((prev) => {
@@ -299,7 +363,9 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           dispatchOrbAction({ type: 'STOP_SPEAKING' });
           setAudioLevel(0);
           // If continuous conversation is on and modal is still open, automatically re-listen after a polite breath pause
-          if (continuousMode && isOpenRef.current) {
+          // Mode Agent : pas de ré-écoute pendant que l'agent travaille, sauf pour une question oui/non.
+          const agentBusy = agentActiveRef.current && agentRunningRef.current && !agentAwaitingRef.current;
+          if ((continuousMode || (agentActiveRef.current && agentAwaitingRef.current)) && isOpenRef.current && !agentBusy) {
             relistenTimeoutRef.current = setTimeout(() => {
               relistenTimeoutRef.current = null;
               if (orbStateRef.current === 'idle' && isOpenRef.current) {
@@ -468,6 +534,12 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
       dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
       setLiveTranscript(cleanPrompt);
+
+      // Mode Agent : la phrase pilote l'agent (lancement, oui/non, stop), pas la conversation habituelle.
+      if (agentActiveRef.current) {
+        handleAgentUtterance(cleanPrompt);
+        return;
+      }
 
       // 1. Append User Message to the active conversation
       const userMsgId = `msg_${Date.now()}_voice_usr`;
@@ -704,7 +776,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
         abortControllerRef.current = null;
       }
     },
-    [conversation, onUpdateConversation, apiKeys, selectedModel, userEmail, onLogExpense, isVoiceOutputEnabled, speechSpeed]
+    [conversation, onUpdateConversation, apiKeys, selectedModel, userEmail, onLogExpense, isVoiceOutputEnabled, speechSpeed, handleAgentUtterance]
   );
   processSpokenQueryRef.current = processSpokenQuery;
 
@@ -842,6 +914,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       clearRelistenTimeout();
       stopThinkingTimer();
       speechSynthesizerRef.current?.stop();
+      if (agentActiveRef.current) agentRef.current.cancel();
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
@@ -912,6 +985,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   // Clean cleanup when modal closes
   useEffect(() => {
     if (!isOpen) {
+      agentRef.current.cancel();
       stopThinkingTimer();
       clearRelistenTimeout();
       // Fermer l'écran DOIT terminer la conversation Live : avant, la session
@@ -1149,6 +1223,41 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               <span>Multi-Modèles</span>
             </button>
           </div>
+        </div>
+
+        {/* Mode Agent (voix + oui/non) : n'agit qu'avec le moteur Multi-Modèles */}
+        <div className="relative z-20 flex flex-col items-center gap-2 px-4">
+          <button
+            type="button"
+            aria-pressed={agentActive}
+            onClick={() => {
+              const next = !agentActive;
+              if (next) {
+                if (engineMode === 'live_api') stopLiveApiSession();
+                setEngineMode('orchestrated');
+                try { localStorage.setItem('nexus_orb_engine_mode', 'orchestrated'); } catch {}
+              } else {
+                agentRef.current.cancel();
+                agentRef.current.reset();
+              }
+              setAgentMode(next);
+              try { localStorage.setItem('nexus_orb_agent_mode', String(next)); } catch {}
+            }}
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+              agentActive ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100' : 'border-white/10 bg-black/60 text-zinc-400 hover:text-zinc-200'
+            }`}
+            title="Mode Agent : dites une tâche (recherche, image, note, présentation) ; l'agent annonce ses étapes et demande oui/non avant une action sensible."
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>Agent {agentActive ? 'activé' : ''}</span>
+          </button>
+          {agentActive && (
+            <div className="max-h-[38vh] w-full max-w-xl overflow-y-auto">
+              <React.Suspense fallback={null}>
+                <AgentBox apiKeys={apiKeys} onCreateNote={onAgentCreateNote} controller={agent} compact />
+              </React.Suspense>
+            </div>
+          )}
         </div>
 
         {/* Settings Drawer Overlay */}

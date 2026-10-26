@@ -1256,6 +1256,12 @@ export default function App() {
     setPromptsNotesSubTab('notes');
   };
 
+  /** Mini-agent : ajoute une note SANS changer d'onglet (l'utilisateur garde la main sur la conversation). */
+  const handleAgentCreateNote = (title: string, content: string) => {
+    const newNote: NoteItem = { id: `n_${Date.now()}`, title, content, updated: Date.now(), profileId: currentProfile.id };
+    setNotes((prev) => [newNote, ...prev]);
+  };
+
   if (isAuthChecking) {
     return (
       <div className="min-h-screen bg-[#090a12] text-white flex flex-col items-center justify-center space-y-4">
@@ -1480,6 +1486,7 @@ export default function App() {
                 onLogExpense={handleLogExpense}
                 onOpenVault={() => handleNavigateTab('api_vault')}
                 onSaveNote={handleSendToNotes}
+                onAgentCreateNote={handleAgentCreateNote}
                 onOpenPromptsNotes={() => handleNavigateTab('prompts_notes')}
                 onNavigateTab={handleNavigateTab}
                 injectedPrompt={injectedPrompt}
@@ -1926,6 +1933,7 @@ export default function App() {
         selectedModel={studioParams.modelId}
         userEmail={currentUser?.email || undefined}
         onNavigateTab={handleNavigateTab}
+        onAgentCreateNote={handleAgentCreateNote}
         onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
       />
 
