@@ -10,6 +10,20 @@
 import { getServerIdToken } from './serverIdentity';
 import { describeLiveClose } from './liveSessionClose';
 import { sanitizeLiveVoice, type LiveVoiceName } from './liveVoice';
+import {
+  TTS_PCM_RATE,
+  applyEdgeFades,
+  base64ToBytes,
+  downsampleTo16k,
+  float32ToPcm16Bytes,
+  gateMicFrame,
+  micOutputRate,
+  pcm16ToFloat32,
+  scheduleChunk,
+} from './voiceAudioCore';
+
+/** Rampe de coupure (barge-in / fin de tour) : évite le clac d'un arrêt à amplitude non nulle. */
+const OUTPUT_FADE_SEC = 0.01;
 
 export interface LiveApiClientConfig {
   model?: 'gemini-3.8-live' | 'gemini-3.8-live-extended-thinking';
@@ -54,6 +68,12 @@ export class LiveApiClient {
   // Audio Playback (24kHz)
   private outputAudioCtx: AudioContext | null = null;
   private outputAnalyser: AnalyserNode | null = null;
+  /** Gain maître : rampes de fin de tour / interruption sans toucher aux buffers. */
+  private outputGain: GainNode | null = null;
+  /** Octet orphelin d'un chunk PCM impair (alignement 16 bits préservé d'un chunk au suivant). */
+  private pcmCarry: number | null = null;
+  /** Vrai après turn_complete : le prochain chunk ouvre un nouveau segment (gain remis à 1, fondu d'entrée). */
+  private turnEnded = true;
   private audioQueue: AudioBufferSourceNode[] = [];
   private nextPlayTime: number = 0;
   private isModelSpeaking: boolean = false;
@@ -97,21 +117,24 @@ export class LiveApiClient {
     try {
       // 1. Setup Audio Output Context
       const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      // Contexte de sortie À 24 kHz (cadence native du modèle) : aucun rééchantillonnage par chunk
+      // (les frontières de chunks rééchantillonnés séparément produisaient des artefacts audibles).
       try {
-        this.outputAudioCtx = new AudioCtxClass();
+        this.outputAudioCtx = new AudioCtxClass({ sampleRate: TTS_PCM_RATE });
       } catch {
-        try {
-          this.outputAudioCtx = new AudioCtxClass({ sampleRate: 24000 });
-        } catch {
-          this.outputAudioCtx = new AudioCtxClass();
-        }
+        this.outputAudioCtx = new AudioCtxClass();
       }
       if (this.outputAudioCtx.state === 'suspended') {
         await this.outputAudioCtx.resume().catch(() => {});
       }
       this.outputAnalyser = this.outputAudioCtx.createAnalyser();
       this.outputAnalyser.fftSize = 256;
+      this.outputGain = this.outputAudioCtx.createGain();
+      this.outputGain.gain.value = 1;
+      this.outputGain.connect(this.outputAnalyser);
       this.outputAnalyser.connect(this.outputAudioCtx.destination);
+      this.pcmCarry = null;
+      this.turnEnded = true;
       this.nextPlayTime = this.outputAudioCtx.currentTime;
 
       // 2. Setup Audio Input Context
@@ -148,13 +171,17 @@ export class LiveApiClient {
       // Process PCM audio stream and send over WebSocket
       this.scriptProcessor.onaudioprocess = (e) => {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        const inputData = e.inputBuffer.getChannelData(0);
-        const pcmBase64 = this.float32ToInt16Base64(inputData);
+        // Micro : vrai rééchantillonnage vers 16 kHz (le contexte tourne à 44,1/48 kHz ; l'ancien code
+        // envoyait ces échantillons étiquetés « 16 kHz » → voix 3× trop rapide/déformée pour le modèle).
+        const rawInput = e.inputBuffer.getChannelData(0);
+        const inRate = e.inputBuffer.sampleRate;
+        const gated = gateMicFrame(rawInput, this.isModelSpeaking);
+        const pcmBase64 = this.float32ToInt16Base64(downsampleTo16k(gated, inRate));
         if (pcmBase64) {
           this.ws.send(
             JSON.stringify({
               audio: pcmBase64,
-              mimeType: 'audio/pcm;rate=16000',
+              mimeType: `audio/pcm;rate=${micOutputRate(inRate)}`,
             })
           );
         }
@@ -202,6 +229,7 @@ export class LiveApiClient {
           } else if (data.type === 'model_transcript' && data.text) {
             this.callbacks.onModelTranscript(data.text);
           } else if (data.type === 'turn_complete') {
+            this.endOutputTurn();
             this.isModelSpeaking = false;
             if (this.state === 'speaking') {
               this.setState('listening');
@@ -258,18 +286,55 @@ export class LiveApiClient {
     this.setState('disconnected');
   }
 
-  private handleInterruption(): void {
-    // Clear audio buffer queue immediately on barge-in
-    this.audioQueue.forEach((source) => {
-      try {
-        source.stop();
-        source.disconnect();
-      } catch {}
-    });
+  /** Fin de tour : fondu de sortie de 10 ms calé sur la fin réelle de l'audio déjà planifié (pas de clac final). */
+  private endOutputTurn(): void {
+    this.pcmCarry = null;
+    this.turnEnded = true;
+    const ctx = this.outputAudioCtx;
+    const gain = this.outputGain;
+    if (!ctx || !gain) return;
+    const end = Math.max(this.nextPlayTime, ctx.currentTime + OUTPUT_FADE_SEC);
+    try {
+      gain.gain.setValueAtTime(1, end - OUTPUT_FADE_SEC);
+      gain.gain.linearRampToValueAtTime(0, end);
+    } catch {}
+  }
+
+  /** Coupe immédiatement les sources planifiées, avec une rampe de 10 ms (barge-in ou fermeture). */
+  private silenceOutput(): void {
+    const ctx = this.outputAudioCtx;
+    const gain = this.outputGain;
+    const sources = this.audioQueue;
     this.audioQueue = [];
-    if (this.outputAudioCtx) {
-      this.nextPlayTime = this.outputAudioCtx.currentTime;
+    this.pcmCarry = null;
+    this.turnEnded = true;
+    if (ctx && gain && ctx.state === 'running') {
+      const t = ctx.currentTime;
+      try {
+        gain.gain.cancelScheduledValues(t);
+        gain.gain.setValueAtTime(gain.gain.value, t);
+        gain.gain.linearRampToValueAtTime(0, t + OUTPUT_FADE_SEC);
+      } catch {}
+      sources.forEach((source) => {
+        try {
+          source.stop(t + OUTPUT_FADE_SEC + 0.002);
+        } catch {}
+      });
+      this.nextPlayTime = t;
+    } else {
+      sources.forEach((source) => {
+        try {
+          source.stop();
+          source.disconnect();
+        } catch {}
+      });
+      if (ctx) this.nextPlayTime = ctx.currentTime;
     }
+  }
+
+  private handleInterruption(): void {
+    // Barge-in : l'audio planifié est coupé en 10 ms (rampe), pas à sec.
+    this.silenceOutput();
     this.isModelSpeaking = false;
     this.setState('interrupted');
     setTimeout(() => {
@@ -280,33 +345,39 @@ export class LiveApiClient {
   }
 
   private playModelAudioChunk(base64Pcm: string): void {
-    if (!this.outputAudioCtx || !this.outputAnalyser) return;
+    if (!this.outputAudioCtx || !this.outputAnalyser || !this.outputGain) return;
 
     try {
-      const binary = atob(base64Pcm);
-      const len = binary.length;
-      const buffer = new ArrayBuffer(len);
-      const bytes = new Uint8Array(buffer);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binary.charCodeAt(i);
-      }
-      const int16 = new Int16Array(buffer);
+      // Décodage sûr : un chunk de longueur impaire ne lève plus (et ne perd plus d'audio) ;
+      // l'octet orphelin est reporté sur le chunk suivant pour garder l'alignement 16 bits.
+      const decoded = pcm16ToFloat32(base64ToBytes(base64Pcm), this.pcmCarry);
+      this.pcmCarry = decoded.carry;
+      const samples = decoded.samples;
+      if (samples.length === 0) return;
 
-      // Convert Int16 PCM to Float32 AudioBuffer (24kHz Mono)
-      const audioBuffer = this.outputAudioCtx.createBuffer(1, int16.length, 24000);
-      const channelData = audioBuffer.getChannelData(0);
-      for (let i = 0; i < int16.length; i++) {
-        channelData[i] = int16[i] / 32768.0;
-      }
+      const ctx = this.outputAudioCtx;
+      const rate = TTS_PCM_RATE; // le buffer est TOUJOURS étiqueté 24 kHz (le contexte rééchantillonne une fois, globalement)
+      const duration = samples.length / rate;
+      const now = ctx.currentTime;
+      const plan = scheduleChunk(now, this.nextPlayTime, duration);
+      const startsSegment = plan.startsSegment || this.turnEnded;
+      // Début de segment : fondu d'entrée de 6 ms ; les chunks intérieurs restent intacts (aucun fondu
+      // aux raccords d'un flux continu, sinon modulation d'amplitude audible).
+      if (startsSegment) applyEdgeFades(samples, rate, 6, 0);
 
-      const source = this.outputAudioCtx.createBufferSource();
+      const audioBuffer = ctx.createBuffer(1, samples.length, rate);
+      audioBuffer.getChannelData(0).set(samples);
+      const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
-      source.connect(this.outputAnalyser);
+      source.connect(this.outputGain);
 
-      const now = this.outputAudioCtx.currentTime;
-      const startTime = Math.max(now, this.nextPlayTime);
-      source.start(startTime);
-      this.nextPlayTime = startTime + audioBuffer.duration;
+      if (startsSegment) {
+        // Remet le gain maître à 1 pile au début du segment (il a pu être rampé à 0 par la fin du tour précédent).
+        try { this.outputGain.gain.setValueAtTime(1, plan.startTime); } catch {}
+        this.turnEnded = false;
+      }
+      source.start(plan.startTime);
+      this.nextPlayTime = plan.nextPlayTime;
 
       this.audioQueue.push(source);
       source.onended = () => {
@@ -314,6 +385,7 @@ export class LiveApiClient {
         if (idx !== -1) {
           this.audioQueue.splice(idx, 1);
         }
+        try { source.disconnect(); } catch {}
       };
 
       this.isModelSpeaking = true;
@@ -326,12 +398,7 @@ export class LiveApiClient {
   }
 
   private float32ToInt16Base64(float32Array: Float32Array): string {
-    const int16Array = new Int16Array(float32Array.length);
-    for (let i = 0; i < float32Array.length; i++) {
-      const s = Math.max(-1, Math.min(1, float32Array[i]));
-      int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    const uint8 = new Uint8Array(int16Array.buffer);
+    const uint8 = float32ToPcm16Bytes(float32Array);
     let binary = '';
     const chunk = 8192;
     for (let i = 0; i < uint8.length; i += chunk) {
@@ -402,6 +469,8 @@ export class LiveApiClient {
       } catch {}
     });
     this.audioQueue = [];
+    this.outputGain = null;
+    this.pcmCarry = null;
 
     if (this.outputAudioCtx) {
       try {

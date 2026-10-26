@@ -12,6 +12,7 @@
  * - Secure HTTPS contexts & automatic protocol migration
  */
 
+import { VOICE_SILENCE_MS } from './voiceLatency';
 import { GoogleGenAI } from '@google/genai';
 import { getStoredApiKeysFromStorage } from './pricing';
 import { buildProviderKeysMap } from './providerKeys';
@@ -58,7 +59,7 @@ export class VoiceAudioRecorder {
   // Voice Activity & Silence Detection (VAD)
   private silenceTimeoutId: number | null = null;
   private hasDetectedSpeech: boolean = false;
-  private silenceDurationMs: number = 850; // 850ms pause after speaking triggers auto-send
+  private silenceDurationMs: number = VOICE_SILENCE_MS; // pause de fin de parole → envoi automatique
 
   constructor(callbacks: VoiceRecorderCallbacks) {
     this.callbacks = callbacks;
@@ -79,11 +80,21 @@ export class VoiceAudioRecorder {
     }
   }
 
-  private triggerSilenceCountdown() {
-    this.clearSilenceTimer();
+  /**
+   * Arme le compte à rebours de fin de parole.
+   * `restart=true` (nouveau mot reconnu) le repart de zéro ; sinon il est IDEMPOTENT : l'ancienne version
+   * l'effaçait et le ré-armait à chaque image (~60×/s) tant que c'était silencieux, donc il n'arrivait
+   * jamais à échéance et l'envoi automatique attendait la fin de la reconnaissance du navigateur (plusieurs secondes).
+   */
+  private triggerSilenceCountdown(restart = false) {
     if (this.status !== 'recording') return;
+    if (this.silenceTimeoutId !== null) {
+      if (!restart) return;
+      this.clearSilenceTimer();
+    }
 
     this.silenceTimeoutId = window.setTimeout(async () => {
+      this.silenceTimeoutId = null; // échéance atteinte : le prochain silence pourra ré-armer
       if (this.status === 'recording' && this.hasDetectedSpeech) {
         // Auto-stop recording and send to AI
         await this.stop();
@@ -767,7 +778,7 @@ export class VoiceAudioRecorder {
           this.hasDetectedSpeech = true;
           this.notify();
           // Reset silence timer on every spoken syllable / word
-          this.triggerSilenceCountdown();
+          this.triggerSilenceCountdown(true);
         }
       };
 

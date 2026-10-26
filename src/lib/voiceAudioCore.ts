@@ -1,0 +1,312 @@
+/**
+ * Briques PURES (sans DOM ni Web Audio) de la chaîne vocale de l'ORB.
+ * Toutes sont testées dans tests/voiceAudioCore.test.ts.
+ *
+ * Elles corrigent les causes des « craquements / grésillements » entre les réponses :
+ *  - PCM 16 bits décodé sans garde d'alignement (octet impair → exception → chunk perdu ou claquement),
+ *  - en-tête WAV ("RIFF") lu comme des échantillons PCM (burst de bruit en début de phrase),
+ *  - début/fin de buffer à amplitude non nulle (clic à chaque raccord de phrase),
+ *  - silences/bruit de queue ajoutés par le TTS (trou avant chaque phrase = latence perçue),
+ *  - micro 44,1/48 kHz étiqueté « 16 kHz » (Live) → voix déformée, donc réponses hors-sujet/lentes,
+ *  - ordonnancement des chunks Live sans amorce → sous-alimentation (trous) → claquements.
+ */
+
+export const TTS_PCM_RATE = 24_000;
+export const MIC_PCM_RATE = 16_000;
+/** Rampes anti-clic : 5–10 ms suffisent à supprimer le clic sans altérer la diction. */
+export const FADE_IN_MS = 6;
+export const FADE_OUT_MS = 10;
+
+// ---------------------------------------------------------------------------
+// Décodage PCM 16 bits
+// ---------------------------------------------------------------------------
+
+/** Extrait la fréquence d'échantillonnage d'un type MIME `audio/L16;codec=pcm;rate=24000`. */
+export function parsePcmMimeRate(mime: string | undefined | null, fallback = TTS_PCM_RATE): number {
+  const m = /rate\s*=\s*(\d{4,6})/i.exec(String(mime ?? ''));
+  const rate = m ? Number(m[1]) : NaN;
+  return Number.isFinite(rate) && rate >= 8_000 && rate <= 96_000 ? rate : fallback;
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** Vrai si les octets commencent par un en-tête WAV RIFF/WAVE. */
+export function hasWavHeader(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 44 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && // RIFF
+    bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45 // WAVE
+  );
+}
+
+export interface PcmDecodeResult {
+  samples: Float32Array;
+  /** Octet orphelin (longueur impaire) à préfixer au chunk suivant d'un flux continu. */
+  carry: number | null;
+}
+
+/**
+ * Décode du PCM 16 bits little-endian en Float32 [-1, 1].
+ * - ne lève JAMAIS sur une longueur impaire (l'ancien `new Int16Array(buffer)` levait RangeError) ;
+ * - saute l'en-tête WAV s'il est présent ;
+ * - `carry` : octet restant d'un chunk précédent (flux Live) pour garder l'alignement 16 bits.
+ */
+export function pcm16ToFloat32(input: Uint8Array, carry: number | null = null): PcmDecodeResult {
+  let bytes = input;
+  if (carry === null && hasWavHeader(bytes)) bytes = bytes.subarray(44);
+  if (carry !== null) {
+    const merged = new Uint8Array(bytes.length + 1);
+    merged[0] = carry;
+    merged.set(bytes, 1);
+    bytes = merged;
+  }
+  const count = bytes.length >> 1;
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = toSigned(bytes[2 * i] | (bytes[2 * i + 1] << 8)) / 32768;
+  }
+  return { samples: out, carry: bytes.length & 1 ? bytes[bytes.length - 1] : null };
+}
+
+function toSigned(v: number): number {
+  return v & 0x8000 ? v - 0x10000 : v;
+}
+
+// ---------------------------------------------------------------------------
+// Rampes, découpe des silences
+// ---------------------------------------------------------------------------
+
+/** Rampe linéaire entrée/sortie appliquée EN PLACE (chaque phrase TTS est un énoncé autonome). */
+export function applyEdgeFades(
+  samples: Float32Array,
+  sampleRate: number,
+  fadeInMs = FADE_IN_MS,
+  fadeOutMs = FADE_OUT_MS
+): Float32Array {
+  const n = samples.length;
+  if (n === 0) return samples;
+  const inLen = Math.min(Math.floor((fadeInMs / 1000) * sampleRate), Math.floor(n / 2));
+  const outLen = Math.min(Math.floor((fadeOutMs / 1000) * sampleRate), Math.floor(n / 2));
+  for (let i = 0; i < inLen; i++) samples[i] *= i / inLen;
+  for (let i = 0; i < outLen; i++) samples[n - 1 - i] *= i / outLen;
+  return samples;
+}
+
+/**
+ * Retire le silence / souffle bas niveau en tête et en queue (le TTS en ajoute souvent 200–500 ms :
+ * c'est un « trou » audible avant chaque phrase, donc de la latence perçue), en gardant `keepMs` de marge.
+ * Ne touche jamais à l'intérieur de la phrase. Renvoie une vue (pas de copie).
+ */
+export function trimSilence(
+  samples: Float32Array,
+  sampleRate: number,
+  threshold = 0.012,
+  keepMs = 30
+): Float32Array {
+  const n = samples.length;
+  if (n === 0) return samples;
+  let start = 0;
+  while (start < n && Math.abs(samples[start]) < threshold) start++;
+  if (start === n) return samples.subarray(0, Math.min(n, Math.floor(0.05 * sampleRate))); // tout silence : 50 ms max
+  let end = n - 1;
+  while (end > start && Math.abs(samples[end]) < threshold) end--;
+  const keep = Math.floor((keepMs / 1000) * sampleRate);
+  return samples.subarray(Math.max(0, start - keep), Math.min(n, end + 1 + keep));
+}
+
+/** Pipeline complet d'une phrase TTS : décodage sûr → découpe → rampes. */
+export function prepareUtterance(
+  bytes: Uint8Array,
+  sampleRate = TTS_PCM_RATE
+): { samples: Float32Array; sampleRate: number } {
+  const { samples } = pcm16ToFloat32(bytes);
+  const trimmed = trimSilence(samples, sampleRate);
+  // copie (la vue pointe sur le buffer d'origine) avant modification en place
+  const copy = new Float32Array(trimmed);
+  return { samples: applyEdgeFades(copy, sampleRate), sampleRate };
+}
+
+// ---------------------------------------------------------------------------
+// Ordonnancement des chunks audio en flux (Gemini Live)
+// ---------------------------------------------------------------------------
+
+/** Avance minimale avant le 1er chunk d'un tour : évite que le 2e arrive après la fin du 1er (trou = claquement). */
+export const STREAM_LEAD_SEC = 0.06;
+
+export interface ChunkSchedule {
+  startTime: number;
+  nextPlayTime: number;
+  /** Vrai si ce chunk démarre un nouveau segment (début de tour ou reprise après sous-alimentation). */
+  startsSegment: boolean;
+}
+
+/**
+ * Calcule l'instant de lecture d'un chunk : contigu au précédent (aucun trou, aucun chevauchement)
+ * tant que le flux est alimenté ; sinon redémarre avec une amorce `leadSec`.
+ */
+export function scheduleChunk(
+  now: number,
+  nextPlayTime: number,
+  durationSec: number,
+  leadSec = STREAM_LEAD_SEC
+): ChunkSchedule {
+  const underrun = nextPlayTime <= now + 0.002;
+  const startTime = underrun ? now + leadSec : nextPlayTime;
+  return { startTime, nextPlayTime: startTime + durationSec, startsSegment: underrun };
+}
+
+// ---------------------------------------------------------------------------
+// Micro : rééchantillonnage vrai vers 16 kHz + conversion Int16
+// ---------------------------------------------------------------------------
+
+/** Réduit `input` (inRate) à 16 kHz par moyenne de fenêtre (anti-repliement simple). */
+export function downsampleTo16k(input: Float32Array, inRate: number): Float32Array {
+  if (inRate === MIC_PCM_RATE) return input;
+  if (inRate < MIC_PCM_RATE) return input; // jamais de sur-échantillonnage : l'appelant doit alors étiqueter inRate
+  const ratio = inRate / MIC_PCM_RATE;
+  const outLen = Math.floor(input.length / ratio);
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const from = Math.floor(i * ratio);
+    const to = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = from; j < to; j++) sum += input[j];
+    out[i] = to > from ? sum / (to - from) : 0;
+  }
+  return out;
+}
+
+/** Float32 → PCM16 little-endian (écrêtage explicite, pas de débordement). */
+export function float32ToPcm16Bytes(input: Float32Array): Uint8Array {
+  const out = new Uint8Array(input.length * 2);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < input.length; i++) {
+    const s = Math.max(-1, Math.min(1, input[i]));
+    view.setInt16(i * 2, s < 0 ? Math.round(s * 32768) : Math.round(s * 32767), true);
+  }
+  return out;
+}
+
+/** Fréquence à annoncer pour l'audio micro après `downsampleTo16k` (16000 sauf si le contexte est plus lent). */
+export function micOutputRate(inRate: number): number {
+  return inRate >= MIC_PCM_RATE ? MIC_PCM_RATE : inRate;
+}
+
+// ---------------------------------------------------------------------------
+// Disjoncteur TTS : quand Gemini TTS est en quota/panne, on bascule tout de suite
+// sur la voix du navigateur au lieu d'attendre 20 s × 2 essais à chaque phrase.
+// ---------------------------------------------------------------------------
+
+export class TtsBreaker {
+  private openUntil = 0;
+  constructor(private readonly now: () => number = () => Date.now()) {}
+
+  /** Statuts « durs » : réessayer tout de suite est inutile. */
+  static cooldownFor(status: number): number {
+    if (status === 429) return 45_000; // quota : le retry immédiat aggrave
+    if (status === 401 || status === 402 || status === 403) return 5 * 60_000; // clé / crédit
+    if (status === 400 || status === 404) return 2 * 60_000; // modèle/requête invalide
+    if (status >= 500 || status === 0) return 15_000; // panne / timeout
+    return 0;
+  }
+
+  recordFailure(status: number): void {
+    const cd = TtsBreaker.cooldownFor(status);
+    if (cd > 0) this.openUntil = Math.max(this.openUntil, this.now() + cd);
+  }
+
+  recordSuccess(): void {
+    this.openUntil = 0;
+  }
+
+  isOpen(): boolean {
+    return this.now() < this.openUntil;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Découpe du texte streamé en « énoncés » : 1re phrase la plus courte possible
+// ---------------------------------------------------------------------------
+
+/** Longueur mini d'un fragment pour couper sur une virgule dans le TOUT PREMIER énoncé. */
+export const FIRST_CLAUSE_MIN_CHARS = 28;
+
+/**
+ * Trouve la fin du prochain énoncé dans `buffer`. Renvoie { end, skip } (coupe à `end`, saute `skip` car. d'espaces)
+ * ou null si pas encore assez de texte.
+ * - fin de phrase classique (. ! ? \n suivi d'espace ou fin) ;
+ * - 1er énoncé : coupe dès une virgule/point-virgule/deux-points après FIRST_CLAUSE_MIN_CHARS → 1er son plus tôt ;
+ * - texte long sans ponctuation : coupe sur une pause naturelle après 40 car. (comportement conservé).
+ */
+export function findSpeechBoundary(
+  buffer: string,
+  isFirst: boolean
+): { end: number; skip: number } | null {
+  const sentence = buffer.match(/([.!?\n]+)(\s+|$)/);
+  if (sentence && sentence.index !== undefined) {
+    return { end: sentence.index + sentence[1].length, skip: sentence[0].length - sentence[1].length };
+  }
+  if (isFirst && buffer.length > FIRST_CLAUSE_MIN_CHARS) {
+    const clause = buffer.slice(FIRST_CLAUSE_MIN_CHARS - 4).match(/([,;:—])(\s+)/);
+    if (clause && clause.index !== undefined) {
+      return { end: FIRST_CLAUSE_MIN_CHARS - 4 + clause.index + 1, skip: clause[2].length };
+    }
+  }
+  if (buffer.length > 80) {
+    const pause = buffer.slice(40).match(/([,;:\-—])(\s+)/);
+    if (pause && pause.index !== undefined) {
+      return { end: 40 + pause.index + 1, skip: pause[2].length };
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Chrono par étape (console uniquement, aucune donnée personnelle)
+// ---------------------------------------------------------------------------
+
+export class VoiceStageTimer {
+  private t0: number;
+  private marks: Array<[string, number]> = [];
+  constructor(private readonly nowFn: () => number = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    this.t0 = this.nowFn();
+  }
+  mark(stage: string): void {
+    if (this.marks.some(([s]) => s === stage)) return; // une seule fois par étape
+    this.marks.push([stage, Math.round(this.nowFn() - this.t0)]);
+  }
+  summary(): Record<string, number> {
+    return Object.fromEntries(this.marks);
+  }
+  log(label = 'voice-latency'): void {
+    if (this.marks.length) console.info(`[${label}]`, this.summary());
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Garde micro pendant que le modèle parle (Live) : coupe l'écho résiduel, laisse passer une vraie interruption
+// ---------------------------------------------------------------------------
+
+export const MIC_GATE_RMS = 0.02;
+
+export function frameRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / samples.length);
+}
+
+/**
+ * Pendant que le modèle parle, une trame micro plus faible que `threshold` est considérée comme de l'écho
+ * du haut-parleur (l'AEC navigateur laisse un résidu) : on l'envoie en silence numérique pour ne pas
+ * déclencher une fausse interruption. Une voix réelle (au-dessus du seuil) passe : le barge-in reste possible.
+ */
+export function gateMicFrame(samples: Float32Array, modelSpeaking: boolean, threshold = MIC_GATE_RMS): Float32Array {
+  if (!modelSpeaking) return samples;
+  return frameRms(samples) >= threshold ? samples : new Float32Array(samples.length);
+}
