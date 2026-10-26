@@ -405,7 +405,7 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
                 >
                   <Palette className="h-4 w-4 text-pink-400 shrink-0" />
                   <div className="text-left">
-                    <span className="block font-medium">Studio Graphique &amp; Docs</span>
+                    <span className="block font-medium">Studio créatif</span>
                     <span className="text-[10px] text-slate-400">Génération d'images &amp; GenSpark</span>
                   </div>
                 </button>

@@ -574,3 +574,571 @@ export function sanitizeLtxClipPrompt(raw: unknown): { prompt: string; repaired:
   const flat = flattenBracketPrompt(original).replace(/\s*\n+\s*/g, ' ');
   return validateLtxPrompt(flat).ok && countSentences(flat) >= 3 ? { prompt: flat, repaired: true } : { prompt: '', repaired: false };
 }
+
+/* ─────────────── MiniMax Hailuo H3 · FL2VA Pruned 20B (format #!PROMPT!) ─────────────── */
+
+/**
+ * Formalisme imposé pour MiniMax Hailuo H3 (FL2VA Pruned 20B) : huit blocs séparés par des lignes vides.
+ * Principe : le modèle de langage ne rédige jamais la structure. Il renvoie une SPEC JSON (contenu créatif) ;
+ * `parseFl2vaSpec` la nettoie, `composeFl2vaPrompt` produit le texte exact et `validateFl2vaPrompt` le vérifie.
+ * `normalizeFl2vaText` répare mécaniquement un texte « presque bon » (balises <d>, titres de sections…).
+ * Ce format est distinct du format « skill officiel h3-prompt-writing » (integrated_multimodal_description) ci-dessus.
+ */
+export const FL2VA_LIMITS = { maxChars: 7000, maxShots: 4, maxSubjects: 4, maxDialogueChars: 400 } as const;
+export const FL2VA_HEADER = '#!PROMPT!: subject_definitions:';
+export const FL2VA_ONE_SCENE = 'One continuous scene, one clear gag, no scene change, no additional dialogue.';
+export const FL2VA_LAST_SHOT_END = 'End of the final shot, no additional dialogue.';
+export const FL2VA_CUT = 'The scene then cuts cleanly to the next shot.';
+export const FL2VA_LETTERING = 'Keep the lettering simple, correctly spelled and stable.';
+
+export type Fl2vaGender = 'male' | 'female' | 'neutral';
+export type Fl2vaOrgan = 'beak' | 'lip' | 'mouth';
+
+export interface Fl2vaSubject {
+  name: string;
+  /** Description physique et vêtements, détaillée (anglais). */
+  appearance: string;
+  /** Style visuel à conserver, sans le mot « style » (ex. « anime-inspired visual »). */
+  keepStyle: string;
+  gender: Fl2vaGender;
+  /** Organe de la synchronisation labiale : bec, lèvres, bouche. */
+  organ: Fl2vaOrgan;
+  /** true si une image de référence (<Picture N>) existe pour ce sujet. */
+  hasReference: boolean;
+}
+export interface Fl2vaVoice { speaker: string; language: string; voice: string }
+export type Fl2vaBeat = { action: string } | { dialogue: string; speaker: string; language: string };
+export interface Fl2vaShot {
+  scene: string;
+  voices: Fl2vaVoice[];
+  /** Répliques et actions dans l'ordre d'apparition (après la phrase de voix). */
+  beats: Fl2vaBeat[];
+  /** Mouvement de caméra final (la formule de fin est ajoutée automatiquement). */
+  ending: string;
+}
+export interface Fl2vaSpec {
+  /** Style global : genre, éclairage, animation, synchro labiale précise. */
+  globalStyle: string;
+  subjects: Fl2vaSubject[];
+  shots: Fl2vaShot[];
+  soundscape: string;
+  music: string;
+}
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  fr: 'French', français: 'French', francais: 'French', french: 'French',
+  en: 'English', anglais: 'English', english: 'English',
+  es: 'Spanish', espagnol: 'Spanish', spanish: 'Spanish', español: 'Spanish',
+  de: 'German', allemand: 'German', german: 'German', deutsch: 'German',
+  it: 'Italian', italien: 'Italian', italian: 'Italian',
+  pt: 'Portuguese', portugais: 'Portuguese', portuguese: 'Portuguese',
+  nl: 'Dutch', néerlandais: 'Dutch', neerlandais: 'Dutch', dutch: 'Dutch',
+  ar: 'Arabic', arabe: 'Arabic', arabic: 'Arabic',
+  ja: 'Japanese', japonais: 'Japanese', japanese: 'Japanese',
+  zh: 'Chinese', chinois: 'Chinese', chinese: 'Chinese',
+  ko: 'Korean', coréen: 'Korean', coreen: 'Korean', korean: 'Korean',
+  ru: 'Russian', russe: 'Russian', russian: 'Russian',
+};
+
+/** « français », « fr », « FRENCH » → « French » ; une langue inconnue garde son nom, avec une majuscule. */
+export function fl2vaLanguageName(input: string): string {
+  const k = (input || '').trim().toLowerCase();
+  if (!k) return 'French';
+  if (LANGUAGE_NAMES[k]) return LANGUAGE_NAMES[k];
+  const clean = k.replace(/[^a-zà-ÿ -]/g, '').trim();
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'French';
+}
+
+const squash = (s: string) => (s || '').replace(/\s+/g, ' ').trim();
+/** « N/A » est une valeur valide de non_diegetic_music (scène sans musique). */
+export const MUSIC_NA = /^N\/A\.?$/i;
+/** Phrase terminée par . ! ? ou … (jamais de double ponctuation). */
+const endSentence = (s: string) => {
+  const t = squash(s).replace(/[\s,;:]+$/, '');
+  if (!t) return '';
+  return /[.!?…]["'”»)]?$/.test(t) ? t : `${t}.`;
+};
+const article = (s: string) => (/^[aeiouAEIOU]/.test(s) ? 'an' : 'a');
+const stripLeadingArticle = (s: string) => squash(s).replace(/^(an?|the)\s+/i, '');
+const pronoun = (g: Fl2vaGender) => (g === 'male' ? 'His' : g === 'female' ? 'Her' : 'Their');
+
+/** Insère « Keep the lettering simple… » après toute phrase qui décrit un texte lisible entre guillemets. */
+export function ensureLettering(scene: string): string {
+  if (scene.includes(FL2VA_LETTERING)) return scene;
+  const parts = squash(scene).split(/(?<=[.!?])\s+/);
+  const idx = parts.findIndex((p) => /\b(readable|legible)\b/i.test(p) && /["“«]/.test(p));
+  if (idx < 0) {
+    // « readable » et un texte entre guillemets dans le même paragraphe mais pas dans la même phrase : ajouter la consigne à la fin.
+    return /\b(readable|legible)\b/i.test(scene) && /["“«]/.test(scene) ? `${squash(scene)} ${FL2VA_LETTERING}` : squash(scene);
+  }
+  parts.splice(idx + 1, 0, FL2VA_LETTERING);
+  return parts.join(' ');
+}
+
+function subjectDefinition(s: Fl2vaSubject, pictureNo: number | null): string {
+  const keep = squash(s.keepStyle).replace(/\s*\bstyle$/i, '') || 'original visual';
+  const head = pictureNo
+    ? `<${s.name}> is the person or character in <Picture ${pictureNo}>, preserving their identity and recognizable appearance.`
+    : `<${s.name}> is a character of the target video, with an identity and appearance kept consistent in every shot.`;
+  const tail = pictureNo
+    ? `Keep exactly the same face, proportions, recognizable appearance and ${keep} style as Picture ${pictureNo}. Do not redesign the character.`
+    : `Keep exactly the same face, proportions, recognizable appearance and ${keep} style in every shot. Do not redesign the character.`;
+  return `${head} ${endSentence(s.appearance)} ${tail}`;
+}
+
+function referenceLine(pictures: number[]): string {
+  const base = 'For the target video, at 0.00 seconds into the target video,';
+  if (!pictures.length) return `${base} no reference picture is provided: every subject is fully defined by subject_definitions (from [Shot 1]).`;
+  const tags = pictures.map((n) => `<Picture ${n}>`);
+  const list = tags.length === 1 ? tags[0] : `${tags.slice(0, -1).join(', ')} and ${tags[tags.length - 1]}`;
+  return `${base} ${list} (from [Shot 1]) ${tags.length === 1 ? 'is' : 'are'} fully referenced.`;
+}
+
+function voiceSentence(v: Fl2vaVoice, subjects: Fl2vaSubject[]): string {
+  const sub = subjects.find((s) => s.name.toLowerCase() === v.speaker.toLowerCase());
+  const organ = sub?.organ ?? 'lip';
+  const pr = pronoun(sub?.gender ?? 'neutral');
+  const voice = stripLeadingArticle(v.voice).replace(/[.\s]+$/, '');
+  return `${v.speaker} speaks directly in ${v.language} with ${article(voice)} ${voice}. ${pr} ${organ} movements must precisely match every ${v.language} syllable.`;
+}
+
+/** Texte exact du formalisme. Hypothèse : la spec a déjà été nettoyée par parseFl2vaSpec. */
+export function composeFl2vaPrompt(spec: Fl2vaSpec): string {
+  let pic = 0;
+  const pictures: number[] = [];
+  const defs = spec.subjects.map((s) => {
+    if (s.hasReference) { pic += 1; pictures.push(pic); return subjectDefinition(s, pic); }
+    return subjectDefinition(s, null);
+  });
+  const blocks: string[] = [
+    `${FL2VA_HEADER} ${defs.join(' ')} ${endSentence(spec.globalStyle)}`.trim(),
+    referenceLine(pictures),
+  ];
+  const lastIdx = spec.shots.length - 1;
+  spec.shots.forEach((shot, i) => {
+    blocks.push(`[Shot ${i + 1}]`);
+    blocks.push(endSentence(ensureLettering(shot.scene)));
+    for (const v of shot.voices) blocks.push(voiceSentence(v, spec.subjects));
+    for (const b of shot.beats) {
+      if ('dialogue' in b) blocks.push(`<d>[${b.language}] ${squash(b.dialogue)}</d>`);
+      else blocks.push(endSentence(b.action));
+    }
+    const closing = i === lastIdx ? (spec.shots.length === 1 ? FL2VA_ONE_SCENE : FL2VA_LAST_SHOT_END) : FL2VA_CUT;
+    blocks.push(`${endSentence(shot.ending)} ${closing}`);
+  });
+  blocks.push('overall_soundscape', endSentence(spec.soundscape), 'non_diegetic_music', MUSIC_NA.test(spec.music.trim()) ? 'N/A' : endSentence(spec.music));
+  return blocks.join('\n\n');
+}
+
+/* ── Spec : nettoyage déterministe d'un JSON de modèle ── */
+
+export interface Fl2vaParseOptions {
+  /** Une image de référence (<Picture 1>) accompagne la demande. */
+  hasReference?: boolean;
+  /** Nombre maximal de sujets référencés par une image (les suivants sont définis par le texte). Défaut : tous. */
+  maxReferences?: number;
+  /** Langue forcée des répliques (nom FR/EN/code). */
+  language?: string;
+  /** false : aucune réplique ni phrase de voix. */
+  dialogue?: boolean;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === 'string' ? squash(v) : '');
+const cleanName = (v: unknown) => str(v).replace(/[<>\[\]:#]/g, '').trim().slice(0, 40);
+const cleanDialogue = (v: unknown) => str(v).replace(/<\/?d>/gi, '').replace(/[<>]/g, '').replace(/^\[[^\]]{1,30}\]\s*/, '').replace(/^["“«]\s*|\s*["”»]$/g, '').trim();
+
+/** Nettoie et complète une spec ; lève une Error lisible (renvoyée au modèle pour le retry) si elle est inexploitable. */
+export function parseFl2vaSpec(raw: unknown, opts: Fl2vaParseOptions = {}): { spec: Fl2vaSpec; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (!isObj(raw)) throw new Error('La spec doit être un objet JSON { globalStyle, subjects, shots, soundscape, music }.');
+  const withDialogue = opts.dialogue !== false;
+  const forcedLang = opts.language ? fl2vaLanguageName(opts.language) : '';
+
+  const rawSubjects = Array.isArray(raw.subjects) ? raw.subjects : [];
+  if (!rawSubjects.length) errors.push('subjects : au moins un sujet { name, appearance, keepStyle, gender, speaks }.');
+  const subjects: Fl2vaSubject[] = [];
+  let refs = 0;
+  rawSubjects.slice(0, FL2VA_LIMITS.maxSubjects).forEach((s, i) => {
+    if (!isObj(s)) { errors.push(`subjects[${i}] doit être un objet.`); return; }
+    const name = cleanName(s.name);
+    const appearance = str(s.appearance);
+    if (!name) errors.push(`subjects[${i}].name manquant.`);
+    if (appearance.length < 40) errors.push(`subjects[${i}].appearance trop court (description physique et vêtements détaillée, ≥ 40 caractères).`);
+    const g = str(s.gender).toLowerCase();
+    const o = str(s.speaks ?? s.organ).toLowerCase();
+    const hasReference = !!opts.hasReference && refs === i && refs < (opts.maxReferences ?? Infinity);
+    if (hasReference) refs += 1;
+    subjects.push({
+      name, appearance,
+      keepStyle: str(s.keepStyle) || 'original visual',
+      gender: g === 'male' || g === 'female' ? g : 'neutral',
+      organ: o === 'beak' || o === 'mouth' ? o : 'lip',
+      hasReference,
+    });
+  });
+
+  const rawShots = Array.isArray(raw.shots) ? raw.shots : [];
+  if (!rawShots.length) errors.push('shots : au moins un plan { scene, voices, beats, ending }.');
+  const known = (n: string) => subjects.find((s) => s.name.toLowerCase() === n.toLowerCase());
+  const shots: Fl2vaShot[] = [];
+  rawShots.slice(0, FL2VA_LIMITS.maxShots).forEach((sh, i) => {
+    if (!isObj(sh)) { errors.push(`shots[${i}] doit être un objet.`); return; }
+    const scene = str(sh.scene);
+    if (scene.length < 60) errors.push(`shots[${i}].scene trop court : cadrage, caméra, décor, lumière, action, accessoires (≥ 60 caractères).`);
+    const ending = str(sh.ending);
+    if (!ending) errors.push(`shots[${i}].ending manquant (mouvement de caméra final).`);
+    const voices: Fl2vaVoice[] = [];
+    const beats: Fl2vaBeat[] = [];
+    const rawVoices = Array.isArray(sh.voices) ? sh.voices : [];
+    const rawBeats = Array.isArray(sh.beats) ? sh.beats : [];
+    const defaultSpeaker = subjects[0]?.name || '';
+    for (const v of rawVoices) {
+      if (!withDialogue || !isObj(v)) continue;
+      const speaker = known(cleanName(v.speaker))?.name || defaultSpeaker;
+      const language = forcedLang || fl2vaLanguageName(str(v.language));
+      let voice = str(v.voice) || 'clear, expressive voice';
+      if (!/\bvoice\b/i.test(voice)) voice = `${voice} voice`;
+      if (speaker && !voices.some((x) => x.speaker === speaker)) voices.push({ speaker, language, voice });
+    }
+    rawBeats.forEach((b, j) => {
+      if (!isObj(b)) { errors.push(`shots[${i}].beats[${j}] doit être { action } ou { dialogue, speaker }.`); return; }
+      if (typeof b.dialogue === 'string') {
+        if (!withDialogue) { warnings.push('Réplique ignorée (dialogue désactivé).'); return; }
+        const text = cleanDialogue(b.dialogue);
+        if (!text) { errors.push(`shots[${i}].beats[${j}].dialogue vide.`); return; }
+        if (text.length > FL2VA_LIMITS.maxDialogueChars) { errors.push(`shots[${i}].beats[${j}].dialogue trop long (${text.length} > ${FL2VA_LIMITS.maxDialogueChars}).`); return; }
+        const speaker = known(cleanName(b.speaker))?.name || defaultSpeaker;
+        let voice = voices.find((v) => v.speaker === speaker);
+        if (!voice) {
+          voice = { speaker, language: forcedLang || fl2vaLanguageName(str(b.language)), voice: 'clear, expressive voice' };
+          voices.push(voice);
+          warnings.push(`Voix de ${speaker} ajoutée automatiquement (plan ${i + 1}).`);
+        }
+        beats.push({ dialogue: text, speaker, language: forcedLang || voice.language });
+      } else if (typeof b.action === 'string') {
+        const a = str(b.action);
+        if (a.length < 8) { errors.push(`shots[${i}].beats[${j}].action trop court.`); return; }
+        beats.push({ action: a });
+      } else errors.push(`shots[${i}].beats[${j}] : clé « action » ou « dialogue » attendue.`);
+    });
+    // Les voix ne sont écrites que pour les personnages qui parlent réellement dans ce plan.
+    const speaking = new Set(beats.flatMap((b) => ('dialogue' in b ? [b.speaker] : [])));
+    shots.push({ scene, ending, voices: voices.filter((v) => speaking.has(v.speaker)), beats });
+  });
+
+  const globalStyle = str(raw.globalStyle);
+  const soundscape = str(raw.soundscape);
+  const music = str(raw.music);
+  if (globalStyle.length < 10) errors.push('globalStyle manquant (genre, éclairage cinématographique, animation expressive, synchro labiale précise).');
+  if (soundscape.length < 30) errors.push('soundscape manquant (ambiances, bruitages synchronisés, voix prépondérante, intelligible et synchronisée).');
+  if (music.length < 20 && !MUSIC_NA.test(music)) errors.push('music manquant (thème, évolution, coupure ou sting, ou « N/A »).');
+  if (errors.length) throw new Error(errors.slice(0, 8).join(' ; '));
+  if (withDialogue && !shots.some((s) => s.beats.some((b) => 'dialogue' in b))) warnings.push('Aucune réplique : la scène sera muette côté dialogue.');
+  return { spec: { globalStyle, subjects, shots, soundscape, music }, warnings };
+}
+
+/* ── Validateur du texte final ── */
+
+const FL2VA_LANG_TAG = '[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ -]{1,28}';
+const VOICE_RE = new RegExp(`^(.{1,40}?) speaks directly in (${FL2VA_LANG_TAG}) with an? (.{3,200}?)\\. (His|Her|Their) (beak|lip|mouth) movements must precisely match every \\2 syllable\\.$`);
+const DIALOGUE_RE = new RegExp(`^<d>\\[(${FL2VA_LANG_TAG})\\] ([^<>]+?)</d>$`);
+const SECTION_TITLES = ['overall_soundscape', 'non_diegetic_music'] as const;
+
+export interface Fl2vaCheckOptions {
+  /** Une image de référence est attendue (<Picture 1>). Si omis : déduit du texte. */
+  hasReference?: boolean;
+  /** Impose que les répliques existent (ou soient absentes si false). */
+  dialogue?: boolean;
+}
+
+function splitBlocks(text: string): string[] {
+  const out: string[] = [];
+  for (const b of text.replace(/\r\n?/g, '\n').trim().split(/\n[ \t]*\n+/)) {
+    const m = b.match(/^(overall_soundscape|non_diegetic_music)[ \t]*\n([\s\S]+)$/);
+    if (m) out.push(m[1], m[2].trim());
+    else out.push(b.trim());
+  }
+  return out.filter(Boolean);
+}
+
+export function validateFl2vaPrompt(text: string, opts: Fl2vaCheckOptions = {}): PromptCheck {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const t = (text || '').trim();
+  if (!t) return finish(['Prompt FL2VA vide.'], warnings);
+  if (/```/.test(t)) errors.push('Pas de bloc de code ni de Markdown dans le prompt.');
+  if (CLI_FLAG.test(t)) errors.push('Pas d\'options "--".');
+  if (t.length > FL2VA_LIMITS.maxChars) errors.push(`Prompt trop long : ${t.length} caractères (max ${FL2VA_LIMITS.maxChars}).`);
+
+  const blocks = splitBlocks(t);
+  const b0 = blocks[0] || '';
+  if (!b0.startsWith(FL2VA_HEADER)) { errors.push(`Le prompt doit commencer par « ${FL2VA_HEADER} ».`); return finish(errors, warnings); }
+  if (/\n/.test(b0)) errors.push('Le bloc subject_definitions doit tenir sur un seul paragraphe.');
+
+  // 1. subject_definitions
+  const refDefs = [...b0.matchAll(/<([^<>]{1,40})> is the person or character in <Picture (\d+)>, preserving their identity and recognizable appearance\./g)];
+  const freeDefs = [...b0.matchAll(/<([^<>]{1,40})> is a character of the target video, with an identity and appearance kept consistent in every shot\./g)];
+  const subjectNames = [...refDefs.map((m) => m[1]), ...freeDefs.map((m) => m[1])];
+  if (!subjectNames.length) errors.push('Aucune définition de sujet « <Nom> is the person or character in <Picture 1>, preserving their identity and recognizable appearance. ».');
+  refDefs.forEach((m, i) => {
+    if (Number(m[2]) !== i + 1) errors.push(`Numérotation des images incorrecte : <Picture ${m[2]}> à la place de <Picture ${i + 1}>.`);
+    if (!new RegExp(`Keep exactly the same face, proportions, recognizable appearance and [^.]{2,80} style as Picture ${m[2]}\\.`).test(b0)) errors.push(`Phrase « Keep exactly the same face, proportions, recognizable appearance and … style as Picture ${m[2]}. » manquante.`);
+  });
+  if (freeDefs.length && !/Keep exactly the same face, proportions, recognizable appearance and [^.]{2,80} style in every shot\./.test(b0)) errors.push('Phrase « Keep exactly the same face, proportions, recognizable appearance and … style in every shot. » manquante.');
+  const redesign = (b0.match(/Do not redesign the character\./g) || []).length;
+  if (redesign !== subjectNames.length) errors.push(`« Do not redesign the character. » attendu une fois par sujet (${subjectNames.length}), trouvé ${redesign}.`);
+  const afterDefs = b0.slice(b0.lastIndexOf('Do not redesign the character.') + 'Do not redesign the character.'.length).trim();
+  if (afterDefs.length < 10) errors.push('Style global manquant après les définitions de sujets (genre, éclairage, animation, synchro labiale).');
+  if (opts.hasReference === true && !refDefs.length) errors.push('Une image de référence est annoncée mais aucun <Picture 1> n\'est défini.');
+  if (opts.hasReference === false && refDefs.length) errors.push('Aucune image de référence annoncée : retirer <Picture N>.');
+
+  // 2. ligne de référence
+  const b1 = blocks[1] || '';
+  const refLine = b1.match(/^For the target video, at 0\.00 seconds into the target video, (.+)$/);
+  if (!refLine) errors.push('Deuxième bloc attendu : « For the target video, at 0.00 seconds into the target video, … ».');
+  else if (refDefs.length) {
+    const pics = [...refLine[1].matchAll(/<Picture (\d+)>/g)].map((m) => Number(m[1]));
+    if (pics.length !== refDefs.length) errors.push('La ligne de référence doit citer chaque <Picture N> défini.');
+    if (!/\(from \[Shot 1\]\) (is|are) fully referenced\.$/.test(refLine[1])) errors.push('La ligne de référence doit se terminer par « (from [Shot 1]) is fully referenced. ».');
+  } else if (!/\(from \[Shot 1\]\)\.$/.test(refLine[1])) errors.push('Sans image de référence : « … every subject is fully defined by subject_definitions (from [Shot 1]). ».');
+
+  // 3-6. plans
+  let i = 2;
+  let shotNo = 0;
+  let dialogues = 0;
+  let lastClosing = '';
+  let lastDialogueIdx = -1;
+  const total = blocks.filter((b) => /^\[Shot \d+\]$/.test(b)).length;
+  if (total < 1) errors.push('[Shot 1] manquant.');
+  while (i < blocks.length && !SECTION_TITLES.includes(blocks[i] as (typeof SECTION_TITLES)[number])) {
+    const m = blocks[i].match(/^\[Shot (\d+)\]$/);
+    if (!m) { errors.push(`Bloc inattendu avant [Shot ${shotNo + 1}] : « ${blocks[i].slice(0, 60)}… ».`); i++; continue; }
+    shotNo += 1;
+    if (Number(m[1]) !== shotNo) errors.push(`Numérotation des plans incorrecte : [Shot ${m[1]}] à la place de [Shot ${shotNo}].`);
+    i++;
+    const body: string[] = [];
+    while (i < blocks.length && !/^\[Shot \d+\]$/.test(blocks[i]) && !SECTION_TITLES.includes(blocks[i] as (typeof SECTION_TITLES)[number])) body.push(blocks[i++]);
+    if (body.length < 2) { errors.push(`[Shot ${shotNo}] : paragraphe de scène et phrase de fin attendus.`); continue; }
+    if (/<\/?d>|^\[Shot/.test(body[0]) || VOICE_RE.test(body[0])) errors.push(`[Shot ${shotNo}] : le premier paragraphe doit décrire la scène (cadrage, décor, lumière, action).`);
+    else if (body[0].length < 60) warnings.push(`[Shot ${shotNo}] : scène très courte.`);
+    if (/\b(readable|legible)\b/i.test(body[0]) && /["“«]/.test(body[0]) && !body[0].includes(FL2VA_LETTERING)) errors.push(`[Shot ${shotNo}] : un texte lisible exige « ${FL2VA_LETTERING} ».`);
+    const voiceLangs: string[] = [];
+    body.slice(1, -1).forEach((b) => {
+      const v = b.match(VOICE_RE);
+      const d = b.match(DIALOGUE_RE);
+      if (v) {
+        voiceLangs.push(v[2]);
+        if (subjectNames.length && !subjectNames.includes(v[1])) warnings.push(`Phrase de voix pour « ${v[1]} », absent des subject_definitions.`);
+      } else if (d) {
+        dialogues++;
+        lastDialogueIdx = i;
+        if (!voiceLangs.length) errors.push(`[Shot ${shotNo}] : une phrase « X speaks directly in <langue> with … » doit précéder la première réplique.`);
+        else if (!voiceLangs.includes(d[1])) errors.push(`[Shot ${shotNo}] : langue [${d[1]}] différente de la voix annoncée (${voiceLangs.join(', ')}) : utiliser le même nom de langue partout.`);
+      } else if (/<\/?d>/.test(b)) errors.push(`[Shot ${shotNo}] : balise <d> mal formée : « ${b.slice(0, 70)} ». Attendu : <d>[Langue] texte</d> seul sur son paragraphe.`);
+      else if (/speaks directly in/.test(b)) errors.push(`[Shot ${shotNo}] : phrase de voix non conforme : « ${b.slice(0, 80)} ».`);
+    });
+    const closing = body[body.length - 1];
+    if (/<\/?d>/.test(closing)) errors.push(`[Shot ${shotNo}] : le dernier paragraphe doit être le mouvement de caméra final, sans dialogue.`);
+    lastClosing = closing;
+    if (shotNo < total && !closing.includes(FL2VA_CUT)) warnings.push(`[Shot ${shotNo}] : transition « ${FL2VA_CUT} » conseillée.`);
+  }
+  if (total >= 1) {
+    if (total === 1 && !lastClosing.includes(FL2VA_ONE_SCENE)) errors.push(`La fin de scène doit contenir « ${FL2VA_ONE_SCENE} ».`);
+    if (total > 1 && !/no additional dialogue\.$/.test(lastClosing)) errors.push('La fin du dernier plan doit contenir « no additional dialogue. ».');
+  }
+  if (total > FL2VA_LIMITS.maxShots) errors.push(`Trop de plans (${total}, max ${FL2VA_LIMITS.maxShots}).`);
+  if (opts.dialogue === true && !dialogues) errors.push('Aucune réplique <d>[Langue] …</d> alors que des dialogues sont demandés.');
+  if (opts.dialogue === false && dialogues) errors.push('Des répliques sont présentes alors que les dialogues sont désactivés.');
+  void lastDialogueIdx;
+
+  // 7-8. sections sonores
+  const sections = blocks.slice(i);
+  const expected = ['overall_soundscape', 'non_diegetic_music'];
+  if (sections.length !== 4 || sections[0] !== expected[0] || sections[2] !== expected[1]) {
+    errors.push('Fin attendue : « overall_soundscape » (titre seul) + paragraphe, puis « non_diegetic_music » (titre seul) + paragraphe, dans cet ordre.');
+  } else {
+    if (sections[1].length < 30 || /\n/.test(sections[1])) errors.push('overall_soundscape : un seul paragraphe (ambiances, bruitages, voix).');
+    if ((sections[3].length < 20 && !MUSIC_NA.test(sections[3])) || /\n/.test(sections[3])) errors.push('non_diegetic_music : un seul paragraphe (thème, évolution, coupure) ou « N/A ».');
+    if (dialogues && !/\bvoice\b/i.test(sections[1])) warnings.push('overall_soundscape : mentionner la voix (prépondérante, intelligible, synchronisée).');
+  }
+  return finish(errors, warnings);
+}
+
+/* ── Normaliseur de texte : répare sans inventer ── */
+
+export interface Fl2vaNormalizeResult { text: string; repairs: string[]; check: PromptCheck }
+
+/** Répare mécaniquement un texte quasi conforme (fences, titres, <d> sans langue, plans collés, formule de fin). */
+export function normalizeFl2vaText(raw: string, opts: Fl2vaCheckOptions & { language?: string } = {}): Fl2vaNormalizeResult {
+  const repairs: string[] = [];
+  let s = (raw || '').replace(/\r\n?/g, '\n');
+  const fence = s.match(/```[a-z]*\n([\s\S]*?)```/i);
+  if (fence) { s = fence[1]; repairs.push('bloc de code retiré'); }
+  const start = s.indexOf('#!PROMPT!');
+  if (start > 0) { s = s.slice(start); repairs.push('texte avant l\'en-tête retiré'); }
+  s = s.replace(/\*\*(overall_soundscape|non_diegetic_music)\*\*/g, '$1').replace(/^#{1,4}\s*(overall_soundscape|non_diegetic_music)\b/gm, '$1');
+  s = s.replace(/<D>/g, '<d>').replace(/<\/D>/g, '</d>');
+  s = s.replace(/^[ \t]+|[ \t]+$/gm, '');
+  if (!/^#!PROMPT!:\s*subject_definitions:/.test(s) && /subject_definitions:/.test(s)) {
+    s = `#!PROMPT!: ${s.slice(s.indexOf('subject_definitions:'))}`;
+    repairs.push('en-tête #!PROMPT! ajouté');
+  }
+  s = s.replace(/^(#!PROMPT!:\s*subject_definitions:)\s*\n+/, '$1 ');
+  // sections : « overall_soundscape: texte » → titre seul + paragraphe
+  s = s.replace(/^(overall_soundscape|non_diegetic_music):[ \t]*\n*/gm, (_m, t) => { repairs.push(`titre ${t} isolé`); return `${t}\n\n`; });
+  s = s.replace(/^(overall_soundscape|non_diegetic_music)[ \t]*\n(?!\n)/gm, '$1\n\n');
+  // [Shot n] seul sur sa ligne
+  s = s.replace(/^(\[Shot \d+\])[ \t]*\n?/gm, (_m, tag) => `\n\n${tag}\n\n`);
+  // <d> : un paragraphe par réplique, balise de langue obligatoire
+  s = s.replace(/<d>/g, '\n\n<d>').replace(/<\/d>/g, '</d>\n\n');
+  const blocks = s.split(/\n[ \t]*\n+/).map((b) => b.trim()).filter(Boolean);
+  let lang = opts.language ? fl2vaLanguageName(opts.language) : '';
+  const fixed = blocks.map((b) => {
+    const v = b.match(VOICE_RE);
+    if (v) lang = opts.language ? fl2vaLanguageName(opts.language) : v[2];
+    const d = b.match(/^<d>([\s\S]*?)(<\/d>)?$/);
+    if (d) {
+      let inner = d[1].trim().replace(/\s*\n\s*/g, ' ');
+      if (!/^\[[^\]]{2,30}\]/.test(inner)) { inner = `[${lang || 'French'}] ${inner}`; repairs.push('langue ajoutée dans une balise <d>'); }
+      if (!d[2]) repairs.push('balise </d> refermée');
+      return `<d>${inner}</d>`;
+    }
+    return b.replace(/\s*\n\s*/g, ' ');
+  });
+  // formule de fin d'une scène unique
+  const shotCount = fixed.filter((b) => /^\[Shot \d+\]$/.test(b)).length;
+  const iSound = fixed.indexOf('overall_soundscape');
+  if (shotCount === 1 && iSound > 0 && !fixed[iSound - 1].includes(FL2VA_ONE_SCENE) && !/<\/?d>/.test(fixed[iSound - 1])) {
+    fixed[iSound - 1] = `${endSentence(fixed[iSound - 1])} ${FL2VA_ONE_SCENE}`;
+    repairs.push('formule de fin de scène ajoutée');
+  }
+  // texte lisible : formule de lettrage
+  const sceneIdx = fixed.findIndex((b) => /^\[Shot 1\]$/.test(b)) + 1;
+  for (let k = 0; k < fixed.length; k++) {
+    if (/^\[Shot \d+\]$/.test(fixed[k]) && fixed[k + 1]) {
+      const fixedScene = ensureLettering(fixed[k + 1]);
+      if (fixedScene !== squash(fixed[k + 1])) { fixed[k + 1] = fixedScene; repairs.push('formule de lettrage ajoutée'); }
+    }
+  }
+  void sceneIdx;
+  const text = fixed.join('\n\n');
+  return { text, repairs: Array.from(new Set(repairs)), check: validateFl2vaPrompt(text, opts) };
+}
+
+/** Segments entre guillemets (« », “ ”, " ") ou <d> dans la demande : à conserver mot pour mot. */
+export function extractVerbatimQuotes(userText: string): string[] {
+  const out: string[] = [];
+  const re = /<d>(?:\[[^\]]+\]\s*)?([^<]{2,300})<\/d>|«\s*([^»]{2,300}?)\s*»|“([^”]{2,300})”|"([^"\n]{2,300})"/g;
+  for (const m of (userText || '').matchAll(re)) {
+    const q = squash(m[1] || m[2] || m[3] || m[4] || '');
+    if (q.length >= 2 && !out.includes(q)) out.push(q);
+  }
+  return out;
+}
+
+/** Citations de la demande absentes du prompt final (il faut les garder mot pour mot). */
+export function missingVerbatimQuotes(userText: string, finalPrompt: string): string[] {
+  const hay = squash(finalPrompt);
+  return extractVerbatimQuotes(userText).filter((q) => !hay.includes(q));
+}
+
+export const FL2VA_GOLDEN_SPEC: Fl2vaSpec = {
+  globalStyle: 'French adult animated comedy, cinematic lighting, expressive animation, precise French beak lip-sync.',
+  subjects: [{
+    name: 'Kwark',
+    appearance: 'Anthropomorphic black-feathered duck, large wide rounded orange duck beak, expressive dark eyes, spiky purple mohawk, muscular build, wearing his signature black leather biker jacket with metal studs and spikes and a clearly visible "HOTROCK" patch, black t-shirt, black leather pants, studded knee patches, chain belt and black leather boots.',
+    keepStyle: 'anime-inspired visual', gender: 'male', organ: 'beak', hasReference: true,
+  }],
+  shots: [{
+    scene: 'A medium cinematic shot frames Kwark standing proudly on the deck of a luxurious yacht sailing across a turquoise tropical ocean. The bright sun reflects off the water. Palm-covered islands are visible in the distance. Kwark wears his signature black leather HOTROCK jacket, black clothes, chains and metal studs. In his right hand, he holds an official appointment letter with the clearly readable French title "ÎLE DE KWARK". A gentle sea breeze moves his jacket as he looks toward the horizon with an arrogant grin. His posture is expansive and self-important.',
+    voices: [{ speaker: 'Kwark', language: 'French', voice: 'deep, raspy, aggressive and sarcastic male voice' }],
+    beats: [
+      { dialogue: "Enfin ! Une île rien qu'à moi ! Soleil, pognon, pouvoir… et pas un seul trou du cul pour me faire chier !", speaker: 'Kwark', language: 'French' },
+      { action: "As he finishes speaking, a seagull flies overhead from left to right. A cartoonish blob of bird droppings falls directly onto the top of Kwark's head. He freezes in disbelief. His arrogant smile disappears. He slowly raises his eyes toward the sky, then explodes with rage." },
+      { dialogue: 'AH ! ÇA COMMENCE BIEN, BORDEL !', speaker: 'Kwark', language: 'French' },
+    ],
+    ending: 'The camera rapidly pushes in toward his furious face. End on an angry close-up of his wide eyes and open orange beak.',
+  }],
+  soundscape: "Gentle ocean waves against the yacht, light tropical wind, subtle yacht creaking, distant seagull cries, a brief airy whoosh as the bird crosses the frame, followed by a distinct wet cartoon splat. Kwark's voice is prominent, intelligible and synchronized with his beak. His final scream is loud, raspy and comically explosive.",
+  music: "A short, grandiose orchestral theme suggesting an emperor's triumphant arrival. The music builds during Kwark's speech, abruptly cuts at the moment of impact, then ends with a brief ridiculous musical sting during his furious close-up.",
+};
+
+/** Exemple de référence (golden) : le texte exact que le formalisme doit produire. */
+export const FL2VA_GOLDEN_PROMPT = String.raw`#!PROMPT!: subject_definitions: <Kwark> is the person or character in <Picture 1>, preserving their identity and recognizable appearance. Anthropomorphic black-feathered duck, large wide rounded orange duck beak, expressive dark eyes, spiky purple mohawk, muscular build, wearing his signature black leather biker jacket with metal studs and spikes and a clearly visible "HOTROCK" patch, black t-shirt, black leather pants, studded knee patches, chain belt and black leather boots. Keep exactly the same face, proportions, recognizable appearance and anime-inspired visual style as Picture 1. Do not redesign the character. French adult animated comedy, cinematic lighting, expressive animation, precise French beak lip-sync.
+
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+
+[Shot 1]
+
+A medium cinematic shot frames Kwark standing proudly on the deck of a luxurious yacht sailing across a turquoise tropical ocean. The bright sun reflects off the water. Palm-covered islands are visible in the distance. Kwark wears his signature black leather HOTROCK jacket, black clothes, chains and metal studs. In his right hand, he holds an official appointment letter with the clearly readable French title "ÎLE DE KWARK". Keep the lettering simple, correctly spelled and stable. A gentle sea breeze moves his jacket as he looks toward the horizon with an arrogant grin. His posture is expansive and self-important.
+
+Kwark speaks directly in French with a deep, raspy, aggressive and sarcastic male voice. His beak movements must precisely match every French syllable.
+
+<d>[French] Enfin ! Une île rien qu'à moi ! Soleil, pognon, pouvoir… et pas un seul trou du cul pour me faire chier !</d>
+
+As he finishes speaking, a seagull flies overhead from left to right. A cartoonish blob of bird droppings falls directly onto the top of Kwark's head. He freezes in disbelief. His arrogant smile disappears. He slowly raises his eyes toward the sky, then explodes with rage.
+
+<d>[French] AH ! ÇA COMMENCE BIEN, BORDEL !</d>
+
+The camera rapidly pushes in toward his furious face. End on an angry close-up of his wide eyes and open orange beak. One continuous scene, one clear gag, no scene change, no additional dialogue.
+
+overall_soundscape
+
+Gentle ocean waves against the yacht, light tropical wind, subtle yacht creaking, distant seagull cries, a brief airy whoosh as the bird crosses the frame, followed by a distinct wet cartoon splat. Kwark's voice is prominent, intelligible and synchronized with his beak. His final scream is loud, raspy and comically explosive.
+
+non_diegetic_music
+
+A short, grandiose orchestral theme suggesting an emperor's triumphant arrival. The music builds during Kwark's speech, abruptly cuts at the moment of impact, then ends with a brief ridiculous musical sting during his furious close-up.`;
+
+export const FL2VA_FORMAT_RULES = `FORMAT MiniMax Hailuo H3 (FL2VA Pruned 20B) — sortie EXACTEMENT sous cette forme : 8 blocs dans cet ordre, séparés par UNE ligne vide, texte brut (ni Markdown, ni bloc de code, ni commentaire), prose en ANGLAIS (seules les répliques gardent leur langue).
+
+1. Une seule ligne : « #!PROMPT!: subject_definitions: » puis, par sujet : « <Nom> is the person or character in <Picture 1>, preserving their identity and recognizable appearance. » + description physique et vêtements détaillée + « Keep exactly the same face, proportions, recognizable appearance and <style visuel> style as Picture 1. Do not redesign the character. » ; puis, une fois, le style global (genre, cinematic lighting, expressive animation, precise <langue> lip-sync si dialogue). Sans image de référence : « <Nom> is a character of the target video, with an identity and appearance kept consistent in every shot. » … « … and <style> style in every shot. Do not redesign the character. ».
+2. « For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced. » (sans image : « no reference picture is provided: every subject is fully defined by subject_definitions (from [Shot 1]). »).
+3. « [Shot 1] » seul sur sa ligne, puis un paragraphe de scène : cadrage et caméra, décor, lumière, action, accessoires ; tout texte lisible entre guillemets doubles, simple et exact, suivi de « Keep the lettering simple, correctly spelled and stable. ».
+4. Phrase de voix : « <Nom> speaks directly in <Language> with a <description de la voix>. His/Her/Their beak/lip/mouth movements must precisely match every <Language> syllable. »
+5. Répliques : une balise par paragraphe, « <d>[French] texte exact</d> » (langue entre crochets), intercalées avec les paragraphes d'action (action après la réplique, puis réplique suivante).
+6. Fin de scène : mouvement de caméra final puis « One continuous scene, one clear gag, no scene change, no additional dialogue. » (plusieurs plans : « [Shot 2] » etc., chaque plan se termine par « The scene then cuts cleanly to the next shot. » et le dernier par « End of the final shot, no additional dialogue. »).
+7. « overall_soundscape » (titre seul sur sa ligne), ligne vide, UN paragraphe : ambiances, bruitages synchronisés, voix prépondérante, intelligible et synchronisée, intensité du cri final.
+8. « non_diegetic_music » (titre seul), ligne vide, UN paragraphe : thème, évolution, coupure ou sting.
+
+Règles : une seule scène continue, un seul gag clair ; répliques courtes (≤ 400 caractères) dans la langue demandée, texte à l'écran en français simple et correctement orthographié ; ne jamais modifier une réplique ou un titre fourni par l'utilisateur ; 7 000 caractères maximum.
+
+EXEMPLE COMPLET (référence) :
+
+${FL2VA_GOLDEN_PROMPT}`;
+
+const FL2VA_SPEC_SCHEMA = `{
+  "globalStyle": "genre, cinematic lighting, expressive animation, precise <Language> lip-sync (anglais)",
+  "subjects": [{ "name": "Prénom/nom du personnage", "appearance": "description physique et vêtements, détaillée, en anglais (≥ 40 caractères)", "keepStyle": "ex. anime-inspired visual", "gender": "male | female | neutral", "speaks": "beak | lip | mouth" }],
+  "shots": [{
+    "scene": "cadrage/caméra, décor, lumière, action, accessoires (anglais, 4 à 8 phrases ; texte lisible entre guillemets doubles)",
+    "voices": [{ "speaker": "nom du sujet", "language": "French", "voice": "ex. deep, raspy, aggressive and sarcastic male voice" }],
+    "beats": [ { "dialogue": "réplique exacte dans sa langue", "speaker": "nom" }, { "action": "action en anglais (2-3 phrases)" }, { "dialogue": "…", "speaker": "nom" } ],
+    "ending": "mouvement de caméra final et dernier plan (anglais, SANS la formule 'One continuous scene…')"
+  }],
+  "soundscape": "un paragraphe anglais : ambiances, bruitages synchronisés, voix prépondérante/intelligible/synchronisée, intensité du cri final",
+  "music": "un paragraphe anglais : thème, évolution, coupure ou sting"
+}`;
+
+export function buildFl2vaSpecSystemInstruction(o: { hasReference?: boolean; language?: string; dialogue?: boolean; shots?: number } = {}): string {
+  const lang = o.language ? fl2vaLanguageName(o.language) : 'French';
+  const shots = Math.min(FL2VA_LIMITS.maxShots, Math.max(1, o.shots ?? 1));
+  return `Tu es scénariste et rédacteur de prompts pour MiniMax Hailuo H3 (FL2VA Pruned 20B). À partir d'une demande courte, dans n'importe quelle langue, tu inventes un court gag cohérent et tu renvoies EXCLUSIVEMENT un objet JSON (sans Markdown, sans commentaire) : la structure finale du prompt est assemblée et vérifiée par le code, ne l'écris pas toi-même.
+
+SCHÉMA :
+${FL2VA_SPEC_SCHEMA}
+
+Contraintes :
+- ${o.hasReference ? 'Une image de référence existe pour le premier sujet : décris son apparence de façon cohérente avec la demande ; le code ajoutera <Picture 1>.' : 'Pas d\'image de référence : décris l\'apparence de chaque sujet avec assez de détails (espèce/âge, traits, coiffure, tenue, accessoires, couleurs) pour qu\'elle reste identique.'}
+- ${shots === 1 ? 'UN seul plan, une seule scène continue, un seul gag clair.' : `${shots} plans exactement (un seul gag clair réparti sur les plans).`}
+- ${o.dialogue === false ? 'Aucun dialogue : "voices": [] et aucune réplique dans "beats".' : `Dialogues : 2 répliques courtes (≤ 25 mots chacune) séparées par une action, en ${lang} sauf demande contraire ; "voices" décrit la voix de chaque personnage qui parle. Toute réplique ou tout titre cité entre guillemets dans la demande est conservé MOT POUR MOT.`}
+- Texte lisible à l'écran (titre, patch, panneau) : français simple, court, en MAJUSCULES si pertinent, entre guillemets doubles dans "scene" ; ne dis rien d'autre sur la typographie (le code ajoute la règle).
+- Prose en anglais, concrète : seulement ce qui est visible ou audible. Pas de personne réelle, pas de marque déposée, pas de mots de qualité (4K, masterpiece).
+- N'invente pas de faits sur le sujet de la demande : tu ne fais que mettre en scène ce qui est demandé.
+
+EXEMPLE (le texte final que le code assemblera à partir d'une spec équivalente) :
+
+${FL2VA_GOLDEN_PROMPT}`;
+}

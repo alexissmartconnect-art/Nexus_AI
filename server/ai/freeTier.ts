@@ -13,6 +13,7 @@ export type Tier = 'free' | 'paid';
 
 /** Modèles dont le palier gratuit est avéré (quota gratuit du fournisseur). */
 const FREE_QWEN = /^qwen3\.8-flash/i;
+const FREE_AGNES = /^agnes-(image-|video-)?[\d.]+-flash/i;
 
 /**
  * Palier d'un candidat. Un modèle inconnu est PAYANT par prudence (jamais de dépense cachée).
@@ -29,6 +30,7 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'groq':
     case 'mistral':
     case 'cloudflare':
+    case 'pollinations':
       return 'free';
     case 'qwen': {
       const forced = (env.AI_QWEN_TIER || '').toLowerCase();
@@ -38,6 +40,8 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'agnes': {
       const forced = (env.AI_AGNES_TIER || '').toLowerCase();
       if (forced === 'free' || forced === 'paid') return forced;
+      // Modèles image/texte/vidéo « flash » d'Agnes : gratuits (promotion en cours chez Agnes, vérifiée par appel réel).
+      if (FREE_AGNES.test(m)) return 'free';
       const entry = MASTER_MODELS_CATALOG.find((e: any) => e.id === `agnes/${m}` || e.id === m) as any;
       return entry?.freeTier === true || entry?.cost === 'free' ? 'free' : 'paid';
     }

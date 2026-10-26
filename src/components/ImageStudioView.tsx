@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { ApiKeyRecord } from '../types';
 import { executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { imageBadge, imageRequestExtras, loadImagePrefs, saveImagePrefs, type ImagePrefs } from '../lib/studioFree';
 
 export interface GeneratedImageItem {
   id: string;
@@ -41,12 +42,37 @@ export interface GeneratedImageItem {
   aspectRatio: string;
   seed: number;
   timestamp: string;
-  provider?: 'pollinations' | 'krea' | 'minimax' | 'openrouter';
+  provider?: string;
   mode?: 'generate' | 'edit' | 'upscale' | 'render';
   filter?: string;
   rating?: number;
   tags?: string[];
+  /** Résultat réel de la chaîne gratuite : fournisseur, gratuité, filigrane. */
+  label?: string;
+  tier?: 'free' | 'paid';
+  watermark?: boolean;
+  costEur?: number;
 }
+
+/** Badge « Gratuit / Payant » : affiche le fournisseur réellement utilisé. */
+const ImageFreeBadge: React.FC<{ item: Pick<GeneratedImageItem, 'label' | 'model' | 'tier' | 'watermark' | 'costEur'> }> = ({ item }) => {
+  const badge = imageBadge(item);
+  if (!badge) return null;
+  return (
+    <span
+      title={badge.detail}
+      data-testid="image-free-badge"
+      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+        badge.tone === 'free'
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+      }`}
+    >
+      {badge.text}
+      {item.watermark ? ' · filigrane' : ''}
+    </span>
+  );
+};
 
 const STORAGE_KEY = 'cockpit_image_studio_gallery_v3';
 
@@ -55,49 +81,13 @@ const DEFAULT_GALLERY: GeneratedImageItem[] = [
     id: 'agnes-demo-1',
     url: 'https://platform-outputs.agnes-ai.space/images/t2i/task_EfIOQgu0ihkGw2P47VfscSyR3I8soKvR/output_563e43cfbe6c43aba0a9677518e4c1f6.png',
     prompt: 'A sleek luminous glass cube with soft ambient lighting on dark background, ultra sharp, 8k',
-    model: 'Agnes Image 2.0 Flash (Top 20)',
+    model: 'Agnes Image 2.0 Flash (exemple)',
     style: '3D Octane / Unreal 5',
     aspectRatio: '1:1',
     seed: 7771,
     timestamp: 'Aujourd’hui 15:30',
-    provider: 'agnes' as any,
-    tags: ['Agnes AI', 'Top 20 ELO 1,184', '3D Render'],
-  },
-  {
-    id: 'demo-flux-1',
-    url: 'https://image.pollinations.ai/prompt/hyperrealistic%20portrait%20of%20a%20cyberpunk%20female%20pilot%20with%20glowing%20holographic%20visor%20neon%20lighting%20tokyo%20rain%20octane%20render%208k?width=1024&height=1024&model=flux&seed=101&nologo=true',
-    prompt: 'Hyperrealistic portrait of a cyberpunk female pilot with glowing holographic visor, neon lighting, Tokyo rain, octane render 8k',
-    model: 'Flux.1 Pro High-Res',
-    style: 'Cyberpunk & Néon',
-    aspectRatio: '1:1',
-    seed: 101,
-    timestamp: 'Aujourd’hui 14:15',
-    provider: 'pollinations',
-    tags: ['Portrait', 'Cyberpunk', '8K'],
-  },
-  {
-    id: 'demo-flux-2',
-    url: 'https://image.pollinations.ai/prompt/luxurious%20modern%20villa%20in%20swiss%20alps%20glass%20facade%20sunset%20warm%20golden%20hour%20photorealistic%20architecture%2035mm?width=1280&height=720&model=flux&seed=202&nologo=true',
-    prompt: 'Luxurious modern villa in Swiss Alps with glass facade at sunset, warm golden hour, photorealistic architecture, 35mm lens',
-    model: 'Flux.1 Pro High-Res',
-    style: 'Photographie 35mm',
-    aspectRatio: '16:9',
-    seed: 202,
-    timestamp: 'Aujourd’hui 13:40',
-    provider: 'pollinations',
-    tags: ['Architecture', 'Golden Hour', 'Paysage'],
-  },
-  {
-    id: 'demo-flux-3',
-    url: 'https://image.pollinations.ai/prompt/mythical%20celestial%20tree%20of%20life%20with%20bioluminescent%20crystals%20floating%20islands%20nebula%20galaxy%20masterpiece%20artstation?width=720&height=1280&model=flux&seed=303&nologo=true',
-    prompt: 'Mythical celestial tree of life with bioluminescent crystals on floating island, nebula background, masterpiece artstation',
-    model: 'Flux.1 Pro High-Res',
-    style: '3D Octane / Unreal 5',
-    aspectRatio: '9:16',
-    seed: 303,
-    timestamp: 'Hier',
-    provider: 'pollinations',
-    tags: ['Fantasy', 'Story / TikTok', '3D Render'],
+    provider: 'agnes',
+    tags: ['Exemple', 'Agnes AI', '3D Render'],
   },
 ];
 
@@ -209,7 +199,7 @@ const INSPIRATION_CATEGORIES = [
   },
 ];
 
-export type ImageEngineType = 'banana' | 'flux' | 'turbo' | 'krea' | 'minimax' | 'h3' | 'agnes';
+export type ImageEngineType = 'auto' | 'banana' | 'flux' | 'turbo' | 'krea' | 'minimax' | 'h3' | 'agnes';
 
 interface ImageStudioViewProps {
   apiKeys?: ApiKeyRecord[];
@@ -232,7 +222,16 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [selectedRatio, setSelectedRatio] = useState<'1:1' | '4:5' | '9:16' | '16:9' | '1.91:1' | '4:3'>('1:1');
   
   // Engine selection (Agnes AI default premier)
-  const [selectedEngine, setSelectedEngine] = useState<ImageEngineType>('agnes');
+  const [selectedEngine, setSelectedEngine] = useState<ImageEngineType>('auto');
+  const [showAdvancedEngine, setShowAdvancedEngine] = useState(false);
+  const [imagePrefs, setImagePrefs] = useState<ImagePrefs>(() => loadImagePrefs());
+  const updateImagePrefs = (patch: Partial<ImagePrefs>) => {
+    setImagePrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveImagePrefs(next);
+      return next;
+    });
+  };
   const [agnesModel, setAgnesModel] = useState<'agnes-image-2.0-flash' | 'agnes-image-2.1-flash'>('agnes-image-2.0-flash');
   const [agnesWorkflow, setAgnesWorkflow] = useState<'text-to-image' | 'image-to-image' | 'multi-image'>('text-to-image');
   const [agnesResolution, setAgnesResolution] = useState<'1K' | '2K' | '3K' | '4K'>('1K');
@@ -296,7 +295,8 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   // Save gallery to local storage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(gallery));
+      // Les images en data: sont trop lourdes pour le stockage local : elles restent dans la session.
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(gallery.filter((g) => !g.url.startsWith('data:'))));
     } catch {}
   }, [gallery]);
 
@@ -454,7 +454,7 @@ Directives de composition :
     try {
       const engineToUse = selectedEngine;
       const customKey =
-        engineToUse === 'agnes'
+        engineToUse === 'agnes' || engineToUse === 'auto'
           ? apiKeys.find((k) => (k.provider === 'agnes' || k.service.toLowerCase().includes('agnes')) && k.key?.trim())?.key
           : engineToUse === 'banana'
           ? apiKeys.find((k) => (k.provider === 'gemini' || k.provider === 'google') && k.key?.trim())?.key
@@ -481,6 +481,7 @@ Directives de composition :
           seed,
           customApiKey: customKey,
           style: activeStyleObj?.name || 'Standard',
+          ...imageRequestExtras(imagePrefs),
         }),
       });
 
@@ -506,12 +507,16 @@ Directives de composition :
             ? 'MiniMax Image-01'
             : engineToUse === 'turbo'
             ? 'SDXL Turbo Rapide'
-            : 'Flux.1 Pro High-Res'),
+            : 'Image générée'),
         style: activeStyleObj?.name || 'Standard',
         aspectRatio: selectedRatio,
         seed: data.seed || seed,
         timestamp: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         provider: data.engine || engineToUse,
+        label: typeof data.label === 'string' ? data.label : undefined,
+        tier: data.tier === 'free' || data.tier === 'paid' ? data.tier : undefined,
+        watermark: data.watermark === true,
+        costEur: typeof data.costEur === 'number' ? data.costEur : undefined,
         tags: [activeStyleObj?.name || 'Création', selectedRatio],
       };
 
@@ -742,7 +747,7 @@ Directives de composition :
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal className="h-4 w-4 text-violet-400" />
                   <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                    Moteur IA & Rendu
+                    Moteur &amp; rendu
                   </h3>
                 </div>
                 <button
@@ -753,76 +758,95 @@ Directives de composition :
                 </button>
               </div>
 
-              {/* Engine Choice Cards */}
+              {/* Mode simple : création automatique, gratuit d'abord */}
+              <div
+                className={`rounded-2xl border p-3.5 space-y-3 ${
+                  selectedEngine === 'auto' || !showAdvancedEngine
+                    ? 'border-emerald-400/60 bg-emerald-950/20'
+                    : 'border-white/10 bg-white/[0.02]'
+                }`}
+                data-testid="image-auto-mode"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-emerald-400" /> Création automatique
+                  </span>
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    Gratuit d’abord
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-300">
+                  L’appli essaie d’abord les services gratuits (Agnes, Cloudflare FLUX, Gemini) et vous indique celui qui a servi.
+                </p>
+                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={imagePrefs.allowPublicFree}
+                    onChange={(e) => updateImagePrefs({ allowPublicFree: e.target.checked })}
+                  />
+                  <span>
+                    Si aucun service gratuit avec clé n’est disponible, utiliser le service public gratuit Pollinations
+                    <span className="text-zinc-500"> (image avec filigrane ; votre texte est envoyé à un service public, sans vos secrets).</span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={imagePrefs.allowPaid}
+                    onChange={(e) => updateImagePrefs({ allowPaid: e.target.checked })}
+                  />
+                  <span>
+                    Autoriser un dernier secours payant
+                    <span className="text-zinc-500"> (environ 0,03 € par image, plafonné chaque jour ; désactivé par défaut).</span>
+                  </span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showAdvancedEngine;
+                  setShowAdvancedEngine(next);
+                  if (!next) setSelectedEngine('auto');
+                }}
+                className="w-full text-left text-[11px] font-semibold text-zinc-400 hover:text-white flex items-center justify-between rounded-lg border border-white/10 px-3 py-2 cursor-pointer"
+                aria-expanded={showAdvancedEngine}
+                data-testid="image-advanced-toggle"
+              >
+                <span>Options avancées (choisir un moteur : Agnes, Krea, MiniMax)</span>
+                <span>{showAdvancedEngine ? '▲' : '▼'}</span>
+              </button>
+
+              {showAdvancedEngine && (
+              <>
               <div className="space-y-2">
                 <label className="text-[11px] font-semibold text-zinc-400 block">
-                  Sélectionnez le Moteur de Génération :
+                  Moteur choisi à la main :
                 </label>
-                
-                {/* Featured: Agnes Image 2.0 Flash */}
                 <button
                   type="button"
                   onClick={() => setSelectedEngine('agnes')}
-                  className={`w-full rounded-2xl p-3.5 border text-left transition-all relative overflow-hidden cursor-pointer ${
+                  className={`w-full rounded-2xl p-3 border text-left transition-all cursor-pointer ${
                     selectedEngine === 'agnes'
-                      ? 'border-fuchsia-400 bg-gradient-to-r from-fuchsia-950/40 via-violet-950/30 to-black ring-1 ring-fuchsia-400 shadow-xl shadow-fuchsia-500/20'
+                      ? 'border-fuchsia-400 bg-fuchsia-950/30 ring-1 ring-fuchsia-400'
                       : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:text-white hover:bg-white/5'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-bold text-fuchsia-200 flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 text-fuchsia-400" /> Agnes Image 2.0 Flash
+                      <Sparkles className="h-4 w-4 text-fuchsia-400" /> Agnes Image
                     </span>
                     <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      Top 20 Mondial ELO 1,184 • 100% Inclus $0
+                      Gratuit (offre Agnes)
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-300">
-                    Leader mondial sur Artificial Analysis. Workflows Text-to-Image, Retouche &amp; Composition 1K à 4K gratuits.
+                    Pour retoucher une image, utiliser des images de référence ou choisir la résolution (1K à 4K).
                   </p>
                 </button>
-
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  {/* Nano Banana */}
-                  <button
-                    onClick={() => setSelectedEngine('banana')}
-                    className={`rounded-xl p-2.5 border text-left transition-all relative overflow-hidden cursor-pointer ${
-                      selectedEngine === 'banana'
-                        ? 'border-yellow-400 bg-yellow-600/25 ring-1 ring-yellow-400 shadow-lg shadow-yellow-500/20'
-                        : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-0.5">
-                      <span className="text-xs font-bold text-yellow-200 flex items-center gap-1">
-                        <Sparkle className="h-3 w-3 text-yellow-400" /> Gemini
-                      </span>
-                      <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-yellow-500/20 text-yellow-300">
-                        3.1 Flash
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-zinc-400">Photoréalisme standard</p>
-                  </button>
-
-                  {/* Flux.1 Pro */}
-                  <button
-                    onClick={() => setSelectedEngine('flux')}
-                    className={`rounded-xl p-2.5 border text-left transition-all cursor-pointer ${
-                      selectedEngine === 'flux'
-                        ? 'border-cyan-400 bg-cyan-600/25 ring-1 ring-cyan-400 shadow-lg shadow-cyan-500/20'
-                        : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-0.5">
-                      <span className="text-xs font-bold text-cyan-200 flex items-center gap-1">
-                        <Zap className="h-3 w-3 text-cyan-400" /> Flux.1 Pro
-                      </span>
-                      <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300">
-                        Gratuit
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-zinc-400">Détails artistiques</p>
-                  </button>
-
                   {/* Krea AI */}
                   <button
                     onClick={() => setSelectedEngine('krea')}
@@ -915,7 +939,7 @@ Directives de composition :
                         onChange={(e) => setAgnesModel(e.target.value as any)}
                         className="w-full rounded-xl border border-white/10 bg-black/60 p-2 text-xs text-white focus:outline-none focus:border-fuchsia-400 font-semibold"
                       >
-                        <option value="agnes-image-2.0-flash">Agnes Image 2.0 Flash (Top 20)</option>
+                        <option value="agnes-image-2.0-flash">Agnes Image 2.0 Flash</option>
                         <option value="agnes-image-2.1-flash">Agnes Image 2.1 Flash (HD)</option>
                       </select>
                     </div>
@@ -1149,6 +1173,9 @@ Directives de composition :
                 </div>
               </div>
 
+              </>
+              )}
+
               {/* Seed Lock & Randomization */}
               <div className="flex items-center justify-between pt-2 border-t border-white/5 text-xs text-zinc-400">
                 <div className="flex items-center gap-1.5">
@@ -1212,19 +1239,17 @@ Directives de composition :
                 {isGenerating ? (
                   <>
                     <RefreshCw className="h-4 w-4 animate-spin text-white" />
-                    <span>Rendu en cours via {selectedEngine.toUpperCase()}...</span>
+                    <span>Création en cours…</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4 text-amber-300" />
                     <span>
-                      Générer avec {
-                        selectedEngine === 'banana' ? 'Gemini Nano Banana' :
-                        selectedEngine === 'h3' ? 'Kling H3' :
-                        selectedEngine === 'krea' ? 'Krea.ai Pro' :
-                        selectedEngine === 'minimax' ? 'MiniMax Image-01' :
-                        selectedEngine === 'turbo' ? 'SDXL Turbo' : 'Flux.1 Pro'
-                      }
+                      {selectedEngine === 'auto'
+                        ? 'Créer l’image (gratuit d’abord)'
+                        : `Créer avec ${
+                            selectedEngine === 'krea' ? 'Krea.ai' : selectedEngine === 'minimax' ? 'MiniMax' : 'Agnes Image'
+                          }`}
                     </span>
                   </>
                 )}
@@ -1247,6 +1272,7 @@ Directives de composition :
                   </button>
                 </div>
 
+                <ImageFreeBadge item={gallery[0]} />
                 <div
                   className="relative aspect-video rounded-xl overflow-hidden bg-black/40 border border-white/10 cursor-pointer group"
                   onClick={() => setSelectedImage(gallery[0])}
@@ -1364,6 +1390,7 @@ Directives de composition :
                 {/* Footer details */}
                 <div className="p-3 space-y-2">
                   <p className="text-xs text-zinc-300 line-clamp-2 font-medium">{item.prompt}</p>
+                  <ImageFreeBadge item={item} />
 
                   <div className="flex items-center justify-between pt-1 border-t border-white/5 text-[11px] text-zinc-500">
                     <span className="font-mono text-[10px] text-violet-300 truncate max-w-[120px]">
@@ -1457,6 +1484,7 @@ Directives de composition :
                     <span className="font-semibold text-zinc-200 text-[11px] truncate block">
                       {selectedImage.model}
                     </span>
+                    <ImageFreeBadge item={selectedImage} />
                   </div>
                   <div className="rounded-lg bg-black/40 p-2 border border-white/5">
                     <span className="text-[10px] text-zinc-500 block">Format</span>

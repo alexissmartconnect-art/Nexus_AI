@@ -28,7 +28,7 @@ import {
   LayoutGrid,
   List,
 } from 'lucide-react';
-import { PromptItem } from '../types';
+import { ApiKeyRecord, PromptItem } from '../types';
 import { WanGpDatabaseModal } from './WanGpDatabaseModal';
 import { VideoPromptGeneratorWidget } from './videoStudio/VideoPromptGeneratorWidget';
 
@@ -38,6 +38,7 @@ interface PromptLibraryViewProps {
   onDeletePrompt: (id: string) => void;
   onSendToOrchestrator: (promptText: string, modelId?: string) => void;
   onNavigateTab?: (tab: string) => void;
+  apiKeys?: ApiKeyRecord[];
 }
 
 export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
@@ -46,6 +47,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   onDeletePrompt,
   onSendToOrchestrator,
   onNavigateTab,
+  apiKeys = [],
 }) => {
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -376,6 +378,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
           <VideoPromptGeneratorWidget
             onSendToOrchestrator={onSendToOrchestrator}
             onSavePrompt={onAddPrompt}
+            apiKeys={apiKeys}
           />
         </div>
       )}

@@ -40,7 +40,8 @@ import {
 } from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
-import { resolveRequestAccountKeys } from './server/account/store';
+import { resolveRequestAccountKeys, resolveRequestAccountContext } from './server/account/store';
+import { resolveImageKeys } from './server/ai/imageKeys';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
 import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from './server/runtime/errorHandling';
@@ -5174,7 +5175,11 @@ app.post('/api/media/generate-image', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Le prompt est obligatoire pour générer une image.' });
     }
 
-    const cleanPrompt = prompt.trim();
+    // Politique : un secret n'est jamais envoyé à un tiers ; le reste est masqué (comme /api/ai/image).
+    if (assessRequest({ text: prompt, env: process.env, allProviders: ['agnes', 'cloudflare', 'gemini'] }).level === 'secret') {
+      return res.status(422).json({ ok: false, code: 'PRIVACY_REFUSED', error: 'Contenu sensible détecté dans le prompt : image non générée, rien n’a été envoyé.' });
+    }
+    const cleanPrompt = guardThirdPartyPrompt(prompt.trim());
     let width = 1024;
     let height = 1024;
 
@@ -5190,6 +5195,9 @@ app.post('/api/media/generate-image', async (req, res) => {
     } else if (aspectRatio === '4:3') {
       width = 1024;
       height = 768;
+    } else if (aspectRatio === '3:4') {
+      width = 768;
+      height = 1024;
     } else if (aspectRatio === '21:9') {
       width = 1536;
       height = 640;
@@ -5198,17 +5206,27 @@ app.post('/api/media/generate-image', async (req, res) => {
     const makeProxy = (url: string) =>
       url.startsWith('data:') ? url : `/api/media/image-proxy?url=${encodeURIComponent(url)}`;
 
-    // Clés : Agnes (clé fournie pour le moteur Agnes, sinon clé serveur si autorisée) puis Gemini.
+    // Clés : Coffre du compte d'abord, clé fournie à la volée pour le moteur Agnes, clé serveur pour les admins seulement.
     const userKey = typeof customApiKey === 'string' ? customApiKey.trim() : '';
-    const isAgnesEngine = engine === 'agnes' || engine === 'agnes-image';
-    const agnesKey =
-      (isAgnesEngine && userKey) ||
-      (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? process.env.AGNES_API_KEY?.trim() || '' : '');
-    let geminiKey = '';
+    const isAgnesEngine = engine === 'agnes' || engine === 'agnes-image' || engine === 'auto';
+    const accountCtx = await resolveRequestAccountContext(req);
+    const keys = resolveImageKeys({
+      accountKeys: accountCtx.apiKeys,
+      accountSettings: accountCtx.settings,
+      body: req.body ?? {},
+      serverKeys: ALLOW_SERVER_KEY_FALLBACK
+        ? { agnes: process.env.AGNES_API_KEY, gemini: process.env.GEMINI_API_KEY, cloudflare: process.env.CLOUDFLARE_API_TOKEN, openrouter: process.env.OPENROUTER_API_KEY }
+        : {},
+      serverCloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+      isAdmin: isServerAdminUser(req),
+      env: process.env,
+    });
+    const agnesKey = (isAgnesEngine && userKey) || keys.agnesKey || '';
+    let geminiKey = keys.geminiKey || '';
     try {
       geminiKey = await resolveGeminiApiKey(isAgnesEngine ? undefined : customApiKey, req.headers['x-gemini-api-key'] as string, req);
     } catch {
-      geminiKey = '';
+      /* garde la clé du Coffre éventuelle */
     }
 
     // Krea / MiniMax : uniquement avec la clé de l'utilisateur ; en cas d'échec on le dit, puis on passe à la chaîne réelle.
@@ -5241,20 +5259,24 @@ app.post('/api/media/generate-image', async (req, res) => {
       }
     }
 
-    // Chaîne réelle : Agnes 2.0 → Agnes 2.1 → Gemini image. Aucun secours Pollinations, aucun faux succès.
+    // Chaîne réelle (gratuit d'abord, payant plafonné en dernier). Pollinations seulement si allowPublicFree. Aucun faux succès.
     try {
       const out = await generateImageChain({
         prompt: cleanPrompt, width, height, aspectRatio,
         agnesModel: typeof req.body.model === 'string' ? req.body.model : undefined,
         inputImages: Array.isArray(req.body.images) ? req.body.images.filter((i: any) => typeof i === 'string' && i.trim()) : req.body.image ? [req.body.image] : [],
-        agnesKey, geminiKey, env: process.env,
+        agnesKey, geminiKey,
+        cloudflareToken: keys.cloudflareToken, cloudflareAccountId: keys.cloudflareAccountId, openrouterKey: keys.openrouterKey,
+        allowPublicFree: keys.allowPublicFree, allowPaid: keys.allowPaid,
+        env: process.env,
       });
-      const tier = tierOf(out.provider, out.model);
+      const tier = out.tier;
       return res.json({
         ok: true, imageUrl: out.image, proxyUrl: makeProxy(out.image), prompt: cleanPrompt,
         engine: out.provider, model: out.model, aspectRatio, seed,
         freeTier: tier === 'free', tier,
-        creditInfo: `${out.provider}/${out.model} · palier ${tier === 'free' ? 'gratuit' : 'PAYANT'}${out.attempts.length > 1 ? ` · ${out.attempts.length - 1} bascule(s)` : ''}`,
+        label: out.label, watermark: out.watermark, costEur: out.costEur,
+        creditInfo: `${out.label} · ${tier === 'free' ? 'GRATUIT' : 'PAYANT'}${out.watermark ? ' · filigrane' : ''}${out.attempts.length > 1 ? ` · ${out.attempts.length - 1} bascule(s)` : ''}`,
         revisedPrompt: out.revisedPrompt ?? null, taskId: out.taskId,
         attempts: [...preAttempts, ...out.attempts],
       });

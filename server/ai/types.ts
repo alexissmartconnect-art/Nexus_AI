@@ -16,6 +16,7 @@ export type ProviderId =
   | 'qwen'
   | 'agnes'
   | 'cloudflare'
+  | 'pollinations'
   | 'fal';
 export type ChatRole = 'system' | 'user' | 'assistant';
 

@@ -1,6 +1,6 @@
 /**
  * Images et vidéos.
- *  - POST /api/ai/image : Cloudflare FLUX, puis Agnes image 2.0/2.1, puis Gemini image (prompt masqué ; aucun secours Pollinations).
+ *  - POST /api/ai/image : chaîne gratuite d'abord (Agnes 2.0/2.1/2.5, Cloudflare FLUX, Gemini, Pollinations opt-in), payant OpenRouter en dernier recours plafonné (prompt masqué).
  *  - POST /api/ai/video : fal Kling, tâche ASYNCHRONE ; GET /api/ai/video/:taskId pour le suivi.
  *
  * Règle media (choix explicite, à valider) : un prompt d'image est court et n'est pas une conversation.
@@ -9,14 +9,13 @@
  */
 import type { Express, Request, Response } from 'express';
 import { guardThirdPartyPrompt, assessRequest, PrivacyRefusalError } from './policy';
-import { quotaSubjectOf, type AiRouteDeps } from './routes';
+import type { AiRouteDeps } from './routes';
 import { isServerAdminUser } from '../middleware/auth';
 import { resolveRequestAccountContext } from '../account/store';
-import * as cloudflare from './adapters/cloudflare';
+import { resolveImageKeys } from './imageKeys';
 import * as fal from './adapters/fal';
 import { AiProviderError, type AiAdapterContext } from './types';
 import { generateImageChain, ImageChainError } from './imageChain';
-import { tierOf } from './freeTier';
 
 export interface ImageEvaluation {
   ok: boolean;
@@ -53,87 +52,47 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
     const seed = clampInt(req.body?.seed, 0, 2_147_483_647, Math.floor(Math.random() * 1_000_000));
 
     // Politique : un secret n'est jamais envoyé à un tiers, pas même masqué.
-    const assessment = assessRequest({ text: prompt, env: deps.env, allProviders: ['cloudflare'] });
+    const assessment = assessRequest({ text: prompt, env: deps.env, allProviders: ['agnes', 'cloudflare', 'gemini'] });
     if (assessment.level === 'secret') {
       return res.status(422).json({ error: 'Contenu sensible détecté dans le prompt : image non générée, rien n’a été envoyé.', code: 'PRIVACY_REFUSED', blocked: true });
     }
 
-    const [subject, accountCtx] = await Promise.all([
-      quotaSubjectOf(req),
-      resolveRequestAccountContext(req),
-    ]);
+    const accountCtx = await resolveRequestAccountContext(req);
+    const keys = resolveImageKeys({
+      accountKeys: accountCtx.apiKeys,
+      accountSettings: accountCtx.settings,
+      body: req.body ?? {},
+      serverKeys: deps.serverKeys,
+      serverCloudflareAccountId: deps.cloudflareAccountId,
+      isAdmin: isServerAdminUser(req),
+      env: deps.env,
+    });
     const fallbacks: Array<{ provider: string; reason: string }> = [];
-    await deps.quota.prime(subject, ['cloudflare']);
 
-    // 1. Cloudflare FLUX (clé du compte utilisateur ou clé serveur)
-    const userCfToken =
-      (typeof req.body?.cloudflareApiToken === 'string' && req.body.cloudflareApiToken.trim()) ||
-      (typeof accountCtx.settings.cloudflareApiToken === 'string' && accountCtx.settings.cloudflareApiToken.trim()) ||
-      accountCtx.apiKeys.cloudflare ||
-      '';
-    const userCfAccount =
-      (typeof req.body?.cloudflareAccountId === 'string' && req.body.cloudflareAccountId.trim()) ||
-      (typeof accountCtx.settings.cloudflareAccountId === 'string' && accountCtx.settings.cloudflareAccountId.trim()) ||
-      '';
-    const cfKey = userCfToken || (isServerAdminUser(req) ? deps.serverKeys.cloudflare : undefined);
-    const cfAccountId = userCfAccount || deps.cloudflareAccountId;
-    if (!cfKey || !cfAccountId) {
-      fallbacks.push({ provider: 'cloudflare', reason: 'Token ou Account ID Cloudflare non configuré dans le compte.' });
-    } else {
-      const q = deps.quota.peek(subject, 'cloudflare');
-      if (q.allowed === false) {
-        fallbacks.push({ provider: 'cloudflare', reason: q.message });
-      } else {
-        try {
-          const ctx: AiAdapterContext = {
-            decision: assessment,
-            apiKey: cfKey,
-            fetchImpl: deps.fetchImpl,
-            timeoutMs: deps.timeoutMs,
-            cloudflareAccountId: cfAccountId,
-          };
-          const img = await cloudflare.generateImage(guardThirdPartyPrompt(prompt), '@cf/black-forest-labs/flux-1-schnell', ctx);
-          const ev = evaluateImage(img.bytes, img.mime);
-          if (!ev.ok) throw new AiProviderError('cloudflare', 'empty', `Image Cloudflare rejetée : ${ev.reasons.join(' ')}`);
-          const quotaSource = await deps.quota.commit(subject, 'cloudflare', { promptTokens: 0, completionTokens: 0, measured: false, costEur: 0 });
-          return res.json({
-            provider: 'cloudflare',
-            model: img.model,
-            mime: ev.mime,
-            dataUrl: `data:${ev.mime};base64,${img.bytes.toString('base64')}`,
-            evaluation: { ok: true, bytes: ev.bytes },
-            privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: guardThirdPartyPrompt(prompt) !== prompt, blocked: false },
-            fallbacks,
-            quota: { quotaSource },
-          });
-        } catch (err) {
-          if (err instanceof PrivacyRefusalError) throw err;
-          const msg = err instanceof Error ? err.message : 'Erreur Cloudflare.';
-          if (err instanceof AiProviderError && err.kind === 'rate_limit') {
-            await deps.quota.recordRateLimit(subject, 'cloudflare', err.retryAfterSec);
-          }
-          fallbacks.push({ provider: 'cloudflare', reason: msg });
-        }
-      }
-    }
-
-    // 2. Agnes (2.0 puis 2.1) puis Gemini image : modèles réels, délais bornés, aucun secours silencieux.
+    // Gratuit d'abord (Agnes, Cloudflare FLUX, Gemini, Pollinations si autorisé), payant en dernier et plafonné.
     try {
-      const agnesKey = accountCtx.apiKeys.agnes || (isServerAdminUser(req) ? deps.serverKeys.agnes : undefined) || '';
-      const geminiKey = accountCtx.apiKeys.gemini || (isServerAdminUser(req) ? deps.serverKeys.gemini : undefined) || '';
       const safePrompt = guardThirdPartyPrompt(prompt);
       const out = await generateImageChain({
-        prompt: safePrompt, width, height, agnesKey, geminiKey,
+        prompt: safePrompt, width, height, ...keys,
         fetchImpl: deps.fetchImpl, timeoutMs: Math.max(deps.timeoutMs, 30_000), env: deps.env,
       });
       for (const a of out.attempts.filter((x) => !x.ok)) fallbacks.push({ provider: a.provider, reason: `${a.model} : ${a.reason}` });
-      const tier = tierOf(out.provider, out.model, deps.env);
+      const dataUrl = out.image.startsWith('data:') ? out.image : undefined;
+      if (dataUrl) {
+        const m = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
+        const ev = m ? evaluateImage(Buffer.from(m[2], 'base64'), m[1]) : { ok: false, reasons: ['data URL illisible'] };
+        if (!ev.ok) throw new ImageChainError(`Image rejetée à l’auto-contrôle : ${ev.reasons.join(' ')}`, out.attempts, 502);
+      }
       return res.json({
         provider: out.provider,
         model: out.model,
-        tier,
-        url: out.image.startsWith('data:') ? undefined : out.image,
-        dataUrl: out.image.startsWith('data:') ? out.image : undefined,
+        label: out.label,
+        tier: out.tier,
+        watermark: out.watermark,
+        costEur: out.costEur,
+        seed,
+        url: dataUrl ? undefined : out.image,
+        dataUrl,
         privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: safePrompt !== prompt, blocked: false },
         fallbacks,
       });
@@ -143,9 +102,13 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       }
       if (err instanceof ImageChainError) {
         for (const a of err.attempts) fallbacks.push({ provider: a.provider, reason: `${a.model} : ${a.reason}` });
-      } else {
-        fallbacks.push({ provider: 'image', reason: err instanceof Error ? err.message : 'Erreur image.' });
+        return res.status(err.status === 401 ? 502 : err.status).json({
+          error: err.message,
+          code: err.status === 429 ? 'QUOTA_EXHAUSTED' : err.status === 400 ? 'NO_IMAGE_KEY' : 'ALL_PROVIDERS_FAILED',
+          fallbacks,
+        });
       }
+      fallbacks.push({ provider: 'image', reason: 'Erreur interne de génération.' });
     }
 
     return res.status(502).json({

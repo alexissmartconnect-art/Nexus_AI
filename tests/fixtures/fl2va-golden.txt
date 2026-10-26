@@ -1,0 +1,25 @@
+#!PROMPT!: subject_definitions: <Kwark> is the person or character in <Picture 1>, preserving their identity and recognizable appearance. Anthropomorphic black-feathered duck, large wide rounded orange duck beak, expressive dark eyes, spiky purple mohawk, muscular build, wearing his signature black leather biker jacket with metal studs and spikes and a clearly visible "HOTROCK" patch, black t-shirt, black leather pants, studded knee patches, chain belt and black leather boots. Keep exactly the same face, proportions, recognizable appearance and anime-inspired visual style as Picture 1. Do not redesign the character. French adult animated comedy, cinematic lighting, expressive animation, precise French beak lip-sync.
+
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+
+[Shot 1]
+
+A medium cinematic shot frames Kwark standing proudly on the deck of a luxurious yacht sailing across a turquoise tropical ocean. The bright sun reflects off the water. Palm-covered islands are visible in the distance. Kwark wears his signature black leather HOTROCK jacket, black clothes, chains and metal studs. In his right hand, he holds an official appointment letter with the clearly readable French title "ÎLE DE KWARK". Keep the lettering simple, correctly spelled and stable. A gentle sea breeze moves his jacket as he looks toward the horizon with an arrogant grin. His posture is expansive and self-important.
+
+Kwark speaks directly in French with a deep, raspy, aggressive and sarcastic male voice. His beak movements must precisely match every French syllable.
+
+<d>[French] Enfin ! Une île rien qu'à moi ! Soleil, pognon, pouvoir… et pas un seul trou du cul pour me faire chier !</d>
+
+As he finishes speaking, a seagull flies overhead from left to right. A cartoonish blob of bird droppings falls directly onto the top of Kwark's head. He freezes in disbelief. His arrogant smile disappears. He slowly raises his eyes toward the sky, then explodes with rage.
+
+<d>[French] AH ! ÇA COMMENCE BIEN, BORDEL !</d>
+
+The camera rapidly pushes in toward his furious face. End on an angry close-up of his wide eyes and open orange beak. One continuous scene, one clear gag, no scene change, no additional dialogue.
+
+overall_soundscape
+
+Gentle ocean waves against the yacht, light tropical wind, subtle yacht creaking, distant seagull cries, a brief airy whoosh as the bird crosses the frame, followed by a distinct wet cartoon splat. Kwark's voice is prominent, intelligible and synchronized with his beak. His final scream is loud, raspy and comically explosive.
+
+non_diegetic_music
+
+A short, grandiose orchestral theme suggesting an emperor's triumphant arrival. The music builds during Kwark's speech, abruptly cuts at the moment of impact, then ends with a brief ridiculous musical sting during his furious close-up.

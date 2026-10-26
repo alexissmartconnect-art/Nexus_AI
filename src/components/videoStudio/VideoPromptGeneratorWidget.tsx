@@ -14,20 +14,28 @@ import {
   RefreshCw,
   Zap,
 } from 'lucide-react';
-import { PromptItem } from '../../types';
+import { ApiKeyRecord, PromptItem } from '../../types';
 import { H3CameraType, H3_CAMERA_TYPES } from '../../lib/promptStructures';
 import { AspectRatio, VideoEngine, buildVideoPrompt } from '../../lib/videoPromptBuilder';
+import { Fl2vaGenerateResult, generateFl2vaPrompt } from '../../lib/fl2vaGenerate';
+import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
+import { StoryWindowsPanel } from './StoryWindowsPanel';
 
 interface VideoPromptGeneratorWidgetProps {
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
   onSavePrompt?: (prompt: PromptItem) => void;
   defaultEngine?: VideoEngine;
+  /** Clés du Coffre de l'utilisateur (la chaîne gratuite passe d'abord). */
+  apiKeys?: ApiKeyRecord[];
+  defaultModel?: string;
 }
 
 export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProps> = ({
   onSendToOrchestrator,
   onSavePrompt,
   defaultEngine = 'ltx2',
+  apiKeys = [],
+  defaultModel = 'agnes/agnes-2.5-flash',
 }) => {
   const [engine, setEngine] = useState<VideoEngine>(defaultEngine);
   const [subjectAction, setSubjectAction] = useState('A cyberpunk runner sprints across rain-slicked rooftops and leaps over a glowing neon billboard');
@@ -43,6 +51,39 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [durationSec, setDurationSec] = useState(5);
   const [isCopied, setIsCopied] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  // MiniMax Hailuo H3 (FL2VA) : champs du formalisme + conversion automatique d'une demande simple
+  const [h3Request, setH3Request] = useState('');
+  const [h3Language, setH3Language] = useState('French');
+  const [h3HasRef, setH3HasRef] = useState(false);
+  const [charName, setCharName] = useState('');
+  const [charAppearance, setCharAppearance] = useState('');
+  const [dialogueText, setDialogueText] = useState('');
+  const [voiceDesc, setVoiceDesc] = useState('');
+  const [aiResult, setAiResult] = useState<Fl2vaGenerateResult | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [h3Mode, setH3Mode] = useState<'scene' | 'story'>('scene');
+  const storyMode = engine === 'minimax_h3' && h3Mode === 'story';
+
+  const handleFormalise = async () => {
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const res = await generateFl2vaPrompt(h3Request, {
+        llm: makeClientLlm(apiKeys),
+        models: modelChain(defaultModel),
+        hasReference: h3HasRef,
+        language: h3Language,
+        dialogue: dialogueText.trim() ? true : undefined,
+      });
+      setAiResult(res);
+    } catch (e) {
+      setAiError((e as Error).message || 'Conversion impossible.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   // Preset quick subjects (phrases anglaises complètes : le modèle lit des phrases, pas des mots-clés)
   const PRESET_SCENARIOS = [
@@ -110,12 +151,17 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         camera: cameraMovement,
         h3Camera: { type: h3Type, amplitude: h3Amp, speed: h3Speed },
         audio: audioDialogue,
+        character: { name: charName || undefined, appearance: charAppearance || undefined },
+        dialogue: dialogueText.trim() ? { text: dialogueText, language: h3Language, voice: voiceDesc || undefined } : undefined,
+        hasReference: h3HasRef,
         durationSec,
         aspectRatio,
       }),
-    [engine, framing, subjectAction, lightingVibe, motionDynamics, cameraMovement, h3Type, h3Amp, h3Speed, audioDialogue, durationSec, aspectRatio],
+    [charName, charAppearance, dialogueText, h3Language, voiceDesc, h3HasRef, engine, framing, subjectAction, lightingVibe, motionDynamics, cameraMovement, h3Type, h3Amp, h3Speed, audioDialogue, durationSec, aspectRatio],
   );
-  const generatedPrompt = built.text;
+  const useAi = engine === 'minimax_h3' && !!aiResult;
+  const generatedPrompt = useAi ? aiResult!.text : built.text;
+  const shownCheck = useAi ? aiResult!.check : built.check;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(generatedPrompt);
@@ -129,7 +175,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
       id: `p_gen_video_${Date.now()}`,
       cat: 'video',
       title: `Prompt ${engine === 'minimax_h3' ? 'MINIMAX H3' : engine.toUpperCase()} - ${subjectAction.slice(0, 30)}...`,
-      model: engine === 'ltx2' ? 'LTX-2.3 (Lightricks)' : engine === 'minimax_h3' ? 'MiniMax H3 (Hailuo 3.0)' : engine === 'krea' ? 'Krea 2 / Realtime 14B' : 'Kling 4.0',
+      model: engine === 'ltx2' ? 'LTX-2.3 (Lightricks)' : engine === 'minimax_h3' ? 'MiniMax Hailuo H3 (FL2VA Pruned 20B)' : engine === 'krea' ? 'Krea 2 / Realtime 14B' : 'Kling 4.0',
       text: generatedPrompt,
       isCustom: true,
       color: 'rose',
@@ -207,6 +253,78 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         </div>
       </div>
 
+      {engine === 'minimax_h3' && (
+        <div role="tablist" className="inline-flex items-center gap-1 p-1 rounded-xl bg-black/40 border border-white/10 text-xs">
+          <button role="tab" aria-selected={h3Mode === 'scene'} onClick={() => setH3Mode('scene')} className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${h3Mode === 'scene' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'}`}>
+            Scène unique
+          </button>
+          <button role="tab" aria-selected={h3Mode === 'story'} onClick={() => setH3Mode('story')} className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${h3Mode === 'story' ? 'bg-amber-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'}`}>
+            Histoire → fenêtres
+          </button>
+        </div>
+      )}
+
+      {storyMode && <StoryWindowsPanel apiKeys={apiKeys} defaultModel={defaultModel} />}
+
+      {engine === 'minimax_h3' && !storyMode && (
+        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+          <label className="font-semibold text-amber-200 flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Décris ta scène en quelques mots (français ou autre) : l'IA gratuite la convertit au format FL2VA (#!PROMPT!)</span>
+          </label>
+          <textarea
+            value={h3Request}
+            onChange={(e) => setH3Request(e.target.value)}
+            rows={2}
+            placeholder={'Ex : Kwark le canard est furieux sur son yacht et crie "Mon dîner est brûlé !"'}
+            className="w-full rounded-xl border border-white/10 bg-black/40 p-2.5 text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 font-sans"
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 text-zinc-300">
+              <span>Langue des répliques</span>
+              <select value={h3Language} onChange={(e) => setH3Language(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
+                {['French', 'English', 'Spanish', 'German', 'Italian', 'Portuguese', 'Japanese'].map((l) => (<option key={l} value={l}>{l}</option>))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-zinc-300">
+              <input type="checkbox" checked={h3HasRef} onChange={(e) => setH3HasRef(e.target.checked)} />
+              <span>Image de référence jointe (Picture 1)</span>
+            </label>
+            <button
+              onClick={handleFormalise}
+              disabled={aiBusy || !h3Request.trim()}
+              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-orange-600 px-3 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer"
+            >
+              {aiBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              <span>{aiBusy ? 'Conversion…' : 'Convertir avec l\'IA (gratuit d\'abord)'}</span>
+            </button>
+            {aiResult && (
+              <button onClick={() => setAiResult(null)} className="rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 cursor-pointer">
+                Revenir au constructeur
+              </button>
+            )}
+          </div>
+          {aiError && <p className="text-red-300">⛔ {aiError}</p>}
+          {aiResult && (
+            <p className={aiResult.degraded ? 'text-amber-300' : 'text-emerald-300'}>
+              {aiResult.degraded ? '⚠️ Repli procédural (aucun modèle exploitable) : relis et enrichis la scène.' : `✅ Converti${aiResult.model ? ` par ${aiResult.model}` : ''} et vérifié.`}
+              {aiResult.log.length > 0 && <span className="text-zinc-400"> · {aiResult.log.join(' · ')}</span>}
+            </p>
+          )}
+          <details className="text-zinc-300">
+            <summary className="cursor-pointer font-semibold">Constructeur manuel (personnage, voix, réplique exacte)</summary>
+            <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
+              <input value={charName} onChange={(e) => { setCharName(e.target.value); setAiResult(null); }} placeholder="Nom du personnage (ex. Kwark)" className="rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white" />
+              <input value={voiceDesc} onChange={(e) => { setVoiceDesc(e.target.value); setAiResult(null); }} placeholder="Voix (ex. deep, raspy, sarcastic male voice)" className="rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white" />
+              <input value={charAppearance} onChange={(e) => { setCharAppearance(e.target.value); setAiResult(null); }} placeholder="Apparence détaillée (anglais)" className="md:col-span-2 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white" />
+              <input value={dialogueText} onChange={(e) => { setDialogueText(e.target.value); setAiResult(null); }} placeholder="Réplique exacte (jamais modifiée)" className="md:col-span-2 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white" />
+            </div>
+          </details>
+        </div>
+      )}
+
+      {!storyMode && (
+      <>
       {/* Quick Scenario Presets */}
       <div className="space-y-1.5">
         <label className="text-xs font-semibold text-zinc-400 flex items-center gap-1.5">
@@ -387,16 +505,18 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         <div className="rounded-xl border border-white/15 bg-black/60 p-3.5 font-mono text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap selection:bg-rose-500/30 selection:text-white">
           {generatedPrompt}
         </div>
-        {(built.check.errors.length > 0 || built.check.warnings.length > 0) && (
+        {(shownCheck.errors.length > 0 || shownCheck.warnings.length > 0) && (
           <ul className="text-[11px] space-y-0.5">
-            {built.check.errors.map((m) => (<li key={m} className="text-red-300">⛔ {m}</li>))}
-            {built.check.warnings.map((m) => (<li key={m} className="text-amber-300">⚠️ {m}</li>))}
+            {shownCheck.errors.map((m) => (<li key={m} className="text-red-300">⛔ {m}</li>))}
+            {shownCheck.warnings.map((m) => (<li key={m} className="text-amber-300">⚠️ {m}</li>))}
           </ul>
         )}
-        {built.check.ok && built.check.warnings.length === 0 && (
+        {shownCheck.ok && shownCheck.warnings.length === 0 && (
           <p className="text-[11px] text-emerald-300">✅ Structure vérifiée (format officiel du moteur).</p>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

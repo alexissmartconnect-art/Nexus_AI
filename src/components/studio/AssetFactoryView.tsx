@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { imageRequestExtras } from '../../lib/studioFree';
 import {
   FileText,
   Film,
@@ -293,7 +294,7 @@ Rédige en français soigné, professionnel et percutant.`;
 
         let illustUrl: string | undefined;
         if (docIncludeIllustrations) {
-          setGenerationProgress('Génération de l’illustration de couverture via Agnes Image 2.0 Flash (Top 20)...');
+          setGenerationProgress('Création de l’illustration de couverture (gratuit d’abord)...');
           try {
             const agnesApiKey = apiKeys.find(
               (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
@@ -307,6 +308,7 @@ Rédige en français soigné, professionnel et percutant.`;
                 model: 'agnes-image-2.0-flash',
                 aspectRatio: '16:9',
                 customApiKey: agnesApiKey,
+                ...imageRequestExtras(),
               }),
             });
             if (imgRes.ok) {
@@ -359,7 +361,7 @@ Rédige en français soigné, professionnel et percutant.`;
         }
       } else {
         // photo or illustration
-        setGenerationProgress('Rendu de l’image HD par Agnes Image 2.0 Flash (ELO 1,184)...');
+        setGenerationProgress('Création de l’image (gratuit d’abord)...');
         const agnesApiKey = apiKeys.find(
           (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
         )?.key?.trim();
@@ -372,6 +374,7 @@ Rédige en français soigné, professionnel et percutant.`;
             model: 'agnes-image-2.0-flash',
             aspectRatio: outputType === 'photo' ? photoAspectRatio : illustAspectRatio,
             customApiKey: agnesApiKey,
+                ...imageRequestExtras(),
           }),
         });
 

@@ -73,6 +73,7 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
       qwen: env.QWEN_API_KEY,
       agnes: env.AGNES_API_KEY,
       cloudflare: env.CLOUDFLARE_API_TOKEN,
+      pollinations: undefined,
       fal: env.FAL_KEY,
     };
     for (const p of PROVIDERS) {

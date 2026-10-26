@@ -120,10 +120,10 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
     },
     {
       id: 'creative_studio',
-      label: 'Studio Graphique & Médias',
+      label: 'Studio créatif',
       icon: Palette,
-      badge: 'Visuels',
-      description: 'Images IA, GenSpark docs et assets',
+      badge: 'Gratuit',
+      description: 'Images, documents et vidéos (gratuit d’abord)',
     },
   ];
 
