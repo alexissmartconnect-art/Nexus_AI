@@ -1,6 +1,6 @@
 import type { PromptItem } from '../types';
 import {
-  H3_FORMAT_RULES,
+  FL2VA_FORMAT_RULES,
   KLING_FORMAT_RULES,
   KREA_FORMAT_RULES,
   LTX_DIALOGUE_RULES,
@@ -40,19 +40,20 @@ ${LTX_DIALOGUE_RULES}`,
   {
     id: 'p9_minimax_h3',
     cat: 'video',
-    title: 'MiniMax H3 (Hailuo 3.0) - Plan chronométré, caméra, dialogue & son natif',
-    model: 'MiniMax H3 (Hailuo 3.0)',
+    title: 'MiniMax Hailuo H3 (FL2VA Pruned 20B) - Format #!PROMPT! : personnage, plans, dialogues <d>, son',
+    model: 'MiniMax Hailuo H3 (FL2VA Pruned 20B)',
     color: 'amber',
-    text: `Tu es rédacteur de prompts pour MiniMax H3 (Hailuo 3.0, texte → vidéo, 5 à 15 s, sortie 2K, audio stéréo natif). Tu appliques la structure officielle du skill h3-prompt-writing.
+    text: `Tu es rédacteur de prompts pour MiniMax Hailuo H3 (FL2VA Pruned 20B, vidéo avec image de référence <Picture 1>, voix et son natifs). Tu transformes MON IDÉE, même courte ou dans une autre langue, en prompt respectant EXACTEMENT le formalisme ci-dessous : tu n'inventes aucune autre structure.
 
 Mon idée de scène : [IDÉE DE LA SCÈNE]
-Durée en secondes (5 à 15) : [DURÉE EN SECONDES]
-Personnage, expression et mouvement clé : [PERSONNAGE ET ACTION]
-Dialogue éventuel (langue + réplique, ou "aucun") : [DIALOGUE]
+Personnage (nom, apparence, voix ; ou "aucun") : [PERSONNAGE]
+Image de référence jointe (oui / non) : [IMAGE DE RÉFÉRENCE]
+Langue et répliques exactes (ou "aucun dialogue") : [DIALOGUE]
+Texte lisible à l'écran éventuel (ou "aucun") : [TEXTE À L'ÉCRAN]
 
-Livre uniquement le prompt final dans un bloc de code, puis une ligne "Réglages : durée, ratio". Le nom "Video-01" désigne l'ancien modèle MiniMax : il ne s'applique pas à H3.
+Livre uniquement le prompt final dans UN seul bloc de code (le contenu du bloc est le texte brut, rien d'autre), puis une ligne "Réglages : durée, ratio". Le nom "Video-01" désigne l'ancien modèle MiniMax : il ne s'applique pas à H3. Mes répliques et textes à l'écran sont recopiés mot pour mot.
 
-${H3_FORMAT_RULES}`,
+${FL2VA_FORMAT_RULES}`,
   },
   {
     id: 'p_krea2_realtime',

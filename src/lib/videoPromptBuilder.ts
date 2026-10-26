@@ -1,14 +1,16 @@
 import {
   H3CameraType,
   h3CameraSentence,
-  composeH3Prompt,
+  composeFl2vaPrompt,
+  fl2vaLanguageName,
+  validateFl2vaPrompt,
+  Fl2vaSpec,
   ltxFrameCount,
   ltxSnapSize,
   LTX_LIMITS,
   H3_LIMITS,
   KLING_LIMITS,
   PromptCheck,
-  validateH3Prompt,
   validateKlingPrompt,
   validateKreaPrompt,
   validateLtxPrompt,
@@ -30,6 +32,14 @@ export interface VideoPromptInput {
   /** Caméra officielle H3 : type + amplitude + vitesse. */
   h3Camera: { type: H3CameraType; amplitude: 'small' | 'medium' | 'large'; speed: 'slow' | 'normal' | 'fast' };
   audio: string;
+  /** MiniMax H3 (FL2VA) : personnage principal. Défauts : « Hero », apparence neutre. */
+  character?: { name?: string; appearance?: string; gender?: 'male' | 'female' | 'neutral'; speaks?: 'beak' | 'lip' | 'mouth'; keepStyle?: string };
+  /** MiniMax H3 (FL2VA) : réplique exacte (texte jamais modifié), langue (« français », « English »…) et voix. */
+  dialogue?: { text: string; language?: string; voice?: string };
+  /** MiniMax H3 (FL2VA) : une image de référence accompagne la génération (<Picture 1>). */
+  hasReference?: boolean;
+  /** MiniMax H3 (FL2VA) : musique non diégétique (un paragraphe). */
+  music?: string;
   durationSec: number;
   aspectRatio: AspectRatio;
 }
@@ -69,15 +79,31 @@ export function buildVideoPrompt(engine: VideoEngine, i: VideoPromptInput): Vide
 
   if (engine === 'minimax_h3') {
     const dur = Math.min(H3_LIMITS.maxSec, Math.max(H3_LIMITS.minSec, Math.round(i.durationSec)));
-    const text = composeH3Prompt({
-      style: 'Cinematic live-action',
-      opening: sentences(i.framing, i.lighting),
-      action: sentences(i.subjectAction, i.motion),
-      camera: h3CameraSentence(i.h3Camera.type, i.h3Camera.amplitude, i.h3Camera.speed),
-      soundscape: i.audio,
-      music: 'N/A',
-    });
-    return { text, check: validateH3Prompt(text, { durationSec: dur }), settings: `${dur} s · ratio ${i.aspectRatio} · sortie jusqu'à 2K, audio stéréo natif` };
+    const name = (i.character?.name || 'Hero').replace(/[<>\[\]:#]/g, '').trim() || 'Hero';
+    const line = i.dialogue?.text?.replace(/<\/?d>/gi, '').trim();
+    const lang = fl2vaLanguageName(i.dialogue?.language || 'French');
+    const hasReference = !!i.hasReference;
+    const spec: Fl2vaSpec = {
+      globalStyle: `Cinematic lighting, expressive animation${line ? `, precise ${lang} lip-sync` : ''}`,
+      subjects: [{
+        name,
+        appearance: i.character?.appearance?.trim() || 'Main character with a distinctive, consistent face, outfit and proportions in every frame',
+        keepStyle: i.character?.keepStyle || 'original visual',
+        gender: i.character?.gender || 'neutral',
+        organ: i.character?.speaks || 'lip',
+        hasReference,
+      }],
+      shots: [{
+        scene: sentences(i.framing, i.subjectAction, i.lighting, i.motion),
+        voices: line ? [{ speaker: name, language: lang, voice: i.dialogue?.voice?.trim() || 'clear, expressive voice' }] : [],
+        beats: line ? [{ dialogue: line, speaker: name, language: lang }] : [],
+        ending: `${i.camera.trim() ? sentences(i.camera) + ' ' : ''}${h3CameraSentence(i.h3Camera.type, i.h3Camera.amplitude, i.h3Camera.speed)}`,
+      }],
+      soundscape: `${sentences(i.audio)} Sound effects stay synchronized with every visible action.${line ? ` ${name}'s voice is prominent, intelligible and synchronized with the lip movements.` : ''}`,
+      music: i.music?.trim() || 'A short, subtle instrumental theme that follows the action and ends cleanly with the scene.',
+    };
+    const text = composeFl2vaPrompt(spec);
+    return { text, check: validateFl2vaPrompt(text, { hasReference }), settings: `${dur} s · ratio ${i.aspectRatio} · MiniMax Hailuo H3 (FL2VA Pruned 20B)${hasReference ? ' · joindre l\'image de référence (Picture 1)' : ''}` };
   }
 
   if (engine === 'kling') {

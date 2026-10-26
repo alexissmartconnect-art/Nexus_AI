@@ -1643,6 +1643,7 @@ export default function App() {
                     onDeletePrompt={handleDeletePrompt}
                     onSendToOrchestrator={handleUsePrompt}
                     onNavigateTab={handleNavigateTab}
+                    apiKeys={apiKeys}
                   />
                 ) : (
                   <NotesView

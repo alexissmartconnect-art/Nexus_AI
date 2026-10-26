@@ -5,8 +5,9 @@
 import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { MEDIA_PROMPT_CARDS } from '../src/data/mediaPromptCards';
+import { generateFl2vaPrompt } from '../src/lib/fl2vaGenerate';
 import {
-  parseSunoPack, validateH3Prompt, validateKlingPrompt, validateKreaPrompt, validateLtxPrompt, validateSunoPack, validateUdioPrompt,
+  parseSunoPack, validateFl2vaPrompt, validateKlingPrompt, validateKreaPrompt, validateLtxPrompt, validateSunoPack, validateUdioPrompt,
   type PromptCheck,
 } from '../src/lib/promptStructures';
 
@@ -47,6 +48,8 @@ const IDEAS: Record<string, Idea[]> = {
 function fill(text: string, ideaSet: Idea): string {
   return text.replace(/\[([A-ZÀÉÈÊÎÏÔÙÛÇ0-9_][A-ZÀÉÈÊÎÏÔÙÛÇ0-9_ \-:\/,'.?!]{1,90})\]/g, (_m, name: string) => {
     const n = name.toUpperCase();
+    if (/IMAGE DE RÉFÉRENCE/.test(n)) return 'non';
+    if (/TEXTE À L'ÉCRAN/.test(n)) return 'aucun';
     if (/DURÉE EN SECONDES/.test(n)) return '8';
     if (/DURÉE EN MINUTES/.test(n)) return '3';
     if (/VERSION KLING/.test(n)) return '4.0';
@@ -55,6 +58,7 @@ function fill(text: string, ideaSet: Idea): string {
     if (/^GENRE|GENRE ET/.test(n)) return ideaSet.genre + (/AMBIANCE/.test(n) ? `, ambiance ${ideaSet.mood}` : '');
     if (/AMBIANCE SONORE|SONS D'AMBIANCE/.test(n)) return ideaSet.sound;
     if (/^AMBIANCE/.test(n)) return ideaSet.mood;
+    if (/^PERSONNAGE/.test(n)) return ideaSet.char || 'aucun';
     if (/VOIX/.test(n) && !/PERSONNAGE/.test(n)) return ideaSet.voice || 'voix expressive';
     if (/PERSONNAGE ET VOIX|PERSONNAGE ET ACTION|DESCRIPTION DU PERSONNAGE/.test(n)) return ideaSet.char;
     if (/SECOND PERSONNAGE/.test(n)) return 'aucun';
@@ -86,7 +90,7 @@ const PLAN: CardPlan[] = [
 function judge(kind: Kind, out: string): { check: PromptCheck; extracted: string } {
   const b = blocks(out);
   if (kind === 'ltx') { const t = (b.find((x) => x.length > 80 && !/[\u00C0-\u00FF]{2}/.test(x.slice(0, 40))) || b[0] || out).trim(); return { extracted: t, check: validateLtxPrompt(t) }; }
-  if (kind === 'h3') { const t = (b[0] || out).trim(); return { extracted: t, check: validateH3Prompt(t, { durationSec: 8 }) }; }
+  if (kind === 'h3') { const t = (b[0] || out).trim(); return { extracted: t, check: validateFl2vaPrompt(t, { hasReference: false }) }; }
   if (kind === 'kling') { const t = (b[0] || out).trim(); return { extracted: t, check: validateKlingPrompt(t, { durationSec: 8 }) }; }
   if (kind === 'krea') { const t = (b[0] || out).trim(); return { extracted: t, check: validateKreaPrompt(t) }; }
   if (kind === 'suno') {
@@ -133,6 +137,16 @@ async function main() {
       }
     }
   }
+  // Chaîne complète FL2VA : prompt utilisateur court → spec JSON (modèle) → composition + validation déterministes.
+  let pipeline = 0;
+  for (const [k, idea] of IDEAS.video.entries()) {
+    const quoted = /"[^"]+"/.test(idea.dialogue) ? ` Il dit ${idea.dialogue.replace(/^[^:]*:\s*/, '')}` : '';
+    const r = await generateFl2vaPrompt(`${idea.idea}.${quoted}`, { llm: ({ system, user }) => ask(`${system}\n\n${user}`), models: ['pipeline'], attemptsPerModel: 2 });
+    if (r.check.ok && !r.degraded) pipeline++;
+    results.push({ card: 'fl2va_pipeline', kind: 'h3', idea: k + 1, version: 'new', ok: r.check.ok && !r.degraded, errors: r.check.errors, warnings: r.check.warnings, extracted: r.text, output: r.text, source: r.source, log: r.log });
+    console.log(`fl2va_pipeline #${k + 1}: ${r.check.ok ? 'OK' : 'KO'} source=${r.source}${r.degraded ? ' (dégradé)' : ''}`);
+  }
+  console.log(`Chaîne FL2VA (idée courte → format) : ${pipeline}/${IDEAS.video.length} conformes sans repli.`);
   const summary: Record<string, { old: string; new: string }> = {};
   for (const plan of PLAN) {
     const r = results.filter((x) => x.card === plan.id);
