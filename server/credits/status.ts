@@ -46,12 +46,12 @@ interface Def {
 
 const DEFS: Def[] = [
   { id: 'gemini-banana', name: 'Gemini (texte, images)', type: 'image_and_text', envKeys: ['GEMINI_API_KEY'], isFree: false, badge: 'Clé serveur', link: 'https://aistudio.google.com', desc: 'Génération de texte et d’images via l’API Gemini.' },
-  { id: 'minimax-hailuo', name: 'MiniMax Image-01 & Hailuo', type: 'image_and_video', envKeys: ['MINIMAX_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://platform.minimax.io', desc: 'Images et vidéos via l’API MiniMax.' },
-  { id: 'krea-studio', name: 'Krea.ai', type: 'image', envKeys: ['KREA_API_KEY'], isFree: false, badge: 'Token API', link: 'https://www.krea.ai/app/api/tokens', desc: 'Images via l’API Krea.' },
+  { id: 'minimax-hailuo', name: 'MiniMax Image-01 & Hailuo', type: 'image_and_video', envKeys: ['MINIMAX_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://platform.minimax.io/console/access', desc: 'Images et vidéos via l’API MiniMax.' },
+  { id: 'krea-studio', name: 'Krea.ai', type: 'image', envKeys: ['KREA_API_KEY'], isFree: false, badge: 'Token API', link: 'https://www.krea.ai/settings/api-tokens', desc: 'Images via l’API Krea.' },
   { id: 'groq-cloud', name: 'Groq Cloud', type: 'text_llm', envKeys: ['GROQ_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.groq.com', desc: 'Texte via Groq ; limites selon votre palier.' },
   { id: 'mistral', name: 'Mistral', type: 'text_llm', envKeys: ['MISTRAL_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.mistral.ai', desc: 'Texte via Mistral.' },
   { id: 'openrouter', name: 'OpenRouter', type: 'text_llm', envKeys: ['OPENROUTER_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://openrouter.ai', desc: 'Passerelle multi-modèles ; les modèles :free ont des limites propres.' },
-  { id: 'anthropic', name: 'Anthropic Claude', type: 'text_llm', envKeys: ['ANTHROPIC_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.anthropic.com', desc: 'Texte via Claude.' },
+  { id: 'anthropic', name: 'Anthropic Claude', type: 'text_llm', envKeys: ['ANTHROPIC_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://platform.claude.com/settings/keys', desc: 'Texte via Claude.' },
 ];
 
 export function buildCreditsStatus(env: NodeJS.ProcessEnv, now: Date = new Date()): CreditsStatusData {

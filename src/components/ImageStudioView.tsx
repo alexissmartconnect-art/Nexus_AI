@@ -1630,7 +1630,7 @@ Directives de composition :
                     </div>
                     <div className="flex items-center gap-2">
                       <a
-                        href="https://www.krea.ai/app/api/tokens"
+                        href="https://www.krea.ai/settings/api-tokens"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-500 shadow transition-all"
@@ -1740,7 +1740,7 @@ Directives de composition :
                     </div>
                     <div className="flex items-center gap-2">
                       <a
-                        href="https://platform.minimax.io"
+                        href="https://platform.minimax.io/console/access"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 shadow transition-all"

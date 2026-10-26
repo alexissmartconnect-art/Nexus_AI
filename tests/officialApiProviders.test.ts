@@ -16,10 +16,13 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
     'groq',
     'qwen',
     'agnes',
+    // Ajoutés avec le sélecteur de région (Asie) : consoles distinctes International / Chine, clés non interchangeables.
+    'minimax',
+    'krea',
   ];
 
-  test('1. OFFICIAL_PROVIDERS contains strictly the 9 official providers', () => {
-    assert.equal(OFFICIAL_PROVIDERS.length, 9, 'Must contain exactly 9 official providers');
+  test('1. OFFICIAL_PROVIDERS contains strictly the 11 official providers', () => {
+    assert.equal(OFFICIAL_PROVIDERS.length, 11, 'Must contain exactly 11 official providers');
     const ids = OFFICIAL_PROVIDERS.map((p) => p.id);
     for (const allowed of allowedProviderIds) {
       assert.ok(ids.includes(allowed as any), `Provider ${allowed} must be present`);

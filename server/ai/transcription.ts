@@ -10,6 +10,7 @@
  * erreur honnête et actionnable (code + marche à suivre).
  */
 import { GoogleGenAI } from '@google/genai';
+import { providerApiBase } from '../config/providerUrls';
 import { transcribeWithWhisperCompatible } from './whisper';
 import {
   classifyProviderBillingError,
@@ -128,7 +129,7 @@ export async function transcribeAudioWithFallbacks(input: {
   const audioBuffer = Buffer.from(base64Data, 'base64');
   const whisperCandidates: Array<{ provider: 'groq'; baseUrl: string; models: string[] }> = [];
   if (providerKeys.groq) {
-    whisperCandidates.push({ provider: 'groq', baseUrl: 'https://api.groq.com/openai/v1', models: ['whisper-large-v3-turbo', 'whisper-large-v3'] });
+    whisperCandidates.push({ provider: 'groq', baseUrl: providerApiBase('groq'), models: ['whisper-large-v3-turbo', 'whisper-large-v3'] });
   }
   for (const candidate of whisperCandidates) {
     for (const model of candidate.models) {

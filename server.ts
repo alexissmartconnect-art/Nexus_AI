@@ -47,6 +47,10 @@ import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
 import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from './server/runtime/errorHandling';
 import { buildCreditsStatus } from './server/credits/status';
 import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
+import { providerApiBase, providerOrigin, allProviderApiHosts, PROVIDER_URLS, providerKeyUrl } from './server/config/providerUrls';
+import { kreaGenerateImage, kreaCheckKey, minimaxBase, minimaxRegionOf } from './server/ai/vendors';
+import { detectKeyRegion } from './server/ai/regionDiagnosis';
+import { providerHostPairs, regionMismatchMessage, normalizeProviderRegion, resolveProviderApiBase } from './server/config/providerUrls';
 import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { registerAgentRoutes } from './server/agent/routes';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
@@ -141,25 +145,45 @@ app.use(createApiAuthGate());
 
 // SSRF (Server-Side Request Forgery) Protection Helper & Approved Allowlist
 const APPROVED_AI_PROVIDERS = [
-  'openrouter.ai',
-  'api.groq.com',
-  'api.openai.com',
-  'api.mistral.ai',
-  'api.anthropic.com',
-  'api.deepseek.com',
-  'api.venice.ai',
-  'api.krea.ai',
-  'api.minimax.io',
-  'api.minimax.chat',
-  'api.minimaxi.chat',
-  'dashscope-intl.aliyuncs.com',
-  'dashscope.aliyuncs.com',
-  'generativelanguage.googleapis.com',
-  'apihub.agnes-ai.com',
+  // Hôtes d'API : source unique src/lib/providerUrls.ts (+ suffixes d'espace de travail Alibaba Europe).
+  ...allProviderApiHosts().exact,
+  ...allProviderApiHosts().suffixes,
+  // Hôtes de rendu/sorties Agnes (pas des API, uniquement des téléchargements de médias).
   'agnes-ai.com',
   'platform-outputs.agnes-ai.space',
   'agnes-ai.space',
 ];
+
+/** Base d'API MiniMax de la région de l'utilisateur (corps `region`, sinon réglages du coffre, sinon International). */
+async function minimaxBaseFor(req: express.Request): Promise<string> {
+  const bodyRegion = typeof req.body?.region === 'string' ? req.body.region : undefined;
+  if (bodyRegion) return minimaxBase(bodyRegion);
+  const account = await resolveRequestAccountContext(req).catch(() => null);
+  return minimaxBase(minimaxRegionOf(account?.settings as Record<string, unknown> | undefined));
+}
+
+/** Un baseUrl fourni par le client n'est accepté que s'il pointe vers un hôte Qwen/DashScope (la clé ne part jamais ailleurs). */
+function isQwenBaseUrl(u: unknown): u is string {
+  if (typeof u !== 'string' || !isSsrfSafeUrl(u)) return false;
+  try {
+    const host = new URL(u).hostname.toLowerCase();
+    return providerHostPairs().some(([h, id]) => id === 'qwen' && (host === h || host.endsWith(`.${h}`)));
+  } catch { return false; }
+}
+
+/** Base d'API Qwen/DashScope de la région de l'utilisateur (corps `region`/`workspaceId`, sinon coffre, sinon International). */
+async function qwenBaseFor(req: express.Request): Promise<{ base: string; regionId: string; configError?: string }> {
+  const account = await resolveRequestAccountContext(req).catch(() => null);
+  const saved = (account?.settings as any)?.providerRegions?.qwen;
+  const regionRaw = typeof req.body?.region === 'string' ? req.body.region : saved?.region;
+  const wsRaw = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : saved?.workspaceId;
+  const regionId = normalizeProviderRegion('qwen', regionRaw) ?? 'international';
+  const base = resolveProviderApiBase('qwen', regionId, wsRaw);
+  if (!base) {
+    return { base: providerApiBase('qwen'), regionId, configError: `La région Europe (Francfort) de Qwen demande l’identifiant d’espace (Workspace ID) : ${providerKeyUrl('qwen', 'europe')}` };
+  }
+  return { base, regionId };
+}
 
 function isSsrfSafeUrl(targetUrl: string): boolean {
   try {
@@ -323,7 +347,8 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {
+      const resp = await fetchT(`${providerApiBase('gemini')}/models`, {
+        headers: { 'x-goog-api-key': key },
         signal: controller.signal,
       }).catch(() => null);
       clearTimeout(timer);
@@ -364,7 +389,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://openrouter.ai/api/v1/auth/key', {
+      const resp = await fetchT(`${providerApiBase('openrouter')}/auth/key`, {
         headers: {
           Authorization: `Bearer ${cleanKey}`,
           'HTTP-Referer': 'https://laptek.ai',
@@ -405,7 +430,7 @@ app.post('/api/health/provider', async (req, res) => {
       let creditInfo = '';
       let remainingCredits: number | null = null;
       try {
-        const creditResp = await fetchT('https://openrouter.ai/api/v1/credits', {
+        const creditResp = await fetchT(`${providerApiBase('openrouter')}/credits`, {
           headers: {
             Authorization: `Bearer ${cleanKey}`,
             'HTTP-Referer': 'https://laptek.ai',
@@ -450,14 +475,19 @@ app.post('/api/health/provider', async (req, res) => {
       if (!key) {
         return res.status(400).json({
           ok: false,
-          error: 'Aucune clé API DashScope / Qwen configurée. Renseignez DASHSCOPE_API_KEY dans le Coffre ou console Alibaba Cloud (https://bailian.console.alibabacloud.com/).',
+          error: 'Aucune clé API DashScope / Qwen configurée. Renseignez DASHSCOPE_API_KEY dans le Coffre ou console Alibaba Cloud (https://modelstudio.console.alibabacloud.com/ap-southeast-1?tab=dashboard#/api-key).',
         });
       }
 
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
+      const qwenTarget = await qwenBaseFor(req);
+      if (qwenTarget.configError) {
+        clearTimeout(timer);
+        return res.json({ ok: false, error: qwenTarget.configError });
+      }
+      const resp = await fetchT(`${qwenTarget.base}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -469,7 +499,12 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API DashScope / Qwen invalide ou non autorisée';
+        let msg = errData?.error?.message || errData?.message || 'Clé API DashScope / Qwen invalide ou non autorisée';
+        // 401 uniquement : clé d'une autre région → on le dit et on donne le bon lien. Un 403 de quota gratuit n'est PAS un souci de région.
+        if (resp.status === 401) {
+          const detected = await detectKeyRegion({ provider: 'qwen', apiKey: key, current: qwenTarget.regionId as any, fetchImpl: fetch }).catch(() => null);
+          if (detected) msg = regionMismatchMessage('qwen', qwenTarget.regionId as any, detected);
+        }
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -503,7 +538,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.deepseek.com/models', {
+      const resp = await fetchT(`${providerApiBase('deepseek')}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -542,14 +577,14 @@ app.post('/api/health/provider', async (req, res) => {
       if (!key) {
         return res.status(400).json({
           ok: false,
-          error: 'Aucune clé API Agnes AI configurée. Renseignez votre clé Agnes AI dans le Coffre API (https://agnes-ai.com/).',
+          error: 'Aucune clé API Agnes AI configurée. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/).',
         });
       }
 
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://apihub.agnes-ai.com/v1/models', {
+      const resp = await fetchT(`${providerApiBase('agnes')}/models`, {
         headers: {
           Authorization: `Bearer ${key}`,
           'X-Anonymize': 'true',
@@ -599,7 +634,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.anthropic.com/v1/models', {
+      const resp = await fetchT(`${providerApiBase('anthropic')}/models`, {
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',
@@ -648,7 +683,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.openai.com/v1/models', {
+      const resp = await fetchT(`${providerApiBase('openai')}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -694,7 +729,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.groq.com/openai/v1/models', {
+      const resp = await fetchT(`${providerApiBase('groq')}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -740,7 +775,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.mistral.ai/v1/models', {
+      const resp = await fetchT(`${providerApiBase('mistral')}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -779,7 +814,7 @@ app.post('/api/health/provider', async (req, res) => {
       const t0 = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const resp = await fetchT('https://api.venice.ai/api/v1/models', {
+      const resp = await fetchT(`${providerApiBase('venice')}/models`, {
         headers: { Authorization: `Bearer ${key}` },
         signal: controller.signal,
       }).catch(() => null);
@@ -858,7 +893,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
 
     // Reliability Pattern: If tools are provided, use reliable non-streaming call to avoid streaming JSON chunk fragmentation
     if (hasTools) {
-      const response = await fetchT('https://api.anthropic.com/v1/messages', {
+      const response = await fetchT(`${providerApiBase('anthropic')}/messages`, {
         method: 'POST',
         headers: {
           'x-api-key': key,
@@ -915,7 +950,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
     }
 
     // Standard Streaming flow when no tools are attached
-    const response = await fetchT('https://api.anthropic.com/v1/messages', {
+    const response = await fetchT(`${providerApiBase('anthropic')}/messages`, {
       method: 'POST',
       headers: {
         'x-api-key': key,
@@ -997,7 +1032,7 @@ app.post('/api/stream/agnes', async (req, res) => {
       key = process.env.AGNES_API_KEY.trim();
     }
     if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API Agnes AI manquante. Renseignez votre clé Agnes AI dans le Coffre API (https://agnes-ai.com/).', done: true })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: 'Clé API Agnes AI manquante. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/).', done: true })}\n\n`);
       return res.end();
     }
 
@@ -1013,7 +1048,7 @@ app.post('/api/stream/agnes', async (req, res) => {
       temperature: 0.7,
     };
 
-    const response = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
+    const response = await fetchT(`${providerApiBase('agnes')}/chat/completions`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${key}`,
@@ -1131,7 +1166,7 @@ app.post('/api/stream/qwen', async (req, res) => {
     systemInstruction,
     attachments,
     apiKey,
-    baseUrl = 'https://dashscope-intl.aliyuncs.com',
+    baseUrl,
   } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -1151,8 +1186,14 @@ app.post('/api/stream/qwen', async (req, res) => {
     }
 
     const cleanModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
-    const targetBase = (baseUrl && isSsrfSafeUrl(baseUrl)) ? baseUrl.replace(/\/+$/, '') : 'https://dashscope-intl.aliyuncs.com';
-    const targetEndpoint = `${targetBase}/compatible-mode/v1/chat/completions`;
+    const qwenTarget = await qwenBaseFor(req);
+    if (qwenTarget.configError) {
+      res.write(`data: ${JSON.stringify({ error: qwenTarget.configError, done: true })}\n\n`);
+      return res.end();
+    }
+    const targetEndpoint = (isQwenBaseUrl(req.body?.baseUrl))
+      ? `${req.body.baseUrl.replace(/\/+$/, '')}/compatible-mode/v1/chat/completions`
+      : `${qwenTarget.base}/chat/completions`;
 
     const formattedMessages = formatDashScopeMessages(messages, systemInstruction, attachments);
 
@@ -1238,7 +1279,7 @@ app.post('/api/qwen/chat', async (req, res) => {
       systemInstruction,
       attachments,
       apiKey,
-      baseUrl = 'https://dashscope-intl.aliyuncs.com',
+      baseUrl,
     } = req.body;
 
     let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
@@ -1253,8 +1294,13 @@ app.post('/api/qwen/chat', async (req, res) => {
     }
 
     const cleanModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
-    const targetBase = (baseUrl && isSsrfSafeUrl(baseUrl)) ? baseUrl.replace(/\/+$/, '') : 'https://dashscope-intl.aliyuncs.com';
-    const targetEndpoint = `${targetBase}/compatible-mode/v1/chat/completions`;
+    const qwenTarget = await qwenBaseFor(req);
+    if (qwenTarget.configError) {
+      return res.status(400).json({ ok: false, error: qwenTarget.configError });
+    }
+    const targetEndpoint = (isQwenBaseUrl(req.body?.baseUrl))
+      ? `${req.body.baseUrl.replace(/\/+$/, '')}/compatible-mode/v1/chat/completions`
+      : `${qwenTarget.base}/chat/completions`;
 
     const rawMessages = messages.length > 0 ? messages : (message ? [{ role: 'user', content: message }] : []);
     const formattedMessages = formatDashScopeMessages(rawMessages, systemInstruction, attachments);
@@ -1330,7 +1376,7 @@ app.post('/api/stream/openai', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
 
-    const upstreamResponse = await fetchT('https://api.openai.com/v1/chat/completions', {
+    const upstreamResponse = await fetchT(`${providerApiBase('openai')}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1423,7 +1469,7 @@ app.post('/api/stream/deepseek', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
 
-    const upstreamResponse = await fetchT('https://api.deepseek.com/chat/completions', {
+    const upstreamResponse = await fetchT(`${providerApiBase('deepseek')}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -3836,7 +3882,7 @@ ${antiHallucinationDirectives}`;
         try {
           whisperTranscriptText = await transcribeWithWhisperCompatible({
             provider: whisperProvider,
-            baseUrl: whisperProvider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1',
+            baseUrl: whisperProvider === 'groq' ? `${providerApiBase('groq')}` : `${providerApiBase('openai')}`,
             apiKey: providerKeys[whisperProvider],
             model,
             audio: Buffer.from(inline.data, 'base64'),
@@ -4049,7 +4095,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         let pageToken = '';
         for (let page = 0; page < 5; page += 1) {
-          const modelsUrl = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+          const modelsUrl = new URL(`${providerApiBase('gemini')}/models`);
           modelsUrl.searchParams.set('pageSize', '100');
           if (pageToken) modelsUrl.searchParams.set('pageToken', pageToken);
           const gemRes = await fetchT(modelsUrl.toString(), {
@@ -4094,7 +4140,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
 
       const orController = new AbortController();
       const orTimer = setTimeout(() => orController.abort(), 7000);
-      const orRes = await fetchT('https://openrouter.ai/api/v1/models', {
+      const orRes = await fetchT(`${providerApiBase('openrouter')}/models`, {
         headers: orHeaders,
         signal: orController.signal,
       });
@@ -4176,7 +4222,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const groqController = new AbortController();
         const groqTimer = setTimeout(() => groqController.abort(), 6000);
-        const groqRes = await fetchT('https://api.groq.com/openai/v1/models', {
+        const groqRes = await fetchT(`${providerApiBase('groq')}/models`, {
           headers: { Authorization: `Bearer ${effectiveGroqKey}` },
           signal: groqController.signal,
         });
@@ -4222,7 +4268,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const misController = new AbortController();
         const misTimer = setTimeout(() => misController.abort(), 6000);
-        const misRes = await fetchT('https://api.mistral.ai/v1/models', {
+        const misRes = await fetchT(`${providerApiBase('mistral')}/models`, {
           headers: { Authorization: `Bearer ${effectiveMistralKey}` },
           signal: misController.signal,
         });
@@ -4268,7 +4314,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const oaiController = new AbortController();
         const oaiTimer = setTimeout(() => oaiController.abort(), 6000);
-        const oaiRes = await fetchT('https://api.openai.com/v1/models', {
+        const oaiRes = await fetchT(`${providerApiBase('openai')}/models`, {
           headers: { Authorization: `Bearer ${effectiveOpenaiKey}` },
           signal: oaiController.signal,
         });
@@ -4316,7 +4362,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const dsController = new AbortController();
         const dsTimer = setTimeout(() => dsController.abort(), 6000);
-        const dsRes = await fetchT('https://api.deepseek.com/models', {
+        const dsRes = await fetchT(`${providerApiBase('deepseek')}/models`, {
           headers: { Authorization: `Bearer ${effectiveDeepseekKey}` },
           signal: dsController.signal,
         });
@@ -4362,7 +4408,8 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
       try {
         const qwenController = new AbortController();
         const qwenTimer = setTimeout(() => qwenController.abort(), 6000);
-        const qwenRes = await fetchT('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', {
+        const qwenTarget = await qwenBaseFor(req);
+        const qwenRes = await fetchT(`${qwenTarget.base}/models`, {
           headers: { Authorization: `Bearer ${effectiveQwenKey}` },
           signal: qwenController.signal,
         });
@@ -4432,7 +4479,7 @@ app.post('/api/openrouter/status', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
 
-    const upstream = await fetchT('https://openrouter.ai/api/v1/auth/key', {
+    const upstream = await fetchT(`${providerApiBase('openrouter')}/auth/key`, {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'HTTP-Referer': 'https://laptek.ai',
@@ -4451,7 +4498,7 @@ app.post('/api/openrouter/status', async (req, res) => {
       let totalUsage: number | null = null;
 
       try {
-        const creditResp = await fetchT('https://openrouter.ai/api/v1/credits', {
+        const creditResp = await fetchT(`${providerApiBase('openrouter')}/credits`, {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             'HTTP-Referer': 'https://laptek.ai',
@@ -4562,24 +4609,19 @@ app.post('/api/krea/status', async (req, res) => {
     const customKey = req.body?.apiKey;
     const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ('');
     if (!apiKey) {
-      return res.json({ ok: false, error: 'Aucune clé API Krea.ai configurée (https://www.krea.ai/app/api/tokens)' });
+      return res.json({ ok: false, error: `Aucune clé API Krea.ai configurée (${PROVIDER_URLS.krea.keyUrl})` });
     }
 
     const t0 = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
 
-    const response = await fetchT('https://api.krea.ai/v1/models', {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-    }).catch(() => null);
+    const check = await kreaCheckKey(apiKey, (url, init) => fetchT(url as string, { ...(init || {}), signal: controller.signal }));
     clearTimeout(timer);
+    const response = check.httpStatus !== undefined ? { ok: check.ok, status: check.httpStatus } : null;
 
     const latency = Date.now() - t0;
-    if (response && (response.ok || response.status === 200 || response.status === 404)) {
+    if (response && response.ok) {
       return res.json({ ok: true, latency, message: 'Clé API Krea.ai active (Prête pour génération & rendu)' });
     }
 
@@ -4589,7 +4631,7 @@ app.post('/api/krea/status', async (req, res) => {
 
     return res.json({
       ok: false,
-      error: response ? `Krea.ai a répondu avec le statut ${response.status}` : 'Impossible de joindre les serveurs Krea.ai. Vérifiez votre clé sur krea.ai/app/api/tokens',
+      error: response ? `Krea.ai a répondu avec le statut ${response.status}` : `Impossible de joindre les serveurs Krea.ai. Vérifiez votre clé sur ${PROVIDER_URLS.krea.keyUrl}`,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de connexion à Krea.ai';
@@ -4610,7 +4652,7 @@ app.post('/api/krea/generate', async (req, res) => {
     if (!apiKey) {
       return res.status(400).json({
         ok: false,
-        error: 'Clé API Krea manquante. Obtenez votre token sur https://www.krea.ai/app/api/tokens',
+        error: `Clé API Krea manquante. Obtenez votre token sur ${PROVIDER_URLS.krea.keyUrl}`,
       });
     }
 
@@ -4621,65 +4663,33 @@ app.post('/api/krea/generate', async (req, res) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60000);
 
-    const kreaPayload = {
-      prompt: prompt.trim(),
-      model: model && model.includes('flux') ? 'flux' : 'krea-1',
-      aspect_ratio: aspectRatio,
-      width,
-      height,
-      negative_prompt: negativePrompt ? negativePrompt.trim() : undefined,
-      seed: typeof seed === 'number' ? seed : undefined,
-      num_images: 1,
-    };
-
-    let upstreamRes = await fetchT('https://api.krea.ai/v1/images/generate', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(kreaPayload),
-      signal: controller.signal,
-    }).catch(() => null);
-
-    if (!upstreamRes || !upstreamRes.ok) {
-      upstreamRes = await fetchT('https://api.krea.ai/generate', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(kreaPayload),
-        signal: controller.signal,
-      }).catch(() => null);
+    let outcome;
+    try {
+      outcome = await kreaGenerateImage({
+        apiKey,
+        fetchImpl: (url, init) => fetchT(url as string, { ...(init || {}), signal: controller.signal }),
+        prompt: prompt.trim(),
+        model,
+        aspectRatio,
+        width,
+        height,
+        seed,
+      });
+    } catch {
+      clearTimeout(timer);
+      throw new Error('Impossible de joindre le serveur Krea.ai (Timeout ou réseau)');
     }
     clearTimeout(timer);
 
-    if (!upstreamRes) {
-      throw new Error('Impossible de joindre le serveur Krea.ai (Timeout ou réseau)');
+    if (!outcome.ok) {
+      return res.status(outcome.httpStatus && outcome.httpStatus >= 400 ? outcome.httpStatus : 502).json({ ok: false, error: outcome.error || 'Erreur Krea.ai' });
     }
-
-    const data: any = await upstreamRes.json().catch(() => ({}));
-
-    if (!upstreamRes.ok) {
-      const errMsg = data?.error?.message || data?.message || `Erreur Krea (HTTP ${upstreamRes.status})`;
-      return res.status(upstreamRes.status).json({ ok: false, error: errMsg });
+    if (!outcome.imageUrl && outcome.jobId) {
+      return res.json({ ok: true, jobId: outcome.jobId, status: outcome.status || 'processing', data: { job_id: outcome.jobId } });
     }
-
-    const imageUrl =
-      data?.url ||
-      data?.images?.[0]?.url ||
-      data?.images?.[0]?.image_url ||
-      data?.data?.[0]?.url ||
-      data?.output?.url ||
-      data?.image_url;
-
-    if (!imageUrl && data?.job_id) {
-      return res.json({ ok: true, jobId: data.job_id, status: 'processing', data });
-    }
-
+    const imageUrl = outcome.imageUrl;
     if (!imageUrl) {
-      return res.status(500).json({ ok: false, error: 'Aucune image valide retournée par Krea.ai', raw: data });
+      return res.status(500).json({ ok: false, error: 'Aucune image valide retournée par Krea.ai' });
     }
 
     res.json({
@@ -4688,7 +4698,7 @@ app.post('/api/krea/generate', async (req, res) => {
       model,
       aspectRatio,
       prompt,
-      seed: data?.seed || seed,
+      seed,
       provider: 'krea',
     });
   } catch (err: unknown) {
@@ -4698,13 +4708,14 @@ app.post('/api/krea/generate', async (req, res) => {
   }
 });
 
-// MiniMax Status & Credits check (Supports platform.minimax.io & api.minimax.chat)
+// MiniMax Status & Credits check (International api.minimax.io ou Chine api.minimaxi.com selon la région du coffre)
 app.post('/api/minimax/status', async (req, res) => {
   try {
+    const mmBase = await minimaxBaseFor(req);
     const customKey = req.body?.apiKey;
     const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ('');
     if (!apiKey) {
-      return res.json({ ok: false, error: 'Aucune clé API MiniMax configurée (https://platform.minimax.io)' });
+      return res.json({ ok: false, error: 'Aucune clé API MiniMax configurée (https://platform.minimax.io/console/access)' });
     }
 
     const t0 = Date.now();
@@ -4713,11 +4724,8 @@ app.post('/api/minimax/status', async (req, res) => {
 
     // Test across international and standard MiniMax endpoints
     const testEndpoints = [
-      'https://api.minimax.io/v1/models',
-      'https://api.minimax.chat/v1/models',
-      'https://api.minimaxi.chat/v1/models',
-      'https://api.minimax.io/v1/query/account_balance',
-      'https://api.minimax.chat/v1/query/account_balance',
+      `${mmBase}/v1/models`,
+      `${mmBase}/v1/query/account_balance`,
     ];
 
     let successRes: Response | null = null;
@@ -4757,13 +4765,19 @@ app.post('/api/minimax/status', async (req, res) => {
       return res.json({
         ok: false,
         latency,
-        error: 'Clé MiniMax invalide ou expirée (401 Unauthorized) — Obtenez une clé valide sur platform.minimax.io',
+        error: await (async () => {
+          const current = minimaxRegionOf({ providerRegions: { minimax: { region: typeof req.body?.region === 'string' ? req.body.region : (await resolveRequestAccountContext(req).catch(() => null))?.settings?.providerRegions?.minimax?.region } } });
+          const detected = await detectKeyRegion({ provider: 'minimax', apiKey, current, fetchImpl: fetch }).catch(() => null);
+          return detected
+            ? regionMismatchMessage('minimax', current as any, detected)
+            : `Clé MiniMax invalide ou expirée (401 Unauthorized) — Obtenez une clé valide sur ${providerKeyUrl('minimax', current as any)}`;
+        })(),
       });
     }
 
     return res.json({
       ok: false,
-      error: 'Impossible de valider la clé MiniMax. Vérifiez votre compte sur https://platform.minimax.io',
+      error: 'Impossible de valider la clé MiniMax. Vérifiez votre compte sur https://platform.minimax.io/console/access',
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur MiniMax';
@@ -4774,6 +4788,7 @@ app.post('/api/minimax/status', async (req, res) => {
 // MiniMax Image-01 Generation (Hailuo AI)
 app.post('/api/minimax/generate', async (req, res) => {
   try {
+    const mmBase = await minimaxBaseFor(req);
     const { prompt, model = 'image-01', aspectRatio = '1:1', promptOptimizer = true, customApiKey } = req.body;
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
@@ -4809,7 +4824,7 @@ app.post('/api/minimax/generate', async (req, res) => {
       response_format: 'url',
     };
 
-    let upstreamRes = await fetchT('https://api.minimax.chat/v1/image_generation', {
+    let upstreamRes = await fetchT(`${mmBase}/v1/image_generation`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -4819,17 +4834,6 @@ app.post('/api/minimax/generate', async (req, res) => {
       signal: controller.signal,
     }).catch(() => null);
 
-    if (!upstreamRes || !upstreamRes.ok) {
-      upstreamRes = await fetchT('https://api.minimaxi.chat/v1/image_generation', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(mmPayload),
-        signal: controller.signal,
-      }).catch(() => null);
-    }
     clearTimeout(timer);
 
     if (!upstreamRes) {
@@ -4847,6 +4851,7 @@ app.post('/api/minimax/generate', async (req, res) => {
     }
 
     const imageUrl =
+      data?.data?.image_urls?.[0] ||
       data?.data?.[0]?.url ||
       data?.data?.[0]?.image_url ||
       data?.images?.[0]?.url ||
@@ -4875,6 +4880,7 @@ app.post('/api/minimax/generate', async (req, res) => {
 // Official Spec: https://platform.minimax.io/docs/api-reference/video-generation-v2-create
 app.post('/api/minimax/video/create', async (req, res) => {
   try {
+    const mmBase = await minimaxBaseFor(req);
     const {
       prompt,
       model = 'video-01',
@@ -4895,7 +4901,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
     if (!apiKey) {
       return res.status(400).json({
         ok: false,
-        error: 'Clé API MiniMax manquante. Obtenez une clé sur https://platform.minimax.io',
+        error: 'Clé API MiniMax manquante. Obtenez une clé sur https://platform.minimax.io/console/access',
       });
     }
 
@@ -4917,9 +4923,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
     const timer = setTimeout(() => controller.abort(), 30000);
 
     const endpoints = [
-      'https://api.minimax.io/v1/video_generation',
-      'https://api.minimax.chat/v1/video_generation',
-      'https://api.minimaxi.chat/v1/video_generation',
+      `${mmBase}/v1/video_generation`,
     ];
 
     let upstreamRes: Response | null = null;
@@ -4991,6 +4995,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
 // MiniMax Video Generation V2 Query Status API
 app.get('/api/minimax/video/query/:taskId', async (req, res) => {
   try {
+    const mmBase = await minimaxBaseFor(req);
     const taskId = req.params.taskId;
     const authHeader = (req.headers['authorization'] as string) || '';
     const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -5008,9 +5013,7 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
     }
 
     const endpoints = [
-      `https://api.minimax.io/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
-      `https://api.minimax.chat/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
-      `https://api.minimaxi.chat/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
+      `${mmBase}/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
     ];
 
     let taskData: any = null;
@@ -5037,9 +5040,7 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
     if (status === 'Success' && fileId) {
       // Retrieve direct MP4 download URL
       const retrieveUrls = [
-        `https://api.minimax.io/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
-        `https://api.minimax.chat/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
-        `https://api.minimaxi.chat/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
+        `${mmBase}/v1/files/retrieve?file_id=${encodeURIComponent(fileId)}`,
       ];
 
       let fileData: any = null;
@@ -5237,19 +5238,32 @@ app.post('/api/media/generate-image', async (req, res) => {
     const preAttempts: Array<{ provider: string; model: string; ok: boolean; reason?: string }> = [];
     const thirdParty =
       engine === 'krea' && userKey
-        ? { name: 'krea', model: 'krea-1', url: 'https://api.krea.ai/v1/images/generate', body: { prompt: cleanPrompt, model: 'krea-1', aspect_ratio: aspectRatio, width, height, seed }, pick: (d: any) => d?.url || d?.images?.[0]?.url || d?.image_url }
+        ? { name: 'krea', model: 'krea-3' }
         : engine === 'minimax' && userKey
-        ? { name: 'minimax', model: 'image-01', url: 'https://api.minimax.chat/v1/image_generation', body: { model: 'image-01', prompt: cleanPrompt, aspect_ratio: aspectRatio === '16:9' ? '16:9' : aspectRatio === '9:16' ? '9:16' : '1:1', prompt_optimizer: true, response_format: 'url' }, pick: (d: any) => d?.data?.[0]?.url || d?.images?.[0]?.url || d?.url }
+        ? { name: 'minimax', model: 'image-01' }
         : null;
     if (thirdParty) {
       try {
-        const r = await fetchT(
-          thirdParty.url,
-          { method: 'POST', headers: { Authorization: `Bearer ${userKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(thirdParty.body) },
-          { timeoutMs: 60_000 }
-        );
-        const d: any = await readJsonWithin(r, 20_000).catch(() => ({}));
-        const imgUrl = r.ok ? thirdParty.pick(d) : '';
+        let imgUrl = '';
+        let failure = '';
+        if (thirdParty.name === 'krea') {
+          const k = await kreaGenerateImage({
+            apiKey: userKey, fetchImpl: (url, init) => fetchT(url as string, { ...(init || {}) }, { timeoutMs: 60_000 }),
+            prompt: cleanPrompt, model: req.body?.model, aspectRatio, width, height, seed, waitMs: 45_000,
+          });
+          imgUrl = k.imageUrl || '';
+          if (!imgUrl) failure = `HTTP ${k.httpStatus ?? '-'} ${k.error || 'image encore en cours de génération (job ' + (k.jobId || '?') + ')'}`;
+        } else {
+          const mmBody = { model: 'image-01', prompt: cleanPrompt, aspect_ratio: aspectRatio === '16:9' ? '16:9' : aspectRatio === '9:16' ? '9:16' : '1:1', prompt_optimizer: true, response_format: 'url' };
+          const r = await fetchT(
+            `${minimaxBase(minimaxRegionOf(accountCtx.settings))}/v1/image_generation`,
+            { method: 'POST', headers: { Authorization: `Bearer ${userKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(mmBody) },
+            { timeoutMs: 60_000 }
+          );
+          const d: any = await readJsonWithin(r, 20_000).catch(() => ({}));
+          imgUrl = r.ok ? (d?.data?.image_urls?.[0] || d?.data?.[0]?.url || d?.images?.[0]?.url || d?.url || '') : '';
+          if (!imgUrl) failure = `HTTP ${r.status} ${d?.error?.message || d?.base_resp?.status_msg || d?.message || 'aucune image dans la réponse'}`;
+        }
         if (imgUrl) {
           return res.json({
             ok: true, imageUrl: imgUrl, proxyUrl: makeProxy(imgUrl), prompt: cleanPrompt,
@@ -5257,7 +5271,7 @@ app.post('/api/media/generate-image', async (req, res) => {
             freeTier: false, tier: 'paid', creditInfo: `Clé personnelle ${thirdParty.name}`, attempts: [{ provider: thirdParty.name, model: thirdParty.model, ok: true }],
           });
         }
-        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: `HTTP ${r.status} ${d?.error?.message || d?.message || 'aucune image dans la réponse'}` });
+        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: failure });
       } catch (e: any) {
         preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: e?.message || 'Erreur réseau' });
       }
@@ -5330,10 +5344,11 @@ app.post('/api/media/generate-video', async (req, res) => {
       if (!apiKey) {
         return res.status(400).json({
           ok: false,
-          error: 'Clé API MiniMax manquante. Pour générer des vidéos réelles avec MiniMax Video-01 (Hailuo AI), veuillez renseigner votre clé API MiniMax dans le Coffre de Clés (https://platform.minimax.io).',
+          error: 'Clé API MiniMax manquante. Pour générer des vidéos réelles avec MiniMax Video-01 (Hailuo AI), veuillez renseigner votre clé API MiniMax dans le Coffre de Clés (https://platform.minimax.io/console/access).',
         });
       }
 
+      const mmBase = await minimaxBaseFor(req);
       const durNum = duration === '6s' ? 6 : duration === '10s' ? 6 : 5;
       const createPayload = {
         model: 'video-01',
@@ -5342,9 +5357,7 @@ app.post('/api/media/generate-video', async (req, res) => {
       };
 
       const mmEndpoints = [
-        'https://api.minimax.chat/v1/video_generation',
-        'https://api.minimaxi.chat/v1/video_generation',
-        'https://api.minimax.io/v1/video_generation',
+        `${mmBase}/v1/video_generation`,
       ];
 
       let mmTaskRes: Response | null = null;
@@ -5412,7 +5425,7 @@ app.post('/api/media/generate-video', async (req, res) => {
       if (!apiKey) {
         return res.status(400).json({
           ok: false,
-          error: 'Clé API Agnes AI requise. Renseignez votre clé Agnes AI dans le Coffre API (https://agnes-ai.com/) pour générer des vidéos avec agnes-video-2.5.',
+          error: 'Clé API Agnes AI requise. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/) pour générer des vidéos avec agnes-video-2.5.',
         });
       }
 
@@ -5440,7 +5453,7 @@ app.post('/api/media/generate-video', async (req, res) => {
           if (Array.isArray(req.body.videos) && req.body.videos.length > 0) agnesVideoPayload.videos = req.body.videos.slice(0, 1);
         }
 
-        const resp = await fetchT('https://apihub.agnes-ai.com/v1/videos', {
+        const resp = await fetchT(`${providerApiBase('agnes')}/videos`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -5498,7 +5511,7 @@ app.post('/api/media/generate-video', async (req, res) => {
 
     return res.status(400).json({
       ok: false,
-      error: `Le moteur "${engine}" n'est pas configuré. Veuillez utiliser "MiniMax Video-01" avec votre clé API MiniMax (https://platform.minimax.io).`,
+      error: `Le moteur "${engine}" n'est pas configuré. Veuillez utiliser "MiniMax Video-01" avec votre clé API MiniMax (https://platform.minimax.io/console/access).`,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de génération vidéo';
@@ -5523,7 +5536,7 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });
     }
 
-    const agnesUrl = `https://apihub.agnes-ai.com/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
+    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
     const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
@@ -5588,7 +5601,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       if (!apiKey) {
         return res.status(400).json({
           ok: false,
-          error: 'Clé API Agnes AI requise. Renseignez votre clé Agnes AI dans le Coffre API (https://agnes-ai.com/) pour générer des vidéos avec agnes-video-2.5.',
+          error: 'Clé API Agnes AI requise. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/) pour générer des vidéos avec agnes-video-2.5.',
         });
       }
 
@@ -5608,7 +5621,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       if (first_frame) agnesVideoPayload.first_frame = first_frame;
       if (last_frame) agnesVideoPayload.last_frame = last_frame;
 
-      const resp = await fetchT('https://apihub.agnes-ai.com/v1/videos', {
+      const resp = await fetchT(`${providerApiBase('agnes')}/videos`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -5645,6 +5658,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
     }
 
     // MiniMax fallback
+    const mmBase = await minimaxBaseFor(req);
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
       : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.MINIMAX_API_KEY?.trim() || '') : '');
@@ -5656,7 +5670,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       });
     }
 
-    const resp = await fetchT('https://api.minimax.chat/v1/video_generation', {
+    const resp = await fetchT(`${mmBase}/v1/video_generation`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -5707,7 +5721,7 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });
     }
 
-    const agnesUrl = `https://apihub.agnes-ai.com/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
+    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
     const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
@@ -5769,7 +5783,7 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
 
     if (key) {
       try {
-        const resp = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
+        const resp = await fetchT(`${providerApiBase('agnes')}/chat/completions`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${key}`,
@@ -5819,11 +5833,12 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
     // Fallback: Gemini Vision if configured
     if (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) && process.env.GEMINI_API_KEY) {
       try {
+        const geminiKey = String(process.env.GEMINI_API_KEY);
         const geminiRes = await fetchT(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+          `${providerApiBase('gemini')}/models/gemini-3.8-flash:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
             body: JSON.stringify({
               contents: [
                 {
@@ -5894,7 +5909,7 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
 
     if (key) {
       try {
-        const resp = await fetchT('https://apihub.agnes-ai.com/v1/chat/completions', {
+        const resp = await fetchT(`${providerApiBase('agnes')}/chat/completions`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${key}`,

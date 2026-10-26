@@ -143,6 +143,8 @@ export function cooldownPlan(err: AiProviderError, env: NodeJS.ProcessEnv = proc
       return { seconds: Math.min(Math.max(seconds, 5), 86_400), scope: 'model' };
     }
     case 'credit':
+      // Quota gratuit épuisé sur UN modèle (Model Studio : AllocationQuota.FreeTierOnly) : on ne bloque pas les autres modèles.
+      if (/quota gratuit épuisé/i.test(err.message)) return { seconds: num(env.AI_CREDIT_COOLDOWN_SEC, 1800), scope: 'model' };
       return { seconds: num(env.AI_CREDIT_COOLDOWN_SEC, 1800), scope: 'account' };
     case 'not_found':
       return { seconds: num(env.AI_NOT_FOUND_COOLDOWN_SEC, 21_600), scope: 'model' };

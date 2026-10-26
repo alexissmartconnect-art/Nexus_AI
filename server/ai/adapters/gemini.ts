@@ -1,3 +1,4 @@
+import { providerApiBase } from '../../config/providerUrls';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
 import { normalizeGeminiModel, VERIFIED_MODELS } from '../../config/models';
@@ -86,7 +87,7 @@ async function runInteractions(
 
   const { json } = await callJson(ctx, {
     provider: 'gemini',
-    url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+    url: `${providerApiBase('gemini')}/interactions`,
     headers: { 'x-goog-api-key': ctx.apiKey },
     body,
   });
@@ -131,7 +132,7 @@ async function runGenerateContent(
   if (systemInstruction) body.systemInstruction = { parts: [{ text: systemInstruction }] };
   if (req.webSearch) body.tools = [{ googleSearch: {} }];
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const url = `${providerApiBase('gemini')}/models/${encodeURIComponent(model)}:generateContent`;
   const { json } = await callJson(ctx, {
     provider: 'gemini',
     url,

@@ -17,6 +17,7 @@
  * - Le résultat dit honnêtement quel modèle a servi, s'il est gratuit, s'il porte un filigrane et ce qu'il a coûté.
  * - Si tout échoue : ImageChainError en français avec chaque tentative. Aucun faux succès, aucun repli caché.
  */
+import { providerApiBase } from '../config/providerUrls';
 import { assessRequest, guardThirdPartyPrompt, openRouterPrivacyProvider } from './policy';
 import { callJson } from './adapters/common';
 import { generateImage as cloudflareImage } from './adapters/cloudflare';
@@ -142,7 +143,7 @@ function agnesRequest(step: ImageStep, input: ImageChainInput) {
   const extra: Record<string, unknown> = { response_format: 'url' };
   if (input.inputImages?.length) extra.image = input.inputImages;
   return {
-    url: 'https://apihub.agnes-ai.com/v1/images/generations',
+    url: `${providerApiBase('agnes')}/images/generations`,
     headers: { Authorization: `Bearer ${step.key}`, 'Content-Type': 'application/json', 'X-Anonymize': 'true', 'X-Data-Collection': 'deny' },
     body: { model: step.model, prompt: input.prompt, size: `${input.width}x${input.height}`, extra_body: extra },
   };
@@ -151,7 +152,7 @@ function agnesRequest(step: ImageStep, input: ImageChainInput) {
 function geminiRequest(step: ImageStep, input: ImageChainInput) {
   const ratio = ['16:9', '9:16', '4:3', '3:4'].includes(input.aspectRatio || '') ? input.aspectRatio : '1:1';
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${step.model}:generateContent`,
+    url: `${providerApiBase('gemini')}/models/${step.model}:generateContent`,
     headers: { 'x-goog-api-key': step.key, 'Content-Type': 'application/json' },
     body: {
       contents: [{ role: 'user', parts: [{ text: input.prompt }] }],
@@ -163,7 +164,7 @@ function geminiRequest(step: ImageStep, input: ImageChainInput) {
 function openRouterRequest(step: ImageStep, input: ImageChainInput) {
   const ratio = ['16:9', '9:16', '4:3', '3:4'].includes(input.aspectRatio || '') ? input.aspectRatio : '1:1';
   return {
-    url: 'https://openrouter.ai/api/v1/images',
+    url: `${providerApiBase('openrouter')}/images`,
     headers: { Authorization: `Bearer ${step.key}`, 'Content-Type': 'application/json' },
     // Rétention zéro imposée (data_collection=deny + zdr) : aucune exemption.
     body: { model: step.model, prompt: input.prompt, aspect_ratio: ratio, provider: openRouterPrivacyProvider() },

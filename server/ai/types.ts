@@ -49,6 +49,8 @@ export interface AiAdapterContext {
   sleep?: (ms: number) => Promise<void>;
   /** Requis uniquement par Cloudflare Workers AI. */
   cloudflareAccountId?: string;
+  /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (Qwen…). */
+  region?: { id?: string; workspaceId?: string };
 }
 
 /** Usage tel que renvoyé par le fournisseur. measured=false ⇒ aucun chiffre réel fourni. */

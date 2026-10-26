@@ -5,6 +5,9 @@
  * Invariant : la liste des candidats est filtrée par assessment.allowedProviders AVANT
  * toute tentative. Une bascule ne relâche jamais la politique.
  */
+import { explainAuthError } from './regionDiagnosis';
+import { findSuccessor, successorNotice } from './modelSuccessor';
+import { isCatalogProvider, type LiveModelCatalog } from './liveCatalog';
 import { classifyTask } from '../../src/lib/aiRouter/taskClassifier';
 import { CircuitBreaker } from '../../src/lib/aiRouter/circuitBreaker';
 import { breakerKey } from './breakerKey';
@@ -170,6 +173,8 @@ export interface OrchestratorInput {
   freeOnly?: boolean;
   /** Couples fournisseur+modèle à ne pas utiliser (bascule de modèle après une sortie invalide). */
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
+  /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (coffre : réglages du compte). */
+  providerRegions?: Partial<Record<string, { region?: string; workspaceId?: string }>>;
 }
 
 export interface OrchestratorDeps {
@@ -185,6 +190,8 @@ export interface OrchestratorDeps {
   paidBudget?: PaidBudgetGuard;
   /** Catalogue vivant des modèles OpenRouter gratuits ; absent = on n'envoie que `openrouter/free`. */
   freeCatalog?: OpenRouterCatalog;
+  /** Catalogue vivant par fournisseur (/models de la clé) : sert à trouver un successeur quand un modèle est retiré. */
+  liveCatalog?: LiveModelCatalog;
   /** Nouvelles tentatives HTTP par appel (défaut 2) et attente injectable (tests). */
   maxAttempts?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -462,6 +469,9 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       ...(deps.maxAttempts !== undefined ? { maxAttempts: deps.maxAttempts } : {}),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       cloudflareAccountId: deps.cloudflareAccountId,
+      ...(input.providerRegions?.[c.provider]
+        ? { region: { id: input.providerRegions[c.provider]?.region, workspaceId: input.providerRegions[c.provider]?.workspaceId } }
+        : {}),
     };
 
     try {
@@ -508,7 +518,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       };
     } catch (err) {
       if (err instanceof PrivacyRefusalError) throw err;
-      const pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
+      let pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
+      // Clé refusée sur une région : on cherche où la clé répond réellement (jamais sur un 403 de quota).
+      if (pe.kind === 'auth') {
+        pe = await explainAuthError(pe, { provider: c.provider, apiKey, region: input.providerRegions?.[c.provider]?.region, fetchImpl: deps.fetchImpl });
+      }
       // Seules les pannes systémiques (timeout, réseau, 5xx, réponse vide) ouvrent le disjoncteur ;
       // auth, crédit, quota 429, modèle introuvable, config et politique passent par la PAUSE ciblée.
       const nonSystemic: string[] = ['auth', 'config', 'policy', 'unsupported', 'credit', 'not_found', 'rate_limit'];
@@ -522,6 +536,25 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       }
       if (pe.kind === 'not_found' && c.provider === 'openrouter') deps.freeCatalog?.markRemoved(req.model);
       note(c, pe.message);
+      // Modèle retiré/renommé : bascule automatique vers un successeur (table statique, puis catalogue vivant).
+      if (pe.kind === 'not_found') {
+        const live =
+          deps.liveCatalog && isCatalogProvider(c.provider)
+            ? await deps.liveCatalog.list({
+                provider: c.provider,
+                apiKey,
+                fetchImpl: deps.fetchImpl,
+                region: ctx.region,
+              })
+            : null;
+        const tried = new Set(candidates.filter((x) => x.provider === c.provider).map((x) => x.model));
+        const successor = findSuccessor(req.model, live, { exclude: tried });
+        if (successor) {
+          // Inséré juste après le candidat courant : le successeur est essayé AVANT les autres fournisseurs.
+          candidates.splice(candidates.indexOf(c) + 1, 0, { provider: c.provider, model: successor.model });
+          fallbacks.push({ provider: c.provider, model: req.model, reason: successorNotice(c.provider, req.model, successor) });
+        }
+      }
     }
   }
 

@@ -614,7 +614,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.5-flash', emoji: '⭐' },
     { id: 'free', label: 'Gratuit', description: 'OpenRouter · modèles libres', modelId: 'openrouter/free', emoji: '🆓' },
     { id: 'fast', label: 'Rapide', description: 'GPT-OSS 120B via Groq', modelId: 'groq/openai/gpt-oss-120b', emoji: '🚀' },
-    { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-3.5-haiku', emoji: '⚖️' },
+    { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-haiku-4.5', emoji: '⚖️' },
     { id: 'code', label: 'Code', description: 'Mistral Codestral', modelId: 'mistral/codestral-latest', emoji: '⚡' },
     { id: 'mistral_large', label: 'Souverain', description: 'Mistral Large · Europe', modelId: 'mistral/mistral-large-latest', emoji: '🇪🇺' },
     { id: 'gemini_pro', label: 'Gemini Pro', description: 'Contexte étendu', modelId: 'gemini-3.1-pro-preview', emoji: '📚' },

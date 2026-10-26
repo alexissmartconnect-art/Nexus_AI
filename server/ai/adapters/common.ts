@@ -1,3 +1,4 @@
+import { classifyAuthFailure } from '../../config/providerUrls';
 import { AiProviderError, type AiAdapterContext, type AiErrorKind, type ProviderId } from '../types';
 
 /** Lit Retry-After (secondes ou date HTTP) ; undefined si absent ou illisible. */
@@ -55,7 +56,7 @@ export interface JsonCallResult {
 }
 
 const CREDIT_PATTERN = /insufficient[_ ](?:quota|credit|funds)|no credits?|out of credits?|credit[s]? (?:exhausted|balance)|billing|payment required|requires? more credits|add credits/i;
-const NOT_FOUND_PATTERN = /model[^.]{0,40}(?:not found|does not exist|not available|is not supported|decommissioned|no longer)|no endpoints found|unknown model|invalid model/i;
+const NOT_FOUND_PATTERN = /model[^.]{0,40}(?:not found|does not exist|not available|is not supported|decommissioned|no longer|deprecated|retired|discontinued|shut ?down|sunset)|no endpoints found|model_not_found|model_decommissioned|has been (?:deprecated|decommissioned|retired)|unknown model|invalid model/i;
 
 /** Erreurs transitoires pour lesquelles une nouvelle tentative a un sens (jamais 402/404/401). */
 export function isTransientKind(kind: AiErrorKind, status?: number): boolean {
@@ -172,6 +173,15 @@ export function classifyHttpFailure(
   if (status === 429) {
     const wait = extra.retryAfterSec !== undefined ? ` Réessayez dans ${extra.retryAfterSec} s.` : '';
     return new AiProviderError(opts.provider, 'rate_limit', `${opts.provider} : quota atteint (HTTP 429).${wait}${detail ? ` Détail : ${detail}` : ''}`, meta);
+  }
+  if (classifyAuthFailure(status, detail) === 'free_quota_exhausted') {
+    // 403 AllocationQuota.FreeTierOnly (Model Studio) : quota gratuit d'un modèle épuisé, PAS une clé/région invalide.
+    return new AiProviderError(
+      opts.provider,
+      'credit',
+      `${opts.provider} : quota gratuit épuisé pour ce modèle (HTTP ${status}) — ce n'est pas un problème de clé ni de région. Ajoute un moyen de paiement ou désactive le mode « free tier only » dans la console.${detail ? ` Détail : ${detail}` : ''}`,
+      meta
+    );
   }
   if (status === 401 || status === 403) {
     const hint = authHint ? ` ${authHint}` : '';

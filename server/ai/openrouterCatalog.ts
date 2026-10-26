@@ -7,9 +7,11 @@
  * - Les modèles retirés (404) sont exclus jusqu'au prochain rafraîchissement.
  * - Aucune clé n'est stockée ; la clé n'est utilisée que pour /api/v1/key (solde).
  */
+import { providerApiBase } from '../config/providerUrls';
+
 export const OPENROUTER_FREE_ROUTER = 'openrouter/free';
-const MODELS_URL = 'https://openrouter.ai/api/v1/models';
-const KEY_URL = 'https://openrouter.ai/api/v1/key';
+const MODELS_URL = `${providerApiBase('openrouter')}/models`;
+const KEY_URL = `${providerApiBase('openrouter')}/key`;
 
 export interface FreeModelInfo {
   id: string;

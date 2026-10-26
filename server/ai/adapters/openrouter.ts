@@ -1,3 +1,4 @@
+import { providerApiBase } from '../../config/providerUrls';
 import { openRouterPrivacyProvider, interpretOpenRouterPolicyError } from '../policy';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { callJson, contentToText, requireText } from './common';
@@ -22,7 +23,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
 
   const { json, headers } = await callJson(ctx, {
     provider: 'openrouter',
-    url: 'https://openrouter.ai/api/v1/chat/completions',
+    url: `${providerApiBase('openrouter')}/chat/completions`,
     headers: {
       Authorization: `Bearer ${ctx.apiKey}`,
       'HTTP-Referer': 'https://cockpit.ia',
