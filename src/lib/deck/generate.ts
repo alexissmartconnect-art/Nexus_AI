@@ -10,7 +10,8 @@ import {
 import { IMAGE_LAYOUTS, imageDims } from './layouts';
 import { outlineSystemPrompt, outlineUserPrompt, repairSuffix, slideSystemPrompt, slideUserPrompt, type Tone } from './prompts';
 import { clip } from './text';
-import type { Deck, DeckSlide, ThemeId } from './types';
+import type { Deck, DeckImage, DeckSlide, ThemeId } from './types';
+import { composeImagePrompt, fallbackImagePrompt, imagePriority, layoutWantsImage, sanitizeImagePrompt, DEFAULT_IMAGE_LEVEL, type ImageLevel } from './imagePrompts';
 
 // ---------------------------------------------------------------------------
 // Adaptateurs injectés (le moteur ne connaît ni fetch, ni clés, ni navigateur)
@@ -130,7 +131,11 @@ export interface OutlineInput {
   sourceText?: string;
   audience?: string;
   withImages: boolean;
+  imageLevel?: ImageLevel;
 }
+
+/** Niveau d'images effectif (désactivé si withImages est faux). */
+export const effectiveLevel = (withImages: boolean, level?: ImageLevel): ImageLevel => (withImages ? level ?? DEFAULT_IMAGE_LEVEL : 'none');
 
 export async function generateOutline(input: OutlineInput, opt: GenerateOptions): Promise<{ outline: Outline; model: string; log: string[] }> {
   opt.onProgress?.({ stage: 'outline', done: 0, total: 1, message: 'Création du plan…' });
@@ -149,17 +154,23 @@ export async function generateOutline(input: OutlineInput, opt: GenerateOptions)
     },
   });
   let outline = enforceNarrative(res.value, count);
-  outline = {
-    ...outline,
-    slides: outline.slides.map((s) => {
-      if (!input.withImages) return { ...s, imagePrompt: undefined };
-      // Un image_split sans prompt reçoit un prompt neutre tiré de son titre (la slide perd sinon son visuel).
-      if (s.layout === 'image_split' && !s.imagePrompt) return { ...s, imagePrompt: `Editorial illustration for a presentation slide about: ${s.title}` };
-      return s;
-    }),
-  };
+  outline = ensureImagePrompts(outline, effectiveLevel(input.withImages, input.imageLevel));
   opt.onProgress?.({ stage: 'outline', done: 1, total: 1, message: 'Plan prêt' });
   return { outline, model: res.model, log: res.log };
+}
+
+/**
+ * Garantit un prompt d'image pour chaque slide à layout visuel (selon le niveau choisi) et aucun pour les autres.
+ * Le prompt fourni par le modèle est nettoyé (pas de texte ni de logo demandé dans l'image) ; à défaut, il est tiré du titre.
+ */
+export function ensureImagePrompts(outline: Outline, level: ImageLevel): Outline {
+  return {
+    ...outline,
+    slides: outline.slides.map((s) => {
+      if (!layoutWantsImage(s.layout, level)) return { ...s, imagePrompt: undefined };
+      return { ...s, imagePrompt: sanitizeImagePrompt(s.imagePrompt) || fallbackImagePrompt(s.title, s.keyMessage) };
+    }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +186,15 @@ export interface SlideInput {
   sourceText?: string;
   userInstruction?: string;
   previous?: DeckSlide;
+  imageLevel?: ImageLevel;
+  visualStyle?: string;
+}
+
+/** Toute slide à layout visuel reçoit un prompt d'image (celui de la slide, sinon du plan, sinon tiré du titre). */
+export function withImagePrompt(slide: DeckSlide, item: OutlineItem, level: ImageLevel = 'none'): DeckSlide {
+  if (!layoutWantsImage(slide.layout, level)) return { ...slide, image: undefined };
+  const prompt = sanitizeImagePrompt(slide.image?.prompt) || sanitizeImagePrompt(item.imagePrompt) || fallbackImagePrompt(slide.title, item.keyMessage);
+  return { ...slide, image: { prompt, alt: slide.image?.alt, status: 'pending' } };
 }
 
 export async function generateSlideContent(input: SlideInput, opt: GenerateOptions): Promise<{ slide: DeckSlide; model?: string; log: string[] }> {
@@ -194,6 +214,8 @@ export async function generateSlideContent(input: SlideInput, opt: GenerateOptio
         language: input.language,
         sourceText: input.sourceText,
         userInstruction: input.userInstruction,
+        imageLevel: input.imageLevel,
+        visualStyle: input.visualStyle,
         previous: input.previous ? clip(JSON.stringify({ title: input.previous.title, bullets: input.previous.bullets, columns: input.previous.columns }), 700) : undefined,
       }),
       attemptsPerModel: opt.attemptsPerModel,
@@ -204,64 +226,137 @@ export async function generateSlideContent(input: SlideInput, opt: GenerateOptio
         return r.slide;
       },
     });
-    const slide = res.value;
-    if (item.imagePrompt && IMAGE_LAYOUTS.includes(slide.layout)) slide.image = { prompt: item.imagePrompt, status: 'pending' };
+    const slide = withImagePrompt(res.value, item, input.imageLevel);
     return { slide, model: res.model, log: res.log };
   } catch (e) {
     if (e instanceof DeckGenerationError && /annulée/.test(e.message)) throw e;
     const log = e instanceof DeckGenerationError ? e.log : [(e as Error).message];
     // Dernier recours : version simplifiée construite uniquement avec le message clé du plan (aucun chiffre inventé).
-    const slide = degradedSlide(item, log[log.length - 1] || 'échec du modèle');
-    if (item.imagePrompt && IMAGE_LAYOUTS.includes(slide.layout)) slide.image = { prompt: item.imagePrompt, status: 'pending' };
+    const slide = withImagePrompt(degradedSlide(item, log[log.length - 1] || 'échec du modèle'), item, input.imageLevel);
     return { slide, log };
   }
 }
 
 // ---------------------------------------------------------------------------
-// Images (chaîne gratuite en premier ; abandon propre, jamais d'image factice)
+// Images : chaîne gratuite d'abord, en parallèle (concurrence limitée, cadence < 10 req/min Agnes),
+// abandon propre sans image en cas d'échec — jamais d'image factice.
 // ---------------------------------------------------------------------------
 
-const STYLE_SUFFIX = 'modern editorial illustration, clean composition, soft lighting, no text, no letters, no logos, no watermark';
+export interface ImageRunOptions {
+  /** Nombre maximal d'images générées (le reste est « ignoré » pour préserver le quota gratuit). */
+  max?: number;
+  /** Générations simultanées (2 par défaut). */
+  concurrency?: number;
+  /** Délai minimal entre deux démarrages (6 s ≈ 10 requêtes/min, quota Agnes). 0 pour désactiver. */
+  minIntervalMs?: number;
+  /** Attente avant l'unique nouvel essai après un « quota atteint » (429). */
+  retryDelayMs?: number;
+  theme?: ThemeId;
+  visualStyle?: string;
+  signal?: AbortSignal;
+  onProgress?: GenerateOptions['onProgress'];
+}
 
-export async function attachImages(slides: DeckSlide[], imageFn: DeckImageFn | undefined, opt: { max?: number; signal?: AbortSignal; onProgress?: GenerateOptions['onProgress'] } = {}): Promise<DeckSlide[]> {
-  const max = opt.max ?? 4;
-  const targets = slides
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (ms <= 0 || signal?.aborted) return resolve();
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+  });
+
+const QUOTA_RE = /quota|429|limite|rate.?limit|too many|cooldown|pause/i;
+const HARD_RE = /aucun g[ée]n[ée]rateur|cl[ée] (absente|manquante|invalide)|no (api )?key|missing key|unavailable|indisponible|non disponible/i;
+
+/** Dimensions et prompt final d'une image de slide (thème + direction artistique du deck). */
+function finalPrompt(slide: DeckSlide, o: { theme?: ThemeId; visualStyle?: string }): string {
+  return composeImagePrompt(slide.image!.prompt, { theme: o.theme ?? 'obsidian', visualStyle: o.visualStyle });
+}
+
+/** Génère UNE image pour une slide. Lève en cas d'échec ; renvoie l'objet image complet (statut ok). */
+async function generateOne(slide: DeckSlide, imageFn: DeckImageFn, o: ImageRunOptions): Promise<DeckImage> {
+  const dims = imageDims(slide.layout) ?? { width: 1024, height: 1024 };
+  const r = await imageFn({ prompt: finalPrompt(slide, o), width: dims.width, height: dims.height, signal: o.signal });
+  return { ...slide.image!, status: 'ok', data: r.data, provider: r.provider, free: r.free, reason: undefined, alt: slide.image!.alt || slide.title };
+}
+
+export async function attachImages(slides: DeckSlide[], imageFn: DeckImageFn | undefined, opt: ImageRunOptions = {}): Promise<DeckSlide[]> {
+  const max = opt.max ?? 10;
+  const out = slides.map((s) => ({ ...s, image: s.image ? { ...s.image } : undefined }));
+  const targets = out
     .map((s, i) => ({ s, i }))
     .filter(({ s }) => s.image?.prompt && IMAGE_LAYOUTS.includes(s.layout) && s.image.status === 'pending')
-    .sort((a, b) => IMAGE_LAYOUTS.indexOf(a.s.layout) - IMAGE_LAYOUTS.indexOf(b.s.layout))
-    .slice(0, max);
-  const out = slides.map((s) => ({ ...s, image: s.image ? { ...s.image } : undefined }));
-  // Les slides à image au-delà du plafond sont marquées « ignorées » (quota gratuit préservé).
-  out.forEach((s, i) => {
-    if (s.image?.status === 'pending' && !targets.some((t) => t.i === i)) s.image = { ...s.image, status: 'skipped', reason: 'Limite d\'images atteinte (quota gratuit préservé).' };
-  });
+    .sort((a, b) => imagePriority(a.s.layout) - imagePriority(b.s.layout) || a.i - b.i);
+  const run = targets.slice(0, max);
+  for (const { i } of targets.slice(max)) out[i].image = { ...out[i].image!, status: 'skipped', reason: 'Limite d\'images atteinte (quota gratuit préservé).' };
   if (!imageFn) {
-    targets.forEach(({ i }) => (out[i].image = { ...out[i].image!, status: 'skipped', reason: 'Génération d\'images non disponible.' }));
+    run.forEach(({ i }) => (out[i].image = { ...out[i].image!, status: 'skipped', reason: 'Génération d\'images non disponible.' }));
     return out;
   }
+
+  const total = run.length;
+  const interval = opt.minIntervalMs ?? 6000;
+  const retryDelay = opt.retryDelayMs ?? 8000;
   let done = 0;
-  let stop = false;
-  for (const { i } of targets) {
-    const slide = out[i];
-    const dims = imageDims(slide.layout)!;
-    opt.onProgress?.({ stage: 'images', done, total: targets.length, message: `Image ${done + 1}/${targets.length}…` });
-    if (stop || opt.signal?.aborted) {
-      slide.image = { ...slide.image!, status: 'skipped', reason: 'Génération interrompue.' };
-      continue;
+  let stopReason: string | null = null;
+  let nextStart = 0;
+  let cursor = 0;
+
+  // Cadence : un démarrage toutes les `interval` ms, quel que soit le nombre de workers.
+  const waitTurn = async () => {
+    const now = Date.now();
+    const at = Math.max(now, nextStart);
+    nextStart = at + interval;
+    await sleep(at - now, opt.signal);
+  };
+
+  const worker = async () => {
+    while (cursor < run.length) {
+      const { i } = run[cursor++];
+      const slide = out[i];
+      if (opt.signal?.aborted) { slide.image = { ...slide.image!, status: 'skipped', reason: 'Génération interrompue.' }; continue; }
+      if (stopReason) { slide.image = { ...slide.image!, status: 'skipped', reason: stopReason }; continue; }
+      opt.onProgress?.({ stage: 'images', done, total, message: `Images ${Math.min(done + 1, total)}/${total}…` });
+      try {
+        await waitTurn();
+        try {
+          slide.image = await generateOne(slide, imageFn, opt);
+        } catch (e) {
+          if (opt.signal?.aborted || !QUOTA_RE.test((e as Error).message || '')) throw e;
+          // Quota atteint : une seule nouvelle tentative après une pause, puis on arrête d'insister.
+          await sleep(retryDelay, opt.signal);
+          await waitTurn();
+          slide.image = await generateOne(slide, imageFn, opt);
+        }
+      } catch (e) {
+        const msg = clip((e as Error).message || 'indisponible', 140);
+        slide.image = { ...slide.image!, status: 'failed', reason: msg, data: undefined };
+        if (QUOTA_RE.test(msg)) stopReason = 'Quota gratuit atteint : réessaie dans une minute.';
+        else if (HARD_RE.test(msg)) stopReason = 'Aucun service d\'image disponible.';
+      }
+      done++;
     }
-    try {
-      const r = await imageFn({ prompt: `${slide.image!.prompt}. ${STYLE_SUFFIX}`, width: dims.width, height: dims.height, signal: opt.signal });
-      slide.image = { ...slide.image!, status: 'ok', data: r.data, provider: r.provider, free: r.free, alt: slide.image!.alt || slide.title };
-    } catch (e) {
-      const msg = clip((e as Error).message || 'indisponible', 140);
-      slide.image = { ...slide.image!, status: 'failed', reason: msg };
-      // Quota ou clé manquante : inutile d'insister sur les images suivantes.
-      if (/quota|429|limite|limit|aucun|cl[ée]|key|indisponible|unavailable/i.test(msg)) stop = true;
-    }
-    done++;
-  }
-  opt.onProgress?.({ stage: 'images', done, total: targets.length, message: 'Images terminées' });
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(opt.concurrency ?? 2, run.length)) }, worker));
+  opt.onProgress?.({ stage: 'images', done: total, total, message: 'Images terminées' });
   return out;
+}
+
+/**
+ * Régénère l'image d'une seule slide (même direction artistique que le reste du deck).
+ * `prompt` : nouveau prompt choisi par l'utilisateur ; sans lui, le prompt actuel est réutilisé
+ * (ou créé à partir du titre). En cas d'échec, l'ancienne image est conservée.
+ */
+export async function regenerateImage(deck: Deck, index: number, imageFn: DeckImageFn, o: { prompt?: string; signal?: AbortSignal } = {}): Promise<DeckImage> {
+  const slide = deck.slides[index];
+  const prompt = sanitizeImagePrompt(o.prompt) || sanitizeImagePrompt(slide.image?.prompt) || fallbackImagePrompt(slide.title, slide.subtitle || slide.bullets?.[0]);
+  const base: DeckSlide = { ...slide, image: { ...(slide.image ?? { status: 'pending' as const }), prompt, status: 'pending' } };
+  try {
+    return await generateOne(base, imageFn, { theme: deck.theme, visualStyle: deck.visualStyle, signal: o.signal });
+  } catch (e) {
+    const msg = clip((e as Error).message || 'indisponible', 140);
+    if (slide.image?.status === 'ok' && slide.image.data) return { ...slide.image, prompt, reason: `Nouvelle image impossible (${msg}) : ancienne image conservée.` };
+    return { ...base.image!, status: 'failed', reason: msg, data: undefined };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +373,11 @@ export interface BuildInput {
   audience?: string;
   author?: string;
   withImages: boolean;
+  /** Niveau d'illustration (défaut : slides clés). */
+  imageLevel?: ImageLevel;
   maxImages?: number;
+  /** Réglages de cadence des images (tests : 0). */
+  imageRun?: Pick<ImageRunOptions, 'concurrency' | 'minIntervalMs' | 'retryDelayMs'>;
 }
 
 export interface BuildResult {
@@ -336,9 +435,10 @@ export async function buildDeckFromOutline(outline: Outline, input: BuildInput, 
   const log: string[] = [];
   let finished = 0;
   const total = outline.slides.length;
+  const level = effectiveLevel(input.withImages, input.imageLevel);
   opt.onProgress?.({ stage: 'slides', done: 0, total, message: 'Rédaction des slides…' });
   const results = await pool(outline.slides, 2, async (_item, index) => {
-    const r = await generateSlideContent({ deckTitle: outline.title, outline, index, tone: input.tone, language: input.language, sourceText: input.sourceText }, opt);
+    const r = await generateSlideContent({ deckTitle: outline.title, outline, index, tone: input.tone, language: input.language, sourceText: input.sourceText, imageLevel: level, visualStyle: outline.visualStyle }, opt);
     finished++;
     opt.onProgress?.({ stage: 'slides', done: finished, total, message: `Slide ${finished}/${total}` });
     r.log.forEach((l) => log.push(`slide ${index + 1} — ${l}`));
@@ -347,7 +447,7 @@ export async function buildDeckFromOutline(outline: Outline, input: BuildInput, 
   let slides = results.map((r) => r.slide);
   const degradedCount = slides.filter((s) => s.degraded).length;
   slides = fillAgenda(slides);
-  slides = await attachImages(slides, input.withImages ? opt.imageFn : undefined, { max: input.maxImages ?? 4, signal: opt.signal, onProgress: opt.onProgress });
+  slides = await attachImages(slides, input.withImages ? opt.imageFn : undefined, { max: input.maxImages ?? 10, ...input.imageRun, theme: input.theme, visualStyle: outline.visualStyle, signal: opt.signal, onProgress: opt.onProgress });
   if (!input.withImages) slides = slides.map((s) => ({ ...s, image: undefined }));
   slides = appendSources(slides, input.language);
   const deck: Deck = {
@@ -356,6 +456,7 @@ export async function buildDeckFromOutline(outline: Outline, input: BuildInput, 
     author: input.author,
     language: input.language,
     theme: input.theme,
+    visualStyle: outline.visualStyle,
     slides,
     createdAt: new Date().toISOString(),
   };
@@ -373,10 +474,10 @@ export async function regenerateSlide(deck: Deck, index: number, instruction: st
     slides: deck.slides.map((s): OutlineItem => ({ title: s.title, layout: s.layout, keyMessage: s.notes ? clip(s.notes, 200) : s.title })),
   };
   outline.slides[index] = { ...outline.slides[index], layout, imagePrompt: current.image?.prompt };
-  const r = await generateSlideContent({ deckTitle: deck.title, outline, index, tone: input.tone, language: deck.language, sourceText: input.sourceText, userInstruction: instruction, previous: current }, opt);
+  const r = await generateSlideContent({ deckTitle: deck.title, outline, index, tone: input.tone, language: deck.language, sourceText: input.sourceText, userInstruction: instruction, previous: current, imageLevel: current.image || layoutWantsImage(layout, 'key') ? 'all' : 'none', visualStyle: deck.visualStyle }, opt);
   let slide = r.slide;
   if (current.image?.status === 'ok' && current.image.data && slide.image && slide.layout === current.layout) slide = { ...slide, image: current.image };
-  else if (slide.image?.status === 'pending' && opt.imageFn) slide = (await attachImages([slide], opt.imageFn, { max: 1, signal: opt.signal }))[0];
+  else if (slide.image?.status === 'pending' && opt.imageFn) slide = (await attachImages([slide], opt.imageFn, { max: 1, minIntervalMs: 0, theme: deck.theme, visualStyle: deck.visualStyle, signal: opt.signal }))[0];
   if (slide.layout === 'agenda') slide = fillAgenda(deck.slides.map((s, i) => (i === index ? slide : s)))[index];
   return slide;
 }

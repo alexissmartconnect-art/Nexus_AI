@@ -99,6 +99,8 @@ export interface Deck {
   author?: string;
   language: string;
   theme: ThemeId;
+  /** Direction artistique commune des images (réutilisée pour régénérer une image avec le même style). */
+  visualStyle?: string;
   slides: DeckSlide[];
   createdAt: string;
 }

@@ -142,10 +142,10 @@ describe('deck : génération en 2 étapes avec récupération automatique', () 
 
   it('images : la chaîne gratuite est utilisée, un échec ne produit aucune image factice', async () => {
     const mk = () => [{ layout: 'cover', title: 'C', notes: 'n', image: { prompt: 'p', status: 'pending' } }, { layout: 'image_split', title: 'I', notes: 'n', bullets: ['a'], image: { prompt: 'q', status: 'pending' } }] as any;
-    const ok = await attachImages(mk(), async ({ width, height }) => ({ data: 'data:image/png;base64,AAAA', provider: 'Agnes (test)', free: true, ...{ width, height } }));
+    const ok = await attachImages(mk(), async ({ width, height }) => ({ data: 'data:image/png;base64,AAAA', provider: 'Agnes (test)', free: true, ...{ width, height } }), { minIntervalMs: 0 });
     assert.equal(ok[0].image.status, 'ok');
     assert.equal(ok[0].image.free, true);
-    const ko = await attachImages(mk(), async () => { throw new Error('quota épuisé (429)'); });
+    const ko = await attachImages(mk(), async () => { throw new Error('quota épuisé (429)'); }, { concurrency: 1, minIntervalMs: 0, retryDelayMs: 0 });
     assert.equal(ko[0].image.status, 'failed');
     assert.equal(ko[0].image.data, undefined);
     assert.equal(ko[1].image.status, 'skipped', 'après un quota épuisé on arrête d\'insister');

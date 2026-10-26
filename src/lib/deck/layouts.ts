@@ -2,6 +2,7 @@ import { SLIDE_H, SLIDE_W, type Deck, type DeckSlide, type LayoutId, type Para, 
 import { getTheme, type DeckTheme } from './themes';
 import { clip, fitList, fitSize, LINE_HEIGHT, listHeightIn, textHeightIn, wrapLines } from './text';
 import { imageInfo, isPortableImage } from './image';
+import { OPTIONAL_IMAGE_LAYOUTS, VISUAL_LAYOUTS } from './imagePrompts';
 
 const MX = 0.8;
 const CW = SLIDE_W - 2 * MX;
@@ -22,6 +23,8 @@ export function imageDims(layout: LayoutId): { width: number; height: number } |
   switch (layout) {
     case 'cover':
     case 'image_split':
+    case 'section':
+    case 'closing':
       return { width: 768, height: 1024 };
     case 'bullets':
       return { width: 1024, height: 1024 };
@@ -29,7 +32,7 @@ export function imageDims(layout: LayoutId): { width: number; height: number } |
       return null;
   }
 }
-export const IMAGE_LAYOUTS: LayoutId[] = ['cover', 'image_split', 'bullets'];
+export const IMAGE_LAYOUTS: LayoutId[] = [...VISUAL_LAYOUTS, ...OPTIONAL_IMAGE_LAYOUTS];
 
 function T(x: number, y: number, w: number, h: number, paras: Para[], valign: 'top' | 'middle' | 'bottom' = 'top'): Primitive {
   return { kind: 'text', x, y, w, h, paras, valign };
@@ -40,6 +43,19 @@ function hasImage(s: DeckSlide): boolean {
 function imagePrim(s: DeckSlide, x: number, y: number, w: number, h: number): Primitive {
   const info = imageInfo(s.image!.data!);
   return { kind: 'image', x, y, w, h, data: s.image!.data!, alt: s.image!.alt || s.title, ratio: info ? info.width / info.height : w / h };
+}
+
+/** Image recadrée « cover » + légende discrète (service qui l'a produite), contenue dans l'image. */
+function imageBlock(s: DeckSlide, x: number, y: number, w: number, h: number): Primitive[] {
+  const out: Primitive[] = [imagePrim(s, x, y, w, h)];
+  const provider = s.image?.provider;
+  if (provider) {
+    const label = clip(`Image IA · ${provider}`, 40);
+    const cw = Math.min(w - 0.2, 0.28 + label.length * 0.066);
+    out.push({ kind: 'rect', x: x + 0.1, y: y + h - 0.4, w: cw, h: 0.26, fill: '000000', alpha: 0.55, radius: 0.06 });
+    out.push(T(x + 0.1, y + h - 0.4, cw, 0.26, [{ text: label, size: 8, color: 'FFFFFF', align: 'center', font: 'Calibri' }], 'middle'));
+  }
+  return out;
 }
 
 function card(th: DeckTheme, x: number, y: number, w: number, h: number, fill?: string): Primitive[] {
@@ -111,7 +127,7 @@ const builders: Record<LayoutId, Builder> = {
     const img = hasImage(s);
     const tw = img ? 6.7 : 10.6;
     if (img) {
-      prims.push(imagePrim(s, SLIDE_W - 5.333, 0, 5.333, SLIDE_H));
+      prims.push(...imageBlock(s, SLIDE_W - 5.333, 0, 5.333, SLIDE_H));
       prims.push({ kind: 'rect', x: SLIDE_W - 5.333, y: 0, w: 0.09, h: SLIDE_H, fill: th.accent });
     }
     const x = th.dark ? 0.9 : 1.1;
@@ -151,14 +167,22 @@ const builders: Record<LayoutId, Builder> = {
 
   section(s, ctx, prims) {
     const th = ctx.theme;
+    const img = hasImage(s);
+    const tw = img ? 7.1 : 9.5;
     prims.push({ kind: 'ellipse', x: 8.4, y: -2.4, w: 8.5, h: 8.5, fill: 'FFFFFF', alpha: 0.1 });
     prims.push({ kind: 'ellipse', x: 10.2, y: 3.6, w: 5.6, h: 5.6, fill: '000000', alpha: 0.08 });
+    if (img) {
+      const iw = 4.6;
+      prims.push(...imageBlock(s, SLIDE_W - iw, 0, iw, SLIDE_H));
+      prims.push({ kind: 'rect', x: SLIDE_W - iw - 0.09, y: 0, w: 0.09, h: SLIDE_H, fill: th.onAccent });
+    }
     const no = String(ctx.sectionNo ?? ctx.index).padStart(2, '0');
     prims.push(T(MX + 0.1, 1.5, 4, 1.6, [{ text: no, size: 96, bold: true, color: th.onAccent, font: th.headingFont }], 'top'));
     prims.push({ kind: 'rect', x: MX + 0.1, y: 3.35, w: 1.1, h: 0.08, fill: th.onAccent });
-    const size = fitSize(s.title, 9.5, 1.7, 46, 28, th.headingFont, true);
-    prims.push(T(MX + 0.1, 3.65, 9.5, 1.8, [{ text: s.title, size, bold: true, color: th.onAccent, font: th.headingFont }], 'top'));
-    if (s.subtitle) prims.push(T(MX + 0.1, 5.5, 8.6, 0.9, [{ text: s.subtitle, size: fitSize(s.subtitle, 8.6, 0.9, 20, 14, th.bodyFont), color: th.onAccent, font: th.bodyFont }], 'top'));
+    const size = fitSize(s.title, tw, 1.7, 46, 28, th.headingFont, true);
+    prims.push(T(MX + 0.1, 3.65, tw, 1.8, [{ text: s.title, size, bold: true, color: th.onAccent, font: th.headingFont }], 'top'));
+    const sw = img ? 7.1 : 8.6;
+    if (s.subtitle) prims.push(T(MX + 0.1, 5.5, sw, 0.9, [{ text: s.subtitle, size: fitSize(s.subtitle, sw, 0.9, 20, 14, th.bodyFont), color: th.onAccent, font: th.bodyFont }], 'top'));
     return th.accent;
   },
 
@@ -170,7 +194,7 @@ const builders: Record<LayoutId, Builder> = {
     const items = s.bullets || [];
     if (img) {
       const ix = SLIDE_W - MX - 4.45;
-      prims.push(imagePrim(s, ix, TOP, 4.45, 4.45));
+      prims.push(...imageBlock(s, ix, TOP, 4.45, 4.45));
       prims.push({ kind: 'rect', x: ix, y: TOP + 4.45, w: 4.45, h: 0.08, fill: th.accent });
     }
     rowList(items, MX, TOP + 0.05, w, BOTTOM - TOP - (s.source ? 0.1 : 0), th, prims, { max: img ? 24 : 28, min: 14, gap: 20 });
@@ -199,7 +223,7 @@ const builders: Record<LayoutId, Builder> = {
       });
       return;
     }
-    prims.push(imagePrim(s, 0, 0, 5.6, SLIDE_H));
+    prims.push(...imageBlock(s, 0, 0, 5.6, SLIDE_H));
     prims.push({ kind: 'rect', x: 5.6, y: 0, w: 0.09, h: SLIDE_H, fill: th.accent });
     const x = 6.35;
     const w = SLIDE_W - MX - x;
@@ -399,16 +423,24 @@ const builders: Record<LayoutId, Builder> = {
   closing(s, ctx, prims) {
     const th = ctx.theme;
     decor(th, prims, 'closing');
+    const img = hasImage(s);
     const x = th.dark ? 0.9 : 1.1;
+    const iw = 3.9;
+    const right = img ? SLIDE_W - iw - 0.35 : SLIDE_W - x; // bord droit de la zone de texte
+    const tw = right - x;
+    if (img) {
+      prims.push(...imageBlock(s, SLIDE_W - iw, 0, iw, SLIDE_H));
+      prims.push({ kind: 'rect', x: SLIDE_W - iw - 0.09, y: 0, w: 0.09, h: SLIDE_H, fill: th.accent });
+    }
     prims.push({ kind: 'rect', x, y: 1.0, w: 1.1, h: 0.08, fill: th.accent });
-    const size = fitSize(s.title, 10.8, 1.6, 48, 28, th.headingFont, true);
-    prims.push(T(x, 1.25, 10.8, 1.7, [{ text: s.title, size, bold: true, color: th.text, font: th.headingFont }], 'top'));
-    if (s.subtitle) prims.push(T(x, 3.0, 10.8, 0.7, [{ text: s.subtitle, size: fitSize(s.subtitle, 10.8, 0.7, 22, 14, th.bodyFont, true), bold: true, color: th.accent, font: th.bodyFont }], 'top'));
+    const size = fitSize(s.title, Math.min(tw, 10.8), 1.6, 48, 28, th.headingFont, true);
+    prims.push(T(x, 1.25, Math.min(tw, 10.8), 1.7, [{ text: s.title, size, bold: true, color: th.text, font: th.headingFont }], 'top'));
+    if (s.subtitle) prims.push(T(x, 3.0, Math.min(tw, 10.8), 0.7, [{ text: s.subtitle, size: fitSize(s.subtitle, Math.min(tw, 10.8), 0.7, 22, 14, th.bodyFont, true), bold: true, color: th.accent, font: th.bodyFont }], 'top'));
     const items = (s.bullets || []).slice(0, 4);
     const n = items.length;
     if (n > 0) {
-      const gap = 0.3;
-      const bw = (SLIDE_W - 2 * x - gap * (n - 1)) / n;
+      const gap = img ? 0.2 : 0.3;
+      const bw = (tw - gap * (n - 1)) / n;
       items.forEach((t, i) => {
         const bx = x + i * (bw + gap);
         prims.push(...card(th, bx, 3.95, bw, 2.35));
@@ -416,7 +448,7 @@ const builders: Record<LayoutId, Builder> = {
         prims.push(T(bx + 0.25, 4.75, bw - 0.5, 1.45, [{ text: t, size: fitSize(t, bw - 0.5, 1.45, 18, 12, th.bodyFont), color: th.text, font: th.bodyFont }], 'top'));
       });
     }
-    prims.push(T(MX, 6.85, CW, 0.35, [{ text: clip(ctx.deck.title, 90), size: 11, color: th.muted, font: th.bodyFont }], 'middle'));
+    prims.push(T(MX, 6.85, img ? tw + (x - MX) : CW, 0.35, [{ text: clip(ctx.deck.title, 90), size: 11, color: th.muted, font: th.bodyFont }], 'middle'));
   },
 
   sources(s, ctx, prims) {

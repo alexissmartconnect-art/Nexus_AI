@@ -20,6 +20,8 @@ export type OutlineItem = z.infer<typeof OutlineItemSchema>;
 export const OutlineSchema = z.object({
   title: z.string().min(2).max(200),
   subtitle: z.string().max(300).optional(),
+  /** Direction artistique commune à toutes les images du deck (1 phrase, en anglais). */
+  visualStyle: z.string().max(300).optional(),
   slides: z.array(OutlineItemSchema).min(3).max(25),
 });
 export type Outline = z.infer<typeof OutlineSchema>;
@@ -77,6 +79,7 @@ export function parseOutline(raw: unknown): { outline: Outline; fixes: string[] 
   const parsed = OutlineSchema.safeParse({
     title: str(obj.title, 160) || str(slides[0]?.title, 160),
     subtitle: obj.subtitle ? str(obj.subtitle, 240) : undefined,
+    visualStyle: obj.visualStyle || obj.artDirection ? str(obj.visualStyle ?? obj.artDirection, 280) : undefined,
     slides,
   });
   if (!parsed.success) {
@@ -289,7 +292,9 @@ export function normalizeSlide(raw: unknown, expectedLayout: LayoutId): Normaliz
     }
   }
 
-  if (o.image && typeof o.image === 'object' && o.image.prompt) {
+  if (typeof o.imagePrompt === 'string' && o.imagePrompt.trim()) {
+    slide.image = { prompt: str(o.imagePrompt, 400), status: 'pending' };
+  } else if (o.image && typeof o.image === 'object' && o.image.prompt) {
     slide.image = { prompt: str(o.image.prompt, 300), alt: o.image.alt ? str(o.image.alt, 120) : undefined, status: 'pending' };
   }
   if (!slide.notes) fixes.push('notes vides');

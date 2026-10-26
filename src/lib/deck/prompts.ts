@@ -1,5 +1,6 @@
 import type { LayoutId } from './types';
 import type { OutlineItem } from './schema';
+import { layoutWantsImage, type ImageLevel } from './imagePrompts';
 
 export type Tone = 'professionnel' | 'pédagogique' | 'persuasif' | 'décontracté' | 'synthétique';
 export const TONES: { id: Tone; label: string; hint: string }[] = [
@@ -50,7 +51,11 @@ export function outlineSystemPrompt(): string {
 Tu réponds UNIQUEMENT par un objet JSON valide, sans texte autour, sans bloc markdown.`;
 }
 
-export function outlineUserPrompt(o: { topic: string; slideCount: number; tone: Tone; language: string; sourceText?: string; audience?: string; withImages: boolean }): string {
+const IMAGE_PROMPT_RULES = `"imagePrompt" : description visuelle EN ANGLAIS (25 à 45 mots) = un sujet concret + composition + lumière. Jamais de texte, de lettres, de logo, de marque ni de visage de personne réelle dans l'image. Une image = un concept (métaphore visuelle ou scène), pas un graphique.`;
+
+export function outlineUserPrompt(o: { topic: string; slideCount: number; tone: Tone; language: string; sourceText?: string; audience?: string; withImages: boolean; imageLevel?: ImageLevel }): string {
+  const level: ImageLevel = o.withImages ? o.imageLevel ?? 'key' : 'none';
+  const imgLayouts = (['cover', 'image_split', 'section', 'closing', 'bullets'] as LayoutId[]).filter((l) => layoutWantsImage(l, level));
   const layouts = Object.values(LAYOUT_HELP).filter((l) => !l.startsWith('sources')).map((l) => `- ${l}`).join('\n');
   return `SUJET : ${o.topic}
 ${o.audience ? `PUBLIC : ${o.audience}\n` : ''}LANGUE DES TEXTES : ${languageName(o.language)}
@@ -66,10 +71,11 @@ CONSIGNES DE NARRATION :
 - Slide 1 = cover, dernière slide = closing. Une idée forte par slide, un TITRE-MESSAGE (une phrase qui énonce la conclusion, pas un simple thème).
 - Alterne les mises en page : jamais deux identiques à la suite ; utilise au moins ${Math.min(6, Math.max(3, Math.floor(o.slideCount / 2)))} layouts différents.
 - Fil logique : contexte → enjeu → analyse/solution → preuves → plan d'action → décision.
-${o.withImages ? '- Pour cover et les slides image_split (et au plus 2 bullets), ajoute "imagePrompt" : description visuelle en anglais, concrète, SANS texte ni logo ni visage identifiable de personne réelle.' : '- N\'ajoute aucun "imagePrompt".'}
+${level !== 'none' ? `- IMAGES : ajoute "imagePrompt" à CHAQUE slide de layout ${imgLayouts.join(', ')} (obligatoire, aucune exception). ${IMAGE_PROMPT_RULES}
+- Ajoute aussi au niveau du deck "visualStyle" : UNE phrase en anglais qui fixe la direction artistique commune de toutes les images (matière, lumière, ambiance, palette) adaptée au sujet, pour que les images forment une série cohérente.` : '- N\'ajoute aucun "imagePrompt".'}
 
 FORMAT EXACT :
-{"title":"titre du deck","subtitle":"sous-titre","slides":[{"title":"titre-message","layout":"cover","keyMessage":"ce que cette slide doit faire comprendre","imagePrompt":"optionnel"}]}`;
+{"title":"titre du deck","subtitle":"sous-titre",${level !== 'none' ? '"visualStyle":"direction artistique des images",' : ''}"slides":[{"title":"titre-message","layout":"cover","keyMessage":"ce que cette slide doit faire comprendre"${level !== 'none' ? ',"imagePrompt":"…"' : ''}}]}`;
 }
 
 const LAYOUT_SHAPES: Record<LayoutId, string> = {
@@ -107,7 +113,11 @@ export function slideUserPrompt(o: {
   sourceText?: string;
   userInstruction?: string;
   previous?: string;
+  imageLevel?: ImageLevel;
+  visualStyle?: string;
 }): string {
+  const wantsImage = layoutWantsImage(o.item.layout, o.imageLevel ?? 'none');
+  const shape = wantsImage ? LAYOUT_SHAPES[o.item.layout].replace(/,"notes":"…"\}$/, ',"imagePrompt":"…","notes":"…"}') : LAYOUT_SHAPES[o.item.layout];
   return `DECK : ${o.deckTitle}
 PLAN : ${o.outlineTitles.map((t, i) => `${i + 1}. ${t}`).join(' | ')}
 SLIDE ${o.index + 1}/${o.total} — titre prévu : « ${o.item.title} » — message clé : ${o.item.keyMessage}
@@ -117,9 +127,9 @@ ${o.sourceText ? `\nTEXTE SOURCE (seule base pour chiffres/citations) :\n"""\n${
 ${HONESTY}
 - Si les chiffres fiables manquent pour ce layout, remplace "layout" par "bullets" ou "two_column" et rédige qualitativement.
 - Texte concis : jamais de paragraphe dans une puce.
-
+${wantsImage ? `- IMAGE OBLIGATOIRE pour cette slide : ${IMAGE_PROMPT_RULES}${o.item.imagePrompt ? ` Base proposée par le plan : ${o.item.imagePrompt}` : ''}${o.visualStyle ? ` Direction artistique du deck à respecter : ${o.visualStyle}` : ''}\n` : ''}
 FORMAT EXACT pour ce layout :
-${LAYOUT_SHAPES[o.item.layout]}`;
+${shape}`;
 }
 
 export function repairSuffix(error: string): string {
