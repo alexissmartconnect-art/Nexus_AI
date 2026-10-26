@@ -11,7 +11,7 @@ import {
   Bot,
   RefreshCw,
 } from 'lucide-react';
-import { SparkPresentationStudio } from './genspark/SparkPresentationStudio';
+import { DeckStudio } from './deck/DeckStudio';
 import { SparkPageStudio } from './genspark/SparkPageStudio';
 import { generateCurriculumVitaePDF, CVData } from '../lib/pdfGenerator';
 import { AiActivityProgress } from './AiActivityProgress';
@@ -256,7 +256,7 @@ Renvoie UNIQUEMENT le JSON strict au même format exact :
         </div>
       </div>
 
-      {activeTab === 'slides' && <SparkPresentationStudio apiKeys={apiKeys} defaultModel={selectedModel} />}
+      {activeTab === 'slides' && <DeckStudio apiKeys={apiKeys} defaultModel={selectedModel} />}
       {activeTab === 'sparkpages' && <SparkPageStudio apiKeys={apiKeys} defaultModel={selectedModel} />}
       {activeTab === 'analyzer' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-in fade-in">

@@ -5195,6 +5195,9 @@ app.post('/api/media/generate-image', async (req, res) => {
     } else if (aspectRatio === '4:3') {
       width = 1024;
       height = 768;
+    } else if (aspectRatio === '3:4') {
+      width = 768;
+      height = 1024;
     } else if (aspectRatio === '21:9') {
       width = 1536;
       height = 640;
