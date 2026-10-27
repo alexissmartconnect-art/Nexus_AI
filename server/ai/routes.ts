@@ -329,6 +329,12 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (err) {
+    // Refus « palier payant » AVANT tout octet SSE : vrai statut 402 + JSON, pour que le client (intercepteur de
+    // confirmation) le voie. En SSE-dans-un-200, il était invisible et l'utilisateur lisait « réponse vide ».
+    if (wantsSse && !res.headersSent && err instanceof AiOrchestratorError && err.status === 402 && err.paid) {
+      sendError(res, err);
+      return;
+    }
     if (wantsSse && !res.headersSent) {
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-store');
@@ -390,7 +396,7 @@ export function legacyStream(provider: ProviderId | null) {
       const prepared = await withAccountKeys(req, input);
       const out = await runOrchestrated(prepared, aiDepsForRequest(req, deps));
       res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
-      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, tier: out.tier, paidBudget: out.paidBudget, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, tier: out.tier, paidBudget: out.paidBudget, costNotice: out.costNotice, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     } catch (err) {

@@ -56,6 +56,7 @@ import { OFFICIAL_PROVIDERS } from './SettingsModal';
 import { findProviderKeyRecord, isOfficialProvider } from '../lib/accountState';
 import { isUserAdmin } from '../types/subscription';
 import { markProviderHealth } from '../lib/providerHealth';
+import { interpretKeyHealth, type KeyHealthUiState } from '../lib/keyHealthClient';
 import {
   isZeroRetentionActive,
   setZeroRetentionActive,
@@ -185,7 +186,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
   const visibleApiKeys = apiKeys;
 
   const [pingResults, setPingResults] = useState<
-    Record<string, { ok: boolean; latency?: number; message?: string; checking?: boolean }>
+    Record<string, { ok: boolean; latency?: number; message?: string; checking?: boolean; state?: KeyHealthUiState }>
   >({});
 
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
@@ -731,9 +732,10 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         });
 
         const latencyMs = Date.now() - t0;
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json().catch(() => null);
+        const verdict = interpretKeyHealth({ httpStatus: res.status, data, measuredMs: latencyMs });
 
-        if (res.ok && data.ok) {
+        if (res.ok && verdict.state === 'valid') {
           successCount++;
           let msg = data.message || 'Authentification & endpoint validés';
           if (data.remainingCredits !== undefined && data.remainingCredits !== null) {
@@ -755,14 +757,20 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
             [item.id]: { ok: true, latency: latencyMs, message: msg, checking: false },
           }));
         } else {
-          const errMsg = data.error || data.message || `Authentification refusée (HTTP ${res.status})`;
-          const isWarning = res.status === 402 || errMsg.includes('402') || errMsg.includes('credit') || errMsg.includes('Quota');
+          const errMsg = verdict.message;
+          const isWarning = verdict.state !== 'rejected' || res.status === 402 || errMsg.includes('402') || errMsg.includes('credit') || errMsg.includes('Quota');
 
           if (isWarning) warningCount++;
           else errorCount++;
 
           let recommendation = '';
-          if (pId === 'gemini') {
+          if (verdict.state === 'not_tested') {
+            recommendation = 'Ce n’est pas la clé qui est en cause : le test n’a pas atteint le fournisseur. Rechargez la page, reconnectez-vous si besoin, puis relancez le diagnostic ; vérifiez aussi /api/health.';
+          } else if (verdict.state === 'no_balance') {
+            recommendation = 'La clé est valide mais son solde est insuffisant. Rechargez-la, ou utilisez DeepSeek / Kimi via OpenRouter avec une clé OpenRouter (https://openrouter.ai/credits).';
+          } else if (verdict.state === 'masked') {
+            recommendation = 'Ressaisissez la clé dans le Coffre : la valeur enregistrée est un masque d’affichage.';
+          } else if (pId === 'gemini') {
             recommendation = 'Obtenez une clé sur https://aistudio.google.com/apikey et assurez-vous qu’elle commence par AIzaSy...';
           } else if (pId === 'openrouter') {
             if (res.status === 402 || errMsg.includes('402')) {
@@ -796,7 +804,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
           setPingResults((prev) => ({
             ...prev,
-            [item.id]: { ok: false, latency: latencyMs, message: errMsg, checking: false },
+            [item.id]: { ok: false, latency: verdict.latency, message: errMsg, state: verdict.state, checking: false },
           }));
         }
       } catch (err: any) {
@@ -1083,6 +1091,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       const isMaskedOnly = /^[\u2022\u25CF\*\.\-\s_]+$/.test(rawKey) || rawKey === '••••••••••••';
       const cleanKey = isMaskedOnly ? '' : rawKey;
 
+      const t0 = Date.now();
       const res = await fetch('/api/health/provider', {
         method: 'POST',
         headers: {
@@ -1095,32 +1104,28 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      const ok = Boolean(data.ok);
-      const latency = data.latency || 45;
-      const message = ok
-        ? (data.message || 'Prêt à l’emploi')
-        : (data.error || 'Erreur d’authentification');
+      const data = await res.json().catch(() => null);
+      const verdict = interpretKeyHealth({ httpStatus: res.status, data, measuredMs: Date.now() - t0 });
 
       setPingResults((prev) => ({
         ...prev,
         [record.id]: {
-          ok,
-          latency,
-          message,
+          ok: verdict.ok,
+          latency: verdict.latency,
+          message: verdict.message,
+          state: verdict.state,
           checking: false,
         },
       }));
-      markProviderHealth(effectiveProvider, ok, latency, ok ? undefined : message);
+      // Seule une vraie réponse du fournisseur (valide / rejetée / solde) renseigne la santé : « non testé » ne marque rien.
+      if (verdict.state === 'valid' || verdict.state === 'rejected' || verdict.state === 'no_balance') {
+        markProviderHealth(effectiveProvider, verdict.state !== 'rejected', verdict.latency ?? 0, verdict.ok ? undefined : verdict.message);
+      }
     } catch (err: any) {
+      const verdict = interpretKeyHealth({ networkError: err?.message || 'Erreur réseau' });
       setPingResults((prev) => ({
         ...prev,
-        [record.id]: {
-          ok: false,
-          latency: 75,
-          message: err?.message || 'Erreur réseau',
-          checking: false,
-        },
+        [record.id]: { ok: false, message: verdict.message, state: verdict.state, checking: false },
       }));
     }
   };
@@ -1997,9 +2002,17 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                               <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400" />
                               {hasRealKey ? 'Validée & Active' : 'Passerelle Serveur Active'}
                             </span>
-                          ) : ping && !ping.ok ? (
+                          ) : ping && !ping.ok && (ping.state ?? 'rejected') === 'rejected' ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-300">
-                              <AlertCircle className="h-2.5 w-2.5 text-red-400" /> Clé Rejetée / Invalide
+                              <AlertCircle className="h-2.5 w-2.5 text-red-400" /> Clé refusée par le fournisseur
+                            </span>
+                          ) : ping && !ping.ok ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                              <AlertTriangle className="h-2.5 w-2.5 text-amber-400" />
+                              {ping.state === 'no_balance' ? 'Clé valide • solde insuffisant'
+                                : ping.state === 'masked' ? 'Clé masquée : à ressaisir'
+                                : ping.state === 'no_key' ? 'Aucune clé à tester'
+                                : 'Non testée (erreur serveur/réseau)'}
                             </span>
                           ) : hasRealKey ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
@@ -2085,7 +2098,9 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                               ? 'bg-cyan-500/10 text-cyan-300'
                               : ping.ok
                               ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
-                              : 'bg-red-500/10 text-red-300 border border-red-500/30'
+                              : (ping.state ?? 'rejected') === 'rejected'
+                              ? 'bg-red-500/10 text-red-300 border border-red-500/30'
+                              : 'bg-amber-500/10 text-amber-300 border border-amber-500/30'
                           }`}
                         >
                           <Activity className="h-3 w-3 shrink-0" />
@@ -2093,8 +2108,12 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                             {ping.checking
                               ? 'Test...'
                               : ping.ok
-                              ? `${ping.latency}ms • OK`
-                              : `${ping.latency || 20}ms • Rejetée`}
+                              ? `${ping.latency != null ? `${ping.latency}ms • ` : ''}OK`
+                              : (ping.state ?? 'rejected') === 'rejected'
+                              ? `${ping.latency != null ? `${ping.latency}ms • ` : ''}Rejetée`
+                              : ping.state === 'no_balance'
+                              ? 'Solde insuffisant'
+                              : 'Non testée'}
                           </span>
                         </div>
                       )}
@@ -2106,7 +2125,9 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                           ping?.ok
                             ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
                             : ping && !ping.ok
-                            ? 'border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                            ? (ping.state ?? 'rejected') === 'rejected'
+                              ? 'border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
                             : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
                         } disabled:opacity-50`}
                         title="Tester la validité de cette clé auprès du fournisseur"
@@ -2157,22 +2178,24 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
                   {/* Dedicated Full-Width Diagnostic Alert Banner (Prevents layout overflow) */}
                   {ping && !ping.ok && (
-                    <div className="w-full rounded-xl border border-red-500/30 bg-red-950/25 p-3 text-xs text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-in fade-in">
+                    <div className={`w-full rounded-xl border p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-in fade-in ${(ping.state ?? 'rejected') === 'rejected' ? 'border-red-500/30 bg-red-950/25 text-red-200' : 'border-amber-500/30 bg-amber-950/20 text-amber-200'}`}>
                       <div className="flex items-start gap-2.5 min-w-0">
-                        <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                        <AlertCircle className={`h-4 w-4 shrink-0 mt-0.5 ${(ping.state ?? 'rejected') === 'rejected' ? 'text-red-400' : 'text-amber-400'}`} />
                         <div className="min-w-0">
-                          <p className="font-semibold text-red-300 leading-snug break-words">
+                          <p className={`font-semibold leading-snug break-words ${(ping.state ?? 'rejected') === 'rejected' ? 'text-red-300' : 'text-amber-300'}`}>
                             {ping.message || 'La clé a été rejetée par le fournisseur.'}
                           </p>
-                          <p className="text-[11px] text-red-400/90 mt-0.5">
-                            {isServerCapable
+                          <p className="text-[11px] opacity-80 mt-0.5">
+                            {(ping.state ?? 'rejected') !== 'rejected'
+                              ? 'Votre clé n’est pas effacée ni désactivée : ce test n’a pas prouvé qu’elle est invalide, elle reste utilisée normalement pour vos appels.'
+                              : isServerCapable
                               ? 'Votre clé personnelle a expiré ou a été révoquée. Vous pouvez réactiver la passerelle serveur intégrée ($27.72) en 1 clic.'
                               : 'Vérifiez la clé sur la console officielle du fournisseur.'}
                           </p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        {isServerCapable && (
+                        {isServerCapable && (ping.state ?? 'rejected') === 'rejected' && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2204,7 +2227,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                         <span className="font-mono text-[11px] truncate">{ping.message}</span>
                       </div>
                       <span className="rounded bg-black/40 px-1.5 py-0.2 text-[10px] font-mono text-emerald-400 border border-emerald-500/20 shrink-0">
-                        {ping.latency || 45}ms
+                        {ping.latency != null ? `${ping.latency}ms` : ''}
                       </span>
                     </div>
                   )}

@@ -106,6 +106,7 @@ export {
 } from './server/security/ssrf';
 import { runGeminiTts, toTtsError } from './server/ai/tts';
 import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
+import { checkDeepSeekBalance, looksMaskedSecret, OPENROUTER_SUGGESTION, withHealthStatus } from './server/ai/keyHealth';
 import { generateImageChain, ImageChainError } from './server/ai/imageChain';
 import { tierOf } from './server/ai/freeTier';
 import {
@@ -331,10 +332,22 @@ app.get('/api/health/system', (req, res) => {
 
 // Provider Health Check Endpoint
 app.post('/api/health/provider', async (req, res) => {
-  const vaultKeys = await resolveRequestAccountKeys(req);
-  const { provider } = req.body;
-  const apiKey = req.body.apiKey || vaultKeys[provider === 'google' ? 'gemini' : provider];
+  // Toute réponse porte un `status` explicite (valid / invalid / no_balance / unreachable / server_error / no_key / masked_key) :
+  // le front ne doit jamais déduire « clé rejetée » d'une simple absence de réponse exploitable.
+  const sendJson = res.json.bind(res);
+  res.json = ((body: unknown) => sendJson(withHealthStatus(res.statusCode, body))) as typeof res.json;
   try {
+  // Dans le try : une erreur de lecture du coffre (hors secret absent/illisible) ne doit pas laisser la requête sans réponse.
+  const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
+  const { provider } = req.body || {};
+  const apiKey = req.body?.apiKey || vaultKeys[provider === 'google' ? 'gemini' : provider];
+  if (typeof apiKey === 'string' && looksMaskedSecret(apiKey)) {
+    return res.status(400).json({
+      ok: false,
+      status: 'masked_key',
+      error: 'La valeur enregistrée est un masque d’affichage (••••), pas une vraie clé : ressaisissez la clé dans le Coffre (ou réimportez une sauvegarde faite avant le masquage).',
+    });
+  }
     if (provider === 'gemini' || provider === 'google') {
       let key = isValidGeminiApiKey(apiKey) ? apiKey.trim() : undefined;
       let isServerKey = false;
@@ -559,6 +572,19 @@ app.post('/api/health/provider', async (req, res) => {
         const errData = await resp.json().catch(() => ({}));
         const msg = errData?.error?.message || errData?.message || 'Clé API DeepSeek invalide ou non autorisée';
         return res.json({ ok: false, error: msg, latency });
+      }
+
+      // `/models` répond OK même avec un solde nul : on lit le solde (gratuit) pour distinguer « valide mais à sec » de « valide ».
+      const bal = await checkDeepSeekBalance(providerApiBase('deepseek'), key, fetchT);
+      if (bal.status === 'no_balance') {
+        return res.json({
+          ok: false,
+          status: 'no_balance',
+          provider: 'deepseek',
+          latency,
+          suggestOpenRouter: true,
+          error: `Clé DeepSeek valide, mais solde insuffisant sur l’API DeepSeek directe (HTTP 402 Insufficient Balance) : elle est bien prise en compte, les appels échoueront tant qu’elle n’est pas rechargée. ${OPENROUTER_SUGGESTION}`,
+        });
       }
 
       return res.json({
@@ -871,7 +897,7 @@ app.post('/api/health/provider', async (req, res) => {
 
     return res.json({ ok: true, provider, timestamp: Date.now() });
   } catch (err: any) {
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, status: 'server_error', error: err?.message || 'Erreur interne du serveur' });
   }
 });
 

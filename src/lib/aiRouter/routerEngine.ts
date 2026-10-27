@@ -360,12 +360,19 @@ export class RouterEngine {
             if (dataStr === '[DONE]') continue;
             try {
               const parsed = JSON.parse(dataStr);
+              if (parsed && typeof parsed.error === 'string' && parsed.error) {
+                const streamErr: any = new Error(parsed.error);
+                streamErr.status = typeof parsed.status === 'number' ? parsed.status : 502;
+                if (parsed.code) streamErr.code = parsed.code;
+                throw streamErr;
+              }
               const piece = parsed.text || parsed.content || parsed.delta || '';
               if (piece) {
                 fullText += piece;
                 onChunk(piece);
               }
-            } catch {
+            } catch (parseOrStreamError) {
+              if ((parseOrStreamError as any)?.status || (parseOrStreamError as any)?.code) throw parseOrStreamError;
               // Raw chunk
               fullText += dataStr;
               onChunk(dataStr);
