@@ -8,7 +8,7 @@ import { dispatchText } from './orchestrator';
 import { tierOf } from './freeTier';
 import { assessRequest } from './policy';
 import { AiProviderError, type AiAdapterContext, type ProviderId } from './types';
-import { AGNES_FLASH, GEMINI_FLASH_LITE, GROQ_GPT_OSS_120B } from '../../src/lib/modelDefaults';
+import { AGNES_FLASH, DEEPSEEK_DIRECT_FLASH, GEMINI_FLASH_LITE, GROQ_GPT_OSS_120B } from '../../src/lib/modelDefaults';
 
 export const PROBE_MODELS: Partial<Record<ProviderId, string>> = {
   gemini: GEMINI_FLASH_LITE,
@@ -18,7 +18,7 @@ export const PROBE_MODELS: Partial<Record<ProviderId, string>> = {
   qwen: 'qwen3.8-flash',
   agnes: AGNES_FLASH,
   openai: 'gpt-4o-mini',
-  deepseek: 'deepseek-chat',
+  deepseek: DEEPSEEK_DIRECT_FLASH,
 };
 
 export interface ProbeResult {

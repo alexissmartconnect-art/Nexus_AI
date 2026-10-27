@@ -480,6 +480,7 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
   app.post('/api/stream/openrouter', legacyStream('openrouter'));
   app.post('/api/stream/groq', legacyStream('groq'));
   app.post('/api/stream/mistral', legacyStream('mistral'));
+  app.post('/api/stream/deepseek', legacyStream('deepseek'));
   app.post('/api/gemini/chat', legacyJson('gemini'));
   app.post('/api/openrouter/chat', legacyJson('openrouter'));
   app.post('/api/chat', legacyJson(null));

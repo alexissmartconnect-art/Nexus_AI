@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { modelsRequestFor, parseModelIds, isCatalogProvider, type CatalogProvider } from '../server/ai/liveCatalog';
 import { findSuccessor } from '../server/ai/modelSuccessor';
 import { VERIFIED_MODELS } from '../server/config/models';
-import { DEAD_MODEL_REDIRECTS, MODEL_DEFAULTS, TASK_CHAINS } from '../src/lib/modelDefaults';
+import { DEAD_MODEL_REDIRECTS, OPENROUTER_DEEPSEEK_FLASH, OPENROUTER_DEEPSEEK_PRO, OPENROUTER_KIMI, OPENROUTER_KIMI_LATEST, MODEL_DEFAULTS, TASK_CHAINS } from '../src/lib/modelDefaults';
 import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_FAST_MODEL, ANTHROPIC_OPUS_MODEL } from '../src/lib/anthropicModels';
 
 const ENV_KEYS: Record<CatalogProvider, string[]> = {
@@ -53,6 +53,10 @@ export function hardcodedModels(): Record<CatalogProvider, string[]> {
     openrouter: uniq([
       ...Object.values(V.openrouter.aliases),
       ...chain('openrouter'),
+      OPENROUTER_DEEPSEEK_FLASH,
+      OPENROUTER_DEEPSEEK_PRO,
+      OPENROUTER_KIMI,
+      OPENROUTER_KIMI_LATEST,
       ...redirectTargets(/^[a-z0-9-]+\/[a-z0-9.-]+$/i).filter((m) => !/^(groq|agnes)\//.test(m) && !/^openrouter\//.test(m)),
     ]).filter((m) => m.includes('/')),
   };

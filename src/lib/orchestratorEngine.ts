@@ -11,7 +11,7 @@ import {
   getChefFallbackModel,
   getStoredApiKeysFromStorage,
 } from './pricing';
-import { GROQ_GPT_OSS_120B, redirectDeadModel, stripRoutingPrefix } from './modelDefaults';
+import { DEEPSEEK_DIRECT_FLASH, GROQ_GPT_OSS_120B, normalizeDeepseekDirectModel, redirectDeadModel, stripRoutingPrefix } from './modelDefaults';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
 import { applyFreeFirstPolicy, FREE_OPENROUTER_MODEL, isFreeOpenRouterModel } from './freeModelPolicy';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
@@ -882,7 +882,7 @@ async function callDeepSeek(
   attachments?: Attachment[],
   signal?: AbortSignal
 ): Promise<OrchestratorResult> {
-  const cleanModel = model.replace(/^deepseek\//, '') || 'deepseek-chat';
+  const cleanModel = normalizeDeepseekDirectModel(model);
   const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
   const deepseekPayload = applyZeroRetentionToPayload('deepseek', `${providerApiBase('deepseek')}/chat/completions`, {
     model: cleanModel,
@@ -1590,6 +1590,8 @@ export async function executeOrchestratedChat(
           signal
         ),
     });
+    // Sans clé DeepSeek / 401 / 402 : la bascule vers DeepSeek via OpenRouter est faite côté serveur (orchestrateur)
+    // avec la clé OpenRouter du coffre ; la politique « gratuits d'abord » du client ne doit pas la filtrer.
   } else if (requestedProvider === 'qwen') {
     candidates.push({
       provider: 'qwen',
@@ -1903,11 +1905,11 @@ export async function executeOrchestratedChat(
   if (deepseekKey && requestedProvider !== 'deepseek' && !candidates.some((c) => c.provider === 'deepseek')) {
     candidates.push({
       provider: 'deepseek',
-      model: 'deepseek-chat',
+      model: DEEPSEEK_DIRECT_FLASH,
       key: deepseekKey,
       executor: () =>
         callDeepSeek(
-          'deepseek-chat',
+          DEEPSEEK_DIRECT_FLASH,
           messages,
           deepseekKey,
           systemInstruction,

@@ -1,9 +1,19 @@
+import { isOpenRouterReasoningFamily } from '../../../src/lib/modelDefaults';
 import { providerApiBase } from '../../config/providerUrls';
 import { openRouterPrivacyProvider, interpretOpenRouterPolicyError } from '../policy';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { callJson, contentToText, requireText } from './common';
 import { toOpenAiMessages } from './openaiCompat';
 import { extractOpenRouterWebSources, formatSourcesFooter, openRouterWebPlugin } from '../webSearch';
+
+/** Plancher de max_tokens pour les modèles à raisonnement (réflexion + réponse). Le coût réel reste borné par le plafond quotidien. */
+export const OPENROUTER_REASONING_MIN_TOKENS = 1024;
+
+/** `openrouter/vendeur/modèle` (id du catalogue de l'app) → `vendeur/modèle` ; `openrouter/free` et `openrouter/auto` restent tels quels. */
+export function toOpenRouterSlug(model: string): string {
+  const m = String(model ?? '').trim();
+  return /^openrouter\/.+\//i.test(m) ? m.replace(/^openrouter\//i, '') : m;
+}
 
 /**
  * Le filtre data_collection=deny + zdr=true est appliqué selon la DÉCISION serveur,
@@ -12,14 +22,22 @@ import { extractOpenRouterWebSources, formatSourcesFooter, openRouterWebPlugin }
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
   // `models` : repli côté serveur OpenRouter (3 max). Un identifiant inexistant fait échouer TOUT
   // l'appel (HTTP 400) : la liste doit venir du catalogue vivant (openrouterCatalog.ts).
-  const chain = req.fallbackModels?.length ? [req.model, ...req.fallbackModels.filter((m) => m !== req.model)].slice(0, 3) : null;
+  const model = toOpenRouterSlug(req.model);
+  const fallbacks = (req.fallbackModels ?? []).map(toOpenRouterSlug);
+  const chain = fallbacks.length ? [model, ...fallbacks.filter((m) => m !== model)].slice(0, 3) : null;
   const body: Record<string, unknown> = chain
     ? { models: chain, messages: toOpenAiMessages(req), stream: false }
-    : { model: req.model, messages: toOpenAiMessages(req), stream: false };
+    : { model, messages: toOpenAiMessages(req), stream: false };
+  // Kimi / DeepSeek V4 raisonnent : leurs jetons de réflexion sont décomptés DANS max_tokens. Sans réglage, une petite
+  // limite donne une réponse vide (finish_reason=length). On borne l'effort et on garantit un plancher de jetons.
+  const reasoning = isOpenRouterReasoningFamily(model);
+  if (reasoning) body.reasoning = { effort: 'low' };
   if (req.webSearch) body.plugins = openRouterWebPlugin();
   if (ctx.decision.zeroRetention) body.provider = openRouterPrivacyProvider();
   if (req.temperature !== undefined) body.temperature = req.temperature;
-  if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
+  if (req.maxOutputTokens !== undefined) {
+    body.max_tokens = reasoning ? Math.max(req.maxOutputTokens, OPENROUTER_REASONING_MIN_TOKENS) : req.maxOutputTokens;
+  }
 
   const { json, headers } = await callJson(ctx, {
     provider: 'openrouter',
