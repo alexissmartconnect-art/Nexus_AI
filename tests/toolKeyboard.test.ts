@@ -20,9 +20,10 @@ for (const tool of SYSTEM_TOOLS_CATALOG) {
 }
 
 test('combinaisons globales exactes et disposition logique', () => {
-  for (const [letter, kind] of [['o', 'hub'], ['r', 'radial'], ['t', 'theme']]) {
+  for (const [letter, kind] of [['o', 'hub'], ['t', 'theme']]) {
     assert.deepEqual(resolveGlobalToolShortcut(key(letter, { altKey: true })), { kind });
   }
+  assert.equal(resolveGlobalToolShortcut(key('r', { altKey: true })), undefined, 'la roue radiale n’existe plus');
   assert.deepEqual(resolveGlobalToolShortcut(key('k', { ctrlKey: true })), { kind: 'palette' });
   assert.deepEqual(resolveGlobalToolShortcut(key('k', { metaKey: true })), { kind: 'palette' });
   assert.equal(resolveGlobalToolShortcut(key('Dead', { altKey: true, code: 'KeyW' })), undefined);

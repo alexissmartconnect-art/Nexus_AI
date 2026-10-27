@@ -23,7 +23,6 @@ import { SubscriptionPaywall } from './components/SubscriptionPaywall';
 import { AdminSubscriptionModal } from './components/AdminSubscriptionModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
-import { RadialActionWheelModal } from './components/RadialActionWheelModal';
 import { UsageGuideChatModal } from './components/UsageGuideChatModal';
 import { NexusVoiceOrbScreen } from './components/NexusVoiceOrbScreen';
 import { AudioTranscriberModal } from './components/AudioTranscriberModal';
@@ -86,6 +85,7 @@ import {
   makeDefaultNote,
   ensureDefaultNote,
 } from './lib/workspaceSync';
+import { addTextToNotes, type AddToNotesOutcome } from './lib/chatShortcuts';
 import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
   Conversation,
@@ -125,7 +125,7 @@ import {
  * Chaque vue de studio (et ses dépendances lourdes : three, jspdf,
  * pptxgenjs, html2canvas, @google/genai…) quitte le chunk d'entrée pour
  * être téléchargée à la première ouverture de l'onglet. Le Hub (Alt + O),
- * la palette (Ctrl + K) et la roue (Alt + R) restent statiques : les
+ * la palette (Ctrl + K) restent statiques : les
  * raccourcis doivent répondre instantanément.
  * ------------------------------------------------------------------ */
 const OrchestratorView = React.lazy(() => import('./components/OrchestratorView').then((m) => ({ default: m.OrchestratorView })));
@@ -178,7 +178,6 @@ export default function App() {
   }, []);
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [isRadialWheelOpen, setIsRadialWheelOpen] = useState(false);
   const [isUsageGuideOpen, setIsUsageGuideOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -404,7 +403,6 @@ export default function App() {
     }
     if (rawTab === 'tools_hub' || rawTab === 'tools' || rawTab === 'hub') {
       setIsCommandPaletteOpen(false);
-      setIsRadialWheelOpen(false);
       setIsToolsHubOpen(true);
       return;
     }
@@ -432,15 +430,8 @@ export default function App() {
       setIsUsageGuideOpen(true);
       return;
     }
-    if (rawTab === 'radial_wheel' || rawTab === 'radial') {
-      setIsToolsHubOpen(false);
-      setIsCommandPaletteOpen(false);
-      setIsRadialWheelOpen(true);
-      return;
-    }
     if (rawTab === 'command_palette' || rawTab === 'palette') {
       setIsToolsHubOpen(false);
-      setIsRadialWheelOpen(false);
       setIsCommandPaletteOpen(true);
       return;
     }
@@ -480,7 +471,6 @@ export default function App() {
 
   const closeToolMenus = useCallback(() => {
     setIsCommandPaletteOpen(false);
-    setIsRadialWheelOpen(false);
     setIsToolsHubOpen(false);
   }, []);
   const catalogLauncher = useToolLauncher({
@@ -502,16 +492,10 @@ export default function App() {
         toggleTheme();
       } else if (shortcut.kind === 'palette') {
         setIsCommandPaletteOpen((prev) => !prev);
-        setIsRadialWheelOpen(false);
         setIsToolsHubOpen(false);
       } else if (shortcut.kind === 'hub') {
         setIsToolsHubOpen((prev) => !prev);
         setIsCommandPaletteOpen(false);
-        setIsRadialWheelOpen(false);
-      } else if (shortcut.kind === 'radial') {
-        setIsRadialWheelOpen((prev) => !prev);
-        setIsCommandPaletteOpen(false);
-        setIsToolsHubOpen(false);
       }
     };
 
@@ -519,12 +503,6 @@ export default function App() {
       console.log('%c✨ [Event] cockpit_open_command_palette reçu', 'color: #10b981;');
       closeToolMenus();
       setIsCommandPaletteOpen(true);
-    };
-
-    const handleOpenRadialWheelEvent = () => {
-      console.log('%c🎡 [Event] cockpit_open_radial_wheel reçu', 'color: #f59e0b;');
-      closeToolMenus();
-      setIsRadialWheelOpen(true);
     };
 
     const handleOpenToolsHubEvent = () => {
@@ -544,14 +522,12 @@ export default function App() {
 
     window.addEventListener('keydown', handleGlobalShortcuts, { capture: true });
     window.addEventListener('cockpit_open_command_palette', handleOpenCommandPaletteEvent);
-    window.addEventListener('cockpit_open_radial_wheel', handleOpenRadialWheelEvent);
     window.addEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
     window.addEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
 
     return () => {
       window.removeEventListener('keydown', handleGlobalShortcuts, { capture: true });
       window.removeEventListener('cockpit_open_command_palette', handleOpenCommandPaletteEvent);
-      window.removeEventListener('cockpit_open_radial_wheel', handleOpenRadialWheelEvent);
       window.removeEventListener('cockpit_open_tools_hub', handleOpenToolsHubEvent);
       window.removeEventListener('cockpit_navigate_tab', handleNavigateTabEvent);
     };
@@ -664,6 +640,8 @@ export default function App() {
 
   // Notes State : les notes d'un compte ne sont chargées qu'à la connexion (clés par utilisateur)
   const [notes, setNotes] = useState<NoteItem[]>(() => [makeDefaultNote()]);
+  const notesLiveRef = useRef<NoteItem[]>(notes);
+  notesLiveRef.current = notes;
 
   // Auth State & Cloud Sync Listener (Multi-Device & Release Persistence)
   useEffect(() => {
@@ -1363,6 +1341,29 @@ export default function App() {
     setPromptsNotesSubTab('notes');
   };
 
+  /** Chat : ajoute un texte aux notes (nouvelle note ou note choisie) SANS quitter la conversation. */
+  const handleAddToNotes = (target: { noteId?: string }, text: string): AddToNotesOutcome | undefined => {
+    const now = Date.now();
+    const outcome = addTextToNotes(notesLiveRef.current, text, target, {
+      now,
+      newId: `n_${now}`,
+      profileId: currentProfile.id,
+    });
+    notesLiveRef.current = outcome.notes;
+    setNotes(outcome.notes);
+    return outcome;
+  };
+
+  /** Ouvre l'onglet Notes avec la note demandée en première position (elle s'affiche d'emblée). */
+  const handleOpenNote = (noteId: string) => {
+    setNotes((prev) => {
+      const target = prev.find((n) => n.id === noteId);
+      return target ? [target, ...prev.filter((n) => n.id !== noteId)] : prev;
+    });
+    setPromptsNotesSubTab('notes');
+    setActiveTab('prompts_notes');
+  };
+
   /** Mini-agent : ajoute une note SANS changer d'onglet (l'utilisateur garde la main sur la conversation). */
   const handleAgentCreateNote = (title: string, content: string) => {
     const newNote: NoteItem = { id: `n_${Date.now()}`, title, content, updated: Date.now(), profileId: currentProfile.id };
@@ -1587,6 +1588,9 @@ export default function App() {
                 onOpenVault={() => handleNavigateTab('api_vault')}
                 onSaveNote={handleSendToNotes}
                 onAgentCreateNote={handleAgentCreateNote}
+                notes={notes}
+                onAddToNotes={handleAddToNotes}
+                onOpenNote={handleOpenNote}
                 onOpenPromptsNotes={() => handleNavigateTab('prompts_notes')}
                 onNavigateTab={handleNavigateTab}
                 injectedPrompt={injectedPrompt}
@@ -1599,7 +1603,6 @@ export default function App() {
                 userEmail={currentUser?.email || undefined}
                 onOpenOrb={() => handleNavigateTab('home')}
                 onOpenCommandPalette={() => { closeToolMenus(); setIsCommandPaletteOpen(true); }}
-                onOpenRadialWheel={() => { closeToolMenus(); setIsRadialWheelOpen(true); }}
               />
             )}
 
@@ -1870,19 +1873,6 @@ export default function App() {
         isAdmin={isAdmin}
       />
 
-      {/* Radial Wheel / Quick Shortcuts Modal */}
-      <RadialActionWheelModal
-        isOpen={isRadialWheelOpen}
-        onClose={() => setIsRadialWheelOpen(false)}
-        onNavigate={handleNavigateTab}
-        onOpenCommandPalette={() => { closeToolMenus(); setIsCommandPaletteOpen(true); }}
-        onOpenToolsHub={() => { closeToolMenus(); setIsToolsHubOpen(true); }}
-        onOpenJarvis={() => setIsJarvisVoiceOpen(true)}
-        onOpenTranscriber={() => setIsTranscriberOpen(true)}
-        onOpenKnowledge={() => setIsKnowledgeModalOpen(true)}
-        activeTab={activeTab}
-        isAdmin={isAdmin}
-      />
 
       {/* Legal Center Modal */}
       <LegalTermsModal

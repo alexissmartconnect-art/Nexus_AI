@@ -54,7 +54,6 @@ interface LaptekStudioTopBarProps {
   isVaultLocked: boolean;
   onToggleVaultLock: () => void;
   onOpenCommandPalette: () => void;
-  onOpenRadialMenu?: () => void;
   currentUser?: FirebaseUser | null;
   onOpenAuthModal?: () => void;
   onOpenSettings: () => void;

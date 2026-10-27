@@ -94,35 +94,27 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
   const prefs = useToolPreferences();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTheme, setSelectedTheme] = useState<ToolThemeId | 'all'>('all');
-  const [selectedFunction, setSelectedFunction] = useState<ToolFunctionId | 'all'>('all');
   const [focusedIndex, setFocusedIndex] = useState(0);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const groupMode = prefs.layout.groupMode;
-  const sortMode = prefs.layout.sortMode;
-  const density = prefs.layout.density;
-  const isCompact = density === 'compact';
+  // Affichage volontairement simple : une seule grille lisible, sans options de disposition.
+  const isCompact = false;
 
   /* ------------------------------- Filtrage ------------------------------ */
 
   const filteredTools = useMemo(() => {
-    return searchTools({
-      theme: groupMode === 'theme' ? selectedTheme : 'all',
-      function: groupMode === 'function' ? selectedFunction : 'all',
-      query: searchQuery,
-    });
-  }, [groupMode, selectedTheme, selectedFunction, searchQuery]);
+    const found = searchTools({ query: searchQuery });
+    if (searchQuery.trim()) return found; // la pertinence prime pendant une recherche
+    return found.slice().sort((a, b) => SYSTEM_TOOLS_CATALOG.indexOf(a) - SYSTEM_TOOLS_CATALOG.indexOf(b));
+  }, [searchQuery]);
 
-  const sections = useMemo(
-    () => buildToolSections(filteredTools, groupMode, sortMode as ToolSortMode, isDark),
-    [filteredTools, groupMode, sortMode, isDark]
-  );
+  const mainTools = useMemo(() => filteredTools.filter((tool) => !tool.advanced), [filteredTools]);
+  const advancedTools = useMemo(() => filteredTools.filter((tool) => tool.advanced), [filteredTools]);
 
   /** Liste plate (ordre d'affichage réel) pour la navigation clavier. */
-  const flatTools = useMemo(() => sections.flatMap((section) => section.tools), [sections]);
+  const flatTools = useMemo(() => [...mainTools, ...advancedTools], [mainTools, advancedTools]);
 
   /* ----------------------------- Raccourcis ----------------------------- */
 
@@ -177,7 +169,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
 
   useEffect(() => {
     setFocusedIndex(0);
-  }, [searchQuery, selectedTheme, selectedFunction, groupMode, sortMode]);
+  }, [searchQuery]);
 
   // Maintient l'outil focalisé visible pendant la navigation clavier
   useEffect(() => {
@@ -187,15 +179,11 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
     node?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [focusedIndex, flatTools]);
 
-  const themeCounts = useMemo(() => countToolsByTheme(), []);
-  const functionCounts = useMemo(() => countToolsByFunction(), []);
   const showFavorites = prefs.favorites.length > 0 && !searchQuery.trim();
   const showRecents = prefs.recents.length > 0 && !searchQuery.trim();
 
   const resetFilters = () => {
     setSearchQuery('');
-    setSelectedTheme('all');
-    setSelectedFunction('all');
     searchInputRef.current?.focus();
   };
 
@@ -381,130 +369,13 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                 </div>
                 <div>
                   <h2 className={`flex flex-wrap items-center gap-2 font-mono text-lg font-bold tracking-tight sm:text-xl ${surface.title}`}>
-                    <span>Hub des Outils &amp; Studios</span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest ${
-                        isDark ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300' : 'border-cyan-500/30 bg-cyan-50/80 text-cyan-700'
-                      }`}
-                    >
-                      {groupMode === 'theme' ? 'Disposition par thème' : 'Disposition par fonction'}
-                    </span>
+                    <span>Tous les outils</span>
                   </h2>
-                  <p className={`mt-0.5 text-xs ${surface.muted}`}>
-                    {SYSTEM_TOOLS_CATALOG.length} outils · {Object.keys(TOOL_THEMES).length} univers ·{' '}
-                    {SHORTCUT_TOOL_COUNT} raccourcis clavier. Lancez au clic, à la touche ou au clavier (↑ ↓ puis
-                    Entrée).
-                  </p>
+                  <p className={`mt-0.5 text-xs ${surface.muted}`}>Clique sur un outil pour l’ouvrir.</p>
                 </div>
               </div>
 
-              {/* Bascules de disposition */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div
-                  className={`flex rounded-xl border p-1 text-xs font-semibold ${
-                    isDark ? 'border-white/15 bg-black/50' : 'border-slate-300 bg-slate-100'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => prefs.updateLayout({ groupMode: 'theme' as ToolGroupModePref })}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                      groupMode === 'theme'
-                        ? 'bg-cyan-500 font-bold text-black shadow-md shadow-cyan-500/20'
-                        : `${surface.muted} hover:${surface.title}`
-                    }`}
-                    title="Regrouper les outils par univers thématique"
-                  >
-                    <Layers className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Par thème</span>
-                    <span className="sm:hidden">Thème</span>
-                    <span className="opacity-70">({THEME_ORDER.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => prefs.updateLayout({ groupMode: 'function' as ToolGroupModePref })}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                      groupMode === 'function'
-                        ? 'bg-violet-500 font-bold text-white shadow-md shadow-violet-500/20'
-                        : `${surface.muted} hover:${surface.title}`
-                    }`}
-                    title="Regrouper les outils par fonction opérationnelle"
-                  >
-                    <Wand2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Par fonction</span>
-                    <span className="sm:hidden">Fonction</span>
-                    <span className="opacity-70">({FUNCTION_ORDER.length})</span>
-                  </button>
-                </div>
-
-                {/* Tri */}
-                <div
-                  className={`flex items-center gap-1 rounded-xl border p-1 ${
-                    isDark ? 'border-white/15 bg-black/50' : 'border-slate-300 bg-slate-100'
-                  }`}
-                >
-                  {(
-                    [
-                      { id: 'catalog', icon: LayoutGrid, label: 'Ordre catalogue' },
-                      { id: 'alpha', icon: ArrowDownAZ, label: 'Ordre alphabétique' },
-                      { id: 'shortcut', icon: Keyboard, label: 'Ordre des raccourcis' },
-                    ] as { id: ToolSortModePref; icon: React.ComponentType<{ className?: string }>; label: string }[]
-                  ).map((option) => {
-                    const OptionIcon = option.icon;
-                    const selected = sortMode === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => prefs.updateLayout({ sortMode: option.id })}
-                        title={`Tri : ${option.label}`}
-                        aria-pressed={selected}
-                        className={`rounded-lg p-1.5 transition-all cursor-pointer ${
-                          selected
-                            ? isDark
-                              ? 'bg-white/15 text-white'
-                              : 'bg-white text-slate-900 shadow-xs'
-                            : `${surface.faint} hover:${surface.title}`
-                        }`}
-                      >
-                        <OptionIcon className="h-3.5 w-3.5" />
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Densité */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    prefs.updateLayout({ density: (isCompact ? 'confortable' : 'compact') as ToolDensityPref })
-                  }
-                  className={`rounded-xl border p-2 transition-all cursor-pointer ${
-                    isDark ? 'border-white/15 bg-black/50 text-zinc-300 hover:text-white' : 'border-slate-300 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                  title={isCompact ? 'Passer en densité confortable' : 'Passer en densité compacte (plus d\'outils visibles)'}
-                  aria-label="Basculer la densité d'affichage"
-                >
-                  {isCompact ? <LayoutGrid className="h-4 w-4" /> : <Rows3 className="h-4 w-4" />}
-                </button>
-
-                {/* Panneau raccourcis */}
-                <button
-                  type="button"
-                  onClick={() => prefs.updateLayout({ showShortcutsPanel: !prefs.layout.showShortcutsPanel })}
-                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
-                    prefs.layout.showShortcutsPanel
-                      ? 'border-amber-400/50 bg-amber-400/15 text-amber-500 dark:text-amber-300'
-                      : isDark
-                      ? 'border-white/15 bg-black/50 text-zinc-300 hover:text-white'
-                      : 'border-slate-300 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Afficher / masquer l'antisèche des raccourcis clavier"
-                >
-                  <Keyboard className="h-4 w-4" />
-                  <span className="hidden lg:inline">Raccourcis</span>
-                </button>
-
+              <div className="flex items-center gap-2">
                 <button
                   onClick={onClose}
                   className={`rounded-xl p-2 transition-colors cursor-pointer ${surface.muted} hover:${surface.title} ${
@@ -550,138 +421,8 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none lg:pb-0">
-                {groupMode === 'theme' ? (
-                  <>
-                    <button
-                      onClick={() => setSelectedTheme('all')}
-                      className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                        selectedTheme === 'all'
-                          ? isDark
-                            ? 'bg-white text-black'
-                            : 'bg-slate-900 text-white'
-                          : `${surface.chip} border hover:${surface.title}`
-                      }`}
-                    >
-                      Tous les univers ({SYSTEM_TOOLS_CATALOG.length})
-                    </button>
-                    {THEME_ORDER.map((themeId) => {
-                      const theme = TOOL_THEMES[themeId];
-                      const ThemeIcon = theme.icon;
-                      const selected = selectedTheme === themeId;
-                      return (
-                        <button
-                          key={themeId}
-                          onClick={() => setSelectedTheme(selected ? 'all' : themeId)}
-                          title={theme.tagline}
-                          className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                            selected
-                              ? `${isDark ? theme.bgClass : theme.lightBgClass} ${isDark ? theme.borderClass : theme.lightBorderClass} ${
-                                  isDark ? theme.accentColor : theme.lightAccentColor
-                                } font-bold shadow-sm`
-                              : `${surface.chip} hover:${surface.title}`
-                          }`}
-                        >
-                          <ThemeIcon className="h-3.5 w-3.5" />
-                          <span>{theme.shortLabel}</span>
-                          <span className="text-[10px] opacity-70">{themeCounts[themeId]}</span>
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => setSelectedFunction('all')}
-                      className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                        selectedFunction === 'all'
-                          ? isDark
-                            ? 'bg-white text-black'
-                            : 'bg-slate-900 text-white'
-                          : `${surface.chip} border hover:${surface.title}`
-                      }`}
-                    >
-                      Toutes les fonctions ({SYSTEM_TOOLS_CATALOG.length})
-                    </button>
-                    {FUNCTION_ORDER.map((funcId) => {
-                      const func = TOOL_FUNCTIONS[funcId];
-                      const selected = selectedFunction === funcId;
-                      return (
-                        <button
-                          key={funcId}
-                          onClick={() => setSelectedFunction(selected ? 'all' : funcId)}
-                          title={func.actionTagline}
-                          className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                            selected
-                              ? `${isDark ? func.bgClass : func.lightBgClass} ${isDark ? func.accentColor : func.lightAccentColor} font-bold shadow-sm`
-                              : `${surface.chip} hover:${surface.title}`
-                          }`}
-                        >
-                          <span>{func.label}</span>
-                          <span className="text-[10px] opacity-70">{functionCounts[funcId]}</span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
             </div>
           </div>
-
-          {/* ------------------------- ANTISÈCHE RACCOURCIS ------------------------- */}
-          <AnimatePresence initial={false}>
-            {prefs.layout.showShortcutsPanel && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className={`overflow-hidden border-b ${surface.divider} ${isDark ? 'bg-black/40' : 'bg-slate-50'}`}
-              >
-                <div className="grid gap-4 px-4 py-3 sm:px-6 lg:grid-cols-2">
-                  <div>
-                    <p className={`mb-2 font-mono text-[10px] font-bold uppercase tracking-widest ${surface.faint}`}>
-                      Raccourcis globaux
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {GLOBAL_SHORTCUTS.map((shortcut) => (
-                        <span
-                          key={shortcut.id}
-                          title={shortcut.description}
-                          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${surface.chip}`}
-                        >
-                          <ShortcutKey shortcut={shortcut.display} isDark={isDark} withModifier={false} />
-                          <span className={surface.muted}>{shortcut.label}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <p className={`mb-2 font-mono text-[10px] font-bold uppercase tracking-widest ${surface.faint}`}>
-                      Lancement direct des outils ({SHORTCUT_TOOL_COUNT})
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {SYSTEM_TOOLS_CATALOG.filter((tool) => tool.shortcut)
-                        .slice()
-                        .sort((a, b) => (a.shortcut || '').localeCompare(b.shortcut || ''))
-                        .map((tool) => (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            onClick={() => handleLaunchTool(tool)}
-                            title={`${tool.name} — ${tool.themeLabel}`}
-                            className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-all cursor-pointer ${surface.chip} hover:border-cyan-400/50`}
-                          >
-                            <ShortcutKey shortcut={tool.shortcut} isDark={isDark} />
-                            <span className={`max-w-[150px] truncate ${surface.muted}`}>{tool.badge}</span>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
 
           {/* ------------------------------ FAVORIS / RECENTS ------------------------------ */}
           {(showFavorites || showRecents) && (
@@ -756,9 +497,9 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
             {flatTools.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 text-center">
                 <Search className={`mb-3 h-10 w-10 animate-pulse ${surface.faint}`} />
-                <p className={`text-base font-semibold ${surface.text}`}>Aucun outil ne correspond à ces critères</p>
+                <p className={`text-base font-semibold ${surface.text}`}>Aucun outil ne correspond</p>
                 <p className={`mt-1 text-xs ${surface.muted}`}>
-                  Essayez un tag (« audio », « agent »), une capacité ou la touche d'un raccourci.
+                  Essaie un mot simple : « image », « audio », « note »…
                 </p>
                 <button
                   onClick={resetFilters}
@@ -768,45 +509,25 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                       : 'border-cyan-500/40 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
                   }`}
                 >
-                  Réinitialiser les filtres
+                  Effacer la recherche
                 </button>
               </div>
             ) : (
-              sections.map((section) => {
-                const SectionIcon = section.icon;
-                return (
-                  <section key={section.id} id={`tools-section-${section.id}`} className="scroll-mt-4">
-                    {/* En-tête de groupe thématique */}
-                    <div className={`mb-2.5 flex items-center gap-2.5 border-b pb-2 ${surface.divider}`}>
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
-                        style={{
-                          borderColor: `${section.hex}55`,
-                          backgroundColor: `${section.hex}1a`,
-                          color: section.hex,
-                        }}
-                      >
-                        <SectionIcon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <h3 className={`truncate font-mono text-sm font-bold ${surface.title}`}>{section.title}</h3>
-                        <p className={`truncate text-[11px] ${surface.muted}`}>{section.subtitle}</p>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
-                          isDark ? 'border-white/10 bg-white/5 text-zinc-300' : 'border-slate-200 bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {section.tools.length}
-                      </span>
-                    </div>
-
+              <>
+                <div className={gridClass}>
+                  {mainTools.map((tool) => renderCard(tool, flatTools.findIndex((t) => t.id === tool.id)))}
+                </div>
+                {advancedTools.length > 0 && (
+                  <section aria-label="Outils avancés" className="pt-2">
+                    <h3 className={`mb-2.5 border-b pb-2 text-sm font-semibold ${surface.divider} ${surface.muted}`}>
+                      Plus d’outils (avancés)
+                    </h3>
                     <div className={gridClass}>
-                      {section.tools.map((tool) => renderCard(tool, flatTools.findIndex((t) => t.id === tool.id)))}
+                      {advancedTools.map((tool) => renderCard(tool, flatTools.findIndex((t) => t.id === tool.id)))}
                     </div>
                   </section>
-                );
-              })
+                )}
+              </>
             )}
           </div>
 
@@ -819,14 +540,11 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className={`flex items-center gap-1.5 ${surface.text}`}>
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
-                {flatTools.length} outil{flatTools.length > 1 ? 's' : ''} affiché{flatTools.length > 1 ? 's' : ''} /{' '}
-                {SYSTEM_TOOLS_CATALOG.length}
+                {flatTools.length} outil{flatTools.length > 1 ? 's' : ''}
               </span>
               <span className="hidden items-center gap-1.5 sm:flex">
                 <Command className="h-3 w-3" />
-                <ShortcutKey shortcut="Ctrl + K" isDark={isDark} withModifier={false} /> palette
-                <ShortcutKey shortcut="Alt + O" isDark={isDark} withModifier={false} /> hub
-                <ShortcutKey shortcut="Alt + R" isDark={isDark} withModifier={false} /> roue
+                <ShortcutKey shortcut="Ctrl + K" isDark={isDark} withModifier={false} /> recherche rapide
               </span>
               {isAdmin && onOpenKnowledge && (
                 <button
@@ -856,7 +574,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                   }`}
                 >
                   <KeyRound className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Coffre Clés API</span>
+                  <span className="hidden sm:inline">Mes clés</span>
                 </button>
               )}
               {onOpenSettings && (
@@ -875,14 +593,6 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                   <span className="hidden sm:inline">Paramètres</span>
                 </button>
               )}
-              <button
-                onClick={resetFilters}
-                className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${surface.chip}`}
-                title="Réinitialiser la recherche et les filtres"
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Réinitialiser</span>
-              </button>
             </div>
           </div>
         </motion.div>

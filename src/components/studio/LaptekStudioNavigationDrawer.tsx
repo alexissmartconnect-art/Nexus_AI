@@ -426,10 +426,6 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
               Hub
             </span>
             <span className="flex items-center gap-1">
-              <ShortcutKey shortcut="Alt + R" isDark={isDark} withModifier={false} title="Roue radiale des studios" />
-              Roue
-            </span>
-            <span className="flex items-center gap-1">
               <ShortcutKey shortcut="Ctrl + K" isDark={isDark} withModifier={false} title="Palette de commandes" />
               Palette
             </span>
