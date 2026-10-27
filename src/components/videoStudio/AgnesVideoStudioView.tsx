@@ -386,7 +386,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
           {/* Mode Selector */}
           <div className={`rounded-2xl border p-4 sm:p-5 ${isDark ? 'border-white/10 bg-[#0e101a]' : 'border-slate-200 bg-white'} space-y-4`}>
             <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 block">
-              Mode de Génération Agnes Video 2.5
+              Mode de génération
             </label>
             <div className="grid grid-cols-3 gap-2">
               <button
