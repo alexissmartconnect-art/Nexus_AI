@@ -69,7 +69,19 @@ import {
   VolumeX,
   Radio,
   Headphones,
+  ClipboardPaste,
 } from 'lucide-react';
+import { MessageActions } from './chat/MessageActions';
+import {
+  addTextToNotes,
+  chatShortcutFromKeyEvent,
+  copyText,
+  insertTextAt,
+  noteTextFromMessage,
+  pasteFailureMessage,
+  readClipboardText,
+  type AddToNotesOutcome,
+} from '../lib/chatShortcuts';
 import { LaptekLogoIcon } from './LaptekLogoIcon';
 import { NexusHolographicOrb3D, NexusOrbState } from './NexusHolographicOrb3D';
 import { ParallaxCard } from './ParallaxCard';
@@ -84,6 +96,7 @@ import {
   ChatExecutionMode,
   ChatTeamMember,
   RequestTelemetry,
+  NoteItem,
 } from '../types';
 import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
@@ -161,6 +174,11 @@ interface OrchestratorViewProps {
   onSaveNote?: (title: string, content: string) => void;
   /** Mini-agent : crée une note sans changer d'onglet. */
   onAgentCreateNote?: (title: string, content: string) => void;
+  /** Notes du compte (sélecteur « Ajouter à… »). */
+  notes?: NoteItem[];
+  /** Ajoute un texte aux notes sans quitter le chat (nouvelle note ou note choisie). */
+  onAddToNotes?: (target: { noteId?: string }, text: string) => AddToNotesOutcome | undefined;
+  onOpenNote?: (noteId: string) => void;
   onOpenPromptsNotes?: () => void;
   onNavigateTab?: (tab: string) => void;
   injectedPrompt?: string;
@@ -187,6 +205,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   onOpenVault,
   onSaveNote,
   onAgentCreateNote,
+  notes,
+  onAddToNotes,
+  onOpenNote,
   onOpenPromptsNotes,
   onNavigateTab,
   injectedPrompt,
@@ -340,6 +361,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     type: isWebSearch ? 'search' : 'ai',
   });
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copyFailedIndex, setCopyFailedIndex] = useState<number | null>(null);
+  const [chatToast, setChatToast] = useState<{ text: string; kind: 'ok' | 'error'; noteId?: string } | null>(null);
+  const chatToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [systemPrompt, setSystemPrompt] = useState(
     currentConv?.systemPrompt ||
       'Tu es un assistant IA d’élite, précis, concis, bienveillant et expert en développement, analyse et rédaction. Réponds en français soigné.'
@@ -2130,13 +2154,6 @@ ${transcript}`,
   };
 
   // Message Actions
-  const handleSaveToNotes = (msg: Message) => {
-    if (!onSaveNote) return;
-    const title = `Extrait ${currentConv.title || 'Chat'} (${new Date().toLocaleDateString('fr-FR')})`;
-    const content = `> **Modèle:** ${msg.model || 'IA'}\n> **Date:** ${msg.time || ''}\n\n${msg.content}`;
-    onSaveNote(title, content);
-  };
-
   const handleEditUserMessage = (msg: Message) => {
     setInputMessage(msg.content);
   };
@@ -2161,12 +2178,97 @@ ${transcript}`,
   const [showExportModal, setShowExportModal] = useState(false);
   const [importStatusMessage, setImportStatusMessage] = useState<string | null>(null);
 
-  // Copy text helper
-  const handleCopy = (text: string, index: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIndex(index);
-    setTimeout(() => setCopiedIndex(null), 2000);
+  const showChatToast = (toast: { text: string; kind: 'ok' | 'error'; noteId?: string }) => {
+    if (chatToastTimer.current) clearTimeout(chatToastTimer.current);
+    setChatToast(toast);
+    chatToastTimer.current = setTimeout(() => setChatToast(null), toast.noteId ? 6000 : 3500);
   };
+
+  // Copier : API moderne, repli historique, message clair si tout échoue
+  const handleCopy = async (text: string, index: number) => {
+    const result = await copyText(text);
+    if (result.ok) {
+      setCopyFailedIndex(null);
+      setCopiedIndex(index);
+      setTimeout(() => setCopiedIndex((cur) => (cur === index ? null : cur)), 2000);
+    } else {
+      setCopiedIndex(null);
+      setCopyFailedIndex(index);
+      setTimeout(() => setCopyFailedIndex((cur) => (cur === index ? null : cur)), 3000);
+      showChatToast({ text: 'Copie impossible : sélectionne le texte et fais Ctrl+C.', kind: 'error' });
+    }
+  };
+
+  // Envoyer vers une note (nouvelle ou choisie) sans quitter le chat
+  const handleAddMessageToNote = (content: string, target: { noteId?: string }) => {
+    const text = noteTextFromMessage(content);
+    if (!text || !onAddToNotes) return;
+    const outcome = onAddToNotes(target, text);
+    if (!outcome) {
+      showChatToast({ text: "Impossible d'ajouter aux notes.", kind: 'error' });
+      return;
+    }
+    showChatToast({ text: 'Ajouté aux notes', kind: 'ok', noteId: outcome.noteId });
+  };
+
+  // Coller dans la saisie (au curseur), avec gestion de la permission
+  const handlePasteButton = async () => {
+    const result = await readClipboardText();
+    if (!('text' in result)) {
+      showChatToast({ text: pasteFailureMessage(result.reason), kind: 'error' });
+      textareaRef.current?.focus();
+      return;
+    }
+    const el = textareaRef.current;
+    const start = el ? el.selectionStart : inputMessage.length;
+    const end = el ? el.selectionEnd : inputMessage.length;
+    const next = insertTextAt(inputMessage, start, end, result.text);
+    setInputMessage(next.value);
+    requestAnimationFrame(() => {
+      const t = textareaRef.current;
+      if (t) {
+        t.focus();
+        t.setSelectionRange(next.caret, next.caret);
+      }
+    });
+  };
+
+  // Raccourcis clavier : Alt+Maj+C copie la dernière réponse, Alt+Maj+N l'envoie vers une nouvelle note,
+  // Alt+Maj+V colle dans la saisie. (Alt+lettre seule reste réservé aux outils.)
+  const chatShortcutRef = useRef<(kind: 'copy_last' | 'note_last' | 'paste') => void>(() => {});
+  chatShortcutRef.current = (kind) => {
+    if (kind === 'paste') {
+      void handlePasteButton();
+      return;
+    }
+    const msgs = currentConv?.messages || [];
+    let idx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'assistant' && msgs[i].content) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      showChatToast({ text: 'Aucune réponse à copier pour le moment.', kind: 'error' });
+      return;
+    }
+    if (kind === 'copy_last') void handleCopy(msgs[idx].content, idx);
+    else handleAddMessageToNote(msgs[idx].content, {});
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const kind = chatShortcutFromKeyEvent(e);
+      if (!kind) return;
+      e.preventDefault();
+      chatShortcutRef.current(kind);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (chatToastTimer.current) clearTimeout(chatToastTimer.current);
+    };
+  }, []);
 
   // Export current conversation to Markdown
   const handleExportMarkdown = () => {
@@ -4052,96 +4154,34 @@ ${transcript}`,
                     )}
                   </div>
 
-                  {/* Actions (Copy, Speech, Notes, Regenerate, Edit) */}
+                  {/* Raccourcis du message : icônes compactes, visibles sans survol */}
+                  {!isUser ? (
+                    <MessageActions
+                      copyState={copiedIndex === idx ? 'ok' : copyFailedIndex === idx ? 'failed' : 'idle'}
+                      onCopy={() => handleCopy(msg.content, idx)}
+                      notes={onAddToNotes ? notes : undefined}
+                      onAddToNote={onAddToNotes ? (target) => handleAddMessageToNote(msg.content, target) : undefined}
+                      isSpeaking={playingMessageId === msg.id}
+                      speakLabel={selectedVoice}
+                      onSpeak={() => handleSpeakMessage(msg.id, msg.content)}
+                      onPdf={() => generateMessagePDF(msg.content, msg.model || 'Assistant IA')}
+                      onTelemetry={() => {
+                        setInspectedMessage(msg);
+                        setIsAnonymityModalOpen(true);
+                      }}
+                      onRegenerate={() => handleRegenerate(idx)}
+                    />
+                  ) : (
                   <div className="flex items-center gap-1.5 px-1 pt-0.5">
-                    {!isUser ? (
-                      <>
-                        <button
-                          onClick={() => handleSpeakMessage(msg.id, msg.content)}
-                          className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
-                            playingMessageId === msg.id
-                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 shadow-sm animate-pulse'
-                              : 'text-zinc-400 hover:bg-white/5 hover:text-cyan-300'
-                          }`}
-                          title={`Écouter la réponse avec la voix Google Neural (${selectedVoice})`}
-                        >
-                          {playingMessageId === msg.id ? (
-                            <>
-                              <VolumeX className="h-3.5 w-3.5 text-cyan-400" />
-                              <span className="text-cyan-300">Stop ({selectedVoice})</span>
-                            </>
-                          ) : (
-                            <>
-                              <Volume2 className="h-3.5 w-3.5 text-cyan-400" />
-                              <span>Écouter ({selectedVoice})</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          onClick={() => handleCopy(msg.content, idx)}
-                          className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-zinc-200 transition-colors"
-                          title="Copier la réponse"
-                        >
-                          {copiedIndex === idx ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              <span className="text-emerald-400">Copié</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Copier</span>
-                            </>
-                          )}
-                        </button>
-                        {onSaveNote && (
-                          <button
-                            onClick={() => handleSaveToNotes(msg)}
-                            className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-violet-300 transition-colors"
-                            title="Sauvegarder dans vos Notes"
-                          >
-                            <FileText className="h-3.5 w-3.5 text-violet-400" />
-                            <span>Vers Notes</span>
-                          </button>
-                        )}
-                        <button
-                          onClick={() => generateMessagePDF(msg.content, msg.model || 'Assistant IA')}
-                          className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-cyan-300 transition-colors"
-                          title="Exporter cette réponse en PDF"
-                        >
-                          <FileDown className="h-3.5 w-3.5 text-cyan-400" />
-                          <span>PDF</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            setInspectedMessage(msg);
-                            setIsAnonymityModalOpen(true);
-                          }}
-                          className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-cyan-500/10 hover:text-cyan-300 transition-colors"
-                          title="Inspecter le bouclier d'anonymat et la télémétrie de cette réponse"
-                        >
-                          <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
-                          <span>Télémétrie</span>
-                        </button>
-                        <button
-                          onClick={() => handleRegenerate(idx)}
-                          className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-cyan-300 transition-colors"
-                          title="Régénérer cette réponse"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span>Régénérer</span>
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        onClick={() => handleEditUserMessage(msg)}
-                        className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-zinc-200 transition-colors"
-                        title="Modifier et réécrire ce message"
-                      >
-                        <span>✏️ Modifier</span>
-                      </button>
-                    )}
+                    <button
+                      onClick={() => handleEditUserMessage(msg)}
+                      className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-zinc-200 transition-colors"
+                      title="Modifier et réécrire ce message"
+                    >
+                      <span>✏️ Modifier</span>
+                    </button>
                   </div>
+                  )}
                 </div>
               </div>
             );
@@ -4607,6 +4647,36 @@ ${transcript}`,
             </React.Suspense>
           )}
 
+          {chatToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs shadow-lg ${
+                chatToast.kind === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-950/80 text-emerald-100'
+                  : 'border-rose-500/40 bg-rose-950/80 text-rose-100'
+              }`}
+              id="chatToast"
+            >
+              <span className="flex items-center gap-1.5">
+                {chatToast.kind === 'ok' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <AlertCircle className="h-3.5 w-3.5 text-rose-400" />}
+                {chatToast.text}
+              </span>
+              {chatToast.noteId && onOpenNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenNote(chatToast.noteId!);
+                    setChatToast(null);
+                  }}
+                  className="font-semibold text-emerald-300 underline underline-offset-2 hover:text-white"
+                >
+                  Ouvrir
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Main Input Capsule Bar */}
           <div className="flex items-end gap-1.5 sm:gap-2">
             <input
@@ -4645,6 +4715,20 @@ ${transcript}`,
                 className="w-full resize-none rounded-2xl border border-white/15 bg-black/40 px-3.5 py-2.5 text-[15px] sm:text-sm text-white placeholder-zinc-500 focus:border-violet-500 focus:outline-none transition-all leading-relaxed overflow-y-auto"
                 id="orchestratorTextarea"
               />
+
+              {/* Coller : discret, visible seulement quand la saisie est vide (aussi au toucher) */}
+              {inputMessage.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handlePasteButton}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-white/10 hover:text-zinc-200 active:scale-95 transition-colors"
+                  title="Coller le contenu du presse-papiers (Alt+Maj+V)"
+                  aria-label="Coller depuis le presse-papiers"
+                  id="pasteFromClipboardBtn"
+                >
+                  <ClipboardPaste className="h-4 w-4" />
+                </button>
+              )}
 
               {/* Quick resize & clear tools for long prompts */}
               {inputMessage.length > 120 && (

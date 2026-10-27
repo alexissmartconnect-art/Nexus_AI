@@ -86,6 +86,7 @@ import {
   makeDefaultNote,
   ensureDefaultNote,
 } from './lib/workspaceSync';
+import { addTextToNotes, type AddToNotesOutcome } from './lib/chatShortcuts';
 import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
   Conversation,
@@ -664,6 +665,8 @@ export default function App() {
 
   // Notes State : les notes d'un compte ne sont chargées qu'à la connexion (clés par utilisateur)
   const [notes, setNotes] = useState<NoteItem[]>(() => [makeDefaultNote()]);
+  const notesLiveRef = useRef<NoteItem[]>(notes);
+  notesLiveRef.current = notes;
 
   // Auth State & Cloud Sync Listener (Multi-Device & Release Persistence)
   useEffect(() => {
@@ -1363,6 +1366,29 @@ export default function App() {
     setPromptsNotesSubTab('notes');
   };
 
+  /** Chat : ajoute un texte aux notes (nouvelle note ou note choisie) SANS quitter la conversation. */
+  const handleAddToNotes = (target: { noteId?: string }, text: string): AddToNotesOutcome | undefined => {
+    const now = Date.now();
+    const outcome = addTextToNotes(notesLiveRef.current, text, target, {
+      now,
+      newId: `n_${now}`,
+      profileId: currentProfile.id,
+    });
+    notesLiveRef.current = outcome.notes;
+    setNotes(outcome.notes);
+    return outcome;
+  };
+
+  /** Ouvre l'onglet Notes avec la note demandée en première position (elle s'affiche d'emblée). */
+  const handleOpenNote = (noteId: string) => {
+    setNotes((prev) => {
+      const target = prev.find((n) => n.id === noteId);
+      return target ? [target, ...prev.filter((n) => n.id !== noteId)] : prev;
+    });
+    setPromptsNotesSubTab('notes');
+    setActiveTab('prompts_notes');
+  };
+
   /** Mini-agent : ajoute une note SANS changer d'onglet (l'utilisateur garde la main sur la conversation). */
   const handleAgentCreateNote = (title: string, content: string) => {
     const newNote: NoteItem = { id: `n_${Date.now()}`, title, content, updated: Date.now(), profileId: currentProfile.id };
@@ -1587,6 +1613,9 @@ export default function App() {
                 onOpenVault={() => handleNavigateTab('api_vault')}
                 onSaveNote={handleSendToNotes}
                 onAgentCreateNote={handleAgentCreateNote}
+                notes={notes}
+                onAddToNotes={handleAddToNotes}
+                onOpenNote={handleOpenNote}
                 onOpenPromptsNotes={() => handleNavigateTab('prompts_notes')}
                 onNavigateTab={handleNavigateTab}
                 injectedPrompt={injectedPrompt}
