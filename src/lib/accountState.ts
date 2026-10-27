@@ -101,6 +101,8 @@ export function isPlaceholderSecret(rawKey?: string): boolean {
   const trimmed = rawKey.trim();
   if (!trimmed) return true;
   if (trimmed.includes('serveur') || trimmed.includes('Intégré')) return true;
+  // Masque d'affichage (« sk-c••••4735 ») : jamais une vraie clé, ne doit jamais écraser une clé réelle.
+  if (/[\u2022\u25CF\u2026\u2217]/.test(trimmed) || /\*{3,}/.test(trimmed)) return true;
   return false;
 }
 

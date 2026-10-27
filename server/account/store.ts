@@ -60,6 +60,8 @@ function isPlaceholderKey(rawKey?: unknown): boolean {
   const trimmed = rawKey.trim();
   if (!trimmed) return true;
   if (trimmed.includes('serveur') || trimmed.includes('Intégré')) return true;
+  // Masque d'affichage (« sk-c••••4735 ») : jamais une vraie clé, ne doit pas écraser ni être envoyé à un fournisseur.
+  if (/[\u2022\u25CF\u2026\u2217]/.test(trimmed) || /\*{3,}/.test(trimmed)) return true;
   return false;
 }
 

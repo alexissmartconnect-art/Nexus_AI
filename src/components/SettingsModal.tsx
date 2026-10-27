@@ -1,3 +1,4 @@
+import { interpretKeyHealth } from '../lib/keyHealthClient';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -568,15 +569,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           workspaceId: providerRegions[providerId]?.workspaceId || undefined,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      const verdict = interpretKeyHealth({ httpStatus: res.status, data });
       setTestResults((prev) => ({
         ...prev,
         [providerId]: {
-          ok: Boolean(data.ok),
-          message: data.message || (data.ok ? 'Clé validée avec succès' : 'Échec de validation'),
-          latency: data.latency,
-          remainingCredits: data.remainingCredits,
-          error: data.error,
+          ok: verdict.ok,
+          message: verdict.ok
+            ? (data?.message || 'Clé validée avec succès')
+            : verdict.state === 'rejected' ? 'Clé refusée par le fournisseur'
+            : verdict.state === 'no_balance' ? 'Clé valide • solde insuffisant'
+            : 'Clé non testée',
+          latency: verdict.latency,
+          remainingCredits: data?.remainingCredits,
+          error: verdict.ok ? undefined : verdict.message,
           timestamp: Date.now(),
         },
       }));

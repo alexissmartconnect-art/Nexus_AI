@@ -221,6 +221,8 @@ export interface OrchestratorOutput {
   /** Palier réellement utilisé : 'free' (quota gratuit) ou 'paid' (dépense comptée au plafond). */
   tier: Tier;
   paidBudget?: { spentEur: number; capEur: number };
+  /** Information non bloquante : appel payant direct sur la clé personnelle choisie par l'utilisateur (montant estimé). */
+  costNotice?: string;
   privacy: { level: PrivacyAssessment['level']; zeroRetention: boolean; redacted: boolean; blocked: false };
   fallbacks: FallbackRecord[];
   quota: { quotaSource: QuotaSource; remaining?: number };
@@ -390,6 +392,18 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const triedNoted = new Set<string>();
   let paidRefusal: CostGuardError | null = null;
   let networkAttempts = 0;
+  // CHOIX EXPLICITE DE L'UTILISATEUR + SA PROPRE CLÉ : l'appel est facturé par SON fournisseur, il l'a demandé :
+  // il passe sans jeton (le montant estimé est seulement indiqué, `costNotice`). Seuls les replis automatiques
+  // (autre fournisseur de la cascade, clé serveur) restent soumis à l'alerte + plafonds.
+  const requestedModelId = input.model ? stripRoutingPrefix(redirectDeadModel(input.model), input.provider ?? inferProvider(redirectDeadModel(input.model))) : null;
+  const requestedProvider: ProviderId | null = input.provider ?? (input.model ? inferProvider(redirectDeadModel(input.model)) : null);
+  const derivedFromChoice = new Set<Candidate>();
+  const isUserChoiceOnOwnKey = (c: Candidate): boolean => {
+    if (!input.apiKeys?.[c.provider]) return false;
+    if (derivedFromChoice.has(c)) return true;
+    if (!requestedProvider || c.provider !== requestedProvider) return false;
+    return requestedModelId ? c.model === requestedModelId : true;
+  };
   const note = (c: Candidate, reason: string) => {
     fallbacks.push({ provider: c.provider, model: c.model, reason });
   };
@@ -404,6 +418,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     const banned = input.excludeCandidates?.some((b) => b.provider === target.provider && b.model === target.model);
     if (banned || candidates.some((x) => x.provider === target.provider && x.model === target.model)) return false;
     candidates.splice(candidates.indexOf(c) + 1, 0, target);
+    // DeepSeek demandé explicitement + clé OpenRouter personnelle : l'équivalent OpenRouter est ce que l'utilisateur veut.
+    if (isUserChoiceOnOwnKey(c) && input.apiKeys?.openrouter) derivedFromChoice.add(target);
     fallbacks.push({
       provider: c.provider,
       model: c.model,
@@ -482,24 +498,31 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     // 4f. CONFIRMATION PAYANTE (routes utilisateur) : estimation + jeton à usage unique + plafonds par utilisateur,
     // y compris avec une clé personnelle. Jamais de dépense sans cela.
     let costAuth: CostAuthorization | null = null;
+    let costNotice: string | undefined;
     const costGuard = deps.costGuard ?? sharedCostGuard();
     if (tier === 'paid' && input.requirePaidConfirmation) {
-      if (paidRefusal) {
-        note(c, 'Palier payant non confirmé : écarté.');
-        continue;
-      }
-      try {
-        estimatedEur = estimatedEur || estimateCallEur(c.model, promptChars, input.maxOutputTokens);
-        costAuth = await costGuard.authorizeEstimate(
-          input.subject,
-          { modelId: `text:${c.provider}/${c.model}`, label: c.model, eur: estimatedEur, kind: 'text' },
-          input.paidConfirmToken
-        );
-      } catch (e) {
-        if (!(e instanceof CostGuardError)) throw e;
-        paidRefusal = e;
-        note(c, e.message);
-        continue;
+      if (isUserChoiceOnOwnKey(c)) {
+        // Appel direct sur la clé personnelle du modèle choisi : jamais bloqué, simple information de coût.
+        const eur = estimatedEur || estimateCallEur(c.model, promptChars, input.maxOutputTokens);
+        costNotice = `Modèle payant sur votre propre clé ${c.provider} : coût estimé ≈ ${eur < 0.01 ? '< 0,01' : eur.toFixed(2).replace('.', ',')} € (facturé par ${c.provider}, pas par l'application).`;
+      } else {
+        if (paidRefusal) {
+          note(c, 'Palier payant non confirmé : écarté.');
+          continue;
+        }
+        try {
+          estimatedEur = estimatedEur || estimateCallEur(c.model, promptChars, input.maxOutputTokens);
+          costAuth = await costGuard.authorizeEstimate(
+            input.subject,
+            { modelId: `text:${c.provider}/${c.model}`, label: c.model, eur: estimatedEur, kind: 'text' },
+            input.paidConfirmToken
+          );
+        } catch (e) {
+          if (!(e instanceof CostGuardError)) throw e;
+          paidRefusal = e;
+          note(c, e.message);
+          continue;
+        }
       }
     }
     const releaseCost = async () => {
@@ -575,6 +598,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         usage: result.usage,
         costEur: price.costEur,
         tier,
+        ...(costNotice ? { costNotice } : {}),
         ...(tier === 'paid' ? { paidBudget: { spentEur: Number(paidBudget.spentToday().toFixed(5)), capEur: PaidBudgetGuard.capEur(env) } } : {}),
         privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: prepared.redacted, blocked: false },
         fallbacks,
@@ -630,7 +654,9 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         const successor = findSuccessor(req.model, live, { exclude: tried });
         if (successor) {
           // Inséré juste après le candidat courant : le successeur est essayé AVANT les autres fournisseurs.
-          candidates.splice(candidates.indexOf(c) + 1, 0, { provider: c.provider, model: successor.model });
+          const succ: Candidate = { provider: c.provider, model: successor.model };
+          if (isUserChoiceOnOwnKey(c)) derivedFromChoice.add(succ);
+          candidates.splice(candidates.indexOf(c) + 1, 0, succ);
           fallbacks.push({ provider: c.provider, model: req.model, reason: successorNotice(c.provider, req.model, successor) });
         }
       }
