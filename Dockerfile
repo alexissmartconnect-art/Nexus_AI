@@ -23,6 +23,13 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+# Outils système utilisés par le serveur (paquets Alpine vérifiés, mais l'image n'a pas pu être construite ici) :
+#  - python3 + numpy/Pillow + ffmpeg : moteur de rendu /api/python/* (aperçus et rendus vidéo) ;
+#  - yt-dlp : analyse de vidéos virales (optionnel : sans lui, la route répond proprement sans l'outil) ;
+#  - py3-requests / py3-psutil : diagnostic /api/python/status.
+# Sans eux, ces fonctions renvoient « non prêt » mais l'application démarre normalement.
+RUN apk add --no-cache python3 py3-numpy py3-pillow py3-requests py3-psutil ffmpeg yt-dlp
+
 # Copie des fichiers nécessaires au runtime
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules

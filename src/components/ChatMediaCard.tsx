@@ -15,6 +15,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { MessageMediaItem } from '../types';
+import { fetchSignedProxyUrl } from '../lib/imageProxy';
 
 interface ChatMediaCardProps {
   media: MessageMediaItem;
@@ -55,11 +56,13 @@ export const ChatMediaCard: React.FC<ChatMediaCardProps> = ({
   const isVideo = media.type === 'video';
 
   const handleImageError = () => {
-    // If not tried proxy yet, try server proxy
+    // Première erreur : on demande au serveur une URL de proxy signée (le lien d'origine, ou un proxyUrl expiré, a échoué)
     if (!hasTriedProxy && !media.url.startsWith('data:')) {
       setHasTriedProxy(true);
-      const proxied = `/api/media/image-proxy?url=${encodeURIComponent(media.url)}`;
-      setCurrentSrc(proxied);
+      void fetchSignedProxyUrl(media.url).then((proxied) => {
+        if (proxied) setCurrentSrc(proxied);
+        else { setIsLoading(false); setHasError(true); }
+      });
       return;
     }
     // If proxy also failed or data url
@@ -71,8 +74,10 @@ export const ChatMediaCard: React.FC<ChatMediaCardProps> = ({
     setIsLoading(true);
     setHasError(false);
     const retryBuster = `${media.url}${media.url.includes('?') ? '&' : '?'}t=${Date.now()}`;
-    const retryProxy = `/api/media/image-proxy?url=${encodeURIComponent(retryBuster)}`;
-    setCurrentSrc(retryProxy);
+    void fetchSignedProxyUrl(retryBuster).then((retryProxy) => {
+      if (retryProxy) setCurrentSrc(retryProxy);
+      else { setIsLoading(false); setHasError(true); }
+    });
   };
 
   const handleCopyUrl = () => {

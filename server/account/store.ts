@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
-import { getVerifiedUid, idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth.ts';
+import { getVerifiedClaims, getVerifiedUid, hasRecentSignIn, idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth.ts';
 import { isProductionMode } from '../runtime/mode.ts';
 
 export interface StoredApiKeyItem {
@@ -65,16 +65,33 @@ function isPlaceholderKey(rawKey?: unknown): boolean {
   return false;
 }
 
+/** Métadonnées de masquage ajoutées aux réponses GET : jamais enregistrées dans le coffre. */
+const MASK_META_FIELDS = ['hasKey', 'keyHint', 'masked'] as const;
+
+/**
+ * Une valeur de clé qui ressemble à un masque d'affichage (« •••• », « …a1b2 », « ****1234 »)
+ * n'est JAMAIS une vraie clé : elle ne doit jamais écraser la clé enregistrée.
+ */
+export function looksMaskedKey(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (!v) return false;
+  return /[\u2022\u25CF\u2026]/.test(v) || /\*{3,}/.test(v);
+}
+
 function sanitizeKeyItem(raw: StoredApiKeyItem): StoredApiKeyItem {
   const provider = normalizeProvider(raw.provider, raw.id);
   const id = OFFICIAL_PROVIDERS.has(provider) ? `k_${provider}` : String(raw.id || `k_${Date.now()}`);
-  const key = isPlaceholderKey(raw.key) ? '' : String(raw.key).trim();
-  return {
-    ...raw,
-    id,
-    provider,
-    key,
-  };
+  const key = isPlaceholderKey(raw.key) || looksMaskedKey(raw.key) ? '' : String(raw.key).trim();
+  const clean: StoredApiKeyItem = { ...raw, id, provider, key };
+  // Le client renvoie l'indicateur « clé présente côté serveur » : il se traduit par « ne touche pas à cette clé ».
+  for (const f of MASK_META_FIELDS) delete (clean as Record<string, unknown>)[f];
+  return clean;
+}
+
+/** Vrai quand le client signale « clé inchangée, présente côté serveur » (réponse masquée renvoyée telle quelle). */
+function isKeepMarker(raw: StoredApiKeyItem): boolean {
+  return (raw as Record<string, unknown>).hasKey === true && (isPlaceholderKey(raw.key) || looksMaskedKey(raw.key));
 }
 
 export function mergeStoredApiKeys(
@@ -84,10 +101,21 @@ export function mergeStoredApiKeys(
 ): StoredApiKeyItem[] {
   if (replaceKeys) {
     const map = new Map<string, StoredApiKeyItem>();
+    const previousBySlot = new Map<string, StoredApiKeyItem>();
+    for (const raw of existing || []) {
+      if (!raw || typeof raw !== 'object') continue;
+      const prev = sanitizeKeyItem(raw);
+      previousBySlot.set(OFFICIAL_PROVIDERS.has(prev.provider) ? `prov:${prev.provider}` : `id:${prev.id}`, prev);
+    }
     for (const raw of incoming || []) {
       if (!raw || typeof raw !== 'object') continue;
-      const item = sanitizeKeyItem(raw);
+      let item = sanitizeKeyItem(raw);
       const slot = OFFICIAL_PROVIDERS.has(item.provider) ? `prov:${item.provider}` : `id:${item.id}`;
+      // Version masquée renvoyée par le client : la clé enregistrée est conservée, jamais effacée ni remplacée par le masque.
+      if (isKeepMarker(raw) && !item.key) {
+        const prev = previousBySlot.get(slot);
+        if (prev?.key) item = { ...item, key: prev.key };
+      }
       const prev = map.get(slot);
       if (!prev || item.key || !prev.key) {
         map.set(slot, item);
@@ -433,16 +461,33 @@ export function saveAccountState(
     apiKeys?: StoredApiKeyItem[];
     settings?: Record<string, unknown>;
     replaceKeys?: boolean;
+    /** Secrets de réglages à effacer explicitement (une chaîne vide seule ne les efface pas : elle peut venir d'une copie masquée). */
+    clearSecretSettings?: string[];
   }
 ): AccountVaultRecord {
   const current = getAccountState(uid);
   const nextKeys = Array.isArray(input.apiKeys)
     ? mergeStoredApiKeys(current.apiKeys, input.apiKeys, Boolean(input.replaceKeys))
     : current.apiKeys;
-  const nextSettings =
-    input.settings && typeof input.settings === 'object'
-      ? { ...current.settings, ...input.settings, updatedAt: Date.now() }
-      : current.settings;
+  let nextSettings: Record<string, unknown> = current.settings;
+  if (input.settings && typeof input.settings === 'object') {
+    const incoming: Record<string, unknown> = { ...input.settings };
+    delete incoming.secretHints;
+    const toClear = new Set((input.clearSecretSettings || []).filter((k) => (SECRET_SETTING_KEYS as readonly string[]).includes(k)));
+    for (const k of SECRET_SETTING_KEYS) {
+      const v = incoming[k];
+      if (toClear.has(k)) {
+        incoming[k] = '';
+      } else if (typeof v !== 'string' || !v.trim() || looksMaskedKey(v)) {
+        // Vide, masque ou absent : le secret déjà enregistré est conservé.
+        delete incoming[k];
+      }
+    }
+    nextSettings = { ...current.settings, ...incoming, updatedAt: Date.now() };
+  } else if (input.clearSecretSettings?.length) {
+    nextSettings = { ...current.settings };
+    for (const k of input.clearSecretSettings) if ((SECRET_SETTING_KEYS as readonly string[]).includes(k)) nextSettings[k] = '';
+  }
 
   const updated: AccountVaultRecord = {
     uid,
@@ -534,6 +579,65 @@ export function sendVaultError(res: Response, err: unknown): void {
   });
 }
 
+/** Réglages qui contiennent un secret (jamais renvoyés en clair par défaut). */
+export const SECRET_SETTING_KEYS = ['cloudflareApiToken', 'falApiKey'] as const;
+
+/** Indice d'affichage d'un secret : 4 derniers caractères seulement si la clé est assez longue pour que ce soit anodin. */
+export function secretHint(secret: string): string {
+  const s = secret.trim();
+  return s.length >= 16 ? `…${s.slice(-4)}` : '••••';
+}
+
+/** Copie sans aucune clé en clair : `key` vide, `hasKey` et `keyHint` à la place. */
+export function maskStoredApiKeys(items: StoredApiKeyItem[]): StoredApiKeyItem[] {
+  return (items || []).map((item) => {
+    const present = !isPlaceholderKey(item.key);
+    return { ...item, key: '', hasKey: present, keyHint: present ? secretHint(item.key) : '', masked: true };
+  });
+}
+
+/** Réglages sans secret : les champs secrets sont retirés (le client garde sa copie locale) et résumés dans `secretHints`. */
+export function maskAccountSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(settings || {}) };
+  const hints: Record<string, string> = {};
+  for (const k of SECRET_SETTING_KEYS) {
+    const v = out[k];
+    if (typeof v === 'string' && v.trim()) hints[k] = secretHint(v);
+    delete out[k];
+  }
+  if (Object.keys(hints).length) out.secretHints = hints;
+  else delete out.secretHints;
+  return out;
+}
+
+/** Enregistrement prêt à être renvoyé au navigateur : aucun secret en clair. */
+export function maskAccountRecord(record: AccountVaultRecord): AccountVaultRecord {
+  return { ...record, apiKeys: maskStoredApiKeys(record.apiKeys), settings: maskAccountSettings(record.settings) };
+}
+
+/** Durée pendant laquelle une connexion toute neuve peut relire ses clés (restauration sur un nouvel appareil). */
+export const REVEAL_MAX_AGE_SEC = 300;
+
+function wantsReveal(req: Request): boolean {
+  const q = (req.query as Record<string, unknown> | undefined)?.reveal;
+  return q === '1' || q === 'true' || q === 'keys';
+}
+
+function accountPayload(record: AccountVaultRecord, reveal: boolean, revealRequested = false) {
+  const shown = reveal ? record : maskAccountRecord(record);
+  return {
+    ok: true,
+    uid: shown.uid,
+    updatedAt: shown.updatedAt,
+    apiKeys: shown.apiKeys,
+    settings: shown.settings,
+    state: shown,
+    masked: !reveal,
+    // Lecture en clair demandée mais refusée (connexion trop ancienne) : le client doit demander une ré-authentification.
+    ...(revealRequested && !reveal ? { revealDenied: 'reauth_required' as const, revealMaxAgeSec: REVEAL_MAX_AGE_SEC } : {}),
+  };
+}
+
 export function registerAccountRoutes(app: Express): void {
   app.get('/api/account/state', async (req: Request, res: Response) => {
     const uid = await resolveAuthenticatedUid(req);
@@ -548,14 +652,12 @@ export function registerAccountRoutes(app: Express): void {
       sendVaultError(res, err);
       return;
     }
-    res.json({
-      ok: true,
-      uid: state.uid,
-      updatedAt: state.updatedAt,
-      apiKeys: state.apiKeys,
-      settings: state.settings,
-      state,
-    });
+    // Clés masquées par défaut. Lecture en clair uniquement pour une connexion de moins de 5 min
+    // (nouvel appareil : le client restaure alors ses clés) ; un jeton volé plus tard ne révèle rien.
+    const revealRequested = wantsReveal(req);
+    const reveal = revealRequested && hasRecentSignIn(getVerifiedClaims(req), REVEAL_MAX_AGE_SEC);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(accountPayload(state, reveal, revealRequested));
   });
 
   const handleSave = async (req: Request, res: Response) => {
@@ -571,22 +673,20 @@ export function registerAccountRoutes(app: Express): void {
         ? (body.settings as Record<string, unknown>)
         : undefined;
     const replaceKeys = Boolean(body.replaceKeys);
+    const clearSecretSettings = Array.isArray(body.clearSecretSettings)
+      ? (body.clearSecretSettings as unknown[]).filter((k): k is string => typeof k === 'string').slice(0, 10)
+      : undefined;
 
     let updated: AccountVaultRecord;
     try {
-      updated = saveAccountState(uid, { apiKeys, settings, replaceKeys });
+      updated = saveAccountState(uid, { apiKeys, settings, replaceKeys, clearSecretSettings });
     } catch (err) {
       sendVaultError(res, err);
       return;
     }
-    res.json({
-      ok: true,
-      uid: updated.uid,
-      updatedAt: updated.updatedAt,
-      apiKeys: updated.apiKeys,
-      settings: updated.settings,
-      state: updated,
-    });
+    // La réponse d'écriture ne renvoie jamais les clés en clair.
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(accountPayload(updated, false));
   };
 
   app.put('/api/account/state', handleSave);

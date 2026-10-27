@@ -116,7 +116,10 @@ describe('coffre : A/B et IDOR via HTTP', () => {
 
       const own = (await (await json(`${url}/api/account/state`, A, {}, 'GET')).json()) as { uid: string; apiKeys: Array<{ key: string }> };
       assert.equal(own.uid, 'uid-A');
-      assert.equal(own.apiKeys[0].key, KEY_A);
+      // La clé n'est jamais renvoyée en clair : masquée + indicateur de présence.
+      assert.equal(own.apiKeys[0].key, '');
+      assert.equal((own.apiKeys[0] as { hasKey?: boolean }).hasKey, true);
+      assert.equal(accountStore.getAccountApiKeysMap('uid-A').openrouter, KEY_A, 'le coffre garde la vraie clé');
 
       // B tente toutes les voies d'usurpation d'uid.
       const attempts: Array<[string, Record<string, string>]> = [

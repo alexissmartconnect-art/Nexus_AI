@@ -343,6 +343,24 @@ export function getVerifiedUid(req?: Request): string | null {
   return claims?.sub ? String(claims.sub) : null;
 }
 
+/** Claims (signature vérifiée) du compte de la requête, ou null. Jamais issus du body/query/en-têtes libres. */
+export function getVerifiedClaims(req?: Request): FirebaseClaims | null {
+  if (!req) return null;
+  return (req as unknown as Record<symbol, FirebaseClaims | undefined>)[VERIFIED_USER] ?? null;
+}
+
+/**
+ * Connexion récente ? `auth_time` = instant de la dernière authentification réelle (pas du renouvellement du jeton).
+ * Sert à réserver les opérations les plus sensibles (relire des clés en clair) à une session qui vient de s'ouvrir.
+ */
+export function hasRecentSignIn(claims: FirebaseClaims | null, maxAgeSec = 300, nowMs = Date.now()): boolean {
+  if (!claims) return false;
+  const authTime = Number(claims.auth_time);
+  if (!Number.isFinite(authTime) || authTime <= 0) return false;
+  const nowSec = Math.floor(nowMs / 1000);
+  return authTime <= nowSec + 30 && nowSec - authTime <= maxAgeSec;
+}
+
 /**
  * Middleware à monter AVANT les routes : c'est le seul endroit qui fait le
  * travail asynchrone (vérification de signature). Les helpers sync
@@ -449,6 +467,7 @@ export function isPublicApiPath(path: string): boolean {
   return (
     p === '/api/account/state' ||
     p === '/api/health' ||
+    // GET seul, protégé par une signature HMAC expirante ; le POST /sign reste derrière la barrière d'identité.
     p === '/api/media/image-proxy' ||
     p.startsWith('/api/webhook') ||
     p.startsWith('/api/agent/cockpit/webhook')

@@ -1,5 +1,5 @@
 import { interpretKeyHealth } from '../lib/keyHealthClient';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   KeyRound,
@@ -377,6 +377,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const s = loadLocalAccountSettings(currentUser?.uid);
     return s.falApiKey || '';
   });
+  // Secrets de réglages déjà présents à l'ouverture : les vider explicitement doit aussi les effacer côté serveur
+  // (une valeur vide seule ne les efface pas, elle peut venir d'un appareil qui ne les a jamais vus).
+  const initialSecretSettingsRef = useRef({ cloudflareApiToken: cloudflareApiToken.trim(), falApiKey: falApiKey.trim() });
   const [accountSettingsSaved, setAccountSettingsSaved] = useState(false);
   const [providerRegions, setProviderRegions] = useState<ProviderRegionsState>(() =>
     loadLocalAccountSettings(currentUser?.uid).providerRegions || {}
@@ -648,7 +651,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       falApiKey: cleanKeyInput(falApiKey),
     });
     if (currentUser?.uid) {
-      void syncAccountStateToServer(currentUser.uid, { settings: updated });
+      const clearSecretSettings = (['cloudflareApiToken', 'falApiKey'] as const).filter(
+        (k) => initialSecretSettingsRef.current[k] && !String(updated[k] || '').trim()
+      );
+      void syncAccountStateToServer(currentUser.uid, {
+        settings: updated,
+        ...(clearSecretSettings.length ? { clearSecretSettings } : {}),
+      });
+      initialSecretSettingsRef.current = {
+        cloudflareApiToken: String(updated.cloudflareApiToken || '').trim(),
+        falApiKey: String(updated.falApiKey || '').trim(),
+      };
     }
     window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: updated }));
     setAccountSettingsSaved(true);

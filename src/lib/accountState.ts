@@ -46,6 +46,8 @@ export interface UserAccountSettings {
   cloudflareAccountId?: string;
   cloudflareApiToken?: string;
   falApiKey?: string;
+  /** Renvoyé par le serveur à la place des secrets de réglages (indice d'affichage seulement). */
+  secretHints?: Partial<Record<'cloudflareApiToken' | 'falApiKey', string>>;
   mainInternModel?: string;
   /** Appliquer mes méthodes actives dans le chat (désactivé par défaut). */
   aiSkillsInChat?: boolean;
@@ -120,13 +122,23 @@ export function sanitizeApiKeyRecord(record: ApiKeyRecord): ApiKeyRecord {
   const provider = normalizeProviderId(record.provider, record.id);
   const canonicalId = isOfficialProvider(provider) ? `k_${provider}` : record.id || `k_${Date.now()}`;
   const cleanKey = isPlaceholderSecret(record.key) ? '' : record.key.trim();
+  const base: ApiKeyRecord = { ...record, id: canonicalId, provider, key: cleanKey };
+  // Une vraie clé présente localement rend les métadonnées de masquage du serveur sans objet.
+  if (cleanKey) {
+    delete base.hasKey;
+    delete base.keyHint;
+    delete base.masked;
+  }
+  return base;
+}
 
-  return {
-    ...record,
-    id: canonicalId,
-    provider,
-    key: cleanKey,
-  };
+/** Retire les métadonnées « clé masquée par le serveur » (édition explicite par l'utilisateur, écriture Firestore). */
+export function stripKeyMaskMeta<T extends Partial<ApiKeyRecord>>(record: T): T {
+  const copy = { ...record };
+  delete copy.hasKey;
+  delete copy.keyHint;
+  delete copy.masked;
+  return copy;
 }
 
 /**
@@ -165,13 +177,14 @@ export function normalizeAndMergeApiKeys(
           const hasNewSecret = Boolean(sanitized.key.trim());
           const hasExistingSecret = Boolean(existing.key.trim());
           if (hasNewSecret) {
-            officialMap.set(sanitized.provider, {
+            // Une vraie clé arrive : les métadonnées de masque de l'ancien enregistrement n'ont plus lieu d'être.
+            officialMap.set(sanitized.provider, stripKeyMaskMeta({
               ...existing,
               ...sanitized,
               id: `k_${sanitized.provider}`,
               provider: sanitized.provider,
               key: sanitized.key.trim(),
-            });
+            }));
           } else if (!hasExistingSecret) {
             officialMap.set(sanitized.provider, {
               ...existing,
@@ -188,11 +201,8 @@ export function normalizeAndMergeApiKeys(
           customMap.set(sanitized.id, sanitized);
         } else {
           const nextKey = sanitized.key.trim() || existing.key.trim();
-          customMap.set(sanitized.id, {
-            ...existing,
-            ...sanitized,
-            key: nextKey,
-          });
+          const mergedCustom = { ...existing, ...sanitized, key: nextKey };
+          customMap.set(sanitized.id, nextKey ? stripKeyMaskMeta(mergedCustom) : mergedCustom);
         }
       }
     }
@@ -221,7 +231,8 @@ export function upsertApiKeyRecord(
   currentKeys: ApiKeyRecord[],
   record: ApiKeyRecord
 ): ApiKeyRecord[] {
-  const sanitized = sanitizeApiKeyRecord(record);
+  // Édition explicite : si l'utilisateur vide la clé, ce n'est PAS « conserver la clé masquée du serveur ».
+  const sanitized = sanitizeApiKeyRecord(stripKeyMaskMeta(record));
   const normalizedList = normalizeAndMergeApiKeys([], currentKeys);
 
   if (isOfficialProvider(sanitized.provider)) {
@@ -229,12 +240,12 @@ export function upsertApiKeyRecord(
     const updated = normalizedList.map((item) => {
       if (normalizeProviderId(item.provider, item.id) === sanitized.provider) {
         matched = true;
-        return {
+        return stripKeyMaskMeta({
           ...item,
           ...sanitized,
           id: `k_${sanitized.provider}`,
           provider: sanitized.provider,
-        };
+        });
       }
       return item;
     });
@@ -247,7 +258,7 @@ export function upsertApiKeyRecord(
   const idx = normalizedList.findIndex((item) => item.id === sanitized.id);
   if (idx > -1) {
     const copy = [...normalizedList];
-    copy[idx] = { ...copy[idx], ...sanitized };
+    copy[idx] = stripKeyMaskMeta({ ...copy[idx], ...sanitized });
     return copy;
   }
   return [...normalizedList, sanitized];
@@ -603,6 +614,73 @@ export interface ServerAccountStateResponse {
   updatedAt: number;
   apiKeys: ApiKeyRecord[];
   settings: UserAccountSettings;
+  /** Vrai quand le serveur a masqué les clés (`key` vide + `hasKey`/`keyHint`). */
+  masked?: boolean;
+  /** Lecture en clair demandée mais refusée : la connexion date de plus de 5 min (ré-authentification requise). */
+  revealDenied?: 'reauth_required';
+  revealMaxAgeSec?: number;
+}
+
+/** Clé connue du seul serveur (coffre) : `key` vide mais `hasKey` posé par le serveur. Utilisable par l'IA, invisible au client. */
+export function isServerOnlyKey(record: Partial<ApiKeyRecord> | null | undefined): boolean {
+  return Boolean(record && record.hasKey && isPlaceholderSecret(record.key));
+}
+
+export function countServerOnlyKeys(records: ApiKeyRecord[] | null | undefined): number {
+  return Array.isArray(records) ? records.filter((k) => isServerOnlyKey(k)).length : 0;
+}
+
+/** Une clé existe-t-elle pour cet enregistrement (chez nous ou dans le coffre serveur) ? */
+export function hasStoredKey(record: Partial<ApiKeyRecord> | null | undefined): boolean {
+  return Boolean(record && (!isPlaceholderSecret(record.key) || record.hasKey));
+}
+
+/** Texte d'affichage d'une clé enregistrée : « ••••1234 » (locale) ou l'indice fourni par le serveur. Jamais la clé entière. */
+export function storedKeyHint(record: Partial<ApiKeyRecord> | null | undefined): string {
+  if (!record) return '';
+  if (!isPlaceholderSecret(record.key)) return `••••${record.key!.trim().slice(-4)}`;
+  if (record.hasKey) {
+    const hint = (record.keyHint || '').replace(/^[\u2026.]+/, '').trim();
+    return `••••${hint.replace(/[^A-Za-z0-9_-]/g, '')}`;
+  }
+  return '';
+}
+
+export type RevealResult =
+  | { status: 'revealed'; apiKeys: ApiKeyRecord[] }
+  | { status: 'reauth_required' }
+  | { status: 'unavailable' };
+
+/**
+ * Relit les clés EN CLAIR depuis le coffre serveur (`?reveal=1`). Le serveur ne les donne qu'à une connexion de
+ * moins de 5 min : sinon `reauth_required` (il faut se ré-authentifier puis réessayer). Aucune écriture ici.
+ */
+export async function revealAccountKeysFromServer(
+  uid: string,
+  fetchImpl: typeof fetch = typeof fetch !== 'undefined' ? fetch : (undefined as never)
+): Promise<RevealResult> {
+  if (!uid || !fetchImpl) return { status: 'unavailable' };
+  try {
+    const res = await fetchImpl('/api/account/state?reveal=1', {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json', 'x-account-uid': uid },
+    });
+    if (!res.ok) return { status: 'unavailable' };
+    const data = (await res.json()) as ServerAccountStateResponse;
+    if (!data?.ok || !Array.isArray(data.apiKeys)) return { status: 'unavailable' };
+    if (data.revealDenied === 'reauth_required' || data.masked) return { status: 'reauth_required' };
+    return { status: 'revealed', apiKeys: data.apiKeys };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+/**
+ * Fusionne les clés révélées dans la liste actuelle : une clé réelle remplace toujours un masque ou un vide,
+ * un masque ne remplace jamais une clé réelle, les clés locales absentes du serveur sont conservées.
+ */
+export function mergeRevealedKeys(current: ApiKeyRecord[], revealed: ApiKeyRecord[]): ApiKeyRecord[] {
+  return normalizeAndMergeApiKeys([], current, revealed);
 }
 
 export async function loadAccountStateFromServer(
@@ -610,7 +688,8 @@ export async function loadAccountStateFromServer(
 ): Promise<ServerAccountStateResponse | null> {
   if (!uid || typeof fetch === 'undefined') return null;
   try {
-    const res = await fetch('/api/account/state', {
+    // `reveal=1` : le serveur ne renvoie les clés en clair que pour une connexion de moins de 5 min (nouvel appareil).
+    const res = await fetch('/api/account/state?reveal=1', {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -632,6 +711,8 @@ export async function syncAccountStateToServer(
     apiKeys?: ApiKeyRecord[];
     settings?: Partial<UserAccountSettings>;
     replaceKeys?: boolean;
+    /** Secrets de réglages à effacer explicitement côté serveur (« cloudflareApiToken », « falApiKey »). */
+    clearSecretSettings?: Array<'cloudflareApiToken' | 'falApiKey'>;
   }
 ): Promise<ServerAccountStateResponse | null> {
   if (!uid || typeof fetch === 'undefined') return null;

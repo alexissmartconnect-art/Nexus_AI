@@ -12,6 +12,8 @@
  * - peek() est SYNCHRONE (routage) ; commit() est appelé après réception du résultat.
  */
 
+import { sharedFileQuotaStore, defaultQuotaDir } from './fileQuotaStore';
+
 export type QuotaSource = 'firestore' | 'memory';
 
 export interface Counter {
@@ -254,15 +256,24 @@ function roundEur(v: number): number {
 }
 
 /**
+ * Store des compteurs : Firestore si FIRESTORE_PROJECT_ID + FIRESTORE_ACCESS_TOKEN, sinon fichier persistant dans
+ * `.data/quotas` (survit aux redémarrages), sinon mémoire (tests, ou QUOTA_PERSISTENCE=memory).
+ */
+export function createQuotaStoreFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): QuotaStore {
+  const projectId = (env.FIRESTORE_PROJECT_ID || '').trim();
+  const token = (env.FIRESTORE_ACCESS_TOKEN || '').trim();
+  if (projectId && token) return new FirestoreRestQuotaStore(projectId, token, fetchImpl);
+  const hermetic = env.NEXUS_TEST === '1' || process.env.NEXUS_TEST === '1' || (env.QUOTA_PERSISTENCE || '').trim().toLowerCase() === 'memory';
+  if (hermetic) return new MemoryQuotaStore();
+  return sharedFileQuotaStore(defaultQuotaDir(env));
+}
+
+/**
  * Construit le gestionnaire à partir de l'environnement.
  * Firestore seulement si FIRESTORE_PROJECT_ID et FIRESTORE_ACCESS_TOKEN sont présents.
  */
 export function createAiQuotaFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): AiQuota {
-  const projectId = (env.FIRESTORE_PROJECT_ID || '').trim();
-  const token = (env.FIRESTORE_ACCESS_TOKEN || '').trim();
-  const store: QuotaStore = projectId && token
-    ? new FirestoreRestQuotaStore(projectId, token, fetchImpl)
-    : new MemoryQuotaStore();
+  const store = createQuotaStoreFromEnv(env, fetchImpl);
   const budget = Number(env.AI_BUDGET_EUR_PER_DAY ?? 2);
   const callLimits: Record<string, number> = {};
   for (const p of ['OPENROUTER', 'GEMINI', 'GROQ', 'MISTRAL', 'CLOUDFLARE', 'FAL']) {

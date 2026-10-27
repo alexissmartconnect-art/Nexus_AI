@@ -232,3 +232,21 @@ describe('firestore.rules : isolation par request.auth.uid', () => {
     assert.ok(!/match \/\{document=\*\*\}[^}]*allow[^;]*if true/.test(rules));
   });
 });
+
+describe('firestore.rules : cohérence des administrateurs avec le serveur', () => {
+  it('chaque admin par défaut du serveur figure dans les règles (e-mail vérifié exigé)', async () => {
+    const rules = fs.readFileSync('firestore.rules', 'utf8');
+    const { ADMIN_EMAILS } = await import('../server/middleware/auth');
+    const defaults = ['alexis.smartconnect@gmail.com', 'laptek2607@gmail.com'];
+    for (const email of defaults) {
+      assert.ok(ADMIN_EMAILS.includes(email), `${email} doit rester admin côté serveur`);
+      assert.ok(rules.includes(`request.auth.token.email == '${email}'`), `${email} absent des règles`);
+    }
+    assert.match(rules, /request\.auth\.token\.admin == true/);
+  });
+  it('aucune règle ne donne l\'accès aux données privées à isAdmin()', () => {
+    const rules = fs.readFileSync('firestore.rules', 'utf8');
+    const priv = rules.slice(rules.indexOf('// Private User Sub-collections'));
+    assert.ok(!priv.includes('isAdmin()'));
+  });
+});

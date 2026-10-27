@@ -121,6 +121,7 @@ describe('barrière /api/* (production, BYOK multi-comptes)', () => {
   test('routes publiques par conception', async () => {
     assert.equal((await call('/api/health', { method: 'GET' })).status, 200);
     assert.equal((await call('/api/media/image-proxy', { method: 'GET' })).status, 200);
+    assert.equal((await call('/api/media/image-proxy/sign', { body: { url: 'https://example.com/a.png' } })).status, 401, 'la signature des liens exige une identité');
     assert.equal((await call('/api/webhook/x')).status, 200);
     assert.equal((await call('/api/agent/cockpit/webhook')).status, 200, 'webhook à secret propre');
     assert.equal((await call('/API/HEALTH', { method: 'GET' })).status, 200);

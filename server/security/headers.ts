@@ -62,8 +62,6 @@ export function createCorsMiddleware(env: NodeJS.ProcessEnv = process.env): Requ
     }
     // Dev local : Vite/outils sur un autre port.
     if (!isProductionMode(env) && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return next();
-    // Le proxy d'images est public et sans identité ; il pose lui-même son en-tête CORS.
-    if (req.path.toLowerCase() === '/api/media/image-proxy' && req.method === 'GET') return next();
     return res.status(403).json({ ok: false, code: 'CORS_FORBIDDEN', error: 'Origine non autorisée.' });
   };
 }

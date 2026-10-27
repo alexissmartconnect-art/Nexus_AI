@@ -251,9 +251,21 @@ export class LiveApiClient {
         }
       };
 
-      this.ws.onclose = () => {
-        this.setState('disconnected');
+      this.ws.onclose = (event: CloseEvent) => {
+        const refused = event?.code === 4401 || event?.code === 4429 || event?.code === 1009;
+        const alreadyFailed = this.state === 'error';
+        this.setState(refused || alreadyFailed ? 'error' : 'disconnected');
         this.cleanupAudio();
+        // Le serveur ferme avec un code applicatif quand il refuse la session : message clair, jamais un silence.
+        if (refused && !alreadyFailed && !this.intentionalClose) {
+          this.callbacks.onError(
+            event.code === 4401
+              ? 'Connexion à votre compte requise pour la voix en direct : reconnectez-vous puis réessayez.'
+              : event.code === 4429
+              ? 'Trop de sessions vocales ou de messages : patientez un instant puis réessayez.'
+              : 'Message trop volumineux pour la voix en direct.'
+          );
+        }
       };
 
       this.ws.onerror = (err) => {
