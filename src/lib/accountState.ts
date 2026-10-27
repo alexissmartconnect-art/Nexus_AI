@@ -1,5 +1,15 @@
 import type { AIProviderId, ApiKeyRecord } from '../types';
 import { getSubscriptionPrefsStorageKey, mergePrefs, sanitizePrefs, type SubscriptionPrefs } from './subscriptionArbitrage';
+import {
+  internModelStorageKey,
+  migrateLegacySkillsStorage,
+  normalizeSkills,
+  skillsInChatStorageKey,
+  skillsStorageKey,
+  writeInternModel,
+  writeSkillsInChat,
+  writeSkillsSilently,
+} from './skillsStorage';
 import { getMcpServersStorageKey, getUserApiKeyStorageKey, getUserStorageKey } from './userStorageKeys';
 
 export const OFFICIAL_PROVIDER_IDS = [
@@ -37,6 +47,8 @@ export interface UserAccountSettings {
   cloudflareApiToken?: string;
   falApiKey?: string;
   mainInternModel?: string;
+  /** Appliquer mes méthodes actives dans le chat (désactivé par défaut). */
+  aiSkillsInChat?: boolean;
   studioParams?: {
     temperature: number;
     topP: number;
@@ -331,7 +343,9 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const hardLimitRaw = localStorage.getItem('cockpit_budget_hard_limit');
     const themeRaw = (localStorage.getItem('laptek_studio_theme') ||
       localStorage.getItem('nexus_theme_mode')) as 'dark' | 'light' | null;
-    const mainInternRaw = localStorage.getItem('cockpit_main_intern_model_v1');
+    // Méthodes IA : stockage PAR COMPTE (l'ancien contenu global n'est repris que par le premier compte connecté).
+    if (uid) migrateLegacySkillsStorage(uid);
+    const mainInternRaw = uid ? localStorage.getItem(internModelStorageKey(uid)) : null;
     const studioParamsRaw = localStorage.getItem('laptek_studio_params');
     const orbEngineRaw = localStorage.getItem('nexus_orb_engine_mode');
     const orbVoiceRaw = localStorage.getItem('nexus_orb_live_voice');
@@ -340,7 +354,8 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const orbContinuousRaw = localStorage.getItem('nexus_orb_continuous');
     const brandKitRaw = localStorage.getItem('cockpit_brand_kit_v1');
     const knowledgeRaw = localStorage.getItem('cockpit_laptek_knowledge_base');
-    const skillsRaw = localStorage.getItem('cockpit_ai_skills_v1');
+    const skillsRaw = uid ? localStorage.getItem(skillsStorageKey(uid)) : null;
+    const skillsInChatRaw = uid ? localStorage.getItem(skillsInChatStorageKey(uid)) : null;
     const memoriesRaw = localStorage.getItem('cockpit_persistent_memories');
     const favoritesRaw = localStorage.getItem('nexus_tools_favorites_v1');
     const layoutRaw = localStorage.getItem('nexus_tools_layout_v1');
@@ -411,7 +426,8 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
         ? { brandKit: brandKitParsed as Record<string, unknown> }
         : {}),
       ...(knowledgeParsed !== undefined ? { enterpriseKnowledge: knowledgeParsed } : {}),
-      ...(skillsParsed !== undefined ? { aiSkills: skillsParsed } : {}),
+      ...(skillsParsed !== undefined ? { aiSkills: normalizeSkills(skillsParsed) } : {}),
+      ...(skillsInChatRaw !== null ? { aiSkillsInChat: skillsInChatRaw === 'true' } : {}),
       ...(memoriesParsed !== undefined ? { persistentMemories: memoriesParsed } : {}),
       ...(favoritesParsed !== undefined ? { toolFavorites: favoritesParsed } : {}),
       ...(layoutParsed !== undefined ? { toolLayout: layoutParsed } : {}),
@@ -515,8 +531,8 @@ export function applyAccountSettingsToRuntime(
       localStorage.setItem('nexus_theme_mode', settings.theme);
       localStorage.setItem('laptek_studio_theme', settings.theme);
     }
-    if (typeof settings.mainInternModel === 'string' && settings.mainInternModel) {
-      localStorage.setItem('cockpit_main_intern_model_v1', settings.mainInternModel);
+    if (uid && typeof settings.mainInternModel === 'string' && settings.mainInternModel) {
+      writeInternModel(uid, settings.mainInternModel, undefined, true);
     }
     if (settings.studioParams && typeof settings.studioParams === 'object') {
       localStorage.setItem('laptek_studio_params', JSON.stringify(settings.studioParams));
@@ -542,8 +558,12 @@ export function applyAccountSettingsToRuntime(
     if (settings.enterpriseKnowledge !== undefined) {
       localStorage.setItem('cockpit_laptek_knowledge_base', JSON.stringify(settings.enterpriseKnowledge));
     }
-    if (settings.aiSkills !== undefined) {
-      localStorage.setItem('cockpit_ai_skills_v1', JSON.stringify(settings.aiSkills));
+    if (uid && (Array.isArray(settings.aiSkills) || (settings.aiSkills && typeof settings.aiSkills === 'object' && Array.isArray((settings.aiSkills as { skills?: unknown }).skills)))) {
+      // Toujours normalisé (un cloud ancien ou corrompu ne doit jamais faire planter l'écran) et rangé sous CE compte.
+      writeSkillsSilently(uid, settings.aiSkills);
+    }
+    if (uid && typeof settings.aiSkillsInChat === 'boolean') {
+      writeSkillsInChat(uid, settings.aiSkillsInChat, undefined, true);
     }
     if (settings.persistentMemories !== undefined) {
       localStorage.setItem('cockpit_persistent_memories', JSON.stringify(settings.persistentMemories));

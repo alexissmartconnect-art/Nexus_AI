@@ -426,8 +426,8 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
                 >
                   <GraduationCap className="h-4 w-4 text-yellow-400 shrink-0" />
                   <div className="text-left">
-                    <span className="block font-medium">Académie Compétences</span>
-                    <span className="text-[10px] text-slate-400">Fiches pratiques, guides de prompt &amp; IA</span>
+                    <span className="block font-medium">Mes méthodes IA</span>
+                    <span className="text-[10px] text-slate-400">Tes consignes réutilisables</span>
                   </div>
                 </button>
 

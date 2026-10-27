@@ -482,7 +482,7 @@ describe('Synchronisation complète des préférences personnelles par compte', 
       voiceOrbContinuous: true,
       brandKit: { brandName: 'Alice Corp', primaryColor: '#123456' },
       enterpriseKnowledge: { docs: ['procédure interne'] },
-      aiSkills: { skills: ['audit'] },
+      aiSkills: [{ id: 'sk_audit', title: 'audit', rules: ['Vérifier les sources'], isActive: true }],
       persistentMemories: [{ id: 'm1', text: 'Préfère le français' }],
       toolFavorites: ['studio', 'budget'],
       toolLayout: { grid: 'compact' },
@@ -514,7 +514,7 @@ describe('Synchronisation complète des préférences personnelles par compte', 
     assert.equal(ls.getItem('cockpit_budget_hard_limit'), '55');
     assert.equal(ls.getItem('laptek_studio_theme'), 'light');
     assert.equal(ls.getItem('nexus_theme_mode'), 'light');
-    assert.equal(ls.getItem('cockpit_main_intern_model_v1'), 'groq/openai/gpt-oss-120b');
+    assert.equal(ls.getItem('cockpit_usr_uid-alice_main_intern_model'), 'groq/openai/gpt-oss-120b');
     assert.equal(ls.getItem('nexus_orb_engine_mode'), 'live_api');
     assert.equal(ls.getItem('nexus_orb_live_voice'), 'Zephyr');
     assert.equal(ls.getItem('nexus_orb_live_thinking'), 'true');
@@ -522,7 +522,9 @@ describe('Synchronisation complète des préférences personnelles par compte', 
     assert.equal(ls.getItem('nexus_orb_continuous'), 'true');
     assert.equal(ls.getItem('cockpit_brand_kit_v1'), JSON.stringify(settings.brandKit));
     assert.ok(ls.getItem('cockpit_laptek_knowledge_base')?.includes('procédure interne'));
-    assert.ok(ls.getItem('cockpit_ai_skills_v1')?.includes('audit'));
+    assert.ok(ls.getItem('cockpit_usr_uid-alice_ai_skills')?.includes('audit'));
+    assert.equal(ls.getItem('cockpit_ai_skills_v1'), null);
+    assert.equal(ls.getItem('cockpit_usr_uid-bob_ai_skills'), null);
     assert.ok(ls.getItem('cockpit_persistent_memories')?.includes('Préfère le français'));
     assert.ok(ls.getItem('nexus_tools_favorites_v1')?.includes('studio'));
     assert.ok(ls.getItem('nexus_tools_layout_v1')?.includes('compact'));
