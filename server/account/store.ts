@@ -623,7 +623,7 @@ function wantsReveal(req: Request): boolean {
   return q === '1' || q === 'true' || q === 'keys';
 }
 
-function accountPayload(record: AccountVaultRecord, reveal: boolean) {
+function accountPayload(record: AccountVaultRecord, reveal: boolean, revealRequested = false) {
   const shown = reveal ? record : maskAccountRecord(record);
   return {
     ok: true,
@@ -633,6 +633,8 @@ function accountPayload(record: AccountVaultRecord, reveal: boolean) {
     settings: shown.settings,
     state: shown,
     masked: !reveal,
+    // Lecture en clair demandée mais refusée (connexion trop ancienne) : le client doit demander une ré-authentification.
+    ...(revealRequested && !reveal ? { revealDenied: 'reauth_required' as const, revealMaxAgeSec: REVEAL_MAX_AGE_SEC } : {}),
   };
 }
 
@@ -652,9 +654,10 @@ export function registerAccountRoutes(app: Express): void {
     }
     // Clés masquées par défaut. Lecture en clair uniquement pour une connexion de moins de 5 min
     // (nouvel appareil : le client restaure alors ses clés) ; un jeton volé plus tard ne révèle rien.
-    const reveal = wantsReveal(req) && hasRecentSignIn(getVerifiedClaims(req), REVEAL_MAX_AGE_SEC);
+    const revealRequested = wantsReveal(req);
+    const reveal = revealRequested && hasRecentSignIn(getVerifiedClaims(req), REVEAL_MAX_AGE_SEC);
     res.setHeader('Cache-Control', 'no-store');
-    res.json(accountPayload(state, reveal));
+    res.json(accountPayload(state, reveal, revealRequested));
   });
 
   const handleSave = async (req: Request, res: Response) => {

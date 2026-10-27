@@ -53,7 +53,15 @@ import {
 } from '../lib/googleDriveSync';
 import { signInWithGoogle } from '../lib/firebase';
 import { OFFICIAL_PROVIDERS } from './SettingsModal';
-import { findProviderKeyRecord, isOfficialProvider } from '../lib/accountState';
+import {
+  countServerOnlyKeys,
+  findProviderKeyRecord,
+  hasStoredKey,
+  isOfficialProvider,
+  isServerOnlyKey,
+  storedKeyHint,
+} from '../lib/accountState';
+import { currentReauthMethod, recoverServerKeys } from '../lib/keyReveal';
 import { isUserAdmin } from '../types/subscription';
 import { markProviderHealth } from '../lib/providerHealth';
 import { interpretKeyHealth, type KeyHealthUiState } from '../lib/keyHealthClient';
@@ -228,7 +236,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         const raw = (k.key || '').trim();
         const hasRealKey = raw.length > 5 && !/^[\u2022\u25CF\*\.\-\s_]+$/.test(raw) && raw !== '••••••••••••';
         const hasServerFallback = k.provider === 'gemini' || k.provider === 'google' || k.provider === 'openrouter';
-        return hasRealKey || hasServerFallback;
+        return hasRealKey || hasServerFallback || isServerOnlyKey(k);
       });
 
       for (const k of keysToTest.slice(0, 6)) {
@@ -348,6 +356,52 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     }
   };
 
+  // Clés connues du seul serveur (nouvel appareil, cache vidé) : utilisables par l'IA, mais pas lisibles ici.
+  const serverOnlyCount = countServerOnlyKeys(apiKeys);
+  const [isRecoveringKeys, setIsRecoveringKeys] = useState(false);
+  const [recoverMessage, setRecoverMessage] = useState<string | null>(null);
+  const [recoverNeedsPassword, setRecoverNeedsPassword] = useState(false);
+  const [recoverPassword, setRecoverPassword] = useState('');
+
+  /**
+   * Récupère les clés du serveur (ré-authentification récente ≤ 5 min si besoin) et les fusionne dans le coffre local.
+   * Renvoie la liste complète, ou null si une clé reste illisible (on n'exporte alors JAMAIS une liste vide à son insu).
+   */
+  const recoverKeysFromServer = async (): Promise<ApiKeyRecord[] | null> => {
+    if (!currentUser) {
+      setRecoverMessage('Connectez-vous à votre compte pour récupérer vos clés.');
+      return null;
+    }
+    setIsRecoveringKeys(true);
+    setRecoverMessage(null);
+    try {
+      const result = await recoverServerKeys(currentUser.uid, apiKeys, { password: recoverPassword || undefined });
+      if (result.ok === false) {
+        setRecoverNeedsPassword(result.reason === 'password_required' || (result.reason === 'reauth_failed' && currentReauthMethod() === 'password'));
+        setRecoverMessage(result.message);
+        return null;
+      }
+      setRecoverNeedsPassword(false);
+      setRecoverPassword('');
+      if (result.recovered > 0 && onImportKeys) onImportKeys(result.apiKeys, false);
+      setRecoverMessage(result.recovered > 0 ? `✅ ${result.recovered} clé(s) récupérée(s) depuis votre coffre.` : null);
+      return result.apiKeys;
+    } finally {
+      setIsRecoveringKeys(false);
+    }
+  };
+
+  /** Garde commune à l'export JSON, à l'archive .enc et à Google Drive : jamais de sauvegarde silencieusement vide. */
+  const keysForBackup = async (): Promise<ApiKeyRecord[] | null> => {
+    if (countServerOnlyKeys(apiKeys) === 0) return apiKeys;
+    const full = await recoverKeysFromServer();
+    if (!full || countServerOnlyKeys(full) > 0) {
+      showToast('⚠️ Sauvegarde annulée : certaines clés ne sont connues que du serveur. Utilisez « Récupérer mes clés » (reconnexion rapide), puis recommencez.');
+      return null;
+    }
+    return full;
+  };
+
   const handleBackupToGoogleDrive = async () => {
     if (!drivePassword.trim() || drivePassword.length < 6) {
       setDriveModalMessage({ type: 'error', text: 'Veuillez saisir un mot de passe de chiffrement d\'au moins 6 caractères.' });
@@ -365,7 +419,12 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     setIsDriveBusy(true);
     setDriveModalMessage(null);
     try {
-      await backupToGoogleDrive(token, apiKeys, drivePassword.trim());
+      const backupKeys = await keysForBackup();
+      if (!backupKeys) {
+        setDriveModalMessage({ type: 'error', text: 'Sauvegarde annulée : récupérez d’abord vos clés (reconnexion rapide), pour ne pas enregistrer une archive incomplète.' });
+        return;
+      }
+      await backupToGoogleDrive(token, backupKeys, drivePassword.trim());
       setDriveModalMessage({
         type: 'success',
         text: 'Coffre sauvegardé et chiffré sur Google Drive avec succès ! (Fichier: nexus_private_api_vault.enc)',
@@ -419,7 +478,12 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     setIsDriveBusy(true);
     setDriveModalMessage(null);
     try {
-      await downloadLocalEncryptedVault(apiKeys, drivePassword.trim());
+      const backupKeys = await keysForBackup();
+      if (!backupKeys) {
+        setDriveModalMessage({ type: 'error', text: 'Sauvegarde annulée : récupérez d’abord vos clés (reconnexion rapide), pour ne pas télécharger une archive incomplète.' });
+        return;
+      }
+      await downloadLocalEncryptedVault(backupKeys, drivePassword.trim());
       setDriveModalMessage({ type: 'success', text: 'Fichier chiffré .enc téléchargé sur votre appareil !' });
       showToast('💾 Fichier de sauvegarde chiffré téléchargé');
     } catch (err: any) {
@@ -937,9 +1001,11 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
   };
 
   // EXPORT KEYS TO JSON
-  const handleExportKeys = () => {
+  const handleExportKeys = async () => {
     try {
-      const cleanExport = apiKeys.map((k) => ({
+      const keysToExport = await keysForBackup();
+      if (!keysToExport) return;
+      const cleanExport = keysToExport.map((k) => ({
         id: k.id,
         service: k.service || PROVIDER_METADATA[k.provider as AIProviderId]?.label || k.provider,
         providerUrl: k.providerUrl || PROVIDER_METADATA[k.provider as AIProviderId]?.keyUrl || '',
@@ -970,8 +1036,10 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
   };
 
   // COPY ALL KEYS JSON
-  const handleCopyAllJson = () => {
-    const cleanExport = apiKeys.map((k) => ({
+  const handleCopyAllJson = async () => {
+    const keysToCopy = await keysForBackup();
+    if (!keysToCopy) return;
+    const cleanExport = keysToCopy.map((k) => ({
       id: k.id,
       service: k.service,
       providerUrl: k.providerUrl || PROVIDER_METADATA[k.provider as AIProviderId]?.keyUrl || '',
@@ -1403,6 +1471,40 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         </div>
       </div>
 
+      {serverOnlyCount > 0 && (
+        <div
+          id="serverOnlyKeysBanner"
+          className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4 text-xs flex flex-col gap-2"
+        >
+          <p className="text-amber-100 leading-relaxed">
+            <strong>{serverOnlyCount} clé(s) enregistrée(s) en sécurité sur le serveur</strong> (affichées « ••••1234 »). L’IA les utilise déjà normalement :
+            rien à ressaisir. Pour les <em>exporter</em> ou les <em>sauvegarder</em> (.enc, Drive), une reconnexion rapide est demandée. Pour en changer une, utilisez « Remplacer » (crayon).
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {recoverNeedsPassword && (
+              <input
+                type="password"
+                value={recoverPassword}
+                onChange={(e) => setRecoverPassword(e.target.value)}
+                placeholder="Votre mot de passe"
+                autoComplete="current-password"
+                className="rounded-lg border border-white/15 bg-black/40 px-3 py-1.5 text-white text-xs focus:outline-none"
+              />
+            )}
+            <button
+              type="button"
+              id="recoverServerKeysBtn"
+              disabled={isRecoveringKeys || !currentUser}
+              onClick={() => void recoverKeysFromServer()}
+              className="rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+            >
+              {isRecoveringKeys ? 'Récupération…' : 'Récupérer mes clés'}
+            </button>
+            {recoverMessage && <span className="text-amber-200">{recoverMessage}</span>}
+          </div>
+        </div>
+      )}
+
       {/* Multi-Device Cloud Sync & Security Banner */}
       <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-r from-violet-950/40 via-indigo-950/30 to-zinc-900/50 p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs">
         <div className="flex items-start gap-3">
@@ -1793,7 +1895,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-300 self-start sm:self-auto">
             {OFFICIAL_PROVIDERS.filter((p) => {
               const rec = findProviderKeyRecord(apiKeys, p.id);
-              return rec && rec.key && rec.key.trim().length > 0;
+              return hasStoredKey(rec);
             }).length} / {OFFICIAL_PROVIDERS.length} configurés
           </span>
         </div>
@@ -1801,7 +1903,8 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {OFFICIAL_PROVIDERS.map((prov) => {
             const existing = findProviderKeyRecord(apiKeys, prov.id);
-            const hasKey = Boolean(existing && existing.key && existing.key.trim().length > 0);
+            const hasKey = hasStoredKey(existing);
+            const serverOnly = isServerOnlyKey(existing);
             const ping = existing ? pingResults[existing.id] : undefined;
             const isPinging = Boolean(ping?.checking);
 
@@ -1833,7 +1936,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                       )}
                     </div>
                     <p className="text-[10px] text-zinc-400 truncate mt-0.5 font-mono">
-                      {hasKey ? `••••${existing!.key.slice(-4)}` : prov.badge}
+                      {hasKey ? `${serverOnly ? 'Enregistrée (serveur) ' : ''}${storedKeyHint(existing)}` : prov.badge}
                     </p>
                   </div>
                 </div>
@@ -1969,6 +2072,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               const rawKey = (k.key || '').trim();
               const isMaskOnly = /^[\u2022\u25CF\*\.\-\s_]+$/.test(rawKey) || rawKey === '••••••••••••';
               const hasRealKey = Boolean(rawKey && !isMaskOnly && rawKey.length >= 8);
+              const rowServerOnly = isServerOnlyKey(k);
               const provId = (k.provider || '').toLowerCase();
               const isServerCapable = provId === 'gemini' || provId === 'google' || provId === 'openrouter';
 
@@ -2054,7 +2158,9 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
                         <div className="flex items-center gap-2 mt-1 text-xs text-zinc-400 font-mono">
                           <span className="truncate max-w-xs sm:max-w-md">
-                            {isVisible
+                            {rowServerOnly
+                              ? `Clé enregistrée (${storedKeyHint(k)}) — utilisée par l’IA`
+                              : isVisible
                               ? k.key || (isServerCapable ? 'Passerelle serveur active (clé perso facultative)' : 'Non renseignée')
                               : maskKey(k.key, k.provider)}
                           </span>
@@ -2139,7 +2245,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                       <button
                         onClick={() => handleOpenEdit(k)}
                         className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-400 hover:border-violet-500/40 hover:bg-violet-500/10 hover:text-violet-300 transition-colors"
-                        title="Modifier les détails de la clé"
+                        title={rowServerOnly ? "Remplacer la clé" : "Modifier les détails de la clé"}
                       >
                         <Edit2 className="h-3.5 w-3.5" />
                       </button>
@@ -2375,9 +2481,18 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                   type="password"
                   value={newKeyValue}
                   onChange={(e) => setNewKeyValue(e.target.value)}
-                  placeholder="sk-... / AIzaSy... / gsk_..."
+                  placeholder={
+                    showEditModal && editId && isServerOnlyKey(apiKeys.find((k) => k.id === editId))
+                      ? `Clé enregistrée (${storedKeyHint(apiKeys.find((k) => k.id === editId))}) — saisissez une nouvelle clé pour la remplacer`
+                      : 'sk-... / AIzaSy... / gsk_...'
+                  }
                   className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-white focus:outline-none font-mono"
                 />
+                {showEditModal && editId && isServerOnlyKey(apiKeys.find((k) => k.id === editId)) && (
+                  <p className="text-[11px] text-emerald-300/90 mt-1">
+                    Clé enregistrée en sécurité sur le serveur ({storedKeyHint(apiKeys.find((k) => k.id === editId))}) : elle est déjà utilisée par l’IA. Laissez ce champ vide pour la conserver, ou saisissez-en une nouvelle pour la remplacer.
+                  </p>
+                )}
               </div>
 
               <div>

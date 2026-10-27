@@ -110,6 +110,25 @@ describe('masquage des clés dans /api/account/state', () => {
     });
   });
 
+  it('reveal refusé (connexion ancienne) : signalé par revealDenied, jamais une liste vide silencieuse ; accepté si récent', async () => {
+    await withServer(async (url) => {
+      await put(url, { apiKeys: [{ id: 'k_openrouter', provider: 'openrouter', key: KEY }] });
+      const stale = (await (await get(url, 'tok.user.old', '?reveal=1')).json()) as any;
+      assert.equal(stale.revealDenied, 'reauth_required');
+      assert.equal(stale.revealMaxAgeSec, 300);
+      assert.equal(stale.masked, true);
+      assert.equal(stale.apiKeys[0].key, '');
+      assert.equal(stale.apiKeys[0].hasKey, true);
+      assert.equal(stale.apiKeys[0].keyHint, '…aaaa');
+      assert.equal(JSON.stringify(stale).includes(KEY), false);
+      const noFlag = (await (await get(url, 'tok.user.old')).json()) as any;
+      assert.equal(noFlag.revealDenied, undefined, 'sans reveal=1 : pas de signal de refus');
+      const fresh = (await (await get(url, 'tok.user.fresh', '?reveal=1')).json()) as any;
+      assert.equal(fresh.revealDenied, undefined);
+      assert.equal(fresh.apiKeys[0].key, KEY);
+    });
+  });
+
   it('renvoyer la version masquée (mode remplacement ou fusion) ne détruit jamais la clé enregistrée', async () => {
     await withServer(async (url) => {
       await put(url, { replaceKeys: true, apiKeys: [{ id: 'k_openrouter', provider: 'openrouter', key: KEY }, { id: 'k_deepseek', provider: 'deepseek', key: DEEPSEEK }] });
@@ -195,5 +214,65 @@ describe('client : clés masquées par le serveur', () => {
     const cleared = acc.upsertApiKeyRecord([masked], { ...(masked as object), key: '' } as never).find((k) => k.provider === 'openrouter')!;
     assert.equal(cleared.key, '');
     assert.equal(cleared.hasKey, undefined);
+  });
+});
+
+describe('client : récupération des clés du coffre serveur (appareil neuf / cache vidé)', () => {
+  const serverOnly = (provider: string, hint: string) => ({ id: `k_${provider}`, provider, service: provider, key: '', hasKey: true, keyHint: hint, masked: true, date: 'x' }) as never;
+  const jsonRes = (body: unknown, ok = true) => (async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
+
+  it('clé serveur seule : affichée « ••••1234 », reconnue comme serveur-seul, jamais comme vide', async () => {
+    const acc = await import('../src/lib/accountState');
+    const rec = serverOnly('openrouter', '…aaaa');
+    assert.equal(acc.isServerOnlyKey(rec), true);
+    assert.equal(acc.hasStoredKey(rec), true);
+    assert.equal(acc.storedKeyHint(rec), '••••aaaa');
+    assert.equal(acc.countServerOnlyKeys([rec, { id: 'x', provider: 'deepseek', key: DEEPSEEK, date: 'x' } as never]), 1);
+    assert.equal(acc.isServerOnlyKey({ id: 'x', provider: 'deepseek', key: DEEPSEEK } as never), false);
+    assert.equal(acc.hasStoredKey({ id: 'y', provider: 'deepseek', key: '' } as never), false);
+    assert.equal(acc.storedKeyHint({ id: 'x', provider: 'deepseek', key: DEEPSEEK } as never), '••••bbbb');
+  });
+
+  it('reveal : refus (reauth_required), succès, et erreur réseau/serveur = unavailable, sans aucune écriture', async () => {
+    const acc = await import('../src/lib/accountState');
+    const calls: Array<{ url: string; method?: string }> = [];
+    const spy = (inner: typeof fetch) => (async (u: string, init?: RequestInit) => { calls.push({ url: String(u), method: init?.method }); return inner(u, init); }) as unknown as typeof fetch;
+
+    const denied = await acc.revealAccountKeysFromServer('uid-M', spy(jsonRes({ ok: true, masked: true, revealDenied: 'reauth_required', apiKeys: [serverOnly('openrouter', '…aaaa')] })));
+    assert.deepEqual(denied, { status: 'reauth_required' });
+
+    const okRes = await acc.revealAccountKeysFromServer('uid-M', spy(jsonRes({ ok: true, masked: false, apiKeys: [{ id: 'k_openrouter', provider: 'openrouter', key: KEY, date: 'x' }] })));
+    assert.equal(okRes.status, 'revealed');
+    assert.equal((okRes as any).apiKeys[0].key, KEY);
+
+    assert.deepEqual(await acc.revealAccountKeysFromServer('uid-M', spy(jsonRes({}, false))), { status: 'unavailable' });
+    assert.deepEqual(await acc.revealAccountKeysFromServer('uid-M', (async () => { throw new Error('réseau'); }) as never), { status: 'unavailable' });
+    assert.deepEqual(await acc.revealAccountKeysFromServer('', spy(jsonRes({}))), { status: 'unavailable' });
+
+    assert.ok(calls.length >= 2);
+    assert.ok(calls.every((c) => c.url === '/api/account/state?reveal=1' && c.method === 'GET'), 'lecture seule : jamais de PUT/POST');
+  });
+
+  it('mergeRevealedKeys : la clé révélée remplace le masque ; un masque ne remplace jamais une vraie clé ; clés locales conservées', async () => {
+    const acc = await import('../src/lib/accountState');
+    const local = [
+      serverOnly('openrouter', '…aaaa'),
+      { id: 'k_deepseek', provider: 'deepseek', service: 'DeepSeek', key: DEEPSEEK, date: 'x' },
+      { id: 'k_other', provider: 'other', service: 'Perso', key: CF, date: 'x' },
+    ] as never[];
+    const revealed = [{ id: 'k_openrouter', provider: 'openrouter', service: 'OpenRouter', key: KEY, date: 'x' }] as never[];
+    const merged = acc.mergeRevealedKeys(local, revealed);
+    const by = (p: string) => merged.find((k) => k.provider === p)!;
+    assert.equal(by('openrouter').key, KEY);
+    assert.equal(by('openrouter').hasKey, undefined);
+    assert.equal(by('deepseek').key, DEEPSEEK);
+    assert.equal(by('other').key, CF);
+
+    // Inverse : on a déjà la vraie clé, le serveur ne renvoie qu'un masque -> la vraie clé reste.
+    const back = acc.mergeRevealedKeys(
+      [{ id: 'k_openrouter', provider: 'openrouter', service: 'OpenRouter', key: KEY, date: 'x' }] as never[],
+      [serverOnly('openrouter', '…aaaa')]
+    );
+    assert.equal(back.find((k) => k.provider === 'openrouter')!.key, KEY);
   });
 });
