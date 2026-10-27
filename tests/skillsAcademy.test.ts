@@ -304,7 +304,10 @@ describe('Mes méthodes IA : modèles et messages d’erreur', () => {
     assert.equal(explainAcademyError(new Error('401 invalid api key')).kind, 'key');
     assert.equal(explainAcademyError(Object.assign(new Error('x'), { name: 'AbortError' })).kind, 'aborted');
     assert.equal(explainAcademyError(new Error('La réponse du modèle n’était pas exploitable.')).kind, 'unusable');
-    for (const e of [zdr, refused, explainAcademyError(new Error('502 ALL_PROVIDERS_FAILED'))]) {
+    const net = explainAcademyError(new Error("Aucun fournisseur IA n'a pu répondre. Détails des tentatives :\n[openrouter/free]: Réponse non JSON du serveur (HTTP 404)\n[gemini/x]: Failed to execute 'json' on 'Response'"));
+    assert.equal(net.kind, 'network');
+    assert.ok(!/JSON|Détails|openrouter/.test(net.message), net.message);
+    for (const e of [zdr, refused, net, explainAcademyError(new Error('502 ALL_PROVIDERS_FAILED'))]) {
       assert.ok(!/502|ALL_PROVIDERS_FAILED|stack/i.test(e.message), e.message);
     }
   });

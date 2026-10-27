@@ -98,7 +98,7 @@ export function upsertSkill(uid: string | null | undefined, skill: SkillItem): S
 
 // ───────────────────────── Messages d'erreur clairs ─────────────────────────
 
-export type AcademyErrorKind = 'aborted' | 'paid_refused' | 'zero_retention' | 'quota' | 'key' | 'unusable' | 'unknown';
+export type AcademyErrorKind = 'aborted' | 'paid_refused' | 'zero_retention' | 'quota' | 'key' | 'network' | 'unusable' | 'unknown';
 
 export interface ExplainedError {
   kind: AcademyErrorKind;
@@ -124,7 +124,7 @@ export function explainAcademyError(err: unknown): ExplainedError {
   if (/data policy|data_collection|zero.?retention|zdr|rétention|retention|no endpoints found/i.test(raw)) {
     return {
       kind: 'zero_retention',
-      message: 'Aucun modèle gratuit n’est disponible avec la « rétention zéro » activée (les modèles gratuits d’OpenRouter ne la garantissent pas). Ajoute une clé gratuite Gemini ou Groq dans le coffre de clés, ou désactive la rétention zéro dans les réglages pour cette opération.',
+      message: 'Sans clé personnelle, seuls des modèles gratuits sont disponibles, et ils ne garantissent pas la « rétention zéro » exigée pour protéger tes données : rien n’a été envoyé. Ajoute ta propre clé gratuite (Gemini ou Groq) dans le coffre de clés : elle est acceptée.',
     };
   }
   if (/429|quota|rate.?limit|saturé|limités? pour le moment|too many/i.test(text)) {
@@ -139,7 +139,13 @@ export function explainAcademyError(err: unknown): ExplainedError {
       message: 'Aucune clé valide n’a répondu. Vérifie tes clés dans le coffre de clés (une clé Gemini ou Groq gratuite suffit).',
     };
   }
-  if (/exploitable|json/i.test(text)) {
+  if (/failed to fetch|networkerror|réponse non json|unexpected end of json|délai|timeout|timed out|econn|fetch failed/i.test(text)) {
+    return {
+      kind: 'network',
+      message: 'Le serveur n’a pas répondu. Vérifie ta connexion puis réessaie dans un instant. Rien n’a été facturé.',
+    };
+  }
+  if (/pas exploitable/i.test(text) && !/aucun fournisseur/i.test(text)) {
     return { kind: 'unusable', message: err instanceof Error ? err.message : 'La réponse du modèle n’était pas exploitable.' };
   }
   return {

@@ -214,7 +214,7 @@ export const SkillsAcademyView: React.FC<SkillsAcademyViewProps> = ({
     }
     setImportNotice({
       kind: 'ok',
-      text: `${importedCount} méthode(s) importée(s), désactivées : active celles que tu veux utiliser.`,
+      text: `${importedCount} méthode${importedCount > 1 ? 's' : ''} importée${importedCount > 1 ? 's' : ''}, décochée${importedCount > 1 ? 's' : ''} : coche celles que tu veux utiliser.`,
     });
     setSkills(getStoredSkills(userId));
     setImportJsonText('');
@@ -271,12 +271,12 @@ export const SkillsAcademyView: React.FC<SkillsAcademyViewProps> = ({
 
   const statusText = !inChat
     ? activeCount > 0
-      ? `Désactivé : tes ${activeCount} méthode(s) active(s) ne sont PAS envoyées au chat.`
+      ? `Désactivé : ${activeCount > 1 ? `tes ${activeCount} méthodes cochées ne sont` : 'ta méthode cochée n’est'} PAS envoyée${activeCount > 1 ? 's' : ''} au chat.`
       : 'Désactivé : aucune méthode n’est envoyée au chat.'
     : status.appliedCount === 0
     ? 'Activé, mais aucune méthode n’est cochée : rien n’est ajouté au chat.'
-    : `${status.appliedCount} méthode(s) ajoutée(s) au chat${
-        status.skippedCount > 0 ? `, ${status.skippedCount} laissée(s) de côté (trop de texte, limite ${SKILL_PROMPT_LIMITS.total} caractères)` : ''
+    : `${status.appliedCount} méthode${status.appliedCount > 1 ? 's' : ''} ajoutée${status.appliedCount > 1 ? 's' : ''} au chat${
+        status.skippedCount > 0 ? `, ${status.skippedCount} laissée${status.skippedCount > 1 ? 's' : ''} de côté (trop de texte, limite ${SKILL_PROMPT_LIMITS.total} caractères)` : ''
       }${status.truncated ? ' · certaines sont raccourcies' : ''}.`;
 
   return (
@@ -314,7 +314,7 @@ export const SkillsAcademyView: React.FC<SkillsAcademyViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:max-w-md lg:justify-end">
             <button
               onClick={() => setIsTeachModalOpen(true)}
               className="flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-lg shadow-amber-600/30 hover:brightness-110 active:scale-95 transition-all cursor-pointer"
