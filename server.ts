@@ -41,7 +41,15 @@ import {
 } from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
-import { resolveRequestAccountKeys, resolveRequestAccountContext } from './server/account/store';
+import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret } from './server/account/store';
+import {
+  IMAGE_PROXY_PATH,
+  createImageProxyHandler,
+  createImageProxySignHandler,
+  deriveImageProxyKey,
+  setImageProxyKey,
+  toSignedProxyUrl,
+} from './server/media/imageProxy';
 import { resolveImageKeys } from './server/ai/imageKeys';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
@@ -122,6 +130,8 @@ import { applyPricingCatalogToModels, getUsdToEur, MASTER_MODELS_CATALOG as PRIC
 import { createPageReaderHandler, loadInspectUrl, fetchStylesheets, capSnippet } from './server/routes/pageReader';
 
 const app = express();
+const IMAGE_PROXY_KEY = deriveImageProxyKey(getVaultSecret);
+setImageProxyKey(IMAGE_PROXY_KEY);
 app.set('trust proxy', 1);
 
 // Contrôles de sécurité au démarrage (alerte si APP_API_KEY est absente, bypass dev neutralisé en production).
@@ -4881,71 +4891,9 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
 // MEDIA ORCHESTRATION: CHAT IMAGE & VIDEO GENERATION WITH BANANA, H3 & CREDITS
 // =========================================================================
 
-// Safe Image Proxy to guarantee 100% display without CORS, Referrer or adblocker issues
-app.get('/api/media/image-proxy', async (req, res) => {
-  try {
-    const rawUrl = req.query.url as string;
-    if (!rawUrl) {
-      return res.status(400).json({ ok: false, error: 'URL param required' });
-    }
-    const targetUrl = decodeURIComponent(rawUrl);
-
-    let parsed: URL;
-    try {
-      parsed = new URL(targetUrl);
-    } catch {
-      return res.status(400).json({ ok: false, error: 'Format d\'URL invalide.' });
-    }
-
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return res.status(400).json({ ok: false, error: 'Protocole non supporté (seuls http et https sont autorisés).' });
-    }
-
-    if (isPrivateOrMetadataHost(parsed.hostname)) {
-      return res.status(403).json({ ok: false, error: 'Accès interdit : Hôte privé ou métadonnées bloqué (SSRF protection).' });
-    }
-
-    const response = await safeFetchWithTimeout(targetUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      },
-    }, 25000);
-
-    if (!response.ok) {
-      console.warn(`[image-proxy] Upstream returned status ${response.status} for URL: ${targetUrl.slice(0, 80)}`);
-      return res.status(response.status).json({
-        ok: false,
-        error: `Le serveur distant de rendu a retourné le code ${response.status} (${response.statusText || 'Erreur'})`,
-        status: response.status,
-      });
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.toLowerCase().startsWith('image/')) {
-      return res.status(415).json({
-        ok: false,
-        error: 'Type de contenu non supporté (seules les images sont autorisées).',
-        receivedType: contentType,
-      });
-    }
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    const arrayBuffer = await response.arrayBuffer();
-    return res.send(Buffer.from(arrayBuffer));
-  } catch (err: any) {
-    console.warn('[image-proxy] Proxying error:', err?.message);
-    return res.status(502).json({
-      ok: false,
-      error: 'Délai d’attente dépassé ou erreur réseau lors du transit de l’image.',
-      details: err?.message,
-    });
-  }
-});
+// Proxy d'images : URL signées par le serveur (HMAC + expiration), SSRF/taille/type bornés (server/media/imageProxy.ts).
+app.get(IMAGE_PROXY_PATH, createImageProxyHandler({ key: IMAGE_PROXY_KEY, safeFetch: safeFetchWithTimeout, isPrivateHost: isPrivateOrMetadataHost }));
+app.post(`${IMAGE_PROXY_PATH}/sign`, createImageProxySignHandler(IMAGE_PROXY_KEY));
 
 // Universal Image Generation API for Chat Orchestrator & Studios
 app.post('/api/media/generate-image', async (req, res) => {
@@ -4991,8 +4939,7 @@ app.post('/api/media/generate-image', async (req, res) => {
       height = 640;
     }
 
-    const makeProxy = (url: string) =>
-      url.startsWith('data:') ? url : `/api/media/image-proxy?url=${encodeURIComponent(url)}`;
+    const makeProxy = (url: string) => toSignedProxyUrl(IMAGE_PROXY_KEY, url);
 
     // Clés : Coffre du compte d'abord, clé fournie à la volée pour le moteur Agnes, clé serveur pour les admins seulement.
     const userKey = typeof customApiKey === 'string' ? customApiKey.trim() : '';

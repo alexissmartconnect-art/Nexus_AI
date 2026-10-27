@@ -467,6 +467,7 @@ export function isPublicApiPath(path: string): boolean {
   return (
     p === '/api/account/state' ||
     p === '/api/health' ||
+    // GET seul, protégé par une signature HMAC expirante ; le POST /sign reste derrière la barrière d'identité.
     p === '/api/media/image-proxy' ||
     p.startsWith('/api/webhook') ||
     p.startsWith('/api/agent/cockpit/webhook')

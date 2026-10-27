@@ -5,6 +5,7 @@
  */
 import { assessRequest, guardThirdPartyPrompt } from '../../ai/policy';
 import { generateImageChain, ImageChainError, PAID_IMAGE_ESTIMATE_EUR, type ImageChainSuccess } from '../../ai/imageChain';
+import { getImageProxyKey, toSignedProxyUrl } from '../../media/imageProxy';
 import type { AgentTool, ToolArtifact, ToolContext, ToolOutcome } from '../types';
 
 const SIZES: Record<string, [number, number]> = {
@@ -18,7 +19,7 @@ const SIZES: Record<string, [number, number]> = {
 function toArtifact(img: ImageChainSuccess, alt: string): ToolArtifact {
   return {
     kind: 'image',
-    src: img.image.startsWith('data:') ? img.image : `/api/media/image-proxy?url=${encodeURIComponent(img.image)}`,
+    src: toSignedProxyUrl(getImageProxyKey(), img.image),
     alt: alt.slice(0, 200),
     provider: img.provider,
     model: img.model,
