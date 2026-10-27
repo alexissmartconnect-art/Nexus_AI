@@ -27,6 +27,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isUserAdmin, UserSubscriptionData } from '../types/subscription';
+import { estimateDocBytes, classifyDocSize, type CloudSaveResult } from './workspaceSync';
 import {
   applyAccountSettingsToRuntime,
   loadAccountStateFromServer,
@@ -420,8 +421,9 @@ export const updateUserSubscriptionByAdmin = async (
 };
 
 // Sync User Cloud Data (conversations, notes, custom prompts, settings, apiKeys)
-export const saveUserDataToCloud = async (userId: string, data: any): Promise<void> => {
-  if (!userId) return;
+// Ne lève jamais d'exception : renvoie { ok, bytes, reason } pour que l'UI puisse alerter l'utilisateur.
+export const saveUserDataToCloud = async (userId: string, data: any): Promise<CloudSaveResult> => {
+  if (!userId) return { ok: false, bytes: 0, reason: 'error' };
   if (data && typeof data === 'object') {
     void syncAccountStateToServer(userId, {
       ...(Array.isArray(data.apiKeys) ? { apiKeys: data.apiKeys } : {}),
@@ -430,8 +432,14 @@ export const saveUserDataToCloud = async (userId: string, data: any): Promise<vo
         : {}),
     });
   }
+  let bytes = 0;
   try {
     const cleanData = sanitizeForFirestore(data);
+    bytes = estimateDocBytes(cleanData);
+    if (classifyDocSize(bytes) === 'too_large') {
+      console.error(`Document cloud trop volumineux (${bytes} octets) : écriture annulée.`);
+      return { ok: false, bytes, reason: 'too_large' };
+    }
     await setDoc(
       doc(db, 'users', userId, 'data', 'workspace'),
       {
@@ -440,12 +448,14 @@ export const saveUserDataToCloud = async (userId: string, data: any): Promise<vo
       },
       { merge: true }
     );
+    return { ok: true, bytes };
   } catch (error: any) {
     if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
       console.warn('Firestore en mode hors-ligne : les modifications locales sont conservées.');
     } else {
       console.error('Erreur sauvegarde cloud Firestore:', error);
     }
+    return { ok: false, bytes, reason: 'error' };
   }
 };
 
@@ -669,10 +679,21 @@ export const loadUserAccountSettingsFromCloud = async (
   return merged;
 };
 
-export const loadUserDataFromCloud = async (userId: string): Promise<any | null> => {
-  if (!userId) return null;
+export type UserDataCloudLoad =
+  | { ok: true; data: any | null }
+  // `partial` : ce que le serveur a pu fournir (clés API, paramètres) malgré l'échec Firestore.
+  | { ok: false; error: unknown; partial: any | null };
+
+/**
+ * Charge le document de travail du compte en distinguant clairement :
+ *  - « pas de document » => { ok: true, data: null } (nouveau compte)
+ *  - « erreur » (réseau, droits, quota…) => { ok: false } : l'appelant ne doit RIEN écrire au cloud.
+ */
+export const loadUserDataFromCloudChecked = async (userId: string): Promise<UserDataCloudLoad> => {
+  if (!userId) return { ok: true, data: null };
   const serverStatePromise = loadAccountStateFromServer(userId).catch(() => null);
   let firestoreData: any | null = null;
+  let failure: { error: unknown } | null = null;
   try {
     const docRef = doc(db, 'users', userId, 'data', 'workspace');
     const docSnap = await getDoc(docRef);
@@ -680,26 +701,41 @@ export const loadUserDataFromCloud = async (userId: string): Promise<any | null>
       firestoreData = docSnap.data();
     }
   } catch (error: any) {
+    failure = { error };
     if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
-      console.warn('Firestore est actuellement inaccessible ou hors-ligne. Utilisation des données locales/serveur.');
+      console.warn('Firestore est actuellement inaccessible ou hors-ligne. Synchronisation cloud suspendue.');
     } else {
       console.error('Erreur chargement cloud Firestore:', error);
     }
   }
   const serverState = await serverStatePromise;
-  if (!firestoreData && !serverState) return null;
-  return {
-    ...(firestoreData || {}),
-    accountSettings: {
-      ...(serverState?.settings || {}),
-      ...(firestoreData?.accountSettings || {}),
-    },
-    apiKeys: normalizeAndMergeApiKeys(
-      [],
-      serverState?.apiKeys,
-      Array.isArray(firestoreData?.apiKeys) ? firestoreData.apiKeys : undefined
-    ),
-  };
+  const combined =
+    !firestoreData && !serverState
+      ? null
+      : {
+          ...(firestoreData || {}),
+          accountSettings: {
+            ...(serverState?.settings || {}),
+            ...(firestoreData?.accountSettings || {}),
+          },
+          apiKeys: normalizeAndMergeApiKeys(
+            [],
+            serverState?.apiKeys,
+            Array.isArray(firestoreData?.apiKeys) ? firestoreData.apiKeys : undefined
+          ),
+        };
+  if (failure) return { ok: false, error: failure.error, partial: combined };
+  return { ok: true, data: combined };
+};
+
+/**
+ * Compatibilité : renvoie le document, ou null s'il n'existe pas.
+ * LÈVE une erreur si le chargement a échoué (ne renvoie plus null à la place d'une erreur).
+ */
+export const loadUserDataFromCloud = async (userId: string): Promise<any | null> => {
+  const result = await loadUserDataFromCloudChecked(userId);
+  if ('error' in result) throw result.error instanceof Error ? result.error : new Error('Chargement cloud impossible');
+  return result.data;
 };
 
 // RGPD Article 17 - Right to Erasure / Account & Data Deletion

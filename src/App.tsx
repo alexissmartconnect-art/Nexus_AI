@@ -55,7 +55,7 @@ import {
   checkRedirectAuthResult,
   saveUserDataToCloud,
   saveUserApiKeysToCloud,
-  loadUserDataFromCloud,
+  loadUserDataFromCloudChecked,
   loadUserApiKeysFromCloud,
   saveConversationToCloud,
   deleteConversationFromCloud,
@@ -64,6 +64,28 @@ import {
   getUserSubscription,
 } from './lib/firebase';
 import { isUserAdmin, UserSubscriptionData } from './types/subscription';
+import {
+  type CloudSyncStatus,
+  type Tombstones,
+  type PromptWithTime,
+  hydrateWorkspace,
+  mergeNotes,
+  mergeCustomPrompts,
+  migrateLegacyNotesPrompts,
+  purgeLegacyNotesPrompts,
+  readLocalWorkspace,
+  recordDeletions,
+  withDefaultPrompts,
+  normalizeCustomPrompts,
+  mergeTombstones,
+  writeLocalTombstones,
+  notesTombstonesKey,
+  promptsTombstonesKey,
+  statusFromSave,
+  syncStatusMessage,
+  makeDefaultNote,
+  ensureDefaultNote,
+} from './lib/workspaceSync';
 import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
   Conversation,
@@ -219,6 +241,14 @@ export default function App() {
   const [isSubscriptionLoading, setIsSubscriptionLoading] = useState<boolean>(false);
   const isCloudDataLoadedRef = useRef<boolean>(false);
   const hydratedAccountKeyRef = useRef<string | null>(null);
+  // Synchro cloud notes/prompts : statut affiché, tombstones de suppression, jeton anti-course entre comptes
+  const [cloudSync, setCloudSync] = useState<CloudSyncStatus>({ kind: 'loading' });
+  const notesTombstonesRef = useRef<Tombstones>({});
+  const promptsTombstonesRef = useRef<Tombstones>({});
+  const prevNotesRef = useRef<{ uid: string; items: NoteItem[] } | null>(null);
+  const prevPromptsRef = useRef<{ uid: string; items: PromptItem[] } | null>(null);
+  const authRunRef = useRef<number>(0);
+  const retryCloudLoadRef = useRef<(() => void) | null>(null);
 
   // Load and refresh user subscription status
   const refreshSubscription = useCallback(async (user: User) => {
@@ -622,22 +652,8 @@ export default function App() {
     }
   });
 
-  // Prompts State
-  const [prompts, setPrompts] = useState<PromptItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('cockpit_prompts');
-      if (saved) {
-        const parsed: PromptItem[] = JSON.parse(saved);
-        const customPrompts = parsed.filter((p) => p.isCustom);
-        const defaultIds = new Set(DEFAULT_PROMPTS.map((dp) => dp.id));
-        const extraSaved = customPrompts.filter((p) => !defaultIds.has(p.id));
-        return [...DEFAULT_PROMPTS, ...extraSaved];
-      }
-      return DEFAULT_PROMPTS;
-    } catch {
-      return DEFAULT_PROMPTS;
-    }
-  });
+  // Prompts State : les prompts perso d'un compte ne sont chargés qu'à la connexion (clés par utilisateur)
+  const [prompts, setPrompts] = useState<PromptItem[]>(DEFAULT_PROMPTS);
 
   // Dynamic Prompt & Model Injection to Orchestrator
   const [injectedPrompt, setInjectedPrompt] = useState<string>('');
@@ -646,24 +662,8 @@ export default function App() {
   // Sub-tab state for Prompts & Notes to avoid visual overlaps
   const [promptsNotesSubTab, setPromptsNotesSubTab] = useState<'prompts' | 'notes' | 'split'>('prompts');
 
-  // Notes State
-  const [notes, setNotes] = useState<NoteItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(getStorageKey('notes'));
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return [
-      {
-        id: 'n1',
-        title: 'Roadmap & Idées IA',
-        content:
-          '# Feuille de Route IA 2026\n\n- [x] Déployer Cockpit Multi-IA Pro\n- [x] Tester les pipelines d’agents multi-étapes (Analyste, Auditeur SecOps, Studio Omni-Canal, Startup)\n- [x] Grounding Web Google Search pour les pipelines\n- [x] Export des rapports complets en Markdown (.md)',
-        updated: Date.now(),
-      },
-    ];
-  });
+  // Notes State : les notes d'un compte ne sont chargées qu'à la connexion (clés par utilisateur)
+  const [notes, setNotes] = useState<NoteItem[]>(() => [makeDefaultNote()]);
 
   // Auth State & Cloud Sync Listener (Multi-Device & Release Persistence)
   useEffect(() => {
@@ -683,6 +683,29 @@ export default function App() {
       if (user) {
         // Bloquer l'auto-sync montant jusqu'à ce que l'hydratation locale + Cloud soit terminée
         isCloudDataLoadedRef.current = false;
+        const runId = ++authRunRef.current;
+        setCloudSync({ kind: 'loading' });
+
+        // Isolation notes/prompts : migration unique des anciennes clés partagées (seulement si ce
+        // compte était le dernier actif du navigateur), sinon purge. Les clés « invité » ne migrent jamais.
+        let previousActiveUid: string | null = null;
+        try {
+          previousActiveUid = localStorage.getItem('cockpit_last_active_uid');
+        } catch {}
+        const profileIdAtLogin = currentProfile.id;
+        let localWorkspace = readLocalWorkspace(localStorage, user.uid, profileIdAtLogin);
+        try {
+          migrateLegacyNotesPrompts(localStorage, user.uid, profileIdAtLogin, previousActiveUid);
+          localWorkspace = readLocalWorkspace(localStorage, user.uid, profileIdAtLogin);
+        } catch {}
+        notesTombstonesRef.current = localWorkspace.notesTombstones;
+        promptsTombstonesRef.current = localWorkspace.promptsTombstones;
+        const localPromptList = withDefaultPrompts(DEFAULT_PROMPTS, localWorkspace.customPrompts);
+        prevNotesRef.current = { uid: user.uid, items: localWorkspace.notes };
+        prevPromptsRef.current = { uid: user.uid, items: localPromptList };
+        // Les notes/prompts du compte précédent ne doivent jamais rester affichés : on remplace tout d'un coup.
+        setNotes(localWorkspace.notes);
+        setPrompts(localPromptList);
 
         // 1. HYDRATATION LOCALE SYNCHRONE AVANT TOUT RENDU (empêche tout écrasement du localStorage)
         const userStorageKey = getUserApiKeyStorageKey(user.uid);
@@ -736,12 +759,17 @@ export default function App() {
 
         // 2. CHARGEMENT PARALLÈLE CLOUD FIRESTORE + COFFRE SERVEUR DU COMPTE
         try {
-          const [cloudKeysRaw, cloudData, cloudConvs, serverAccountState] = await Promise.all([
+          const [cloudKeysRaw, cloudResult, cloudConvs, serverAccountState] = await Promise.all([
             loadUserApiKeysFromCloud(user.uid),
-            loadUserDataFromCloud(user.uid),
+            loadUserDataFromCloudChecked(user.uid),
             loadConversationsFromCloud(user.uid),
             loadAccountStateFromServer(user.uid),
           ]);
+
+          // Un autre compte s'est connecté entre-temps : on abandonne sans rien appliquer ni écrire.
+          if (runId !== authRunRef.current) return;
+          const cloudOk = cloudResult.ok;
+          const cloudData: any = 'partial' in cloudResult ? cloudResult.partial : cloudResult.data;
 
           // Sessions / Conversations par utilisateur
           let userConversations: Conversation[] = [];
@@ -776,13 +804,34 @@ export default function App() {
             };
             setConversations([freshConv]);
             setActiveConvId(freshConv.id);
-            saveConversationToCloud(user.uid, freshConv).catch(() => {});
+            if (cloudOk) saveConversationToCloud(user.uid, freshConv).catch(() => {});
           }
 
-          // Autres données de travail (Notes, Prompts, Dépenses, Profils)
+          // Notes & prompts : fusion local/cloud par date de modification, sans jamais rien perdre.
+          // Échec de chargement cloud => on garde le local tel quel et la synchro montante reste suspendue.
+          const hydrated = hydrateWorkspace(
+            readLocalWorkspace(localStorage, user.uid, profileIdAtLogin),
+            cloudResult.ok ? { ok: true, data: cloudResult.data } : { ok: false }
+          );
+          const notesTombs = mergeTombstones(hydrated.notesTombstones, notesTombstonesRef.current);
+          const promptsTombs = mergeTombstones(hydrated.promptsTombstones, promptsTombstonesRef.current);
+          notesTombstonesRef.current = notesTombs;
+          promptsTombstonesRef.current = promptsTombs;
+          writeLocalTombstones(localStorage, notesTombstonesKey(user.uid), notesTombs);
+          writeLocalTombstones(localStorage, promptsTombstonesKey(user.uid), promptsTombs);
+          setNotes((prev) => {
+            const merged = mergeNotes(prev, hydrated.notes, notesTombs);
+            return cloudOk ? ensureDefaultNote(merged, notesTombs) : merged;
+          });
+          setPrompts((prev) =>
+            withDefaultPrompts(
+              DEFAULT_PROMPTS,
+              mergeCustomPrompts(normalizeCustomPrompts(prev), hydrated.customPrompts, promptsTombs)
+            )
+          );
+
+          // Autres données de travail (Dépenses, Profils)
           if (cloudData) {
-            if (cloudData.notes?.length) setNotes(cloudData.notes);
-            if (cloudData.prompts?.length) setPrompts(cloudData.prompts);
             if (cloudData.expenses?.length) setExpenses(cloudData.expenses);
             if (cloudData.profiles?.length) setProfiles(cloudData.profiles);
           }
@@ -821,7 +870,7 @@ export default function App() {
           localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(finalKeys));
 
           const hasAnyValid = finalKeys.some((k) => !isPlaceholderSecret(k.key));
-          if (hasAnyValid) {
+          if (hasAnyValid && cloudOk) {
             saveUserApiKeysToCloud(user.uid, finalKeys).catch((e) =>
               console.warn('Initial cloud sync clés API:', e)
             );
@@ -831,14 +880,28 @@ export default function App() {
             settings: collectRuntimeAccountSettings(user.uid),
           });
 
-          isCloudDataLoadedRef.current = true;
+          // Jamais de synchro montante après un échec de chargement cloud.
+          isCloudDataLoadedRef.current = hydrated.canPushToCloud;
+          setCloudSync(hydrated.status);
         } catch (err) {
           console.error('Erreur chargement cloud Firestore:', err);
-          isCloudDataLoadedRef.current = true;
+          if (runId === authRunRef.current) {
+            isCloudDataLoadedRef.current = false;
+            setCloudSync({ kind: 'load_failed' });
+          }
         }
       } else {
         isCloudDataLoadedRef.current = false;
+        authRunRef.current += 1;
         hydratedAccountKeyRef.current = 'unauth';
+        // Déconnexion : plus rien des notes/prompts du compte en mémoire, ni de clés partagées sur disque.
+        purgeLegacyNotesPrompts(localStorage);
+        notesTombstonesRef.current = {};
+        promptsTombstonesRef.current = {};
+        prevNotesRef.current = null;
+        prevPromptsRef.current = null;
+        setPrompts(DEFAULT_PROMPTS);
+        setCloudSync({ kind: 'ok' });
         setCurrentUser(null);
         setUserSubscription(null);
         try {
@@ -893,25 +956,36 @@ export default function App() {
     if (!currentUser || !isCloudDataLoadedRef.current) {
       return;
     }
+    const uid = currentUser.uid;
+    const runAtSchedule = authRunRef.current;
     const timer = setTimeout(() => {
+      // Le compte a changé ou la synchro a été suspendue depuis la planification : on n'écrit rien.
+      if (authRunRef.current !== runAtSchedule || !isCloudDataLoadedRef.current) return;
       const accountSettings = {
-        ...collectRuntimeAccountSettings(currentUser.uid),
+        ...collectRuntimeAccountSettings(uid),
         monthlyBudgetEur: monthlyBudget,
         studioParams,
       };
-      saveUserDataToCloud(currentUser.uid, {
+      saveUserDataToCloud(uid, {
         conversations,
         notes,
-        prompts,
+        // Les prompts par défaut viennent du code : seuls les prompts perso sont synchronisés.
+        prompts: prompts.filter((p) => p.isCustom),
+        notesDeleted: notesTombstonesRef.current,
+        promptsDeleted: promptsTombstonesRef.current,
         expenses,
         profiles,
         apiKeys,
         accountSettings,
+      }).then((result) => {
+        if (authRunRef.current !== runAtSchedule) return;
+        const next = statusFromSave(result);
+        setCloudSync((prev) => (prev.kind === next.kind && prev.kind !== 'near_limit' ? prev : next));
       });
-      saveUserApiKeysToCloud(currentUser.uid, apiKeys).catch(() => {});
+      saveUserApiKeysToCloud(uid, apiKeys).catch(() => {});
     }, 1200);
     return () => clearTimeout(timer);
-  }, [conversations, notes, prompts, expenses, profiles, apiKeys, monthlyBudget, studioParams, currentUser]);
+  }, [conversations, notes, prompts, expenses, profiles, apiKeys, monthlyBudget, studioParams, currentUser, cloudSync.kind]);
 
   // Save changes to LocalStorage (uniquement une fois la partition du compte hydratée)
   useEffect(() => {
@@ -957,13 +1031,45 @@ export default function App() {
   useEffect(() => {
     const activeKey = currentUser?.uid || 'unauth';
     if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
-    localStorage.setItem(getUserStorageKey(currentUser?.uid, 'prompts'), JSON.stringify(prompts));
+    const uid = currentUser?.uid;
+    if (!uid) return; // jamais de copie « invité » des prompts
+    const custom = prompts.filter((p) => p.isCustom);
+    try {
+      localStorage.setItem(getUserStorageKey(uid, 'prompts'), JSON.stringify(custom));
+    } catch (e) {
+      console.warn('Enregistrement local des prompts impossible:', e);
+    }
+    // Suppression explicite => tombstone (pour que « tout supprimer » se synchronise)
+    const prev = prevPromptsRef.current;
+    if (prev && prev.uid === uid) {
+      const next = recordDeletions(prev.items.filter((p) => p.isCustom), custom, promptsTombstonesRef.current);
+      if (next !== promptsTombstonesRef.current) {
+        promptsTombstonesRef.current = next;
+        writeLocalTombstones(localStorage, promptsTombstonesKey(uid), next);
+      }
+    }
+    prevPromptsRef.current = { uid, items: prompts };
   }, [prompts, currentUser]);
 
   useEffect(() => {
     const activeKey = currentUser?.uid || 'unauth';
     if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
-    localStorage.setItem(getStorageKey('notes'), JSON.stringify(notes));
+    const uid = currentUser?.uid;
+    if (!uid) return; // jamais de copie « invité » des notes
+    try {
+      localStorage.setItem(getStorageKey('notes'), JSON.stringify(notes));
+    } catch (e) {
+      console.warn('Enregistrement local des notes impossible:', e);
+    }
+    const prev = prevNotesRef.current;
+    if (prev && prev.uid === uid) {
+      const next = recordDeletions(prev.items, notes, notesTombstonesRef.current);
+      if (next !== notesTombstonesRef.current) {
+        notesTombstonesRef.current = next;
+        writeLocalTombstones(localStorage, notesTombstonesKey(uid), next);
+      }
+    }
+    prevNotesRef.current = { uid, items: notes };
   }, [notes, currentProfile.id, currentUser, getStorageKey]);
 
   // Conversation Handlers avec synchronisation Cloud Firestore en temps réel
@@ -1178,11 +1284,12 @@ export default function App() {
   const handleForceRestoreApiKeys = async () => {
     if (!currentUser) return;
     try {
-      const [cloudKeysRaw, cloudData, serverState] = await Promise.all([
+      const [cloudKeysRaw, cloudResult, serverState] = await Promise.all([
         loadUserApiKeysFromCloud(currentUser.uid),
-        loadUserDataFromCloud(currentUser.uid),
+        loadUserDataFromCloudChecked(currentUser.uid),
         loadAccountStateFromServer(currentUser.uid),
       ]);
+      const cloudData: any = 'partial' in cloudResult ? cloudResult.partial : cloudResult.data;
       const cloudKeys: ApiKeyRecord[] =
         cloudKeysRaw && cloudKeysRaw.length > 0
           ? cloudKeysRaw
@@ -1324,19 +1431,12 @@ export default function App() {
   };
 
   const handleAddPrompt = (item: PromptItem) => {
-    setPrompts((prev) => [item, ...prev]);
-    try {
-      const existing = JSON.parse(localStorage.getItem('cockpit_prompts') || '[]');
-      localStorage.setItem('cockpit_prompts', JSON.stringify([item, ...existing]));
-    } catch {}
+    const stamped: PromptWithTime = { ...item, updatedAt: Date.now() };
+    setPrompts((prev) => [stamped, ...prev]);
   };
 
   const handleDeletePrompt = (id: string) => {
     setPrompts((prev) => prev.filter((p) => p.id !== id));
-    try {
-      const existing: PromptItem[] = JSON.parse(localStorage.getItem('cockpit_prompts') || '[]');
-      localStorage.setItem('cockpit_prompts', JSON.stringify(existing.filter((p) => p.id !== id)));
-    } catch {}
   };
 
   const handleUsePrompt = (promptText: string, modelId?: string) => {
@@ -1657,9 +1757,6 @@ export default function App() {
                     notes={notes}
                     onSaveNotes={(updatedNotes) => {
                       setNotes(updatedNotes);
-                      try {
-                        localStorage.setItem('laptek_saved_notes', JSON.stringify(updatedNotes));
-                      } catch {}
                     }}
                     apiKeys={apiKeys}
                   />
@@ -1987,11 +2084,32 @@ export default function App() {
             model: 'gemini-3.5-transcribe',
             text: prompt,
             isCustom: true,
-          };
+            updatedAt: Date.now(),
+          } as PromptWithTime;
           setPrompts((prev) => [newPrompt, ...prev]);
           handleNavigateTab('prompts_notes');
         }}
       />
+
+      {/* Alerte discrète de synchro cloud (chargement/enregistrement échoué, document proche de 1 Mo) */}
+      {currentUser && syncStatusMessage(cloudSync) && (
+        <div
+          role="alert"
+          id="cloudSyncBanner"
+          className="fixed bottom-16 md:bottom-5 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-amber-500/40 bg-[#1a1408]/95 px-3 py-2 text-xs text-amber-200 shadow-xl backdrop-blur-md"
+        >
+          <span>{syncStatusMessage(cloudSync)}</span>
+          {cloudSync.kind === 'load_failed' && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="shrink-0 rounded border border-amber-400/50 px-2 py-0.5 font-semibold text-amber-100 hover:bg-amber-500/20"
+            >
+              Réessayer
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Permanent Floating Usage Guide & Assistant Launcher */}
       <button

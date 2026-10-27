@@ -1,0 +1,381 @@
+/**
+ * Synchronisation sûre des notes et des prompts perso (logique pure, testable sans navigateur).
+ *
+ * Règles :
+ *  1. Stockage local UNIQUEMENT par utilisateur (`cockpit_usr_<uid>_...`). Les anciennes clés
+ *     globales (`cockpit_prompts`, `laptek_saved_notes`, `cockpit_session_unauth_notes|prompts`)
+ *     ne sont plus jamais lues pour un compte connecté : migration unique si elles appartiennent
+ *     clairement à ce compte, sinon purge.
+ *  2. Jamais d'écriture cloud après un échec de chargement cloud (statut `load_failed`).
+ *  3. Fusion local/cloud par date de modification, sans jamais perdre d'élément. Les suppressions
+ *     sont portées par des « tombstones » `{ id: date }` pour que « tout supprimer » se synchronise.
+ */
+import type { NoteItem, PromptItem } from '../types';
+
+export const MAX_CLOUD_DOC_BYTES = 1_048_576; // 1 MiB (limite Firestore)
+export const CLOUD_DOC_WARN_BYTES = 800_000; // alerte à ~76 %
+export const TOMBSTONE_TTL_MS = 90 * 24 * 3600 * 1000;
+
+export type Tombstones = Record<string, number>;
+
+export type CloudSyncStatus =
+  | { kind: 'loading' }
+  | { kind: 'ok' }
+  | { kind: 'load_failed' }
+  | { kind: 'save_failed'; reason: 'error' | 'too_large' }
+  | { kind: 'near_limit'; bytes: number };
+
+export const LEGACY_PROMPTS_KEY = 'cockpit_prompts';
+export const LEGACY_NOTES_KEY = 'laptek_saved_notes';
+export const UNAUTH_NOTES_KEY = 'cockpit_session_unauth_notes';
+export const UNAUTH_PROMPTS_KEY = 'cockpit_session_unauth_prompts';
+export const LEGACY_NOTES_PROMPTS_KEYS = [
+  LEGACY_PROMPTS_KEY,
+  LEGACY_NOTES_KEY,
+  UNAUTH_NOTES_KEY,
+  UNAUTH_PROMPTS_KEY,
+] as const;
+
+export const notesStorageKey = (uid: string, profileId: string): string =>
+  `cockpit_usr_${uid}_${profileId}_notes`;
+export const promptsStorageKey = (uid: string): string => `cockpit_usr_${uid}_prompts`;
+export const notesTombstonesKey = (uid: string): string => `cockpit_usr_${uid}_notes_deleted`;
+export const promptsTombstonesKey = (uid: string): string => `cockpit_usr_${uid}_prompts_deleted`;
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function readJson(storage: StorageLike, key: string): { value: unknown; corrupted: boolean } {
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return { value: undefined, corrupted: false };
+  }
+  if (raw === null || raw === undefined || raw === '') return { value: undefined, corrupted: false };
+  try {
+    return { value: JSON.parse(raw), corrupted: false };
+  } catch {
+    // Contenu illisible : on le met de côté (jamais écrasé en silence).
+    try {
+      storage.setItem(`${key}__corrupt`, raw);
+    } catch {}
+    return { value: undefined, corrupted: true };
+  }
+}
+
+// ---------------------------------------------------------------- normalisation
+
+function toTime(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const n = Number(value);
+    if (Number.isFinite(n) && n > 0) return n;
+    const d = Date.parse(value);
+    if (Number.isFinite(d)) return d;
+  }
+  return 0;
+}
+
+/** Notes valides (id + titre/contenu texte). `updated` toujours renseigné (repli : `fallbackTime`). */
+export function normalizeNotes(input: unknown, fallbackTime = 0): NoteItem[] {
+  if (!Array.isArray(input)) return [];
+  const out: NoteItem[] = [];
+  const seen = new Set<string>();
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const n = raw as Partial<NoteItem> & { updatedAt?: unknown };
+    if (typeof n.id !== 'string' || !n.id || seen.has(n.id)) continue;
+    seen.add(n.id);
+    out.push({
+      ...(n as NoteItem),
+      id: n.id,
+      title: typeof n.title === 'string' ? n.title : '',
+      content: typeof n.content === 'string' ? n.content : '',
+      updated: toTime(n.updated) || toTime(n.updatedAt) || fallbackTime,
+    });
+  }
+  return out;
+}
+
+export type PromptWithTime = PromptItem & { updatedAt?: number };
+
+function idTime(id: string): number {
+  const m = /(\d{10,})/.exec(id);
+  return m ? Number(m[1]) : 0;
+}
+
+/** Prompts perso uniquement (les défauts viennent du code, pas du stockage). `updatedAt` ajouté si absent. */
+export function normalizeCustomPrompts(input: unknown, fallbackTime = 0): PromptWithTime[] {
+  if (!Array.isArray(input)) return [];
+  const out: PromptWithTime[] = [];
+  const seen = new Set<string>();
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const p = raw as PromptWithTime;
+    if (!p.isCustom || typeof p.id !== 'string' || !p.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push({ ...p, updatedAt: toTime(p.updatedAt) || idTime(p.id) || fallbackTime });
+  }
+  return out;
+}
+
+export function normalizeTombstones(input: unknown): Tombstones {
+  const out: Tombstones = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+  for (const [id, t] of Object.entries(input as Record<string, unknown>)) {
+    const time = toTime(t);
+    if (id && time > 0) out[id] = time;
+  }
+  return out;
+}
+
+export function mergeTombstones(a: Tombstones, b: Tombstones, now = Date.now()): Tombstones {
+  const out: Tombstones = {};
+  for (const src of [a, b]) {
+    for (const [id, t] of Object.entries(src)) {
+      if (now - t > TOMBSTONE_TTL_MS) continue;
+      if (!out[id] || t > out[id]) out[id] = t;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- fusion
+
+/**
+ * Union par id. Même id des deux côtés : la version la plus récente gagne (égalité : local).
+ * Un élément est supprimé seulement si un tombstone est plus récent que sa dernière modification.
+ */
+export function mergeById<T extends { id: string }>(
+  local: T[],
+  cloud: T[],
+  timeOf: (item: T) => number,
+  tombstones: Tombstones
+): T[] {
+  const byId = new Map<string, T>();
+  for (const item of cloud) byId.set(item.id, item);
+  for (const item of local) {
+    const other = byId.get(item.id);
+    if (!other || timeOf(item) >= timeOf(other)) byId.set(item.id, item);
+  }
+  const order = [...local.map((i) => i.id), ...cloud.map((i) => i.id)];
+  const result: T[] = [];
+  const done = new Set<string>();
+  for (const id of order) {
+    if (done.has(id)) continue;
+    done.add(id);
+    const item = byId.get(id)!;
+    const dead = tombstones[id];
+    if (dead !== undefined && dead >= timeOf(item)) continue;
+    result.push(item);
+  }
+  return result;
+}
+
+export const mergeNotes = (local: NoteItem[], cloud: NoteItem[], tombs: Tombstones): NoteItem[] =>
+  mergeById(local, cloud, (n) => n.updated, tombs);
+
+export const mergeCustomPrompts = (
+  local: PromptWithTime[],
+  cloud: PromptWithTime[],
+  tombs: Tombstones
+): PromptWithTime[] => mergeById(local, cloud, (p) => p.updatedAt ?? 0, tombs);
+
+/** Liste finale des prompts : défauts du code + prompts perso (les défauts ne sont jamais stockés). */
+export function withDefaultPrompts(defaults: PromptItem[], custom: PromptWithTime[]): PromptItem[] {
+  const defaultIds = new Set(defaults.map((d) => d.id));
+  return [...defaults, ...custom.filter((p) => !defaultIds.has(p.id))];
+}
+
+/** Ids présents avant et absents après => suppression explicite, enregistrée avec la date `now`. */
+export function recordDeletions<T extends { id: string }>(
+  before: T[],
+  after: T[],
+  tombstones: Tombstones,
+  now = Date.now()
+): Tombstones {
+  const alive = new Set(after.map((i) => i.id));
+  let changed = false;
+  const next: Tombstones = { ...tombstones };
+  for (const item of before) {
+    if (!alive.has(item.id)) {
+      next[item.id] = now;
+      changed = true;
+    }
+  }
+  return changed ? next : tombstones;
+}
+
+// ---------------------------------------------------------------- stockage local par utilisateur
+
+export interface LocalWorkspace {
+  notes: NoteItem[];
+  customPrompts: PromptWithTime[];
+  notesTombstones: Tombstones;
+  promptsTombstones: Tombstones;
+}
+
+export function readLocalWorkspace(storage: StorageLike, uid: string, profileId: string): LocalWorkspace {
+  return {
+    notes: normalizeNotes(readJson(storage, notesStorageKey(uid, profileId)).value),
+    customPrompts: normalizeCustomPrompts(readJson(storage, promptsStorageKey(uid)).value),
+    notesTombstones: normalizeTombstones(readJson(storage, notesTombstonesKey(uid)).value),
+    promptsTombstones: normalizeTombstones(readJson(storage, promptsTombstonesKey(uid)).value),
+  };
+}
+
+export function purgeLegacyNotesPrompts(storage: StorageLike): void {
+  for (const key of LEGACY_NOTES_PROMPTS_KEYS) {
+    try {
+      storage.removeItem(key);
+    } catch {}
+  }
+}
+
+/**
+ * Migration unique des anciennes clés partagées vers le compte courant.
+ * Elles n'appartiennent à ce compte que si le dernier compte actif du navigateur est lui
+ * (`lastActiveUid === uid`) ; sinon elles sont purgées sans être lues. Dans tous les cas elles
+ * sont supprimées ensuite (donc la migration ne se rejoue jamais). Les clés « unauth » (invité)
+ * ne sont jamais migrées vers un compte connecté.
+ */
+export function migrateLegacyNotesPrompts(
+  storage: StorageLike,
+  uid: string,
+  profileId: string,
+  lastActiveUid: string | null | undefined
+): { migratedNotes: number; migratedPrompts: number; purged: boolean } {
+  let migratedNotes = 0;
+  let migratedPrompts = 0;
+  const owned = Boolean(uid) && lastActiveUid === uid;
+  if (owned) {
+    const own = readLocalWorkspace(storage, uid, profileId);
+    const legacyNotes = normalizeNotes(readJson(storage, LEGACY_NOTES_KEY).value);
+    const legacyPrompts = normalizeCustomPrompts(readJson(storage, LEGACY_PROMPTS_KEY).value);
+    const mergedNotes = mergeNotes(own.notes, legacyNotes, own.notesTombstones);
+    const mergedPrompts = mergeCustomPrompts(own.customPrompts, legacyPrompts, own.promptsTombstones);
+    migratedNotes = mergedNotes.length - own.notes.length;
+    migratedPrompts = mergedPrompts.length - own.customPrompts.length;
+    try {
+      if (migratedNotes > 0) storage.setItem(notesStorageKey(uid, profileId), JSON.stringify(mergedNotes));
+      if (migratedPrompts > 0) storage.setItem(promptsStorageKey(uid), JSON.stringify(mergedPrompts));
+    } catch {
+      // Écriture impossible : on ne supprime pas les anciennes clés dans ce cas.
+      return { migratedNotes: 0, migratedPrompts: 0, purged: false };
+    }
+  }
+  purgeLegacyNotesPrompts(storage);
+  return { migratedNotes, migratedPrompts, purged: true };
+}
+
+export function writeLocalTombstones(storage: StorageLike, key: string, tombs: Tombstones): void {
+  try {
+    storage.setItem(key, JSON.stringify(tombs));
+  } catch {}
+}
+
+// ---------------------------------------------------------------- hydratation (local + cloud)
+
+export type CloudLoad =
+  | { ok: true; data: Record<string, unknown> | null }
+  | { ok: false };
+
+export interface HydrationResult {
+  notes: NoteItem[];
+  customPrompts: PromptWithTime[];
+  notesTombstones: Tombstones;
+  promptsTombstones: Tombstones;
+  /** Faux => l'auto-synchro vers le cloud doit rester suspendue. */
+  canPushToCloud: boolean;
+  status: CloudSyncStatus;
+}
+
+/**
+ * Fusionne l'état local du compte avec le document cloud.
+ * Échec du chargement cloud : on garde le local tel quel et on interdit toute écriture cloud.
+ * Pas de document cloud (nouveau compte) : le local est la référence et peut être poussé.
+ */
+export function hydrateWorkspace(local: LocalWorkspace, cloud: CloudLoad, now = Date.now()): HydrationResult {
+  if (!cloud.ok) {
+    return { ...local, canPushToCloud: false, status: { kind: 'load_failed' } };
+  }
+  const doc = cloud.data;
+  if (!doc) {
+    return { ...local, canPushToCloud: true, status: { kind: 'ok' } };
+  }
+  const docTime = toTime(doc.updatedAt);
+  const notesTombstones = mergeTombstones(local.notesTombstones, normalizeTombstones(doc.notesDeleted), now);
+  const promptsTombstones = mergeTombstones(local.promptsTombstones, normalizeTombstones(doc.promptsDeleted), now);
+  const notes = mergeNotes(local.notes, normalizeNotes(doc.notes, docTime), notesTombstones);
+  const customPrompts = mergeCustomPrompts(
+    local.customPrompts,
+    normalizeCustomPrompts(doc.prompts, docTime),
+    promptsTombstones
+  );
+  return { notes, customPrompts, notesTombstones, promptsTombstones, canPushToCloud: true, status: { kind: 'ok' } };
+}
+
+// ---------------------------------------------------------------- écriture cloud
+
+export function estimateDocBytes(data: unknown): number {
+  try {
+    const json = JSON.stringify(data) ?? '';
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).length : json.length;
+  } catch {
+    return 0;
+  }
+}
+
+export function classifyDocSize(bytes: number): 'ok' | 'near_limit' | 'too_large' {
+  if (bytes >= MAX_CLOUD_DOC_BYTES) return 'too_large';
+  if (bytes >= CLOUD_DOC_WARN_BYTES) return 'near_limit';
+  return 'ok';
+}
+
+export interface CloudSaveResult {
+  ok: boolean;
+  bytes: number;
+  reason?: 'error' | 'too_large';
+}
+
+export function statusFromSave(result: CloudSaveResult): CloudSyncStatus {
+  if (!result.ok) return { kind: 'save_failed', reason: result.reason ?? 'error' };
+  if (classifyDocSize(result.bytes) === 'near_limit') return { kind: 'near_limit', bytes: result.bytes };
+  return { kind: 'ok' };
+}
+
+/** Message discret en français pour la bannière de synchro (null = rien à afficher). */
+export function syncStatusMessage(status: CloudSyncStatus): string | null {
+  switch (status.kind) {
+    case 'load_failed':
+      return "Synchronisation cloud suspendue : impossible de charger tes données en ligne. Tes notes et prompts restent sur cet appareil et rien n'est écrasé.";
+    case 'save_failed':
+      return status.reason === 'too_large'
+        ? "Enregistrement cloud impossible : ton espace dépasse 1 Mo. Supprime d'anciennes conversations ou notes. Tes données restent sur cet appareil."
+        : "Enregistrement cloud échoué : tes modifications restent sur cet appareil et seront renvoyées à la prochaine modification.";
+    case 'near_limit':
+      return `Ton espace cloud approche la limite de 1 Mo (${Math.round((status.bytes / MAX_CLOUD_DOC_BYTES) * 100)} %). Pense à supprimer d'anciennes conversations ou notes.`;
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------- note par défaut
+
+export const DEFAULT_NOTE_ID = 'n1';
+
+export function makeDefaultNote(now = Date.now()): NoteItem {
+  return {
+    id: DEFAULT_NOTE_ID,
+    title: 'Roadmap & Idées IA',
+    content:
+      '# Feuille de Route IA 2026\n\n- [x] Déployer Cockpit Multi-IA Pro\n- [x] Tester les pipelines d’agents multi-étapes (Analyste, Auditeur SecOps, Studio Omni-Canal, Startup)\n- [x] Grounding Web Google Search pour les pipelines\n- [x] Export des rapports complets en Markdown (.md)',
+    updated: now,
+  };
+}
+
+/** Si le compte n'a aucune note (et n'a pas supprimé la note d'accueil), on lui remet la note d'accueil. */
+export function ensureDefaultNote(notes: NoteItem[], tombstones: Tombstones): NoteItem[] {
+  if (notes.length > 0 || tombstones[DEFAULT_NOTE_ID] !== undefined) return notes;
+  return [makeDefaultNote()];
+}
