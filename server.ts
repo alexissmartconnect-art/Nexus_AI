@@ -30,6 +30,8 @@ import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf } from './server/ai/
 import { registerMediaRoutes } from './server/ai/media';
 import { registerCostRoutes, authorizeOrRespond, costSummary } from './server/cost/routes';
 import { sharedCostGuard } from './server/cost/costGuard';
+import { createDirectRouteGuard, directGuardLimitsFromEnv, DIRECT_GUARDED_PATHS } from './server/cost/directGuard';
+import { createQuotaStoreFromEnv } from './server/ai/quota';
 import { runOrchestrated, AiOrchestratorError } from './server/ai/orchestrator';
 import { transcribeWithWhisperCompatible } from './server/ai/whisper';
 import { transcribeAudioWithFallbacks } from './server/ai/transcription';
@@ -159,6 +161,12 @@ app.use(createApiRateLimiter({ ipMax: RATE_LIMIT_MAX, userMax: USER_RATE_LIMIT_M
 
 // Barrière /api/* : toujours active (voir createApiAuthGate) — jamais d'API publique faute de APP_API_KEY.
 app.use(createApiAuthGate());
+
+// Routes directes vers les fournisseurs (hors /api/ai/run) : plafond d'appels/jour et simultanéité par utilisateur.
+{
+  const directGuard = createDirectRouteGuard({ store: createQuotaStoreFromEnv(), subjectOf: quotaSubjectOf, ...directGuardLimitsFromEnv() });
+  app.use(DIRECT_GUARDED_PATHS, (req, res, next) => (req.method === 'POST' ? directGuard(req, res, next) : next()));
+}
 
 // SSRF (Server-Side Request Forgery) Protection Helper & Approved Allowlist
 const APPROVED_AI_PROVIDERS = [
@@ -4688,6 +4696,7 @@ app.post('/api/minimax/generate', async (req, res) => {
 // MiniMax Video Generation V2 API (Hailuo AI Video-01)
 // Official Spec: https://platform.minimax.io/docs/api-reference/video-generation-v2-create
 app.post('/api/minimax/video/create', async (req, res) => {
+  let releaseCost: (() => Promise<void>) | null = null;
   try {
     const mmBase = await minimaxBaseFor(req);
     const {
@@ -4717,6 +4726,11 @@ app.post('/api/minimax/video/create', async (req, res) => {
     if (!prompt || !prompt.trim()) {
       return res.status(400).json({ ok: false, error: 'Le prompt est obligatoire pour générer une vidéo MiniMax Video-01.' });
     }
+
+    // Même garde-fou « coût avant appel » que /api/media/generate-video : payant = plafonds + jeton à usage unique.
+    const mmGrant = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: 'minimax:video-01', seconds: 6 }, req.body?.costConfirmToken);
+    if (!mmGrant) return;
+    releaseCost = () => sharedCostGuard().release(mmGrant.subject, mmGrant.auth);
 
     const payload: Record<string, any> = {
       model: model || 'video-01',
@@ -4765,6 +4779,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
     clearTimeout(timer);
 
     if (!upstreamRes) {
+      await releaseCost?.().catch(() => undefined);
       return res.status(400).json({
         ok: false,
         error: `Échec de création de la tâche vidéo MiniMax : ${lastError}`,
@@ -4774,6 +4789,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
     const data: any = await upstreamRes.json().catch(() => ({}));
 
     if (data?.base_resp && data.base_resp.status_code !== 0) {
+      await releaseCost?.().catch(() => undefined);
       return res.status(400).json({
         ok: false,
         error: data.base_resp.status_msg || 'Erreur MiniMax Video-01',
@@ -4783,6 +4799,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
 
     const taskId = data?.task_id;
     if (!taskId) {
+      await releaseCost?.().catch(() => undefined);
       return res.status(500).json({ ok: false, error: 'Aucun task_id retourné par MiniMax', raw: data });
     }
 
@@ -4795,6 +4812,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
       message: 'Tâche vidéo MiniMax Video-01 initialisée avec succès',
     });
   } catch (err: unknown) {
+    await releaseCost?.().catch(() => undefined);
     const msg = err instanceof Error ? err.message : 'Erreur MiniMax Video create';
     const publicMsg = safeErrorMessage(err, 'Erreur MiniMax Video create');
     console.error('[API /api/minimax/video/create error]:', msg);

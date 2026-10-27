@@ -2464,6 +2464,8 @@ export async function createMinimaxVideoTask(
     fps?: number;
     resolution?: string;
     customApiKey?: string;
+    /** Jeton à usage unique du garde-fou de coût (askCostConfirmation). */
+    costConfirmToken?: string;
   },
   signal?: AbortSignal
 ): Promise<{ ok: boolean; taskId: string; model: string; status: string; prompt: string; message?: string }> {

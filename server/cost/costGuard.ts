@@ -16,7 +16,7 @@ import {
   tariffs as defaultTariffs, estimateCost, formatEur, EstimateError,
   MEDIA_USD_TO_EUR, type CostEstimate, type EstimateQuery, type MediaKind, type ModelTariff, type TariffSource,
 } from '../../src/lib/mediaTariffs';
-import { MemoryQuotaStore, FirestoreRestQuotaStore, docIdFor, parisDay, EMPTY_COUNTER, type Counter, type QuotaStore } from '../ai/quota';
+import { MemoryQuotaStore, createQuotaStoreFromEnv, docIdFor, parisDay, EMPTY_COUNTER, type Counter, type QuotaStore } from '../ai/quota';
 
 export type CostErrorCode =
   | 'UNKNOWN_MODEL' | 'BAD_OPTION' | 'PAID_DISABLED' | 'OVER_PER_GENERATION' | 'OVER_PER_DAY'
@@ -391,9 +391,7 @@ export class CostGuard {
 }
 
 export function createCostGuardFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): CostGuard {
-  const projectId = (env.FIRESTORE_PROJECT_ID || '').trim();
-  const accessToken = (env.FIRESTORE_ACCESS_TOKEN || '').trim();
-  const store: QuotaStore = projectId && accessToken ? new FirestoreRestQuotaStore(projectId, accessToken, fetchImpl) : new MemoryQuotaStore();
+  const store: QuotaStore = createQuotaStoreFromEnv(env, fetchImpl);
   return new CostGuard({ store, env });
 }
 

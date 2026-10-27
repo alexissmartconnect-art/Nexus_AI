@@ -31,6 +31,7 @@ import {
   CreditsServiceItem,
 } from '../lib/orchestratorEngine';
 import { AiActivityProgress } from './AiActivityProgress';
+import { askCostConfirmation, CostRefusedError } from '../lib/costGuardClient';
 
 interface ChatMediaStudioModalProps {
   isOpen: boolean;
@@ -193,6 +194,15 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
         setVideoStatusText('Envoi de la tâche à MiniMax Video-01 v2...');
         const durNum = videoDuration === '6s' ? 6 : videoDuration === '10s' ? 6 : 5;
         
+        let costConfirmToken: string | undefined;
+        try {
+          costConfirmToken = (await askCostConfirmation({ modelId: 'minimax:video-01', seconds: 6 })).token;
+        } catch (cErr: any) {
+          // Annulation ou plafond : on s'arrête (pas de repli sur un autre appel payant).
+          setVideoError(cErr instanceof CostRefusedError ? 'Génération annulée : rien n’a été envoyé ni facturé.' : (cErr?.message || 'Confirmation de coût impossible : rien n’a été lancé.'));
+          return;
+        }
+
         try {
           const task = await createMinimaxVideoTask({
             prompt: videoPrompt.trim(),
@@ -202,6 +212,7 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
             duration: durNum,
             resolution: videoResolution,
             customApiKey: customKey,
+            costConfirmToken,
           });
 
           if (task.taskId) {
