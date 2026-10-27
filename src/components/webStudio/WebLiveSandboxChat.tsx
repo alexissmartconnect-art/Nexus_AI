@@ -7,6 +7,7 @@ import { executeMultiAgentWebWorkflow } from './webStudioAgentOrchestrator';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
 import { SyntaxCodeEditor } from './SyntaxCodeEditor';
 import { WebZipImportModal } from './WebZipImportModal';
+import { clearSiteAssets, setSiteAssets } from './siteAssetStore';
 import { WebExportPanel } from './WebExportPanel';
 import { WebCreateHero } from './WebCreateHero';
 import { WebEditChat } from './WebEditChat';
@@ -143,6 +144,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         signal: ac.signal,
         onStatus: setStatus,
       });
+      clearSiteAssets();
       onFilesChange(site.files);
       onProjectNameChange?.(site.name);
       const badge = modelBadge(site.provider, site.model);
@@ -215,6 +217,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         isModified: true,
       }));
       const siteTitle = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : new URL(targetUrl).hostname;
+      clearSiteAssets();
       onFilesChange(finalFiles);
       onProjectNameChange?.(`Copie de ${siteTitle}`);
       setUsed({ label: 'Copie directe, sans modèle IA', free: true, noModel: true });
@@ -305,6 +308,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     const tpl = TEMPLATE_PRESETS.find((p) => p.id === presetId);
     if (!tpl) return;
     const title = tpl.title.split(' — ')[0];
+    clearSiteAssets();
     onFilesChange(tpl.defaultFiles);
     onProjectNameChange?.(title);
     setUsed({ label: 'Modèle prêt à l\'emploi, sans IA', free: true, noModel: true });
@@ -316,15 +320,19 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   };
 
   const handleZipProjectLoaded = (newFiles: WebProjectFile[], newProjectName: string, analysis: ZipAnalysisResult) => {
+    // Les binaires (images, polices, vidéos) vivent dans le magasin d'assets, pas dans les fichiers texte.
+    if (analysis.assetStore) setSiteAssets(analysis.assetStore);
+    else clearSiteAssets();
     onFilesChange(newFiles);
     onProjectNameChange?.(newProjectName);
-    setSelectedFilePath(newFiles[0]?.path || 'index.html');
+    const entry = analysis.site.entryPath;
+    setSelectedFilePath(entry && newFiles.some((f) => f.path === entry) ? entry : newFiles[0]?.path || 'index.html');
     addRevision(`Import ZIP : ${newProjectName}`, 'Analyseur ZIP', newFiles, analysis.summary);
     setChatMessages([
       {
         id: uid(),
         role: 'assistant',
-        content: `Projet « ${newProjectName} » importé (${analysis.typeLabel}, ${newFiles.length} fichiers). Dis-moi ce que tu veux modifier.`,
+        content: `Projet « ${newProjectName} » importé (${analysis.typeLabel}, ${newFiles.length} fichiers de code${analysis.site.assetCount > 0 ? ` et ${analysis.site.assetCount} ressources (images, polices, médias)` : ''}). Page d'accueil : ${analysis.site.entryPath ?? 'index.html'}.${analysis.site.warnings.length ? `\n\nÀ noter :\n- ${analysis.site.warnings.join('\n- ')}` : ''}\n\nDis-moi ce que tu veux modifier.`,
         timestamp: Date.now(),
       },
     ]);
@@ -388,7 +396,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const renderEditBody = () => {
     if (!hasProject) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="text-sm text-zinc-300">Il n'y a pas encore de site à modifier.</p>
           <button onClick={() => setTab('create')} className={BTN_PRIMARY}><Sparkles className="h-4 w-4" /> Créer mon site</button>
         </div>
@@ -407,8 +415,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       />
     );
     return (
-      <div className="flex h-full min-h-0 flex-col gap-3 p-3 lg:flex-row">
-        <div className="h-72 shrink-0 lg:h-full lg:w-[340px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden">
+        <div className="flex h-72 shrink-0 flex-col lg:h-auto lg:w-[340px]">
           <WebEditChat
             messages={chatMessages}
             onSend={(t) => void handleSendMessage(t)}
@@ -425,7 +433,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
             onDraftConsumed={() => setDraft('')}
           />
         </div>
-        <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+        <div className="flex min-h-[max(26rem,75dvh)] min-w-0 flex-1 gap-3 lg:min-h-0">
           {showHistory ? (
             <div className="flex-1 space-y-2 overflow-y-auto rounded-2xl border border-white/10 bg-[#0d101c] p-4">
               <div className="flex items-center justify-between pb-2">
@@ -445,13 +453,13 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
             </div>
           ) : showCode ? (
             <>
-              <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/10">
-                <SyntaxCodeEditor files={files} onFilesChange={onFilesChange} selectedFilePath={selectedFilePath} onSelectFilePath={setSelectedFilePath} hideSidebar={false} />
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10">
+                <SyntaxCodeEditor className="min-h-0 flex-1" files={files} onFilesChange={onFilesChange} selectedFilePath={selectedFilePath} onSelectFilePath={setSelectedFilePath} hideSidebar={false} />
               </div>
-              <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/10">{preview}</div>
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10">{preview}</div>
             </>
           ) : (
-            <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/10">{preview}</div>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10">{preview}</div>
           )}
         </div>
       </div>
@@ -459,7 +467,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   };
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#080a14]">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#080a14]">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0d101c] px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-4">
           <span className="max-w-[220px] truncate text-sm font-bold text-white" title={projectName}>{hasProject ? projectName : 'Nouveau site'}</span>
@@ -493,7 +501,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === 'create' && (
           <WebCreateHero
             value={heroInput}
@@ -516,7 +524,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         )}
         {tab === 'edit' && renderEditBody()}
         {tab === 'export' && (
-          <div className="flex h-full items-start justify-center overflow-y-auto px-4 py-10">
+          <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto px-4 py-10">
             <div className="w-full max-w-lg space-y-4">
               <h2 className="text-lg font-bold text-white">Exporter mon site</h2>
               {hasProject ? (

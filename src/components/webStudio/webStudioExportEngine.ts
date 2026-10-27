@@ -1,3 +1,4 @@
+import { getAssetBlob, getSiteAssets } from './siteAssetStore';
 import JSZip from 'jszip';
 import { WebProjectFile, ExportFormatId } from './webStudioTypes';
 import { generateHostingerNextPhpBundle } from './hostingerNextPhpGenerator';
@@ -1228,6 +1229,8 @@ Le site sera accessible sur : **http://localhost:3000**
   return result;
 }
 
+const ALREADY_COMPRESSED_RE = /\.(?:jpe?g|png|gif|webp|avif|mp4|webm|mov|mp3|m4a|ogg|wav|aac|woff2?|zip|gz|br|pdf)$/i;
+
 /**
  * Universal Zip Exporter creating downloadable archives
  */
@@ -1283,10 +1286,22 @@ export async function createExportZipBlob(opts: {
     zip.file(file.path, file.content);
   });
 
+  // Site importé depuis un ZIP : on réinjecte ses ressources binaires (images, polices, audio/vidéo) à leur emplacement
+  // d'origine, sauf pour les formats qui réorganisent complètement l'arborescence.
+  const siteAssets = getSiteAssets();
+  if (siteAssets && siteAssets.entryPath && exportFiles.some((f) => f.path === siteAssets.entryPath)) {
+    const present = new Set(exportFiles.map((f) => f.path));
+    for (const entry of siteAssets.entries.values()) {
+      if (present.has(entry.path)) continue;
+      const blob = await getAssetBlob(entry);
+      zip.file(entry.path, blob, { compression: ALREADY_COMPRESSED_RE.test(entry.path) ? 'STORE' : 'DEFLATE' });
+    }
+  }
+
   const zipBlob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
-    compressionOptions: { level: 9 },
+    compressionOptions: { level: 6 },
   });
 
   return {

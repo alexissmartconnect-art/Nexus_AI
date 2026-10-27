@@ -19,6 +19,7 @@ import {
 import { WebProjectFile } from './webStudioTypes';
 import {
   analyzeAndExtractZip,
+  ZipImportError,
   createDemoZipBlob,
   ZipAnalysisResult,
   DetectedProjectType,
@@ -71,7 +72,11 @@ export const WebZipImportModal: React.FC<WebZipImportModalProps> = ({
       setAnalysisResult(result);
     } catch (err: any) {
       console.error('Erreur analyse ZIP:', err);
-      setErrorMessage(`Impossible d'analyser cette archive ZIP : ${err?.message || 'Format corrompu ou non supporté'}.`);
+      setErrorMessage(
+        err instanceof ZipImportError
+          ? err.message
+          : `Impossible d'analyser cette archive ZIP : ${err?.message || 'format corrompu ou non supporté'}.`,
+      );
     } finally {
       setIsAnalyzing(false);
       setAnalysisStep('');
@@ -215,7 +220,11 @@ export const WebZipImportModal: React.FC<WebZipImportModalProps> = ({
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        {analysisResult.stats.totalFiles} fichiers extraits • {(analysisResult.stats.totalSize / 1024).toFixed(1)} Ko décompressés
+                        {analysisResult.stats.totalFiles} fichiers de code ({(analysisResult.stats.totalSize / 1024).toFixed(1)} Ko)
+                        {analysisResult.site.assetCount > 0 && (
+                          <> • {analysisResult.site.assetCount} ressources ({(analysisResult.site.assetBytes / 1048576).toFixed(1)} Mo, dont {analysisResult.site.mediaCount} audio/vidéo)</>
+                        )}
+                        {analysisResult.site.entryPath && <> • accueil : {analysisResult.site.entryPath}</>}
                       </p>
                     </div>
                   </div>
@@ -239,6 +248,17 @@ export const WebZipImportModal: React.FC<WebZipImportModalProps> = ({
                     <strong className="text-amber-300">Reconstitution Sandbox Active :</strong> {analysisResult.reproductionNotes}
                   </div>
                 </div>
+
+                {analysisResult.site.warnings.length > 0 && (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 text-xs leading-relaxed space-y-1" role="alert">
+                    {analysisResult.site.warnings.map((w, i) => (
+                      <div key={i} className="flex items-start gap-2">
+                        <AlertCircle className="h-3.5 w-3.5 text-red-400 shrink-0 mt-0.5" />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {/* Analysis Insights */}
                 <div className="space-y-1.5 pt-1">

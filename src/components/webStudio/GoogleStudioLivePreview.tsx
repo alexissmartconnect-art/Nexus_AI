@@ -42,183 +42,15 @@ import { stripLocalAssetRefs } from './webStudioPreviewBuilder';
 import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
 import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim, isMessageFromFrame } from '../../lib/previewSandbox';
+import { detectEntry, dirnameOf, isBackupPath } from './zipPaths';
+import { getSiteAssets, getSiteAssetsVersion } from './siteAssetStore';
+import { rewriteHtmlForVfs } from './siteAssetResolver';
+import { buildSiteIndex, buildVfsPayload } from './siteVfsPayload';
+import { buildVfsBootstrapSrcdoc } from './siteVfsRuntime';
 
-interface GoogleStudioLivePreviewProps {
-  files: WebProjectFile[];
-  projectName?: string;
-  onRefresh?: () => void;
-  onRequestEditInChat?: (elementDesc: string) => void;
-  onTriggerSelfCorrection?: (
-    prompt: string,
-    attachment: { name: string; type: string; size: number; dataUrl: string }
-  ) => void;
-  isInspectorActive?: boolean;
-  onToggleInspector?: (active: boolean) => void;
-  selectedElement?: VisualSelection | null;
-  onSelectElement?: (selection: VisualSelection | null) => void;
-}
-
-export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = ({
-  files,
-  projectName = 'Studio Web Preview',
-  onRefresh,
-  onRequestEditInChat,
-  onTriggerSelfCorrection,
-  isInspectorActive: isInspectorActiveProp,
-  onToggleInspector,
-  selectedElement: selectedElementProp,
-  onSelectElement,
-}) => {
-  const [deviceMode, setDeviceMode] = useState<'desktop' | 'laptop' | 'tablet' | 'mobile'>('desktop');
-  const [zoomLevel, setZoomLevel] = useState<number>(100);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [isConsoleOpen, setIsConsoleOpen] = useState<boolean>(false);
-  const [consoleLogs, setConsoleLogs] = useState<ConsoleLogEntry[]>([]);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState<boolean>(false);
-
-  // Visual Live Inspector Controller
-  const [internalInspectorActive, setInternalInspectorActive] = useState<boolean>(false);
-  const effectiveInspectorActive = isInspectorActiveProp !== undefined ? isInspectorActiveProp : internalInspectorActive;
-
-  const [internalSelectedElement, setInternalSelectedElement] = useState<VisualSelection | null>(null);
-  const effectiveSelectedElement = selectedElementProp !== undefined ? selectedElementProp : internalSelectedElement;
-
-  const [hoveredElementInfo, setHoveredElementInfo] = useState<{ tagName: string; selector: string } | null>(null);
-
-  const previewSessionIdRef = useRef<string>(`ses_${Math.random().toString(36).substring(2, 9)}`);
-  const manifestRef = useRef<RevisionSourceManifest>({});
-
-  const handleToggleInspector = (active: boolean) => {
-    if (onToggleInspector) {
-      onToggleInspector(active);
-    } else {
-      setInternalInspectorActive(active);
-    }
-  };
-
-  const handleSelectElement = (sel: VisualSelection | null) => {
-    if (onSelectElement) {
-      onSelectElement(sel);
-    } else {
-      setInternalSelectedElement(sel);
-    }
-  };
-
-  // Visual Inspection & Multimodal Self-Correction State
-  const [isVisualModalOpen, setIsVisualModalOpen] = useState(false);
-  const [visualSnapshot, setVisualSnapshot] = useState<VisualRenderSnapshot | null>(null);
-  const [isCapturingSnapshot, setIsCapturingSnapshot] = useState(false);
-
-  // Multi-page navigation history & current page state
-  const htmlFiles = files.filter((f) => f.path.toLowerCase().endsWith('.html') || f.path.toLowerCase().endsWith('.htm'));
-  const initialPage = htmlFiles.find((f) => f.path.toLowerCase().includes('index'))?.path || (htmlFiles[0]?.path ?? 'index.html');
-  const [currentPagePath, setCurrentPagePath] = useState<string>(initialPage);
-  const [navHistory, setNavHistory] = useState<string[]>([initialPage]);
-  const [historyIndex, setHistoryIndex] = useState<number>(0);
-
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Capture Visual Snapshot
-  const handleCaptureVisualInspection = useCallback(async () => {
-    if (!iframeRef.current) return;
-    setIsCapturingSnapshot(true);
-    try {
-      const errors = consoleLogs.filter((l) => l.type === 'error').map((l) => l.message);
-      const snapshot = await captureIframeVisualSnapshot(
-        iframeRef.current,
-        deviceMode,
-        currentPagePath,
-        errors
-      );
-      setVisualSnapshot(snapshot);
-      setIsVisualModalOpen(true);
-    } catch (err) {
-      console.warn('[GoogleStudioLivePreview] Capture error:', err);
-    } finally {
-      setIsCapturingSnapshot(false);
-    }
-  }, [consoleLogs, deviceMode, currentPagePath]);
-
-  // Sync if files change and current page is deleted
-  useEffect(() => {
-    if (htmlFiles.length > 0 && !htmlFiles.some((f) => f.path === currentPagePath)) {
-      const fallback = htmlFiles.find((f) => f.path.toLowerCase().includes('index'))?.path || htmlFiles[0].path;
-      setCurrentPagePath(fallback);
-      setNavHistory([fallback]);
-      setHistoryIndex(0);
-    }
-  }, [files, htmlFiles, currentPagePath]);
-
-  // Navigate to a page
-  const navigateToPage = (targetPath: string) => {
-    let cleanPath = targetPath.replace(/^\//, '').replace(/^\.\//, '');
-    if (!cleanPath.endsWith('.html') && !cleanPath.endsWith('.htm')) {
-      cleanPath = `${cleanPath}.html`;
-    }
-
-    const matchedFile = htmlFiles.find(
-      (f) => f.path === cleanPath || f.path.toLowerCase() === cleanPath.toLowerCase() || f.path.endsWith('/' + cleanPath)
-    );
-
-    const destination = matchedFile ? matchedFile.path : cleanPath;
-    const newHistory = navHistory.slice(0, historyIndex + 1);
-    newHistory.push(destination);
-    setNavHistory(newHistory);
-    setHistoryIndex(newHistory.length - 1);
-    setCurrentPagePath(destination);
-  };
-
-  const handleBack = () => {
-    if (historyIndex > 0) {
-      const prevIndex = historyIndex - 1;
-      setHistoryIndex(prevIndex);
-      setCurrentPagePath(navHistory[prevIndex]);
-    }
-  };
-
-  const handleForward = () => {
-    if (historyIndex < navHistory.length - 1) {
-      const nextIndex = historyIndex + 1;
-      setHistoryIndex(nextIndex);
-      setCurrentPagePath(navHistory[nextIndex]);
-    }
-  };
-
-  // Instrument files for authoritative source mapping
-  const { instrumentedFiles, manifest } = React.useMemo(() => {
-    return instrumentProjectFilesForPreview(files, currentPagePath);
-  }, [files, currentPagePath]);
-
-  manifestRef.current = manifest;
-
-  // Generate preview HTML for the current page
-  const generatedHtml = React.useMemo(() => {
-    const currentTargetFile =
-      instrumentedFiles.find(
-        (f) => f.path === currentPagePath || f.path.toLowerCase() === currentPagePath.toLowerCase()
-      ) ||
-      instrumentedFiles.find((f) => f.path.toLowerCase().endsWith('.html') || f.path.toLowerCase().endsWith('.htm')) ||
-      files[0];
-
-    const htmlContent = currentTargetFile
-      ? currentTargetFile.content
-      : '<!DOCTYPE html><html><body class="p-8 text-center font-sans bg-slate-900 text-white"><h1 class="text-2xl font-bold">Page introuvable</h1><p class="text-slate-400 mt-2">La page demandée n\'existe pas dans le projet.</p></body></html>';
-
-    // Extract all CSS files
-    const cssFiles = files.filter((f) => f.path.endsWith('.css'));
-    const cssBundle = cssFiles.map((f) => `/* --- ${f.path} --- */\n${f.content}`).join('\n\n');
-
-    // Extract all JS files
-    const jsFiles = files.filter((f) => f.path.endsWith('.js'));
-    const jsBundle = jsFiles.map((f) => `/* --- ${f.path} --- */\n${f.content}`).join('\n\n');
-
-    // List of known HTML pages for client-side routing
-    const knownPages = JSON.stringify(htmlFiles.map((f) => f.path));
-
-    // Inject console log interceptor, interactive DOM link stabilizer, anchor smoother, and multi-page router
-    const telemetryScript = `
+/** Script de télémétrie injecté dans chaque page d'aperçu (console, liens, formulaires, navigation multi-pages). */
+function buildTelemetryScript(knownPages: string): string {
+  return `
 <script>
   (function() {
     const knownHtmlPages = ${knownPages};
@@ -366,7 +198,8 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
 
       // Relative Page Navigation (e.g. "about.html", "./contact.html", "/pricing.html", "services")
       e.preventDefault();
-      const cleanPath = href.replace(/^(\.\/|\/)/, '');
+      // (antislashs doublés : dans un gabarit, \. et \/ perdraient leur antislash et casseraient la regex)
+      const cleanPath = href.replace(/^(\\.\\/|\\/)/, '');
       const normalizedPath = cleanPath.endsWith('.html') || cleanPath.endsWith('.htm') ? cleanPath : cleanPath + '.html';
 
       const matchExists = knownHtmlPages.some(function(p) {
@@ -412,6 +245,216 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
     }, false);
   })();
 </script>`;
+}
+
+interface GoogleStudioLivePreviewProps {
+  files: WebProjectFile[];
+  projectName?: string;
+  onRefresh?: () => void;
+  onRequestEditInChat?: (elementDesc: string) => void;
+  onTriggerSelfCorrection?: (
+    prompt: string,
+    attachment: { name: string; type: string; size: number; dataUrl: string }
+  ) => void;
+  isInspectorActive?: boolean;
+  onToggleInspector?: (active: boolean) => void;
+  selectedElement?: VisualSelection | null;
+  onSelectElement?: (selection: VisualSelection | null) => void;
+}
+
+export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = ({
+  files,
+  projectName = 'Studio Web Preview',
+  onRefresh,
+  onRequestEditInChat,
+  onTriggerSelfCorrection,
+  isInspectorActive: isInspectorActiveProp,
+  onToggleInspector,
+  selectedElement: selectedElementProp,
+  onSelectElement,
+}) => {
+  const [deviceMode, setDeviceMode] = useState<'desktop' | 'laptop' | 'tablet' | 'mobile'>('desktop');
+  const [zoomLevel, setZoomLevel] = useState<number>(100);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isConsoleOpen, setIsConsoleOpen] = useState<boolean>(false);
+  const [consoleLogs, setConsoleLogs] = useState<ConsoleLogEntry[]>([]);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isToolsMenuOpen, setIsToolsMenuOpen] = useState<boolean>(false);
+
+  // Visual Live Inspector Controller
+  const [internalInspectorActive, setInternalInspectorActive] = useState<boolean>(false);
+  const effectiveInspectorActive = isInspectorActiveProp !== undefined ? isInspectorActiveProp : internalInspectorActive;
+
+  const [internalSelectedElement, setInternalSelectedElement] = useState<VisualSelection | null>(null);
+  const effectiveSelectedElement = selectedElementProp !== undefined ? selectedElementProp : internalSelectedElement;
+
+  const [hoveredElementInfo, setHoveredElementInfo] = useState<{ tagName: string; selector: string } | null>(null);
+
+  const previewSessionIdRef = useRef<string>(`ses_${Math.random().toString(36).substring(2, 9)}`);
+  const manifestRef = useRef<RevisionSourceManifest>({});
+
+  const handleToggleInspector = (active: boolean) => {
+    if (onToggleInspector) {
+      onToggleInspector(active);
+    } else {
+      setInternalInspectorActive(active);
+    }
+  };
+
+  const handleSelectElement = (sel: VisualSelection | null) => {
+    if (onSelectElement) {
+      onSelectElement(sel);
+    } else {
+      setInternalSelectedElement(sel);
+    }
+  };
+
+  // Visual Inspection & Multimodal Self-Correction State
+  const [isVisualModalOpen, setIsVisualModalOpen] = useState(false);
+  const [visualSnapshot, setVisualSnapshot] = useState<VisualRenderSnapshot | null>(null);
+  const [isCapturingSnapshot, setIsCapturingSnapshot] = useState(false);
+
+  // Multi-page navigation history & current page state
+  // Les sauvegardes (index.pre-fix-….html) ne sont jamais proposées ni choisies comme page d'accueil.
+  const htmlFiles = files.filter(
+    (f) => (f.path.toLowerCase().endsWith('.html') || f.path.toLowerCase().endsWith('.htm')) && !isBackupPath(f.path),
+  );
+  const siteAssets = getSiteAssets();
+  const siteAssetsVersion = getSiteAssetsVersion();
+  // Le magasin d'assets ne s'applique que si le projet courant est bien celui de l'archive (point d'entrée présent).
+  const vfsActive = siteAssets !== null && (!siteAssets.entryPath || files.some((f) => f.path === siteAssets.entryPath));
+  const pickEntryPage = (): string => {
+    const storeEntry = siteAssets?.entryPath;
+    if (storeEntry && htmlFiles.some((f) => f.path === storeEntry)) return storeEntry;
+    return detectEntry(htmlFiles.map((f) => f.path)).entryPath || (htmlFiles[0]?.path ?? 'index.html');
+  };
+  const initialPage = pickEntryPage();
+  const [currentPagePath, setCurrentPagePath] = useState<string>(initialPage);
+  const [navHistory, setNavHistory] = useState<string[]>([initialPage]);
+  const [historyIndex, setHistoryIndex] = useState<number>(0);
+
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Capture Visual Snapshot
+  const handleCaptureVisualInspection = useCallback(async () => {
+    if (!iframeRef.current) return;
+    setIsCapturingSnapshot(true);
+    try {
+      const errors = consoleLogs.filter((l) => l.type === 'error').map((l) => l.message);
+      const snapshot = await captureIframeVisualSnapshot(
+        iframeRef.current,
+        deviceMode,
+        currentPagePath,
+        errors
+      );
+      setVisualSnapshot(snapshot);
+      setIsVisualModalOpen(true);
+    } catch (err) {
+      console.warn('[GoogleStudioLivePreview] Capture error:', err);
+    } finally {
+      setIsCapturingSnapshot(false);
+    }
+  }, [consoleLogs, deviceMode, currentPagePath]);
+
+  // Sync if files change and current page is deleted
+  useEffect(() => {
+    if (htmlFiles.length > 0 && !htmlFiles.some((f) => f.path === currentPagePath)) {
+      const fallback = pickEntryPage();
+      setCurrentPagePath(fallback);
+      setNavHistory([fallback]);
+      setHistoryIndex(0);
+    }
+  }, [files, htmlFiles, currentPagePath]);
+
+  // Navigate to a page
+  const navigateToPage = (targetPath: string) => {
+    if (vfsActive && siteAssets) {
+      // Site importé : la cible est résolue comme le ferait un serveur web (URL propres, index.html, casse).
+      const index = buildSiteIndex(files, siteAssets);
+      const hit = index.has(targetPath) ? targetPath : index.resolve(targetPath, dirnameOf(currentPagePath));
+      if (!hit || !/\.html?$/i.test(hit) || isBackupPath(hit)) {
+        setConsoleLogs((prev) => [
+          ...prev.slice(-99),
+          { id: Math.random().toString(36).substring(2, 9), type: 'warn', message: `Lien non résolu dans l'archive : ${targetPath}`, timestamp: Date.now() },
+        ]);
+        return;
+      }
+      const newHistory = navHistory.slice(0, historyIndex + 1);
+      newHistory.push(hit);
+      setNavHistory(newHistory);
+      setHistoryIndex(newHistory.length - 1);
+      setCurrentPagePath(hit);
+      return;
+    }
+    let cleanPath = targetPath.replace(/^\//, '').replace(/^\.\//, '');
+    if (!cleanPath.endsWith('.html') && !cleanPath.endsWith('.htm')) {
+      cleanPath = `${cleanPath}.html`;
+    }
+
+    const matchedFile = htmlFiles.find(
+      (f) => f.path === cleanPath || f.path.toLowerCase() === cleanPath.toLowerCase() || f.path.endsWith('/' + cleanPath)
+    );
+
+    const destination = matchedFile ? matchedFile.path : cleanPath;
+    const newHistory = navHistory.slice(0, historyIndex + 1);
+    newHistory.push(destination);
+    setNavHistory(newHistory);
+    setHistoryIndex(newHistory.length - 1);
+    setCurrentPagePath(destination);
+  };
+
+  const handleBack = () => {
+    if (historyIndex > 0) {
+      const prevIndex = historyIndex - 1;
+      setHistoryIndex(prevIndex);
+      setCurrentPagePath(navHistory[prevIndex]);
+    }
+  };
+
+  const handleForward = () => {
+    if (historyIndex < navHistory.length - 1) {
+      const nextIndex = historyIndex + 1;
+      setHistoryIndex(nextIndex);
+      setCurrentPagePath(navHistory[nextIndex]);
+    }
+  };
+
+  // Instrument files for authoritative source mapping
+  const { instrumentedFiles, manifest } = React.useMemo(() => {
+    return instrumentProjectFilesForPreview(files, currentPagePath);
+  }, [files, currentPagePath]);
+
+  manifestRef.current = manifest;
+
+  // Generate preview HTML for the current page
+  const generatedHtml = React.useMemo(() => {
+    // Site importé (ZIP) : rendu par le runtime VFS (voir plus bas), pas de bundle fusionné.
+    if (vfsActive) return '';
+    const currentTargetFile =
+      instrumentedFiles.find(
+        (f) => f.path === currentPagePath || f.path.toLowerCase() === currentPagePath.toLowerCase()
+      ) ||
+      instrumentedFiles.find((f) => f.path.toLowerCase().endsWith('.html') || f.path.toLowerCase().endsWith('.htm')) ||
+      files[0];
+
+    const htmlContent = currentTargetFile
+      ? currentTargetFile.content
+      : '<!DOCTYPE html><html><body class="p-8 text-center font-sans bg-slate-900 text-white"><h1 class="text-2xl font-bold">Page introuvable</h1><p class="text-slate-400 mt-2">La page demandée n\'existe pas dans le projet.</p></body></html>';
+
+    // Extract all CSS files
+    const cssFiles = files.filter((f) => f.path.endsWith('.css'));
+    const cssBundle = cssFiles.map((f) => `/* --- ${f.path} --- */\n${f.content}`).join('\n\n');
+
+    // Extract all JS files
+    const jsFiles = files.filter((f) => f.path.endsWith('.js'));
+    const jsBundle = jsFiles.map((f) => `/* --- ${f.path} --- */\n${f.content}`).join('\n\n');
+
+    // List of known HTML pages for client-side routing
+    const knownPages = JSON.stringify(htmlFiles.map((f) => f.path));
+
+    // Inject console log interceptor, interactive DOM link stabilizer, anchor smoother, and multi-page router
+    const telemetryScript = buildTelemetryScript(knownPages);
 
     let mergedHtml = htmlContent;
 
@@ -467,14 +510,116 @@ html, body {
       return withPreviewStorageShim(mergedHtml.replace('<head>', `<head>${telemetryScript}`));
     }
     return withPreviewStorageShim(`${telemetryScript}${mergedHtml}`);
-  }, [files, currentPagePath, htmlFiles, instrumentedFiles]);
+  }, [files, currentPagePath, htmlFiles, instrumentedFiles, vfsActive]);
+
+  // ---------------------------------------------------------------------------
+  // Aperçu d'un site importé (ZIP) : documents + assets servis par le runtime VFS de l'iframe.
+  // ---------------------------------------------------------------------------
+  const [vfsSession, setVfsSession] = useState<string>('');
+  const [vfsStatus, setVfsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [vfsError, setVfsError] = useState<string | null>(null);
+  const [vfsNotice, setVfsNotice] = useState<string | null>(null);
+  const [vfsReloadNonce, setVfsReloadNonce] = useState<number>(0);
+  const vfsRuntimeRef = useRef<{ session: string; onReady: () => void } | null>(null);
+
+  const htmlPathsKey = htmlFiles.map((f) => f.path).join('\n');
+  const vfsPageHtml = React.useMemo(() => {
+    if (!vfsActive || !siteAssets) return null;
+    const target =
+      instrumentedFiles.find((f) => f.path === currentPagePath) ||
+      instrumentedFiles.find((f) => f.path.toLowerCase() === currentPagePath.toLowerCase());
+    if (!target) return null;
+    const index = buildSiteIndex(files, siteAssets);
+    let html = rewriteHtmlForVfs(target.content, target.path, index);
+    const telemetry = buildTelemetryScript(JSON.stringify(htmlFiles.map((f) => f.path)));
+    const bridge = generatePreviewInspectorBridgeScript(previewSessionIdRef.current);
+    if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => `${m}${telemetry}`);
+    else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, (m) => `${m}<head>${telemetry}</head>`);
+    else html = `${telemetry}${html}`;
+    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, () => `${bridge}\n</body>`) : `${html}\n${bridge}`;
+    return { html: withPreviewStorageShim(html), pagePath: target.path, webRoot: siteAssets.webRoot };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vfsActive, siteAssetsVersion, files, currentPagePath, instrumentedFiles, htmlPathsKey]);
+
+  useEffect(() => {
+    if (!vfsPageHtml || !siteAssets) {
+      vfsRuntimeRef.current = null;
+      setVfsSession('');
+      setVfsStatus('idle');
+      return;
+    }
+    const session = `vfs_${Math.random().toString(36).slice(2, 10)}`;
+    let cancelled = false;
+    let frameReady = false;
+    let payload: Awaited<ReturnType<typeof buildVfsPayload>> | null = null;
+    const trySend = () => {
+      if (cancelled || !frameReady || !payload) return;
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      frameReady = false;
+      win.postMessage(
+        {
+          type: 'NX_VFS_INIT',
+          session,
+          html: vfsPageHtml.html,
+          pagePath: vfsPageHtml.pagePath,
+          webRoot: vfsPageHtml.webRoot,
+          paths: payload.paths,
+          blobs: payload.blobs,
+          css: payload.css,
+        },
+        '*',
+      );
+    };
+    vfsRuntimeRef.current = {
+      session,
+      onReady: () => {
+        frameReady = true;
+        trySend();
+      },
+    };
+    setVfsStatus('loading');
+    setVfsError(null);
+    setVfsSession(session);
+    buildVfsPayload(files, siteAssets)
+      .then((p) => {
+        if (cancelled) return;
+        payload = p;
+        const notes: string[] = [];
+        if (p.stats.skippedForBudget > 0) notes.push(`${p.stats.skippedForBudget} média(s) lourd(s) non chargé(s) dans l'aperçu (budget mémoire)`);
+        if (p.stats.failed > 0) notes.push(`${p.stats.failed} fichier(s) illisible(s)`);
+        setVfsNotice(notes.length ? notes.join(' · ') : null);
+        trySend();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('[GoogleStudioLivePreview] Chargement des ressources du site:', err);
+        setVfsStatus('error');
+        setVfsError(`Impossible de charger les ressources du site (${String(err?.message || err).slice(0, 140)}). Le navigateur manque peut-être de mémoire : retire les vidéos les plus lourdes de l'archive.`);
+      });
+    return () => {
+      cancelled = true;
+      if (vfsRuntimeRef.current?.session === session) vfsRuntimeRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vfsPageHtml, vfsReloadNonce]);
+
+  // Nouvelle archive importée : on repart de sa page d'accueil.
+  useEffect(() => {
+    if (!vfsActive) return;
+    const entry = pickEntryPage();
+    setCurrentPagePath(entry);
+    setNavHistory([entry]);
+    setHistoryIndex(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteAssetsVersion]);
 
   // Keep iframe srcdoc synchronized in real-time whenever generatedHtml changes
   useEffect(() => {
-    if (iframeRef.current) {
+    if (!vfsActive && iframeRef.current) {
       iframeRef.current.srcdoc = generatedHtml;
     }
-  }, [generatedHtml]);
+  }, [generatedHtml, vfsActive]);
 
   // Listen to postMessages from iframe
   useEffect(() => {
@@ -483,6 +628,18 @@ html, body {
       if (!isMessageFromFrame(event, iframeRef.current)) return;
       if (event.data && typeof event.data === 'object') {
         const { type } = event.data;
+
+        if (typeof type === 'string' && type.startsWith('NX_VFS_')) {
+          const rt = vfsRuntimeRef.current;
+          if (!rt || event.data.session !== rt.session) return;
+          if (type === 'NX_VFS_READY') rt.onReady();
+          else if (type === 'NX_VFS_LOADED') setVfsStatus('ready');
+          else if (type === 'NX_VFS_ERROR') {
+            setVfsStatus('error');
+            setVfsError(`Le site n'a pas pu démarrer dans l'aperçu : ${String(event.data.message || 'erreur inconnue').slice(0, 200)}`);
+          }
+          return;
+        }
 
         if (type === 'STUDIO_CONSOLE_LOG') {
           const newEntry: ConsoleLogEntry = {
@@ -588,7 +745,8 @@ html, body {
   const handleHardRefresh = () => {
     setIsRefreshing(true);
     setConsoleLogs([]);
-    if (iframeRef.current) {
+    if (vfsActive) setVfsReloadNonce((n) => n + 1);
+    else if (iframeRef.current) {
       iframeRef.current.srcdoc = generatedHtml;
     }
     onRefresh?.();
@@ -608,6 +766,10 @@ html, body {
 
   // Open in new tab securely via Blob
   const handleOpenNewTab = () => {
+    if (vfsActive) {
+      setVfsNotice("« Ouvrir dans un onglet » n'est pas disponible pour un site importé (ses ressources ne vivent que dans l'aperçu). Utilise l'export ZIP.");
+      return;
+    }
     try {
       const blob = new Blob([generatedHtml], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -618,24 +780,29 @@ html, body {
   };
 
   // Get device container styles
-  const getDeviceFrameStyles = () => {
+  // Le cadre de l'appareil remplit toute la zone d'aperçu : en « ordinateur » il est
+  // positionné en absolu (taille 100 % définie, compensée par le zoom) ; pour les autres
+  // appareils la largeur est fixe et la hauteur s'étire (align-items: stretch) jusqu'à maxHeight.
+  const getDeviceFrameStyles = (): React.CSSProperties => {
     switch (deviceMode) {
       case 'laptop':
-        return { width: '100%', maxWidth: '1200px', height: '100%', maxHeight: '780px' };
+        return { width: '100%', maxWidth: '1200px', maxHeight: '780px', alignSelf: 'center' };
       case 'tablet':
-        return { width: '768px', height: '100%', maxHeight: '900px' };
+        return { width: '768px', maxWidth: '100%', maxHeight: '900px' };
       case 'mobile':
-        return { width: '375px', height: '100%', maxHeight: '740px' };
+        return { width: '375px', maxWidth: '100%', maxHeight: '740px' };
       case 'desktop':
-      default:
-        return { width: '100%', height: '100%' };
+      default: {
+        const factor = 100 / Math.max(zoomLevel, 10);
+        return { width: `${factor * 100}%`, height: `${factor * 100}%` };
+      }
     }
   };
 
   return (
     <div
       ref={containerRef}
-      className={`flex flex-col h-full w-full bg-[#080a14] border border-white/10 rounded-2xl overflow-hidden shadow-2xl transition-all ${
+      className={`flex flex-col min-h-0 flex-1 w-full bg-[#080a14] border border-white/10 rounded-2xl overflow-hidden shadow-2xl transition-all ${
         isFullscreen ? 'fixed inset-0 z-[99999] rounded-none w-screen h-screen' : ''
       }`}
     >
@@ -772,11 +939,11 @@ html, body {
 
       {/* Main Sandbox Canvas Area */}
       <div
-        className={`flex-1 min-h-0 relative bg-[#04060b] flex ${
+        className={`flex-1 min-h-0 min-w-0 relative bg-[#04060b] flex ${
           deviceMode === 'desktop'
             ? 'items-stretch justify-start p-0 overflow-hidden'
-            : 'items-center justify-center p-2 sm:p-4 overflow-auto'
-        } w-full h-full`}
+            : 'items-stretch justify-center p-2 sm:p-4 overflow-auto'
+        } w-full`}
       >
         {/* Device Wrapper */}
         <div
@@ -788,19 +955,47 @@ html, body {
           }}
           className={`relative flex flex-col bg-white overflow-hidden shadow-2xl transition-all ${
             deviceMode !== 'desktop'
-              ? 'rounded-2xl border-4 border-[#1f2438] ring-1 ring-white/10 shrink-0'
-              : 'w-full h-full flex-1 min-h-full'
+              ? 'rounded-2xl border-4 border-[#1f2438] ring-1 ring-white/10 shrink-0 min-h-[320px]'
+              : 'absolute left-0 top-0'
           }`}
         >
           {/* Iframe Screen */}
           <iframe
             ref={iframeRef}
-            key={currentPagePath + '-' + generatedHtml.length}
-            srcDoc={generatedHtml}
+            key={vfsActive ? `vfs-${vfsSession}` : currentPagePath + '-' + generatedHtml.length}
+            srcDoc={vfsActive ? (vfsSession ? buildVfsBootstrapSrcdoc(vfsSession) : '') : generatedHtml}
             title="Google Studio Live Sandbox Preview"
-            className="w-full h-full min-h-full border-0 bg-[#090b14]"
+            className="block min-h-0 w-full flex-1 border-0 bg-[#090b14]"
             sandbox={PREVIEW_SANDBOX_STUDIO}
           />
+          {vfsActive && vfsStatus === 'loading' && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[#090b14]/90 text-sm text-zinc-300" role="status" aria-live="polite">
+              <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+              <span>Chargement du site importé…</span>
+            </div>
+          )}
+          {vfsActive && vfsStatus === 'error' && vfsError && (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#090b14]/95 p-6 text-center" role="alert">
+              <AlertTriangle className="h-7 w-7 text-red-400" />
+              <p className="max-w-md text-sm text-red-200">{vfsError}</p>
+              <button
+                onClick={() => setVfsReloadNonce((n) => n + 1)}
+                className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
+              >
+                Réessayer
+              </button>
+            </div>
+          )}
+          {vfsActive && vfsNotice && vfsStatus !== 'error' && (
+            <button
+              type="button"
+              onClick={() => setVfsNotice(null)}
+              title="Masquer"
+              className="absolute bottom-2 left-2 right-2 z-10 rounded-lg border border-amber-500/40 bg-[#1a1408]/95 px-3 py-1.5 text-left text-[11px] text-amber-200 cursor-pointer"
+            >
+              {vfsNotice}
+            </button>
+          )}
         </div>
 
         {/* Floating Selected Element Pill in Canvas */}
