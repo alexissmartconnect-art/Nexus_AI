@@ -100,13 +100,8 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
     emitAccountSettingsChanged();
   };
 
-  // Subscription Arbitrage:
-  // If you paid individual subscriptions for ChatGPT ($20) + Claude Pro ($20) + Gemini ($20) = $60 (~55 €)
-  const subscriptionsEquivalentEur = 55.0;
-  const estimatedSavingsEur = Math.max(
-    0,
-    subscriptionsEquivalentEur - totalSpentThisMonth
-  );
+  // Reste du plafond mensuel (valeur réelle : plafond choisi moins dépenses suivies).
+  const remainingBudgetEur = Math.max(0, monthlyBudgetTarget - totalSpentThisMonth);
 
   const handleSaveTarget = () => {
     const val = parseFloat(newTargetInput);
@@ -213,17 +208,17 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
           </div>
         </div>
 
-        {/* Estimated Savings vs 3 Subscriptions */}
+        {/* Reste du plafond mensuel */}
         <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-5 shadow-xl">
           <div className="flex items-center justify-between text-emerald-300 text-xs font-semibold uppercase">
-            <span>Économies Générées</span>
+            <span>Reste ce mois-ci</span>
             <TrendingDown className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-bold text-emerald-300 mt-2 font-mono">
-            +{privacyActive ? maskCurrency(estimatedSavingsEur) : `${estimatedSavingsEur.toFixed(2)} €`}
+            {privacyActive ? maskCurrency(remainingBudgetEur) : `${remainingBudgetEur.toFixed(2)} €`}
           </div>
           <div className="text-[11px] text-emerald-400/80 mt-1">
-            vs 3 abonnements fixes (55 €/mois)
+            avant d’atteindre ton plafond
           </div>
         </div>
 

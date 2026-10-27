@@ -57,9 +57,7 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
     ? Math.round((cacheStats.cacheHits / cacheStats.totalQueries) * 100)
     : 0;
 
-  // 2. Arbitrage d'abonnement multi-fournisseurs (ChatGPT Plus 20$ + Claude Pro 20$ + Gemini Adv 20$ = 60$ ~ 55€)
-  const subscriptionsEquivalentEur = 55.0;
-  const netMonthlySavingsEur = Math.max(0, subscriptionsEquivalentEur - totalSpentEur);
+  // 2. Dépense réellement suivie (aucune comparaison chiffrée inventée).
 
   return (
     <div className="min-h-[calc(100vh-3.5rem)] p-4 sm:p-6 lg:p-8 bg-[#07090e] text-zinc-100 max-w-6xl mx-auto space-y-6">
@@ -135,17 +133,17 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
           <div className="flex items-center justify-between text-xs font-semibold text-violet-300 mb-2">
             <span className="flex items-center gap-1.5 font-mono">
               <Award className="h-4 w-4 text-violet-400" />
-              Arbitrage Abonnements
+              Dépense suivie
             </span>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/20 text-violet-300">
-              Économie Mensuelle
+              Réel
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono">
-            +{netMonthlySavingsEur.toFixed(2)} €/mois
+            {totalSpentEur.toFixed(2)} €
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            comparé à 3 abonnements mensuels séparés (55 €/mois)
+            total des dépenses IA suivies sur ce navigateur
           </p>
         </div>
 

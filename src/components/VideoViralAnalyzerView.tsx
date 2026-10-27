@@ -387,7 +387,7 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   onNavigateTab,
 }) => {
   // Mode & Inputs
-  const [inputMode, setInputMode] = useState<'upload' | 'url' | 'script' | 'presets' | 'micro'>('presets');
+  const [inputMode, setInputMode] = useState<'upload' | 'url' | 'script' | 'presets' | 'micro'>('url');
   const [selectedPreset, setSelectedPreset] = useState<VideoPresetExample>(PRESET_EXAMPLES[0]);
   const [videoUrlInput, setVideoUrlInput] = useState<string>('');
   const [rawScriptInput, setRawScriptInput] = useState<string>('');
@@ -404,6 +404,8 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
 
   // Analysis result
   const [analysis, setAnalysis] = useState<VideoViralAnalysis>(PRESET_EXAMPLES[0].sampleAnalysis);
+  /** Faux tant qu'aucune vraie analyse n'a été renvoyée par le serveur : on n'affiche alors aucun score. */
+  const [hasAnalysis, setHasAnalysis] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisProgress, setAnalysisProgress] = useState<string>('');
   const [analyzerError, setAnalyzerError] = useState<AnalyzerErrorState | null>(null);
@@ -525,8 +527,14 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   };
 
   // Run AI Video Analysis (le mode 🎤 Micro analyse le script dicté)
-  const handleRunAnalysis = async () => {
-    const effectiveMode: 'upload' | 'url' | 'script' | 'presets' = inputMode === 'micro' ? 'script' : inputMode;
+  const handleRunAnalysis = async (forcedMode?: 'url') => {
+    const currentMode = forcedMode || inputMode;
+    const effectiveMode: 'upload' | 'url' | 'script' | 'presets' = currentMode === 'micro' ? 'script' : currentMode;
+    if (effectiveMode === 'url' && !videoUrlInput.trim()) {
+      setAnalyzerError({ message: 'Colle d’abord le lien de ta vidéo (TikTok, YouTube, Reels…).', persistent: false });
+      setTimeout(() => setAnalyzerError(null), 6000);
+      return;
+    }
     if (effectiveMode === 'script' && !rawScriptInput.trim()) {
       setAnalyzerError({
         message:
@@ -639,6 +647,7 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
       const data = await res.json();
       if (data.data) {
         setAnalysis(data.data);
+        setHasAnalysis(true);
         setActiveResultTab('overview');
         if (data.warning || data.provider) {
           setAnalysisNotice({ provider: data.provider, model: data.model, warning: data.warning });
@@ -861,7 +870,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
             <span>{isSourcePanelCollapsed ? 'Afficher Source' : 'Plein Écran'}</span>
           </button>
 
-          {onSendToNotes && (
+          {hasAnalysis && onSendToNotes && (
             <button
               onClick={handleSendToNotes}
               className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/10 transition-all"
@@ -876,7 +885,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
             </button>
           )}
 
-          <button
+          {hasAnalysis && (<button
             onClick={handleCopyMarkdown}
             className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/10 transition-all"
             title="Copier le rapport complet au format Markdown"
@@ -887,16 +896,16 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               <FileCode className="h-3.5 w-3.5 text-cyan-400" />
             )}
             <span>{copiedFormat === 'md' ? 'Copié !' : 'Copier Script'}</span>
-          </button>
+          </button>)}
 
-          <button
+          {hasAnalysis && (<button
             onClick={handleExportPDF}
             className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 via-violet-600 to-amber-500 px-3.5 py-2 text-xs font-bold text-white shadow-lg shadow-rose-600/20 hover:opacity-90 transition-all"
             title="Télécharger le rapport de viralité complet en PDF"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Rapport PDF</span>
-          </button>
+          </button>)}
         </div>
       </div>
 
@@ -978,7 +987,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               {inputMode === 'presets' && (
                 <div className="space-y-2">
                   <span className="text-[11px] font-semibold text-zinc-400 block">
-                    Vidéos Virales de Référence (Test instantané) :
+                    Exemples de vidéos à analyser (le diagnostic est calculé au clic) :
                   </span>
                   <div className="space-y-2">
                     {PRESET_EXAMPLES.map((preset) => (
@@ -986,7 +995,6 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                         key={preset.id}
                         onClick={() => {
                           setSelectedPreset(preset);
-                          setAnalysis(preset.sampleAnalysis);
                         }}
                         className={`w-full flex flex-col items-start rounded-xl border p-3 text-left transition-all ${
                           selectedPreset.id === preset.id
@@ -1349,7 +1357,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
 
               {/* Launch Analysis Button */}
               <button
-                onClick={handleRunAnalysis}
+                onClick={() => handleRunAnalysis()}
                 disabled={isAnalyzing}
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-violet-600 to-amber-500 py-3 text-xs font-bold text-white shadow-lg shadow-rose-600/30 hover:opacity-90 disabled:opacity-50 transition-all"
               >
@@ -1388,7 +1396,49 @@ Réponds en français avec un ton expert, percutant et soigné.`;
           </div>
         )}
 
+        {/* Right Column : état vide honnête tant qu'aucune vraie analyse n'existe */}
+        {!hasAnalysis && (
+          <div
+            className={`${isSourcePanelCollapsed ? 'lg:col-span-12' : 'lg:col-span-8'} flex items-center justify-center`}
+            data-testid="viral-empty-state"
+          >
+            <div className="w-full max-w-xl space-y-4 rounded-2xl border border-white/10 bg-[#0d0e17] p-8 text-center shadow-2xl">
+              <h2 className="text-lg font-bold text-white">Analyse ta vidéo</h2>
+              <p className="text-sm text-zinc-400">
+                Colle le lien d’une vidéo courte. Le score et les conseils apparaissent ici une fois l’analyse terminée.
+              </p>
+              <input
+                type="url"
+                value={videoUrlInput}
+                onChange={(e) => setVideoUrlInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isAnalyzing) {
+                    setInputMode('url');
+                    handleRunAnalysis('url');
+                  }
+                }}
+                placeholder="https://www.tiktok.com/@compte/video/…"
+                aria-label="Lien de la vidéo"
+                className="w-full rounded-xl border border-white/15 bg-black/30 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-rose-400/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={() => {
+                  setInputMode('url');
+                  handleRunAnalysis('url');
+                }}
+                className="w-full rounded-xl bg-gradient-to-r from-rose-600 via-violet-600 to-amber-500 py-3 text-sm font-bold text-white disabled:opacity-60"
+              >
+                {isAnalyzing ? analysisProgress || 'Analyse en cours…' : 'Analyser'}
+              </button>
+              <p className="text-xs text-zinc-500">Tu peux aussi envoyer un fichier, coller un script ou dicter au micro dans le panneau de gauche.</p>
+            </div>
+          </div>
+        )}
+
         {/* Right Column: Deep Viral Diagnostic Dashboard */}
+        {hasAnalysis && (
         <div className={`${isSourcePanelCollapsed ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-5 transition-all`}>
           {/* Main Results Card */}
           <div className="rounded-2xl border border-white/10 bg-[#0d0e17] p-6 shadow-2xl space-y-6">
@@ -2351,6 +2401,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

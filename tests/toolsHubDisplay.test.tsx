@@ -4,8 +4,8 @@ import React from 'react';
 import { JSDOM } from 'jsdom';
 
 /**
- * Tests d'intégration DOM du Hub des Outils, de la palette ⌘K, de la roue
- * radiale et de la navigation principale : affichage des raccourcis,
+ * Tests d'intégration DOM du Hub des Outils, de la palette ⌘K, du lanceur
+ * et de la navigation principale : affichage des raccourcis,
  * disposition par thème, favoris, historique et lancement clavier réel.
  */
 
@@ -115,10 +115,9 @@ function typeInto(node: HTMLInputElement | null, value: string) {
   node.dispatchEvent(new win.Event('input', { bubbles: true }));
 }
 
-describe('Affichage des raccourcis & disposition des outils par thème', () => {
+describe('Hub des outils : grille simple, raccourcis et lanceur commun', () => {
   let hubModule: any;
   let paletteModule: any;
-  let radialModule: any;
   let topBarModule: any;
   let catalog: any;
   let prefs: any;
@@ -131,7 +130,6 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     createRootFn = client.createRoot;
     hubModule = await import('../src/components/OriginalToolsHubModal.js');
     paletteModule = await import('../src/components/CommandPalette.js');
-    radialModule = await import('../src/components/RadialActionWheelModal.js');
     topBarModule = await import('../src/components/NexusTopBar.js');
     catalog = await import('../src/lib/toolsCatalog.js');
     prefs = await import('../src/lib/toolPreferences.js');
@@ -144,7 +142,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     restoreDom();
   });
 
-  test('le Hub affiche une section par thème, une carte par outil et un keycap par raccourci', async () => {
+  test('le Hub affiche une grille unique : une carte par outil, les outils avancés à part', async () => {
     win.localStorage.clear();
     const root = createRootFn(container);
     await actFn(async () => {
@@ -159,11 +157,10 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     });
 
     const html = container.innerHTML;
-    assert.equal(
-      (html.match(/tools-section-/g) || []).length,
-      catalog.THEME_ORDER.length,
-      'chaque univers thématique doit avoir sa section'
-    );
+    assert.equal((html.match(/tools-section-/g) || []).length, 0, 'plus de sections thématiques');
+    assert.ok(!html.includes('Par thème') && !html.includes('Par fonction'), 'plus de bascule thème / fonction');
+    assert.ok(html.includes('Plus d’outils (avancés)') || html.includes('Plus d&#x27;outils'), 'section avancée');
+    assert.ok(catalog.SYSTEM_TOOLS_CATALOG.some((tool: any) => tool.advanced));
     assert.equal(
       (html.match(/Ouvrir l&#x27;outil|Ouvrir l'outil/g) || []).length,
       catalog.SYSTEM_TOOLS_CATALOG.length,
@@ -233,7 +230,7 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     await actFn(async () => root.unmount());
   });
 
-  test('les préférences de disposition (thème/fonction, densité, tri) sont persistées', async () => {
+  test('le Hub n’expose plus d’options de disposition (tri, densité, antisèche)', async () => {
     win.localStorage.clear();
     const root = createRootFn(container);
     await actFn(async () => {
@@ -245,58 +242,13 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
         })
       );
     });
-
-    await actFn(async () => {
-      click(findButton((button) => (button.textContent || '').includes('Par fonction')));
-    });
-    let html = container.innerHTML;
-    assert.ok(html.includes('Générer &amp; Créer') || html.includes('Générer & Créer'));
-    assert.ok(html.includes('Protéger &amp; Contrôler') || html.includes('Protéger & Contrôler'));
-
-    await actFn(async () => {
-      click(findButton((button) => (button.getAttribute('title') || '').includes('densité')));
-    });
-    await actFn(async () => {
-      click(findButton((button) => (button.getAttribute('title') || '').includes('Tri :')));
-    });
-
-    const stored = JSON.parse(win.localStorage.getItem('nexus_tools_layout_v1') || '{}');
-    assert.equal(stored.groupMode, 'function');
-    assert.equal(stored.density, 'compact');
-    assert.ok(['catalog', 'alpha', 'shortcut'].includes(stored.sortMode));
+    const titles = Array.from(container.querySelectorAll('button')).map((button) => button.getAttribute('title') || '');
+    assert.ok(!titles.some((title) => /densité|Tri :|antisèche/i.test(title)));
+    assert.ok(!container.innerHTML.includes('Alt + R'));
     await actFn(async () => root.unmount());
   });
 
-  test('l’antisèche des raccourcis expose les raccourcis globaux et ceux des outils', async () => {
-    win.localStorage.clear();
-    const root = createRootFn(container);
-    await actFn(async () => {
-      root.render(
-        React.createElement(hubModule.OriginalToolsHubModal, {
-          isOpen: true,
-          onClose: () => {},
-          onNavigateTab: () => {},
-        })
-      );
-    });
-
-    await actFn(async () => {
-      click(findButton((button) => (button.getAttribute('title') || '').includes('antisèche')));
-    });
-    const html = container.innerHTML;
-    assert.ok(html.includes('Palette de commandes'));
-    assert.ok(html.includes('Lancement direct des outils'));
-    catalog.GLOBAL_SHORTCUTS.forEach((shortcut: any) => {
-      const escapedLabel = shortcut.label.replace(/&/g, '&amp;');
-      assert.ok(
-        html.includes(shortcut.label) || html.includes(escapedLabel),
-        `raccourci global manquant: ${shortcut.label}`
-      );
-    });
-    await actFn(async () => root.unmount());
-  });
-
-  test('les favoris épinglés remontent dans le Hub, la roue radiale et la palette', async () => {
+  test('les favoris épinglés remontent dans le Hub et la palette', async () => {
     win.localStorage.clear();
     win.localStorage.setItem('nexus_tools_favorites_v1', JSON.stringify(['budget']));
     win.localStorage.setItem('nexus_tools_recents_v1', JSON.stringify(['arena']));
@@ -314,22 +266,6 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     let html = container.innerHTML;
     assert.ok(html.includes('Favoris'), 'rail favoris attendu');
     assert.ok(html.includes('Récents'), 'rail récents attendu');
-
-    await actFn(async () => {
-      root.render(
-        React.createElement(radialModule.RadialActionWheelModal, {
-          isOpen: true,
-          onClose: () => {},
-          onNavigate: () => {},
-          onOpenCommandPalette: () => {},
-          activeTab: 'arena',
-        })
-      );
-    });
-    html = container.innerHTML;
-    assert.ok(html.includes('Finance &amp; Coûts') || html.includes('Finance & Coûts'));
-    assert.ok(html.includes('Actif'), 'l’onglet actif doit être marqué dans la roue');
-    assert.equal((html.match(/<section/g) || []).length, catalog.THEME_ORDER.length);
 
     await actFn(async () => {
       root.render(
@@ -379,44 +315,10 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     await actFn(async () => root.unmount());
   });
 
-  test('la roue radiale liste tous les outils du catalogue sans duplication', async () => {
-    win.localStorage.clear();
-    const navigated: string[] = [];
-    const root = createRootFn(container);
-    await actFn(async () => {
-      root.render(
-        React.createElement(radialModule.RadialActionWheelModal, {
-          isOpen: true,
-          onClose: () => {},
-          onNavigate: (tab: string) => { navigated.push(tab); },
-          onOpenCommandPalette: () => navigated.push('__palette__'),
-          activeTab: 'home',
-          onOpenToolsHub: () => navigated.push('__hub__'),
-        })
-      );
-    });
-
-    const buttons = Array.from(container.querySelectorAll('button[title]')) as HTMLButtonElement[];
-    const toolTitles = buttons
-      .map((button) => button.getAttribute('title') || '')
-      .filter((title) => catalog.SYSTEM_TOOLS_CATALOG.some((tool: any) => title.startsWith(tool.name)));
-    assert.equal(toolTitles.length, catalog.SYSTEM_TOOLS_CATALOG.length);
-
-    await actFn(async () => {
-      typeInto(container.querySelector('input[aria-label="Filtrer les studios"]'), 'lecteur');
-    });
-    await actFn(async () => {});
-    const filtered = Array.from(container.querySelectorAll('button[title]'))
-      .map((button) => button.getAttribute('title') || '')
-      .filter((title) => title.startsWith('Lecteur de page'));
-    assert.equal(filtered.length, 1);
-    await actFn(async () => root.unmount());
-  });
-
   function surfaceComponent(surface: string) {
     return surface === 'hub' ? hubModule.OriginalToolsHubModal
       : surface === 'palette' ? paletteModule.CommandPalette
-      : surface === 'roue' ? radialModule.RadialActionWheelModal : topBarModule.NexusTopBar;
+      : topBarModule.NexusTopBar;
   }
   async function mountSurface(surface: string, props: Record<string, unknown> = {}) {
     const root = createRootFn(container);
@@ -431,15 +333,15 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
   }
   function toolNode(id: string): Element {
     const tool = catalog.SYSTEM_TOOLS_CATALOG.find((tool: any) => tool.id === id);
-    const node = Array.from(container.querySelectorAll('[role="button"],button')).find((node) =>
-      node.getAttribute('aria-label')?.startsWith(tool.name)
-      || node.getAttribute('title')?.startsWith(tool.name)
-      || node.textContent?.includes(tool.name));
+    const nodes = Array.from(container.querySelectorAll('[role="button"],button'));
+    const node = nodes.find((n) => n.getAttribute('aria-label')?.startsWith(tool.name) || n.getAttribute('title')?.startsWith(tool.name))
+      || nodes.find((n) => n.textContent?.trim().startsWith(tool.name))
+      || nodes.find((n) => n.textContent?.includes(tool.name));
     assert.ok(node, `outil ${id} absent`);
     return node;
   }
 
-  for (const surface of ['hub', 'palette', 'roue']) {
+  for (const surface of ['hub', 'palette']) {
     test(`${surface} : les 16 destinations passent par le lanceur commun`, async () => {
       for (const tool of catalog.SYSTEM_TOOLS_CATALOG) {
         win.localStorage.clear();

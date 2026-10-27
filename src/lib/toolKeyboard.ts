@@ -30,7 +30,7 @@ export function hasToolKeyModifier(event: KeyboardEvent): boolean {
 }
 
 export type GlobalToolShortcut =
-  | { kind: 'palette' | 'hub' | 'radial' | 'theme' }
+  | { kind: 'palette' | 'hub' | 'theme' }
   | { kind: 'tool'; toolId: string };
 
 export function resolveGlobalToolShortcut(event: KeyboardEvent): GlobalToolShortcut | undefined {
@@ -39,7 +39,6 @@ export function resolveGlobalToolShortcut(event: KeyboardEvent): GlobalToolShort
   if (!event.altKey && !event.shiftKey && event.ctrlKey !== event.metaKey && key === 'k') return { kind: 'palette' };
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (key === 'o') return { kind: 'hub' };
-  if (key === 'r') return { kind: 'radial' };
   if (key === 't') return { kind: 'theme' };
   const tool = findToolByShortcutKey(event.key);
   if (tool) return { kind: 'tool', toolId: tool.id };

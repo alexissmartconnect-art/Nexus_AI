@@ -188,7 +188,6 @@ interface OrchestratorViewProps {
   userEmail?: string;
   onOpenOrb?: () => void;
   onOpenCommandPalette?: () => void;
-  onOpenRadialWheel?: () => void;
 }
 
 export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
@@ -217,7 +216,6 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   userEmail,
   onOpenOrb,
   onOpenCommandPalette,
-  onOpenRadialWheel,
 }) => {
   const currentConv =
     conversations.find((c) => c.id === activeConversationId) || conversations[0];
@@ -3682,21 +3680,6 @@ ${transcript}`,
                     Cmd/Ctrl + K
                   </kbd>
                   <span>Palette de commandes</span>
-                </button>
-                <span>•</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenRadialWheel) onOpenRadialWheel();
-                    else window.dispatchEvent(new CustomEvent('cockpit_open_radial_wheel'));
-                  }}
-                  className="flex items-center gap-1 hover:text-amber-300 transition-colors cursor-pointer group"
-                  title="Ouvrir la roue radiale (Alt + R)"
-                >
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 group-hover:bg-amber-500/20 group-hover:text-amber-200 transition-colors">
-                    Alt + R
-                  </kbd>
-                  <span>Roue radiale</span>
                 </button>
                 <span>•</span>
                 <button

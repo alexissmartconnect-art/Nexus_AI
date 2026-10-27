@@ -64,10 +64,10 @@ describe('Catalogue des outils — raccourcis, thèmes & fonctions', () => {
       assert.ok(shortcut.label.trim().length > 2);
       assert.ok(shortcut.keys.length > 0);
     });
-    // Alt+O (hub), Alt+R (roue) et Alt+T (thème) restent attribués au système
+    // Alt+O (hub) et Alt+T (thème) restent attribués au système
     const reservedCombos = GLOBAL_SHORTCUTS.flatMap((shortcut) => shortcut.keys);
     assert.ok(reservedCombos.includes('alt+o'));
-    assert.ok(reservedCombos.includes('alt+r'));
+    assert.equal(reservedCombos.includes('alt+r'), false, 'la roue radiale a été retirée');
     assert.ok(reservedCombos.includes('alt+t'));
     assert.equal(findToolByShortcutKey('t'), undefined, 'Alt+T reste réservé au thème');
     assert.equal(findToolByShortcutKey('n')?.id, 'transcriber_audio');
