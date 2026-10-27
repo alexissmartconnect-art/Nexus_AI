@@ -20,6 +20,8 @@ import {
   Info,
 } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
+import { askCostConfirmation, CostRefusedError, fetchTariffs, type PublicTariff } from '../../lib/costGuardClient';
+import { formatEur } from '../../lib/mediaTariffs';
 import { useLaptekTheme } from '../../context/LaptekThemeContext';
 
 export interface AgnesVideoTask {
@@ -31,6 +33,13 @@ export interface AgnesVideoTask {
   aspectRatio: string;
   seconds: string;
   status: 'processing' | 'completed' | 'failed';
+  /** Identifiant tarifaire (ex. agnes:agnes-video-2.5-flash, openrouter:<id>) : sert au suivi et au coût affiché. */
+  modelId?: string;
+  modelLabel?: string;
+  /** Résumé de coût renvoyé par le serveur (« Coût estimé : ≈ 0,12 € »). */
+  costText?: string;
+  /** Contenu servi par notre proxy (OpenRouter) : récupéré avec la clé de l'utilisateur, jamais persisté en blob. */
+  proxyPath?: string;
   videoUrl?: string;
   progress?: number;
   error?: string;
@@ -43,6 +52,23 @@ interface AgnesVideoStudioViewProps {
 }
 
 const STORAGE_KEY = 'agnes_video_studio_tasks_v1';
+
+/** Modèle gratuit par défaut : jamais de dépense sans choix explicite + confirmation. */
+const FREE_MODEL_ID = 'agnes:agnes-video-2.5-flash';
+const FALLBACK_FREE: PublicTariff = {
+  id: FREE_MODEL_ID, provider: 'agnes', model: 'agnes-video-2.5-flash', kind: 'video', label: 'Agnes Video 2.5 Flash', free: true,
+  badge: 'Gratuit', defaultQuery: { seconds: 5, resolution: '720p' }, defaultEur: 0, approx: false, resolutions: ['720p'],
+  durations: [], minSeconds: 4, maxSeconds: 12, supportsAudio: false, note: '',
+};
+const DURATION_CHOICES = [4, 5, 6, 8, 10, 12, 15, 20];
+
+/** Vrai si le compte de l'utilisateur contient une clé pour ce fournisseur (le gratuit n'en exige pas côté interface). */
+function hasKeyFor(provider: string, keys: ApiKeyRecord[]): boolean {
+  return keys.some((k) => (k.provider === provider || String(k.service || '').toLowerCase().includes(provider)) && k.key?.trim());
+}
+function keyOf(provider: string, keys: ApiKeyRecord[]): string {
+  return keys.find((k) => (k.provider === provider || String(k.service || '').toLowerCase().includes(provider)) && k.key?.trim())?.key?.trim() || '';
+}
 
 export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
   apiKeys = [],
@@ -58,6 +84,34 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
   const [seconds, setSeconds] = useState<string>('5');
   const [size, setSize] = useState<'720P' | '1080P' | '1K' | '2K'>('720P');
   const [aspectRatio, setAspectRatio] = useState<string>('16:9');
+
+  // Modèle (gratuit par défaut) et catalogue tarifaire du serveur
+  const [modelId, setModelId] = useState<string>(FREE_MODEL_ID);
+  const [catalog, setCatalog] = useState<PublicTariff[]>([FALLBACK_FREE]);
+  const [resolvedUrl, setResolvedUrl] = useState<string>('');
+  useEffect(() => {
+    let alive = true;
+    fetchTariffs('video').then((list) => {
+      // Cette vue ne sait lancer que Agnes et OpenRouter ; les autres fournisseurs gardent leurs propres écrans.
+      const usable = list.filter((t) => t.provider === 'agnes' || t.provider === 'openrouter');
+      if (alive && usable.length) setCatalog(usable);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const tariff = catalog.find((t) => t.id === modelId) || catalog.find((t) => t.id === FREE_MODEL_ID) || FALLBACK_FREE;
+  const keyMissing = (t: PublicTariff) => !t.free && !hasKeyFor(t.provider, apiKeys);
+  const durationChoices = (() => {
+    const base = tariff.durations?.length ? tariff.durations : DURATION_CHOICES.filter((d) => d >= (tariff.minSeconds ?? 1) && d <= (tariff.maxSeconds ?? 20));
+    return base.length ? base : [5];
+  })();
+  const sizeChoices: string[] = tariff.provider === 'agnes'
+    ? (tariff.free ? ['720P'] : ['720P', '1080P', '1K', '2K'])
+    : (tariff.resolutions?.length ? tariff.resolutions.map((r) => r.toUpperCase()) : ['720P']);
+  useEffect(() => {
+    if (!durationChoices.map(String).includes(seconds)) setSeconds(String(durationChoices.includes(5) ? 5 : durationChoices[0]));
+    if (!sizeChoices.includes(size)) setSize(sizeChoices[0] as any);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelId, catalog]);
 
   // Keyframe controls
   const [firstFrame, setFirstFrame] = useState('');
@@ -89,7 +143,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks.map((t) => (t.videoUrl?.startsWith('blob:') ? { ...t, videoUrl: undefined } : t))));
     } catch {}
   }, [tasks]);
 
@@ -104,7 +158,22 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     pollingRef.current = setInterval(async () => {
       for (const task of processingTasks) {
         try {
-          const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}`, {
+          if (task.modelId?.startsWith('openrouter:')) {
+            const orKey = keyOf('openrouter', apiKeys);
+            const r = await fetch(`/api/media/openrouter-video/status?id=${encodeURIComponent(task.videoId)}`, {
+              headers: orKey ? { Authorization: `Bearer ${orKey}` } : {},
+            });
+            const d = await r.json().catch(() => ({} as any));
+            const patch = (p: Partial<AgnesVideoTask>) => {
+              setTasks((prev) => prev.map((t) => (t.videoId === task.videoId ? { ...t, ...p } : t)));
+              setActiveVideo((prev) => (prev && prev.videoId === task.videoId ? { ...prev, ...p } : prev));
+            };
+            if (d.status === 'done') patch({ status: 'completed', proxyPath: d.videoUrl, progress: 100, ...(d.cost?.text ? { costText: d.cost.text } : {}) });
+            else if (d.status === 'failed' || (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 429)) patch({ status: 'failed', error: d.error || 'Génération échouée. Le coût réservé est une estimation : vérifiez votre compte OpenRouter.' });
+            else patch({ progress: d.status === 'processing' ? 60 : 25 });
+            continue;
+          }
+          const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}${task.modelId ? `&model=${encodeURIComponent(task.modelId.replace(/^agnes:/, ''))}` : ''}`, {
             headers: agnesApiKey ? { 'x-api-key': agnesApiKey } : {},
           });
           const data = await res.json();
@@ -149,12 +218,50 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     };
   }, [tasks, activeVideo, agnesApiKey]);
 
+  // Vidéo servie par notre proxy (OpenRouter) : téléchargée avec la clé de l'utilisateur puis lue en local.
+  useEffect(() => {
+    let revoked: string | null = null;
+    let alive = true;
+    setResolvedUrl('');
+    if (!activeVideo?.proxyPath || activeVideo.videoUrl) return;
+    const orKey = keyOf('openrouter', apiKeys);
+    fetch(activeVideo.proxyPath, { headers: orKey ? { Authorization: `Bearer ${orKey}` } : {} })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b) => { if (alive) { revoked = URL.createObjectURL(b); setResolvedUrl(revoked); } })
+      .catch(() => { if (alive) setErrorMsg('Vidéo prête mais impossible de la récupérer. Réessayez depuis l’historique.'); });
+    return () => { alive = false; if (revoked) URL.revokeObjectURL(revoked); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVideo?.id, activeVideo?.proxyPath, activeVideo?.videoUrl]);
+
   const handleCreateVideo = async () => {
     if (!prompt.trim() || isGenerating) return;
     setIsGenerating(true);
     setErrorMsg(null);
 
     try {
+      if (keyMissing(tariff)) throw new Error(`Ce modèle payant demande votre clé ${tariff.provider === 'openrouter' ? 'OpenRouter' : tariff.provider} (Coffre d’API). Choisissez le modèle gratuit ou ajoutez la clé.`);
+      // 1) Devis + alerte « payant » : gratuit = aucune étape ; payant = montant, alternative gratuite, Annuler / Continuer.
+      const confirmation = await askCostConfirmation({ modelId: tariff.id, seconds: Number(seconds), resolution: size.toLowerCase() });
+
+      if (tariff.provider === 'openrouter') {
+        const orRes = await fetch('/api/media/openrouter-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keyOf('openrouter', apiKeys)}` },
+          body: JSON.stringify({ prompt: prompt.trim(), model: tariff.model, seconds: Number(seconds), resolution: size.toLowerCase(), aspectRatio, costConfirmToken: confirmation.token }),
+        });
+        const orData = await orRes.json().catch(() => ({} as any));
+        if (!orRes.ok || !orData.taskId) throw new Error(orData.error || `Erreur de génération OpenRouter (${orRes.status}). Rien n’a été facturé.`);
+        const orTask: AgnesVideoTask = {
+          id: `vid_${Date.now()}`, videoId: orData.taskId, prompt: prompt.trim(), mode, size: size as any, aspectRatio, seconds,
+          status: 'processing', progress: 15, modelId: tariff.id, modelLabel: tariff.label, costText: orData.cost?.text,
+          createdAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        };
+        setTasks((prev) => [orTask, ...prev]);
+        setActiveVideo(orTask);
+        setIsGenerating(false);
+        return;
+      }
+
       const payload: Record<string, any> = {
         prompt: prompt.trim(),
         mode,
@@ -162,7 +269,8 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
         size,
         aspectRatio,
         engine: 'agnes-video',
-        model: 'agnes-video-2.5',
+        model: tariff.model,
+        costConfirmToken: confirmation.token,
         customApiKey: agnesApiKey || undefined,
       };
 
@@ -210,6 +318,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
         aspectRatio,
         seconds,
         status: data.videoUrl ? 'completed' : 'processing',
+        modelId: tariff.id,
+        modelLabel: tariff.label,
+        costText: data.cost?.text,
         videoUrl: data.videoUrl || undefined,
         progress: data.videoUrl ? 100 : 15,
         createdAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
@@ -220,7 +331,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
       setIsGenerating(false);
     } catch (err: any) {
       setIsGenerating(false);
-      setErrorMsg(err?.message || 'Erreur inattendue');
+      setErrorMsg(err instanceof CostRefusedError ? err.message : err?.message || 'Erreur inattendue');
     }
   };
 
@@ -249,10 +360,10 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h2 className={`text-base sm:text-lg font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                Agnes Video 2.5 — Cinématique &amp; Motion Studio
+                Studio vidéo — gratuit d’abord
               </h2>
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                API Officielle
+                Payant = alerte + plafond
               </span>
             </div>
             <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
@@ -263,7 +374,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
 
         <div className="flex items-center gap-2 text-xs">
           <span className={`px-2.5 py-1 rounded-lg border font-mono ${isDark ? 'border-white/10 bg-white/5 text-zinc-300' : 'border-slate-200 bg-white text-slate-700'}`}>
-            Base URL : apihub.agnes-ai.com/v1
+            {tariff.label}
           </span>
         </div>
       </div>
@@ -430,6 +541,34 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               Format, Durée &amp; Résolution
             </label>
 
+            {/* Modèle : gratuit par défaut, badge de coût, payant seulement avec la clé correspondante */}
+            <div>
+              <label className="text-[11px] text-zinc-400 mb-1.5 block" htmlFor="video-model">Modèle :</label>
+              <div className="flex items-center gap-2">
+                <select
+                  id="video-model"
+                  data-testid="video-model"
+                  value={tariff.id}
+                  onChange={(e) => setModelId(e.target.value)}
+                  className={`flex-1 min-w-0 rounded-xl border p-2 text-xs font-semibold ${isDark ? 'border-white/15 bg-black/60 text-white' : 'border-slate-300 bg-white text-slate-900'} focus:outline-none`}
+                >
+                  {catalog.map((t) => (
+                    <option key={t.id} value={t.id} disabled={keyMissing(t)}>
+                      {t.label} — {t.badge}{keyMissing(t) ? ` (clé ${t.provider === 'openrouter' ? 'OpenRouter' : t.provider} requise)` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span
+                  data-testid="video-model-badge"
+                  className={`shrink-0 text-[10px] font-extrabold px-2 py-1 rounded-full border ${tariff.free ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/40'}`}
+                >
+                  {tariff.badge}
+                </span>
+              </div>
+              {tariff.free && tariff.promoNote && <p className="mt-1 text-[10px] text-zinc-500">{tariff.promoNote}</p>}
+              {!tariff.free && <p className="mt-1 text-[10px] text-amber-300/80">Une alerte avec le montant s’affichera avant le lancement ; le payant reste désactivé tant que vous n’avez pas fixé un plafond.</p>}
+            </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {/* Duration */}
               <div>
@@ -439,11 +578,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
                   onChange={(e) => setSeconds(e.target.value)}
                   className={`w-full rounded-xl border p-2 text-xs font-semibold ${isDark ? 'border-white/15 bg-black/60 text-white' : 'border-slate-300 bg-white text-slate-900'} focus:outline-none`}
                 >
-                  <option value="4">4 secondes</option>
-                  <option value="5">5 secondes (Défaut)</option>
-                  <option value="8">8 secondes</option>
-                  <option value="10">10 secondes</option>
-                  <option value="12">12 secondes (Max)</option>
+                  {durationChoices.map((d) => (
+                    <option key={d} value={String(d)}>{d} secondes</option>
+                  ))}
                 </select>
               </div>
 
@@ -455,10 +592,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
                   onChange={(e) => setSize(e.target.value as any)}
                   className={`w-full rounded-xl border p-2 text-xs font-semibold ${isDark ? 'border-white/15 bg-black/60 text-white' : 'border-slate-300 bg-white text-slate-900'} focus:outline-none`}
                 >
-                  <option value="720P">720P (Standard rapide)</option>
-                  <option value="1080P">1080P (Haute Définition)</option>
-                  <option value="1K">1K (1024×1024 fixe)</option>
-                  <option value="2K">2K (2× 720P Ultra HD)</option>
+                  {sizeChoices.map((r) => (
+                    <option key={r} value={r}>{r}{tariff.free && tariff.provider === 'agnes' ? ' (fixe, gratuit)' : ''}</option>
+                  ))}
                 </select>
               </div>
 
@@ -508,12 +644,12 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               {isGenerating ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>Envoi de la tâche Agnes Video 2.5...</span>
+                  <span>Envoi de la tâche vidéo...</span>
                 </>
               ) : (
                 <>
                   <Play className="h-4 w-4 fill-white" />
-                  <span>Générer la vidéo (Agnes Video 2.5)</span>
+                  <span>{tariff.free ? `Générer la vidéo (${tariff.label}, gratuit)` : `Générer la vidéo (${tariff.badge.replace('Payant ', '')})`}</span>
                 </>
               )}
             </button>
@@ -543,9 +679,9 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
 
             {/* Video Player or Empty State */}
             <div className="aspect-video w-full rounded-xl border border-white/10 bg-black/80 flex items-center justify-center overflow-hidden relative">
-              {activeVideo?.videoUrl ? (
+              {(activeVideo?.videoUrl || resolvedUrl) ? (
                 <video
-                  src={activeVideo.videoUrl}
+                  src={activeVideo?.videoUrl || resolvedUrl}
                   controls
                   autoPlay
                   loop
@@ -569,10 +705,16 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               )}
             </div>
 
-            {activeVideo?.videoUrl && (
+            {activeVideo?.costText && (
+              <p data-testid="video-cost-summary" className="text-[11px] text-zinc-400">
+                {activeVideo.modelLabel ? `${activeVideo.modelLabel} · ` : ''}{activeVideo.costText}
+              </p>
+            )}
+
+            {(activeVideo?.videoUrl || resolvedUrl) && (
               <div className="flex items-center gap-2 pt-2">
                 <a
-                  href={activeVideo.videoUrl}
+                  href={activeVideo?.videoUrl || resolvedUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   download="agnes_video.mp4"
@@ -581,7 +723,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
                   <Download className="h-3.5 w-3.5" /> Télécharger MP4
                 </a>
                 <a
-                  href={activeVideo.videoUrl}
+                  href={activeVideo?.videoUrl || resolvedUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="p-2 rounded-lg border border-white/10 text-zinc-300 hover:text-white"
@@ -612,7 +754,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
                       <div className="min-w-0 pr-2">
                         <p className="text-xs font-semibold text-white truncate">{t.prompt}</p>
                         <p className="text-[10px] text-zinc-400">
-                          {t.size} • {t.aspectRatio} • {t.seconds}s • {t.createdAt}
+                          {t.modelLabel ? `${t.modelLabel} • ` : ''}{t.size} • {t.aspectRatio} • {t.seconds}s • {t.createdAt}
                         </p>
                       </div>
                       <span className={`text-[10px] font-bold shrink-0 px-2 py-0.5 rounded ${

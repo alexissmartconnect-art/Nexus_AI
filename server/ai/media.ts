@@ -16,6 +16,8 @@ import { resolveImageKeys } from './imageKeys';
 import * as fal from './adapters/fal';
 import { AiProviderError, type AiAdapterContext } from './types';
 import { generateImageChain, ImageChainError } from './imageChain';
+import { authorizeOrRespond, costSummary } from '../cost/routes';
+import { sharedCostGuard } from '../cost/costGuard';
 
 export interface ImageEvaluation {
   ok: boolean;
@@ -137,11 +139,15 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
       (isServerAdminUser(req) ? deps.serverKeys.fal : undefined) ||
       '';
     if (!key) return res.status(503).json({ error: 'Clé fal.ai non configurée dans votre compte.', code: 'CONFIG' });
+    // Coût avant appel : fal est PAYANT (Kling 0,28 $/s). Modèle hors table = refusé ; jeton de confirmation + plafond requis.
+    const granted = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: `fal:${model}`, seconds: 5 }, req.body?.costConfirmToken);
+    if (!granted) return;
     try {
       const ctx: AiAdapterContext = { decision: assessment, apiKey: key, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs };
       const task = await fal.submitVideo(guardThirdPartyPrompt(prompt), model, ctx);
-      return res.status(202).json({ taskId: task.taskId, status: 'queued', provider: 'fal', model: task.model, costEur: null, privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, blocked: false } });
+      return res.status(202).json({ taskId: task.taskId, status: 'queued', provider: 'fal', model: task.model, costEur: granted.auth.reservedEur, cost: costSummary(granted.auth), privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, blocked: false } });
     } catch (err) {
+      await sharedCostGuard().release(granted.subject, granted.auth).catch(() => undefined);
       if (err instanceof PrivacyRefusalError) return res.status(422).json({ error: err.message, code: err.code, blocked: true });
       const pe = err instanceof AiProviderError ? err : null;
       return res.status(pe?.kind === 'rate_limit' ? 429 : 502).json({ error: pe?.message || 'Échec de la soumission vidéo.', code: pe?.kind?.toUpperCase() || 'INTERNAL' });

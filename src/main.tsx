@@ -4,6 +4,8 @@ import App from './App.tsx';
 import './index.css';
 import { initSecurityShield } from './lib/securityShield';
 import { clearServerIdTokenCache, installServerIdentityFetch } from './lib/serverIdentity';
+import { installPaidTextConfirmFetch } from './lib/costGuardClient';
+import { CostAlertHost } from './components/cost/CostAlertDialog';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './lib/firebase';
 import { LaptekThemeProvider } from './context/LaptekThemeContext';
@@ -30,6 +32,8 @@ initSecurityShield();
 // Le cockpit prouve son identité administrateur avec un Firebase ID Token signé
 // (le serveur vérifie la signature) : le jeton est ajouté à tous les /api/*.
 installServerIdentityFetch();
+// Garde-fou de coût : un 402 « palier payant » de /api/ai/run affiche le montant, puis rejoue avec l'accord de l'utilisateur.
+installPaidTextConfirmFetch();
 onAuthStateChanged(auth, () => {
   // Changement de session -> le cache de jeton doit être invalidé.
   clearServerIdTokenCache();
@@ -118,6 +122,7 @@ createRoot(document.getElementById('root')!).render(
       <LaptekThemeProvider>
         <TaskActivityProvider>
           <App />
+          <CostAlertHost />
         </TaskActivityProvider>
       </LaptekThemeProvider>
     </RootErrorBoundary>

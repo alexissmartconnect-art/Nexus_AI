@@ -5,6 +5,7 @@
  * Invariant : la liste des candidats est filtrée par assessment.allowedProviders AVANT
  * toute tentative. Une bascule ne relâche jamais la politique.
  */
+import { CostGuardError, sharedCostGuard, type Authorization as CostAuthorization, type CostGuard, type Quote as CostQuote } from '../cost/costGuard';
 import { explainAuthError } from './regionDiagnosis';
 import { findSuccessor, successorNotice } from './modelSuccessor';
 import { isCatalogProvider, type LiveModelCatalog } from './liveCatalog';
@@ -173,6 +174,14 @@ export interface OrchestratorInput {
   subject: string;
   /** Palier gratuit UNIQUEMENT : tout candidat payant est retiré de la cascade (mini-agent : aucune dépense silencieuse). */
   freeOnly?: boolean;
+  /**
+   * Routes utilisateur (/api/ai/run…) : un palier PAYANT n'est jamais atteint sans estimation ni confirmation explicite.
+   * Sans jeton valide (`paidConfirmToken`, à usage unique, lié à l'estimation), le candidat payant est écarté et la requête
+   * échoue en 402 PAID_CONFIRMATION_REQUIRED avec le montant. S'applique aussi aux clés personnelles (BYOK).
+   * Le mini-agent ne l'active pas : il garde ses propres plafonds (DEFAULT_PAID_CAPS).
+   */
+  requirePaidConfirmation?: boolean;
+  paidConfirmToken?: string;
   /** Couples fournisseur+modèle à ne pas utiliser (bascule de modèle après une sortie invalide). */
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
   /** Seul le modèle épinglé (`provider`+`model`) est tenté : aucune cascade (mini-agent : rôle payant plafonné). */
@@ -190,6 +199,8 @@ export interface OrchestratorDeps {
   env?: NodeJS.ProcessEnv;
   /** Pauses par fournisseur+clé+modèle (429, crédit, 404). Défaut : instance partagée du processus. */
   cooldowns?: CooldownStore;
+  /** Garde-fou de coût (plafonds par utilisateur, jeton de confirmation). Défaut : instance partagée. */
+  costGuard?: CostGuard;
   /** Plafond de dépense payante. Défaut : instance partagée du processus. */
   paidBudget?: PaidBudgetGuard;
   /** Catalogue vivant des modèles OpenRouter gratuits ; absent = on n'envoie que `openrouter/free`. */
@@ -223,6 +234,8 @@ export class AiOrchestratorError extends Error {
   readonly status: number;
   readonly code: string;
   readonly fallbacks: FallbackRecord[];
+  /** 402 PAID_CONFIRMATION_REQUIRED : montant estimé, message d'alerte et jeton à usage unique à renvoyer après accord. */
+  paid?: { quote: CostQuote; confirmToken?: string; confirmExpiresAt?: number; code: string };
   constructor(message: string, status: number, code: string, fallbacks: FallbackRecord[]) {
     super(message);
     this.name = 'AiOrchestratorError';
@@ -375,6 +388,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const promptChars = fullText.length;
   const fallbacks: FallbackRecord[] = [];
   const triedNoted = new Set<string>();
+  let paidRefusal: CostGuardError | null = null;
   let networkAttempts = 0;
   const note = (c: Candidate, reason: string) => {
     fallbacks.push({ provider: c.provider, model: c.model, reason });
@@ -465,6 +479,32 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       note(c, `Budget temps global atteint (${Math.round(deadlineMs / 1000)} s) : cascade interrompue pour répondre sans attente supplémentaire.`);
       break;
     }
+    // 4f. CONFIRMATION PAYANTE (routes utilisateur) : estimation + jeton à usage unique + plafonds par utilisateur,
+    // y compris avec une clé personnelle. Jamais de dépense sans cela.
+    let costAuth: CostAuthorization | null = null;
+    const costGuard = deps.costGuard ?? sharedCostGuard();
+    if (tier === 'paid' && input.requirePaidConfirmation) {
+      if (paidRefusal) {
+        note(c, 'Palier payant non confirmé : écarté.');
+        continue;
+      }
+      try {
+        estimatedEur = estimatedEur || estimateCallEur(c.model, promptChars, input.maxOutputTokens);
+        costAuth = await costGuard.authorizeEstimate(
+          input.subject,
+          { modelId: `text:${c.provider}/${c.model}`, label: c.model, eur: estimatedEur, kind: 'text' },
+          input.paidConfirmToken
+        );
+      } catch (e) {
+        if (!(e instanceof CostGuardError)) throw e;
+        paidRefusal = e;
+        note(c, e.message);
+        continue;
+      }
+    }
+    const releaseCost = async () => {
+      if (costAuth) await costGuard.release(input.subject, costAuth).catch(() => undefined);
+    };
     networkAttempts += 1;
     const attemptTimeoutMs = Math.max(1_000, Math.min(deps.timeoutMs, deadlineMs - elapsedMs));
 
@@ -509,6 +549,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       const gate = QualityGate.evaluate(classification.intent, result.text);
       if (gate.status === 'FAIL') {
         CircuitBreaker.recordFailure(bk, undefined, gate.notes.join(' '));
+        await releaseCost();
         note(c, `Contrôle qualité : ${gate.notes.join(' ')}`);
         continue;
       }
@@ -525,6 +566,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         result.rateLimit
       );
       if (serverBilled) paidBudget.record(price.costEur ?? estimatedEur);
+      if (costAuth) await costGuard.settle(input.subject, costAuth, price.costEur ?? undefined).catch(() => undefined);
       console.info(`[ai] ${c.provider}/${result.model} palier=${tier === 'free' ? 'gratuit' : 'PAYANT'} bascules=${fallbacks.length}${serverBilled ? ` dépense_jour=${paidBudget.spentToday().toFixed(4)}€` : ''}`);
       return {
         text: result.text,
@@ -546,6 +588,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         },
       };
     } catch (err) {
+      await releaseCost();
       if (err instanceof PrivacyRefusalError) throw err;
       let pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
       // Clé refusée sur une région : on cherche où la clé répond réellement (jamais sur un 403 de quota).
@@ -594,6 +637,17 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     }
   }
 
+  // 6a. Seul un palier payant non confirmé restait : on le dit, avec le montant (jamais de dépense silencieuse).
+  if (paidRefusal && (paidRefusal.code === 'CONFIRMATION_REQUIRED' || paidRefusal.code === 'CONFIRMATION_INVALID' || paidRefusal.code === 'PAID_DISABLED' || paidRefusal.code === 'OVER_PER_GENERATION' || paidRefusal.code === 'OVER_PER_DAY' || paidRefusal.code === 'PRICE_CHANGED')) {
+    const err = new AiOrchestratorError(
+      `${paidRefusal.quote?.message || paidRefusal.message} Aucun palier gratuit n'a pu répondre ; rien n'a été facturé.`,
+      paidRefusal.status === 409 ? 409 : 402,
+      'PAID_CONFIRMATION_REQUIRED',
+      fallbacks
+    );
+    if (paidRefusal.quote) err.paid = { quote: paidRefusal.quote, confirmToken: paidRefusal.confirmToken, confirmExpiresAt: paidRefusal.confirmExpiresAt, code: paidRefusal.code };
+    throw err;
+  }
   // 6. Aucun candidat conforme et disponible : erreur honnête, jamais de réponse simulée.
   const policyBlocked = fallbacks.some((f) => f.reason.startsWith('Refusé par la politique'));
   if (policyBlocked && assessment.level === 'secret') {
