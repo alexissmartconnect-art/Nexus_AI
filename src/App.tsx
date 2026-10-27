@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { migrateLegacySkillsStorage } from './lib/skillsStorage';
 import { motion, AnimatePresence } from 'motion/react';
 import { CommandPalette } from './components/CommandPalette';
 
@@ -706,6 +707,8 @@ export default function App() {
           localUserKeys
         );
 
+        // Anciennes méthodes IA (stockage global) : reprises par le PREMIER compte connecté uniquement, jamais écrasées.
+        migrateLegacySkillsStorage(user.uid);
         const localSettings = loadLocalAccountSettings(user.uid);
         applyAccountSettingsToRuntime(user.uid, localSettings, false);
         if (typeof localSettings.monthlyBudgetEur === 'number') {
@@ -1607,6 +1610,7 @@ export default function App() {
                 }}
                 isAdmin={isAdmin}
                 userEmail={currentUser?.email || undefined}
+                userId={currentUser?.uid}
                 onOpenOrb={() => handleNavigateTab('home')}
                 onOpenCommandPalette={() => { closeToolMenus(); setIsCommandPaletteOpen(true); }}
               />
@@ -1682,6 +1686,7 @@ export default function App() {
               <SkillsAcademyView
                 apiKeys={apiKeys}
                 userEmail={currentUser?.email || undefined}
+                userId={currentUser?.uid}
                 onNavigateToChatWithPrompt={(prompt, modelId) => handleInjectToOrchestrator(prompt, modelId)}
               />
             )}

@@ -1,366 +1,309 @@
-import { SkillItem, SkillCategory, SkillLevel } from '../types/skills';
-import { DEFAULT_AI_SKILLS } from '../data/defaultSkills';
-import { ApiKeyRecord } from '../types';
+/**
+ * « Mes méthodes » : création assistée par IA, import / export, tests.
+ * Le stockage (par compte), la normalisation et le bloc ajouté au chat sont dans `skillsStorage.ts`.
+ *
+ * Tous les appels IA passent par `executeOrchestratedChat` : gratuit d'abord, et tout palier payant
+ * déclenche l'alerte de coût existante (`costGuardClient`) — rien n'est dépensé sans accord explicite.
+ */
+import type { SkillCategory, SkillItem, SkillLevel } from '../types/skills';
+import type { ApiKeyRecord } from '../types';
 import { executeOrchestratedChat } from './orchestratorEngine';
+import { GEMINI_FLASH, GEMINI_FLASH_LITE, GROQ_GPT_OSS_120B, GROQ_GPT_OSS_20B, redirectDeadModel } from './modelDefaults';
+import {
+  DEFAULT_MAIN_INTERN_MODEL,
+  buildSingleSkillText,
+  normalizeSkill,
+  normalizeSkills,
+  readInternModel,
+  readSkills,
+  writeInternModel,
+  writeSkills,
+} from './skillsStorage';
 
-const SKILLS_STORAGE_KEY = 'cockpit_ai_skills_v1';
-const MAIN_INTERN_MODEL_KEY = 'cockpit_main_intern_model_v1';
+export * from './skillsStorage';
 
-export const DEFAULT_MAIN_INTERN_MODEL = 'openrouter/free';
+// ───────────────────────── Modèles proposés (vrais identifiants du catalogue) ─────────────────────────
 
-/**
- * Charge la liste des compétences stockées localement
- */
-export function getStoredSkills(): SkillItem[] {
-  try {
-    const raw = localStorage.getItem(SKILLS_STORAGE_KEY);
-    if (!raw) {
-      saveStoredSkills(DEFAULT_AI_SKILLS);
-      return DEFAULT_AI_SKILLS;
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
-    }
-    return DEFAULT_AI_SKILLS;
-  } catch (err) {
-    console.warn('[SkillsEngine] Erreur chargement compétences locales, repli par défaut :', err);
-    return DEFAULT_AI_SKILLS;
-  }
+export interface InternModelOption {
+  id: string;
+  label: string;
+  hint: string;
 }
 
-/**
- * Enregistre les compétences et déclenche l'événement de mise à jour
- */
-export function saveStoredSkills(skills: SkillItem[]): void {
-  try {
-    localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(skills));
-    window.dispatchEvent(new CustomEvent('cockpit_skills_updated', { detail: { skills } }));
-  } catch (err) {
-    console.error('[SkillsEngine] Impossible de sauvegarder les compétences :', err);
-  }
+const MODEL_LABELS: Record<string, { label: string; hint: string }> = {
+  [DEFAULT_MAIN_INTERN_MODEL]: { label: 'OpenRouter gratuit', hint: 'Choisit tout seul un modèle gratuit disponible.' },
+  [GEMINI_FLASH]: { label: 'Gemini 3.5 Flash', hint: 'Google, quota gratuit (clé Gemini).' },
+  [GEMINI_FLASH_LITE]: { label: 'Gemini 3.5 Flash Lite', hint: 'Google, plus léger, quota gratuit (clé Gemini).' },
+  [`groq/${GROQ_GPT_OSS_120B}`]: { label: 'GPT-OSS 120B (Groq)', hint: 'Très rapide, quota gratuit (clé Groq).' },
+  [`groq/${GROQ_GPT_OSS_20B}`]: { label: 'GPT-OSS 20B (Groq)', hint: 'Très rapide et léger, quota gratuit (clé Groq).' },
+};
+
+/** Liste du sélecteur : uniquement des modèles réels et gratuits, avec leur vrai nom. */
+export function getInternModelOptions(): InternModelOption[] {
+  return Object.entries(MODEL_LABELS).map(([id, v]) => ({ id, ...v }));
 }
 
-/**
- * Récupère le modèle stagiaire principal configuré
- */
-export function getMainInternModel(): string {
-  try {
-    return localStorage.getItem(MAIN_INTERN_MODEL_KEY) || DEFAULT_MAIN_INTERN_MODEL;
-  } catch {
-    return DEFAULT_MAIN_INTERN_MODEL;
-  }
+/** Nom lisible d'un modèle ; un identifiant inconnu est affiché tel quel (jamais un faux nom). */
+export function internModelLabel(modelId: string): string {
+  const id = redirectDeadModel(modelId) || modelId;
+  return MODEL_LABELS[id]?.label ?? MODEL_LABELS[modelId]?.label ?? modelId;
 }
 
-/**
- * Configure le modèle stagiaire principal
- */
-export function setMainInternModel(modelId: string): void {
-  try {
-    localStorage.setItem(MAIN_INTERN_MODEL_KEY, modelId);
-    window.dispatchEvent(new CustomEvent('cockpit_intern_model_changed', { detail: { modelId } }));
-  } catch (err) {
-    console.error('[SkillsEngine] Erreur enregistrement stagiaire principal :', err);
-  }
+// ───────────────────────── API par compte (garde l'ancien vocabulaire pour les appelants) ─────────────────────────
+
+export function getStoredSkills(uid: string | null | undefined): SkillItem[] {
+  return readSkills(uid);
 }
 
-/**
- * Active ou désactive une compétence
- */
-export function toggleSkillActive(skillId: string): SkillItem[] {
-  const current = getStoredSkills();
-  const updated = current.map((s) => (s.id === skillId ? { ...s, isActive: !s.isActive } : s));
-  saveStoredSkills(updated);
+export function saveStoredSkills(uid: string | null | undefined, skills: SkillItem[]): boolean {
+  return writeSkills(uid, skills);
+}
+
+export function getMainInternModel(uid: string | null | undefined): string {
+  return readInternModel(uid);
+}
+
+export function setMainInternModel(uid: string | null | undefined, modelId: string): boolean {
+  return writeInternModel(uid, modelId);
+}
+
+export function toggleSkillActive(uid: string | null | undefined, skillId: string): SkillItem[] {
+  const updated = readSkills(uid).map((s) => (s.id === skillId ? { ...s, isActive: !s.isActive } : s));
+  writeSkills(uid, updated);
   return updated;
 }
 
-/**
- * Supprime une compétence
- */
-export function deleteSkill(skillId: string): SkillItem[] {
-  const current = getStoredSkills();
-  const updated = current.filter((s) => s.id !== skillId);
-  saveStoredSkills(updated);
+export function deleteSkill(uid: string | null | undefined, skillId: string): SkillItem[] {
+  const updated = readSkills(uid).filter((s) => s.id !== skillId);
+  writeSkills(uid, updated);
   return updated;
 }
 
-/**
- * Ajoute ou met à jour une compétence
- */
-export function upsertSkill(skill: SkillItem): SkillItem[] {
-  const current = getStoredSkills();
-  const index = current.findIndex((s) => s.id === skill.id);
+export function upsertSkill(uid: string | null | undefined, skill: SkillItem): SkillItem[] {
+  const clean = normalizeSkill(skill);
+  const current = readSkills(uid);
+  if (!clean) return current;
+  const now = new Date().toISOString();
+  const index = current.findIndex((s) => s.id === clean.id);
   let updated: SkillItem[];
   if (index >= 0) {
     updated = [...current];
-    updated[index] = { ...skill, updatedAt: new Date().toISOString() };
+    updated[index] = { ...clean, updatedAt: now };
   } else {
-    updated = [{ ...skill, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, ...current];
+    updated = [{ ...clean, createdAt: now, updatedAt: now }, ...current];
   }
-  saveStoredSkills(updated);
+  writeSkills(uid, updated);
   return updated;
 }
 
-/**
- * Génère le bloc d'instructions de compétences à injecter dans le prompt système
- * pour que n'importe quel modèle stagiaire applique les compétences actives.
- */
-export function getActiveSkillsPromptInstruction(skills?: SkillItem[]): string {
-  const allSkills = skills || getStoredSkills();
-  const activeSkills = allSkills.filter((s) => s.isActive);
-  if (activeSkills.length === 0) return '';
+// ───────────────────────── Messages d'erreur clairs ─────────────────────────
 
-  const skillsBlock = activeSkills
-    .map((s, idx) => {
-      const rulesList = s.rules.map((r) => `  - ${r}`).join('\n');
-      const workflowList = s.workflow.map((w) => `  - ${w}`).join('\n');
-      const pitfallsList = s.pitfallsToAvoid.map((p) => `  - ${p}`).join('\n');
+export type AcademyErrorKind = 'aborted' | 'paid_refused' | 'zero_retention' | 'quota' | 'key' | 'unusable' | 'unknown';
 
-      return `### Compétence ${idx + 1} : ${s.title} [Niveau: ${s.level.toUpperCase()} | Domaine: ${s.category}]
-Description : ${s.description}
-Règles d'or incontournables :
-${rulesList}
-Procédure pas-à-pas à respecter :
-${workflowList}
-Erreurs et pièges à bannir :
-${pitfallsList}`;
-    })
-    .join('\n\n');
-
-  return `\n\n════════════════════════════════════════════════════════════════════════
-🎓 ACADÉMIE DES COMPÉTENCES IA — COMPÉTENCES OPÉRATIONNELLES EN VIGUEUR
-════════════════════════════════════════════════════════════════════════
-L'utilisateur a activé ${activeSkills.length} compétence(s) opérationnelle(s) pour cette tâche.
-Tu DOIS rigoureusement appliquer ces compétences, leurs règles d'or et leurs procédures dans ta réponse :
-
-${skillsBlock}
-════════════════════════════════════════════════════════════════════════\n`;
+export interface ExplainedError {
+  kind: AcademyErrorKind;
+  message: string;
 }
 
 /**
- * Apprentissage Naturel : Transforme une description en langage naturel en une compétence structurée
+ * Transforme l'erreur technique de la cascade (« Aucun fournisseur IA n'a pu répondre… [openrouter/free]: … »)
+ * en phrase française avec la marche à suivre. Pas de détail technique brut, pas de « 502 ».
  */
+export function explainAcademyError(err: unknown): ExplainedError {
+  const raw = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '');
+  const text = raw.toLowerCase();
+  if (err instanceof Error && err.name === 'AbortError') {
+    return { kind: 'aborted', message: 'Opération interrompue.' };
+  }
+  if (/rien n.a été facturé|génération annulée|paid_confirmation|palier payant|costrefused/i.test(raw)) {
+    return {
+      kind: 'paid_refused',
+      message: 'Aucun modèle gratuit n’a pu répondre, et le modèle payant a été refusé : rien n’a été facturé. Réessaie dans un instant, ou ajoute une clé gratuite (Gemini ou Groq) dans le coffre de clés.',
+    };
+  }
+  if (/data policy|data_collection|zero.?retention|zdr|rétention|retention|no endpoints found/i.test(raw)) {
+    return {
+      kind: 'zero_retention',
+      message: 'Aucun modèle gratuit n’est disponible avec la « rétention zéro » activée (les modèles gratuits d’OpenRouter ne la garantissent pas). Ajoute une clé gratuite Gemini ou Groq dans le coffre de clés, ou désactive la rétention zéro dans les réglages pour cette opération.',
+    };
+  }
+  if (/429|quota|rate.?limit|saturé|limités? pour le moment|too many/i.test(text)) {
+    return {
+      kind: 'quota',
+      message: 'Les modèles gratuits sont saturés pour le moment. Réessaie dans une minute, ou ajoute ta propre clé gratuite (Gemini ou Groq) dans le coffre de clés.',
+    };
+  }
+  if (/401|403|api key|clé|unauthor|invalid.*key|non configur|missing.*key|forbidden/i.test(text)) {
+    return {
+      kind: 'key',
+      message: 'Aucune clé valide n’a répondu. Vérifie tes clés dans le coffre de clés (une clé Gemini ou Groq gratuite suffit).',
+    };
+  }
+  if (/exploitable|json/i.test(text)) {
+    return { kind: 'unusable', message: err instanceof Error ? err.message : 'La réponse du modèle n’était pas exploitable.' };
+  }
+  return {
+    kind: 'unknown',
+    message: 'Aucun modèle n’a pu répondre pour le moment. Rien n’a été facturé. Réessaie dans un instant ; si ça continue, vérifie tes clés dans le coffre de clés.',
+  };
+}
+
+// ───────────────────────── Création assistée (gratuit d'abord) ─────────────────────────
+
+function extractJsonFromAiResponse(raw: string): Record<string, unknown> | null {
+  const attempts: string[] = [];
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) attempts.push(fenced[1]);
+  const braces = raw.match(/\{[\s\S]*\}/);
+  if (braces) attempts.push(braces[0]);
+  attempts.push(raw);
+  for (const a of attempts) {
+    try {
+      const parsed = JSON.parse(a);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      /* essai suivant */
+    }
+  }
+  return null;
+}
+
+const SCHEMA = `{
+  "title": "Nom court et clair de la méthode",
+  "category": "code" | "redaction" | "business" | "analyse" | "support" | "design" | "securite" | "general",
+  "level": "junior" | "intermédiaire" | "senior" | "expert",
+  "icon": "un emoji adapté",
+  "description": "Résumé en 1 ou 2 phrases",
+  "rules": ["Règle 1", "Règle 2", "Règle 3"],
+  "workflow": ["Étape 1", "Étape 2", "Étape 3"],
+  "pitfallsToAvoid": ["Piège 1", "Piège 2"],
+  "tags": ["mot-clé 1", "mot-clé 2"]
+}`;
+
+function skillFromAi(parsed: Record<string, unknown> | null, fallbackModel: string, extra: Partial<SkillItem>): SkillItem {
+  const now = new Date().toISOString();
+  const candidate = {
+    ...(parsed || {}),
+    id: `skill-${extra.sourceContext ? 'extracted' : 'custom'}-${Date.now().toString(36)}`,
+    learnedNaturally: true,
+    suggestedInternModel: fallbackModel,
+    isActive: false,
+    createdAt: now,
+    updatedAt: now,
+    ...extra,
+  };
+  const skill = normalizeSkill(candidate, now);
+  // Une réponse sans titre ou sans aucune règle ni étape n'est pas une méthode : on le dit au lieu d'en inventer une.
+  if (!skill || (skill.rules.length === 0 && skill.workflow.length === 0)) {
+    throw new Error('La réponse du modèle n’était pas exploitable (pas de règles ni d’étapes). Reformule ta demande ou réessaie.');
+  }
+  return skill;
+}
+
+/** Transforme une description libre en méthode structurée. Le modèle utilisé est celui choisi par l'utilisateur. */
 export async function teachSkillNaturally(
   description: string,
   apiKeys: ApiKeyRecord[],
-  userEmail?: string
+  userEmail?: string,
+  modelId: string = DEFAULT_MAIN_INTERN_MODEL
 ): Promise<SkillItem> {
-  const prompt = `Tu es le Directeur Pédagogique de l'Académie des Compétences IA.
-Un utilisateur souhaite formaliser une compétence pour ses modèles IA (stagiaires) afin qu'elle soit facilement réutilisée et partagée dans toute son organisation.
+  const prompt = `Tu aides un utilisateur à écrire une « méthode » : une courte fiche de consignes qu'une IA suivra ensuite.
 
-Voici ce que l'utilisateur souhaite enseigner :
+Ce que l'utilisateur veut obtenir :
 """
-${description}
+${description.slice(0, 4000)}
 """
 
-Génère une compétence opérationnelle complète au format JSON STRICT.
-Le JSON doit OBLIGATOIREMENT respecter ce schéma exact :
-{
-  "title": "Nom clair et vendeur de la compétence (ex: 'Rédacteur Copywriting LinkedIn')",
-  "category": "code" | "redaction" | "business" | "analyse" | "support" | "design" | "securite" | "general",
-  "level": "junior" | "intermédiaire" | "senior" | "expert",
-  "icon": "un emoji adapté (ex: ⚡, ✍️, 📈, 🛡️, 🎨, 🔍)",
-  "description": "Résumé concis en 1 ou 2 phrases du savoir-faire",
-  "rules": ["Règle d'or 1", "Règle d'or 2", "Règle d'or 3", "Règle d'or 4"],
-  "workflow": ["Étape 1...", "Étape 2...", "Étape 3...", "Étape 4..."],
-  "pitfallsToAvoid": ["Piège 1 à éviter", "Piège 2 à éviter"],
-  "suggestedInternModel": "openrouter/free" ou "groq/openai/gpt-oss-120b" ou "gemini-3.5-flash",
-  "costEfficiency": "Estimation scannable de l'économie réalisée (ex: 'Économise 98% vs Claude')",
-  "tags": ["tag1", "tag2", "tag3"]
+Réponds UNIQUEMENT par un objet JSON strict, en français, de cette forme :
+${SCHEMA}`;
+  const res = await executeOrchestratedChat({
+    messages: [{ id: `skill-teach-${Date.now()}`, role: 'user', content: prompt, timestamp: new Date().toISOString() }],
+    selectedModel: modelId,
+    apiKeys,
+    userEmail,
+  });
+  const parsed = extractJsonFromAiResponse(res.text);
+  if (parsed && typeof parsed.description !== 'string') parsed.description = description.slice(0, 300);
+  return skillFromAi(parsed, modelId, {});
 }
 
-RÉPONDS UNIQUEMENT PAR LE BLOC JSON SANS TEXTE AUTOUR.`;
-
-  try {
-    const res = await executeOrchestratedChat({
-      messages: [{ id: `skill-teach-${Date.now()}`, role: 'user', content: prompt, timestamp: new Date().toISOString() }],
-      selectedModel: 'openrouter/free',
-      apiKeys,
-      userEmail,
-    });
-
-    const parsed = extractJsonFromAiResponse(res.text);
-    const now = new Date().toISOString();
-    const id = `skill-custom-${Date.now()}`;
-    const slug = (parsed.title || 'competence')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '-')
-      .replace(/-+/g, '-');
-
-    return {
-      id,
-      slug,
-      title: parsed.title || 'Nouvelle Compétence IA',
-      category: validateCategory(parsed.category),
-      level: validateLevel(parsed.level),
-      icon: parsed.icon || '🎓',
-      description: parsed.description || description,
-      learnedNaturally: true,
-      sourceContext: `Apprentissage guidé à partir de la consigne : "${description.slice(0, 100)}..."`,
-      rules: Array.isArray(parsed.rules) && parsed.rules.length > 0 ? parsed.rules : ['Fournir un résultat précis et concis.'],
-      workflow: Array.isArray(parsed.workflow) && parsed.workflow.length > 0 ? parsed.workflow : ['Analyser la demande.', 'Produire la réponse conforme.'],
-      pitfallsToAvoid: Array.isArray(parsed.pitfallsToAvoid) ? parsed.pitfallsToAvoid : ['Éviter le jargon inutile.'],
-      suggestedInternModel: parsed.suggestedInternModel || 'openrouter/free',
-      costEfficiency: parsed.costEfficiency || 'Délégué au stagiaire gratuit',
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-      tags: Array.isArray(parsed.tags) ? parsed.tags : ['auto-appris'],
-      usageCount: 0,
-    };
-  } catch (err: any) {
-    console.warn('[SkillsEngine] Erreur formulation IA, repli heuristique local :', err);
-    // Repli de sécurité 100% robuste sans crash
-    const now = new Date().toISOString();
-    return {
-      id: `skill-custom-${Date.now()}`,
-      slug: 'competence-apprise',
-      title: description.slice(0, 40) || 'Compétence Apprise',
-      category: 'general',
-      level: 'intermédiaire',
-      icon: '🎓',
-      description: description,
-      learnedNaturally: true,
-      rules: ['Appliquer scrupuleusement la consigne utilisateur.', 'Vérifier la cohérence de chaque étape.'],
-      workflow: ['Comprendre le contexte.', 'Formuler la solution opérationnelle.'],
-      pitfallsToAvoid: ['Ne pas inventer d’informations factices.'],
-      suggestedInternModel: 'openrouter/free',
-      costEfficiency: 'Délégué au stagiaire OpenRouter Free',
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-      tags: ['auto-appris'],
-      usageCount: 0,
-    };
-  }
-}
-
-/**
- * Extraction Naturelle depuis une conversation : Détecte un savoir-faire réussi et en tire une compétence
- */
+/** Extrait une méthode d'un échange collé par l'utilisateur. */
 export async function extractSkillFromConversation(
   conversationSnippet: string,
   apiKeys: ApiKeyRecord[],
-  userEmail?: string
+  userEmail?: string,
+  modelId: string = DEFAULT_MAIN_INTERN_MODEL
 ): Promise<SkillItem> {
-  const prompt = `Tu es un observateur d'excellence dans un atelier de travail collaboratif entre un humain et des IA.
-L'extrait de conversation suivant a produit une excellente méthode, une procédure rigoureuse ou un résultat remarquable :
+  const prompt = `Voici un échange entre un humain et une IA qui a bien fonctionné :
 
 """
 ${conversationSnippet.slice(0, 4000)}
 """
 
-Ta mission : Extraire le savoir-faire implicite de cet échange sous forme d'une compétence formalisée que d'autres modèles IA (stagiaires économiques) pourront immédiatement répliquer à moindre coût.
-
-RÉPONDS STRICTEMENT PAR UN OBJET JSON CONFORME :
-{
-  "title": "Nom évocateur de la compétence",
-  "category": "code" | "redaction" | "business" | "analyse" | "support" | "design" | "securite" | "general",
-  "level": "junior" | "intermédiaire" | "senior" | "expert",
-  "icon": "emoji adapté",
-  "description": "En quoi consiste ce savoir-faire extrait de l'échange",
-  "rules": ["Règle clé 1", "Règle clé 2", "Règle clé 3"],
-  "workflow": ["Étape 1...", "Étape 2...", "Étape 3..."],
-  "pitfallsToAvoid": ["Erreur observée ou piège classique"],
-  "suggestedInternModel": "openrouter/free" ou "groq/openai/gpt-oss-120b",
-  "costEfficiency": "ex: 'Permet à un stagiaire gratuit de répliquer ce travail senior'",
-  "tags": ["tag1", "tag2"]
-}`;
-
+Extrais la méthode de travail qui a rendu cet échange réussi, pour qu'une IA puisse la reproduire.
+Réponds UNIQUEMENT par un objet JSON strict, en français, de cette forme :
+${SCHEMA}`;
   const res = await executeOrchestratedChat({
     messages: [{ id: `skill-extract-${Date.now()}`, role: 'user', content: prompt, timestamp: new Date().toISOString() }],
-    selectedModel: 'openrouter/free',
+    selectedModel: modelId,
     apiKeys,
     userEmail,
   });
-
-  const parsed = extractJsonFromAiResponse(res.text);
-  const now = new Date().toISOString();
-  return {
-    id: `skill-extracted-${Date.now()}`,
-    slug: (parsed.title || 'competence-extraite')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '-')
-      .replace(/-+/g, '-'),
-    title: parsed.title || 'Savoir-Faire Extrait de Conversation',
-    category: validateCategory(parsed.category),
-    level: validateLevel(parsed.level),
-    icon: parsed.icon || '✨',
-    description: parsed.description || 'Compétence extraite d’un échange réussi.',
-    learnedNaturally: true,
-    sourceContext: `Extrait de la conversation :\n"${conversationSnippet.slice(0, 200)}..."`,
-    rules: Array.isArray(parsed.rules) && parsed.rules.length > 0 ? parsed.rules : ['Appliquer le pattern de réponse observé.'],
-    workflow: Array.isArray(parsed.workflow) && parsed.workflow.length > 0 ? parsed.workflow : ['Étape 1', 'Étape 2'],
-    pitfallsToAvoid: Array.isArray(parsed.pitfallsToAvoid) ? parsed.pitfallsToAvoid : [],
-    suggestedInternModel: parsed.suggestedInternModel || 'openrouter/free',
-    costEfficiency: parsed.costEfficiency || 'Exécuté par stagiaire gratuit',
-    isActive: true,
-    createdAt: now,
-    updatedAt: now,
-    tags: Array.isArray(parsed.tags) ? parsed.tags : ['extrait-chat'],
-    usageCount: 0,
-  };
+  return skillFromAi(extractJsonFromAiResponse(res.text), modelId, {
+    sourceContext: `Extrait d'un échange : « ${conversationSnippet.slice(0, 160).replace(/\s+/g, ' ')}… »`,
+  });
 }
 
-/**
- * Export JSON pour partager les compétences avec d'autres stagiaires ou coéquipiers
- */
-export function exportSkillsToJson(): string {
-  const skills = getStoredSkills();
-  return JSON.stringify({ version: '1.0', exportDate: new Date().toISOString(), skills }, null, 2);
+/** Test d'une méthode sur une tâche : la méthode est donnée en consigne, la réponse est celle du modèle choisi. */
+export async function testSkill(
+  skill: SkillItem,
+  task: string,
+  apiKeys: ApiKeyRecord[],
+  userEmail?: string,
+  modelId: string = DEFAULT_MAIN_INTERN_MODEL
+): Promise<string> {
+  const content = `Applique la méthode suivante.\n\n${buildSingleSkillText(skill)}\n\nTâche :\n${task.slice(0, 4000)}`;
+  const res = await executeOrchestratedChat({
+    messages: [{ id: `skill-test-${Date.now()}`, role: 'user', content, timestamp: new Date().toISOString() }],
+    selectedModel: modelId,
+    apiKeys,
+    userEmail,
+  });
+  return res.text;
 }
 
-/**
- * Import JSON pour intégrer de nouvelles compétences partagées
- */
-export function importSkillsFromJson(jsonStr: string): { importedCount: number; errors: string[] } {
-  try {
-    const data = JSON.parse(jsonStr);
-    const list: SkillItem[] = Array.isArray(data) ? data : Array.isArray(data.skills) ? data.skills : [];
-    if (list.length === 0) {
-      return { importedCount: 0, errors: ['Aucune compétence valide détectée dans le fichier JSON.'] };
-    }
+// ───────────────────────── Export / import ─────────────────────────
 
-    const current = getStoredSkills();
-    const map = new Map<string, SkillItem>();
-    current.forEach((s) => map.set(s.id, s));
+export function exportSkillsToJson(uid: string | null | undefined): string {
+  return JSON.stringify({ version: '1.1', exportDate: new Date().toISOString(), skills: readSkills(uid) }, null, 2);
+}
 
-    let count = 0;
-    list.forEach((item) => {
-      if (item && item.title) {
-        const id = item.id || `skill-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        map.set(id, { ...item, id, updatedAt: new Date().toISOString() });
-        count++;
-      }
-    });
-
-    const updated = Array.from(map.values());
-    saveStoredSkills(updated);
-    return { importedCount: count, errors: [] };
-  } catch (err: any) {
-    return { importedCount: 0, errors: [err.message || 'Format JSON invalide.'] };
+/** Import : tout est normalisé ; une méthode importée n'est JAMAIS active d'office (il faut l'activer soi-même). */
+export function importSkillsFromJson(uid: string | null | undefined, jsonStr: string): { importedCount: number; errors: string[] } {
+  if (!uid) return { importedCount: 0, errors: ['Connecte-toi pour importer des méthodes.'] };
+  if (typeof jsonStr !== 'string' || jsonStr.length > 2_000_000) {
+    return { importedCount: 0, errors: ['Fichier trop volumineux ou illisible.'] };
   }
-}
-
-// Helpers internes
-function extractJsonFromAiResponse(raw: string): any {
+  let data: unknown;
   try {
-    const match = raw.match(/\{[\s\S]*\}/);
-    if (match) {
-      return JSON.parse(match[0]);
-    }
-    return JSON.parse(raw);
+    data = JSON.parse(jsonStr);
   } catch {
-    return {};
+    return { importedCount: 0, errors: ['Ce texte n’est pas un JSON valide.'] };
   }
+  const imported = normalizeSkills(data).map((s) => ({ ...s, isActive: false, updatedAt: new Date().toISOString() }));
+  if (imported.length === 0) {
+    return { importedCount: 0, errors: ['Aucune méthode valide trouvée (chaque méthode doit avoir au moins un titre).'] };
+  }
+  const map = new Map<string, SkillItem>();
+  readSkills(uid).forEach((s) => map.set(s.id, s));
+  imported.forEach((s) => {
+    const existing = map.get(s.id);
+    map.set(s.id, existing ? { ...s, isActive: existing.isActive } : s);
+  });
+  if (!writeSkills(uid, Array.from(map.values()))) {
+    return { importedCount: 0, errors: ['Enregistrement impossible (espace de stockage plein ou indisponible).'] };
+  }
+  return { importedCount: imported.length, errors: [] };
 }
 
-function validateCategory(cat: string): SkillCategory {
-  const allowed: SkillCategory[] = ['code', 'redaction', 'business', 'analyse', 'support', 'design', 'securite', 'general'];
-  return allowed.includes(cat as SkillCategory) ? (cat as SkillCategory) : 'general';
-}
-
-function validateLevel(lvl: string): SkillLevel {
-  const allowed: SkillLevel[] = ['junior', 'intermédiaire', 'senior', 'expert'];
-  return allowed.includes(lvl as SkillLevel) ? (lvl as SkillLevel) : 'senior';
-}
+export type { SkillCategory, SkillLevel };

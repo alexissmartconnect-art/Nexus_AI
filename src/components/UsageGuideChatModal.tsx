@@ -114,15 +114,15 @@ const MODULE_GUIDES: Record<
     ],
   },
   skills_academy: {
-    title: 'Académie des Compétences IA & Formations',
+    title: 'Mes méthodes IA',
     icon: GraduationCap,
     complexity: 'Facile',
     badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
     description:
-      'Catalogue interactif de savoir-faire, fiches pédagogiques et guides de prompt engineering avancé pour exploiter 100% des capacités des modèles.',
+      'Écris des méthodes (règles + étapes) en une phrase, puis choisis de les appliquer dans le chat. Elles sont propres à ton compte.',
     securityInfo:
-      'Guides validés sans risque de fuite de données. Injection directe de prompts dans l\'Orchestrateur.',
-    prerequisites: ['Aucun prérequis. Accès libre à tous les modules d\'apprentissage.'],
+      'Tes méthodes restent dans ton compte. Elles ne sont ajoutées au chat que si tu allumes l\'interrupteur, et rien n\'est dépensé sans ton accord.',
+    prerequisites: ['Aucun prérequis. Un modèle gratuit (clé Gemini ou Groq, ou OpenRouter) suffit pour créer une méthode.'],
     steps: [
       {
         number: 1,
