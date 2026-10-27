@@ -36,8 +36,10 @@ import {
   AGNES_FLASH,
   GEMINI_FLASH,
   GEMINI_FLASH_LITE,
+  DEEPSEEK_DIRECT_FLASH,
   GROQ_GPT_OSS_120B,
   OPENROUTER_FALLBACK,
+  deepseekDirectToOpenRouter,
   inferProviderFromModelId,
   redirectDeadModel,
   stripRoutingPrefix,
@@ -57,7 +59,7 @@ export const TEXT_PROVIDERS: ProviderId[] = [
   'cloudflare',
 ];
 
-function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
+export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
   switch (provider) {
     case 'gemini': return env.AI_MODEL_GEMINI_FLASH || GEMINI_FLASH;
     case 'openrouter': return 'openrouter/free';
@@ -65,7 +67,7 @@ function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.
     case 'mistral': return env.AI_MODEL_MISTRAL || 'mistral-small-latest';
     case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
     case 'anthropic': return resolveAnthropicModel(env.AI_MODEL_ANTHROPIC);
-    case 'deepseek': return env.AI_MODEL_DEEPSEEK || 'deepseek-chat';
+    case 'deepseek': return env.AI_MODEL_DEEPSEEK || DEEPSEEK_DIRECT_FLASH;
     case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
@@ -138,7 +140,7 @@ export interface PriceInfo {
  */
 export function priceEur(provider: ProviderId, model: string, usage: AiUsage): PriceInfo {
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
-  const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model) as any;
+  const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
   if (!entry || !entry.pricing) return { costEur: null, known: false };
   if (entry.cost === 'free') return { costEur: 0, known: true };
   if (!usage.measured) return { costEur: null, known: false };
@@ -173,6 +175,8 @@ export interface OrchestratorInput {
   freeOnly?: boolean;
   /** Couples fournisseur+modèle à ne pas utiliser (bascule de modèle après une sortie invalide). */
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
+  /** Seul le modèle épinglé (`provider`+`model`) est tenté : aucune cascade (mini-agent : rôle payant plafonné). */
+  pinnedOnly?: boolean;
   /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (coffre : réglages du compte). */
   providerRegions?: Partial<Record<string, { region?: string; workspaceId?: string }>>;
 }
@@ -362,6 +366,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = candidates.filter((c) => !banned.some((b) => b.provider === c.provider && b.model === c.model));
   }
 
+  if (input.pinnedOnly && input.model) candidates = candidates.slice(0, 1);
+
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
 
   const cooldowns = deps.cooldowns ?? sharedCooldowns;
@@ -374,19 +380,41 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     fallbacks.push({ provider: c.provider, model: c.model, reason });
   };
 
+  // Bascule DeepSeek direct → DeepSeek via OpenRouter : sans clé DeepSeek, ou clé refusée (401) / solde épuisé (402).
+  // Jamais en mode gratuit seul (le candidat OpenRouter est payant), jamais deux fois, et la politique/le plafond
+  // de dépense s'appliquent ensuite comme pour tout autre candidat.
+  const orKeyAvailable = Boolean(input.apiKeys?.openrouter || deps.serverKeys.openrouter);
+  const openRouterEquivalentOf = (c: Candidate, why: string): boolean => {
+    if (c.provider !== 'deepseek' || !orKeyAvailable || input.freeOnly) return false;
+    const target: Candidate = { provider: 'openrouter', model: deepseekDirectToOpenRouter(c.model) };
+    const banned = input.excludeCandidates?.some((b) => b.provider === target.provider && b.model === target.model);
+    if (banned || candidates.some((x) => x.provider === target.provider && x.model === target.model)) return false;
+    candidates.splice(candidates.indexOf(c) + 1, 0, target);
+    fallbacks.push({
+      provider: c.provider,
+      model: c.model,
+      reason: `${why} Bascule automatique sur DeepSeek via OpenRouter (${target.model}).`,
+    });
+    return true;
+  };
+
   for (const c of candidates) {
     // 4a. POLITIQUE — jamais relâchée.
     if (!assessment.allowedProviders.includes(c.provider)) {
       if (!triedNoted.has(`pol:${c.provider}`)) {
         triedNoted.add(`pol:${c.provider}`);
         note(c, `Refusé par la politique de confidentialité (niveau ${assessment.level}, rétention zéro requise).`);
+        // DeepSeek direct n'offre pas de rétention zéro vérifiable : la même requête passe par OpenRouter (deny + zdr) si possible.
+        openRouterEquivalentOf(c, 'DeepSeek direct non autorisé par la politique de confidentialité.');
       }
       continue;
     }
     // 4b. CLÉ.
     const apiKey = input.apiKeys?.[c.provider] || deps.serverKeys[c.provider];
     if (!apiKey) {
-      note(c, 'Aucune clé disponible (ni dans le coffre, ni côté serveur).');
+      if (!openRouterEquivalentOf(c, 'Aucune clé DeepSeek (ni dans le coffre, ni côté serveur).')) {
+        note(c, 'Aucune clé disponible (ni dans le coffre, ni côté serveur).');
+      }
       continue;
     }
     // 4c. DISJONCTEUR — par fournisseur + clé + modèle (jamais global à tous les utilisateurs).
@@ -398,7 +426,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     // 4c'. PAUSE (429/crédit/404 récents) — par fournisseur + clé + modèle, durée lue dans les en-têtes.
     const paused = cooldowns.active(c.provider, apiKey, c.model);
     if (paused) {
-      note(c, `En pause ${paused.remainingSec} s (${paused.kind}) : ${paused.reason}`);
+      const switched = (paused.kind === 'credit' || paused.kind === 'auth') && openRouterEquivalentOf(c, `DeepSeek direct en pause (${paused.kind}) : ${paused.reason}.`);
+      if (!switched) note(c, `En pause ${paused.remainingSec} s (${paused.kind}) : ${paused.reason}`);
       continue;
     }
     // 4c''. PLAFOND DE DÉPENSE — uniquement pour un palier payant sur clé SERVEUR (une clé
@@ -536,6 +565,13 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       }
       if (pe.kind === 'not_found' && c.provider === 'openrouter') deps.freeCatalog?.markRemoved(req.model);
       note(c, pe.message);
+      if (pe.kind === 'credit' || pe.kind === 'auth') {
+        const why =
+          pe.kind === 'credit'
+            ? 'Solde DeepSeek direct insuffisant (HTTP 402).'
+            : 'Clé DeepSeek refusée (HTTP 401/403).';
+        openRouterEquivalentOf(c, why);
+      }
       // Modèle retiré/renommé : bascule automatique vers un successeur (table statique, puis catalogue vivant).
       if (pe.kind === 'not_found') {
         const live =

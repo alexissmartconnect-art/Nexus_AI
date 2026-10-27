@@ -2,6 +2,7 @@
  * Décision du modèle : extraction tolérante du JSON, validation stricte des arguments d'outils,
  * réparation (jusqu'à 3 essais, le dernier sur un autre modèle). Aucun appel d'outils natif requis.
  */
+import { FRESHNESS_RULES, FRESHNESS_STRICT } from './freshness';
 import type { ChatMessage } from '../ai/types';
 import type { AgentLlm, ArgSpec, Decision, LlmResult, ToolRegistry } from './types';
 
@@ -132,7 +133,8 @@ function describeArg(name: string, s: ArgSpec): string {
   return `${name}${s.required ? '' : '?'}: ${t}`;
 }
 
-export function buildSystemPrompt(registry: ToolRegistry, enabled: readonly string[], maxSteps: number, nowText: string): string {
+export function buildSystemPrompt(registry: ToolRegistry, enabled: readonly string[], maxSteps: number, nowText: string, opts: { fresh?: boolean; plan?: string } = {}): string {
+  const canSearch = enabled.includes('web_search') && Boolean(registry.web_search);
   const tools = enabled
     .filter((n) => registry[n])
     .map((n) => {
@@ -156,6 +158,8 @@ export function buildSystemPrompt(registry: ToolRegistry, enabled: readonly stri
     "- N'annonce jamais qu'une note, une image ou une présentation existe tant que l'outil correspondant n'a pas réussi dans cette conversation.",
     "- Honnêteté : si la recherche ou la lecture a échoué, ne présente jamais du contenu écrit de mémoire comme issu du web. Dis clairement ce que tu n'as pas pu vérifier.",
     "- Pour créer une note ou une présentation, fais d'abord la recherche ou la rédaction nécessaire, puis appelle l'outil avec le contenu final.",
+    ...(canSearch ? [`- ${FRESHNESS_RULES}`, ...(opts.fresh ? [`- ${FRESHNESS_STRICT}`] : [])] : ["- Tu n'as pas de recherche web : pour une information susceptible d'avoir changé (actualité, prix, versions…), précise que tu ne peux pas la vérifier."]),
+    ...(opts.plan ? ['', `PLAN PROPOSÉ par un autre modèle (indicatif, à suivre seulement s'il est cohérent avec ces règles) :\n${opts.plan}`] : []),
     '',
     'OUTILS DISPONIBLES :',
     tools,

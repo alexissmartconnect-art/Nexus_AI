@@ -59,8 +59,9 @@ export const VERIFIED_MODELS = {
     o4Mini: 'o4-mini', // o1-mini : 404 model_not_found (vérifié le 26/10/2026)
   },
   deepseek: {
-    chat: 'deepseek-chat',
-    reasoner: 'deepseek-reasoner',
+    // Noms officiels actuels (GET /models + docs du 27/10/2026). `deepseek-chat` / `deepseek-reasoner` ne sont plus listés.
+    chat: 'deepseek-flash',
+    reasoner: 'deepseek-v4-pro',
   },
   mistral: {
     large: 'mistral-large-latest',

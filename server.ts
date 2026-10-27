@@ -560,8 +560,8 @@ app.post('/api/health/provider', async (req, res) => {
         timestamp: Date.now(),
         latency,
         message: isServerKey
-          ? 'Actif via serveur Admin (DEEPSEEK_API_KEY) • deepseek-chat & deepseek-reasoner opérationnels'
-          : 'Clé API DeepSeek valide • deepseek-chat (V3) & deepseek-reasoner (R1) opérationnels',
+          ? 'Actif via serveur Admin (DEEPSEEK_API_KEY) • deepseek-flash & deepseek-v4-pro opérationnels'
+          : 'Clé API DeepSeek valide • deepseek-flash (V4.1) & deepseek-v4-pro opérationnels',
       });
     }
 
@@ -1442,97 +1442,7 @@ app.post('/api/stream/openai', async (req, res) => {
   }
 });
 
-// SSE Streaming Route for DeepSeek
-app.post('/api/stream/deepseek', async (req, res) => {
-  const { messages = [], model = 'deepseek-chat', systemInstruction, apiKey } = req.body;
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  try {
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.DEEPSEEK_API_KEY && isServerAdminUser(req)) {
-      key = process.env.DEEPSEEK_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API DeepSeek manquante. Renseignez votre clé dans le Coffre API (https://platform.deepseek.com/api_keys).', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = model.replace(/^deepseek\//, '') || 'deepseek-chat';
-    const formattedMessages: any[] = [];
-    if (systemInstruction) formattedMessages.push({ role: 'system', content: systemInstruction });
-    messages.forEach((m: any) => formattedMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content || '' }));
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
-
-    const upstreamResponse = await fetchT(`${providerApiBase('deepseek')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: cleanModel,
-        messages: formattedMessages,
-        stream: true,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!upstreamResponse.ok) {
-      const errData = await upstreamResponse.json().catch(() => ({}));
-      const msg = errData?.error?.message || `Erreur HTTP DeepSeek (${upstreamResponse.status})`;
-      res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
-      return res.end();
-    }
-
-    const reader = upstreamResponse.body?.getReader();
-    if (!reader) {
-      res.write(`data: ${JSON.stringify({ error: 'Flux DeepSeek indisponible', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed === 'data: [DONE]') {
-          res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'deepseek', model: cleanModel })}\n\n`);
-          return res.end();
-        }
-        if (trimmed.startsWith('data: ')) {
-          try {
-            const data = JSON.parse(trimmed.slice(6));
-            const delta = data.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              res.write(`data: ${JSON.stringify({ text: delta, done: false, provider: 'deepseek', model: cleanModel })}\n\n`);
-            }
-          } catch {}
-        }
-      }
-    }
-
-    res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'deepseek', model: cleanModel })}\n\n`);
-    res.end();
-  } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'DeepSeek stream error', done: true })}\n\n`);
-    res.end();
-  }
-});
+// /api/stream/deepseek : servi par l'orchestrateur (server/ai/routes.ts) → bascule auto sur DeepSeek via OpenRouter si besoin.
 
 // Normalize Gemini model name for the @google/genai SDK
 function normalizeGeminiModel(model: string): string {

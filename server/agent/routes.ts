@@ -16,9 +16,10 @@ import { resolveRequestAccountContext } from '../account/store';
 import { redactDeep } from '../security/redact';
 import { AgentAudit } from './audit';
 import { PendingStore, type ClientResult, type ConfirmDecision } from './confirmations';
-import { DEFAULT_RUN_LIMITS, DEFAULT_USER_QUOTA, UserLimiter, type RunLimits, type UserQuota } from './limits';
+import { DEFAULT_RUN_LIMITS, DEFAULT_USER_QUOTA, UserLimiter, paidCapsFromEnv, type RunLimits, type UserQuota } from './limits';
 import { createOrchestratorLlm, hasTextKey } from './llm';
 import { runAgent } from './runner';
+import { FREE_RANKING } from './strategy';
 import { buildRegistry, selectEnabled } from './tools';
 import type { AgentEvent, AgentLlm, AgentTool, EmittedEvent, ToolKeys } from './types';
 
@@ -37,6 +38,8 @@ export interface AgentRouteOptions {
   tools?: AgentTool[];
   audit?: AgentAudit;
   limiter?: UserLimiter;
+  /** Duo/trio selon la complexité. Par défaut actif avec le vrai orchestrateur, inactif avec un `llmFactory` injecté (sauf `true`). `AGENT_STRATEGY=off` le coupe. */
+  strategy?: boolean;
   quota?: UserQuota;
   limits?: Partial<RunLimits>;
   fetchImpl?: typeof fetch;
@@ -111,7 +114,7 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
 
     try {
       if (!limiter.isHydrated(uid)) limiter.seed(uid, await audit.usageOf(uid));
-    } catch { limiter.seed(uid, { runStarts: [], toolCalls: [] }); }
+    } catch { limiter.seed(uid, { runStarts: [], toolCalls: [], paid: [] }); }
     const started = limiter.tryStart(uid);
     if (started.ok === false) {
       const slot = started as { code: 'ACTIVE_RUN' | 'HOURLY_CAP' | 'DAILY_CAP'; retryAfterSec: number };
@@ -137,6 +140,17 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
           deps: { quota: aiDeps.quota, fetchImpl: opts.fetchImpl ?? aiDeps.fetchImpl, timeoutMs: Math.min(aiDeps.timeoutMs || 30_000, 40_000), env, freeCatalog: aiDeps.freeCatalog, maxAttempts: 1 },
           cloudflareAccountId: keys.cloudflareAccountId,
         });
+
+    const strategyOn = (opts.strategy ?? !opts.llmFactory) && String(env.AGENT_STRATEGY ?? '').toLowerCase() !== 'off';
+    const has = (k: string) => typeof ctx.apiKeys[k] === 'string' && ctx.apiKeys[k].trim().length > 0;
+    const strategy = strategyOn
+      ? {
+          available: FREE_RANKING.map((f) => f.provider).filter(has),
+          paidKeys: { openrouter: has('openrouter'), deepseek: has('deepseek') },
+          caps: paidCapsFromEnv(env),
+          refine: !opts.llmFactory,
+        }
+      : undefined;
 
     const runId = `run_${randomBytes(12).toString('hex')}`;
     const ctrl = new AbortController();
@@ -166,7 +180,7 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
     try {
       await runAgent(
         { runId, uid, goal, enabled, maxSteps, options },
-        { llm, registry, limiter, audit, confirmations, clientActions, keys, knownSecrets, env, fetchImpl: opts.fetchImpl, lookup: opts.lookup, limits: opts.limits },
+        { llm, registry, limiter, audit, confirmations, clientActions, keys, knownSecrets, env, fetchImpl: opts.fetchImpl, lookup: opts.lookup, limits: opts.limits, strategy },
         emit,
         ctrl.signal,
       );

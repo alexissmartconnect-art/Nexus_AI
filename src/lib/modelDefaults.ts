@@ -28,6 +28,50 @@ export const GROQ_GPT_OSS_20B = 'openai/gpt-oss-20b';
 export const GROQ_WHISPER = 'whisper-large-v3-turbo';
 export const OPENROUTER_FALLBACK = 'openai/gpt-4o-mini';
 export const AGNES_FLASH = 'agnes-3.0-flash';
+
+/**
+ * DeepSeek / Kimi via OpenRouter (relevé réel GET /api/v1/models + appels de test du 27/10/2026,
+ * data_collection=deny + zdr=true acceptés). Aucun de ces modèles n'a de variante « :free » :
+ * ils sont PAYANTS (très bon marché) et ne sont donc utilisés que choisis explicitement ou en secours
+ * d'un DeepSeek direct indisponible, jamais dans la cascade gratuite.
+ */
+export const OPENROUTER_DEEPSEEK_FLASH = 'deepseek/deepseek-v4.1-flash'; // 0,02 $ / 1,00 $ par M — équivalent de `deepseek-flash` (V4.1-Flash)
+export const OPENROUTER_DEEPSEEK_PRO = 'deepseek/deepseek-v4-pro'; // 0,90 $ / 1,50 $ par M — équivalent de `deepseek-v4-pro`
+export const OPENROUTER_KIMI = 'moonshotai/kimi-k2.5'; // 0,50 $ / 2,50 $ par M, 262K de contexte, outils + JSON
+export const OPENROUTER_KIMI_LATEST = 'moonshotai/kimi-k3'; // 0,18 $ / 11,50 $ par M, 1M de contexte
+
+/** DeepSeek direct : noms officiels actuels (api-docs.deepseek.com/quick_start/pricing, GET /models du 27/10/2026). */
+export const DEEPSEEK_DIRECT_FLASH = 'deepseek-flash';
+export const DEEPSEEK_DIRECT_PRO = 'deepseek-v4-pro';
+
+/**
+ * Ancien nom DeepSeek direct → nom officiel actuel. `deepseek-chat` / `deepseek-reasoner` ne figurent plus ni dans
+ * la page officielle des modèles ni dans GET /models ; `deepseek-v4-flash(-vision-exp)` sont des alias retirés
+ * servis par deepseek-flash. Un nom inconnu est renvoyé tel quel (jamais de réécriture hasardeuse).
+ */
+export function normalizeDeepseekDirectModel(model: string | undefined | null): string {
+  const raw = String(model ?? '').trim().replace(/^deepseek\//i, '');
+  if (!raw) return DEEPSEEK_DIRECT_FLASH;
+  const m = raw.toLowerCase();
+  if (m === 'deepseek-chat' || m === 'deepseek-reasoner' || m === 'deepseek-v4-flash' || m === 'deepseek-v4-flash-vision-exp') return DEEPSEEK_DIRECT_FLASH;
+  return raw;
+}
+
+/**
+ * Équivalent OpenRouter d'un modèle DeepSeek direct (pour la bascule quand le DeepSeek direct n'a pas de clé, répond 401 ou 402).
+ * Renvoie toujours un identifiant OpenRouter (`deepseek/…`).
+ */
+export function deepseekDirectToOpenRouter(model: string | undefined | null): string {
+  const direct = normalizeDeepseekDirectModel(model);
+  if (direct === DEEPSEEK_DIRECT_FLASH) return OPENROUTER_DEEPSEEK_FLASH;
+  if (direct === DEEPSEEK_DIRECT_PRO) return OPENROUTER_DEEPSEEK_PRO;
+  return `deepseek/${direct}`;
+}
+
+/** Modèles « à raisonnement » d'OpenRouter : ils consomment des jetons de réflexion avant de répondre. */
+export function isOpenRouterReasoningFamily(model: string | undefined | null): boolean {
+  return /^(deepseek|moonshotai)\//i.test(String(model ?? '').trim());
+}
 export const AGNES_IMAGE_PRIMARY = 'agnes-image-2.0-flash';
 export const AGNES_IMAGE_SECONDARY = 'agnes-image-2.1-flash';
 
@@ -175,7 +219,11 @@ export function inferProviderFromModelId(model: string | undefined | null): Infe
 /** Retire le préfixe de routage « groq/ » : l'API Groq attend l'identifiant nu (ex. openai/gpt-oss-120b). */
 export function stripRoutingPrefix(model: string, provider: string): string {
   // `openrouter/free` et `openrouter/auto` sont de vrais identifiants OpenRouter : on les garde.
-  if (provider === 'openrouter') return model;
+  // Un slug `openrouter/vendeur/modèle` (id du catalogue de l'app) n'est PAS valide chez OpenRouter (HTTP 400) : on retire le préfixe.
+  if (provider === 'openrouter') {
+    const m = model.trim();
+    return /^openrouter\/.+\//i.test(m) ? m.replace(/^openrouter\//i, '') : model;
+  }
   const prefix = `${provider}/`;
   return model.toLowerCase().startsWith(prefix) ? model.slice(prefix.length) : model;
 }

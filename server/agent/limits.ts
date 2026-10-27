@@ -28,6 +28,21 @@ export interface UserQuota {
 }
 export const DEFAULT_USER_QUOTA: UserQuota = { runsPerHour: 20, toolCallsPerDay: 200 };
 
+/** Plafonds de dépense des modèles payants très bon marché (duo/trio). 0 = jamais de payant. */
+export interface PaidCaps {
+  perRunEur: number;
+  perDayEur: number;
+}
+export const DEFAULT_PAID_CAPS: PaidCaps = { perRunEur: 0.03, perDayEur: 0.25 };
+
+export function paidCapsFromEnv(env: NodeJS.ProcessEnv): PaidCaps {
+  const num = (v: string | undefined, d: number) => {
+    const n = Number(v);
+    return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 ? n : d;
+  };
+  return { perRunEur: num(env.AGENT_PAID_EUR_PER_RUN, DEFAULT_PAID_CAPS.perRunEur), perDayEur: num(env.AGENT_PAID_EUR_PER_DAY, DEFAULT_PAID_CAPS.perDayEur) };
+}
+
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
@@ -45,6 +60,7 @@ export class UserLimiter {
   private readonly toolCalls = new Map<string, number[]>();
   private readonly active = new Set<string>();
   private readonly hydrated = new Set<string>();
+  private readonly paid = new Map<string, Array<{ t: number; eur: number }>>();
 
   constructor(
     private readonly quota: UserQuota = DEFAULT_USER_QUOTA,
@@ -55,7 +71,7 @@ export class UserLimiter {
     return this.hydrated.has(uid);
   }
 
-  seed(uid: string, usage: { runStarts: number[]; toolCalls: number[] }): void {
+  seed(uid: string, usage: { runStarts: number[]; toolCalls: number[]; paid?: Array<{ t: number; eur: number }> }): void {
     if (this.hydrated.has(uid)) return;
     this.hydrated.add(uid);
     const t = this.now();
@@ -65,6 +81,21 @@ export class UserLimiter {
     };
     merge(this.runStarts, usage.runStarts, HOUR);
     merge(this.toolCalls, usage.toolCalls, DAY);
+    const cur = this.paid.get(uid) ?? [];
+    this.paid.set(uid, [...(usage.paid ?? []).filter((x) => t - x.t < DAY), ...cur]);
+  }
+
+  /** Dépense payante des dernières 24 h (€). */
+  paidSpentToday(uid: string): number {
+    const t = this.now();
+    const live = (this.paid.get(uid) ?? []).filter((x) => t - x.t < DAY);
+    this.paid.set(uid, live);
+    return live.reduce((a, x) => a + x.eur, 0);
+  }
+
+  recordPaid(uid: string, eur: number): void {
+    if (!(eur > 0)) return;
+    this.paid.set(uid, [...(this.paid.get(uid) ?? []), { t: this.now(), eur }]);
   }
 
   private prune(uid: string): void {

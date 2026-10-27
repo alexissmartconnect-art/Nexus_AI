@@ -42,12 +42,19 @@ export interface LlmRequest {
   signal: AbortSignal;
   /** Candidats à ne pas réessayer (tentative de réparation après une réponse invalide). */
   exclude?: Array<{ provider: string; model: string }>;
+  /**
+   * Modèle imposé pour un rôle (duo/trio). Gratuit : le fournisseur passe en premier, les autres modèles gratuits
+   * restent en secours. Payant (`paid:true`) : SEUL ce modèle est tenté, jamais de cascade payante.
+   */
+  pin?: { provider: string; model?: string; paid?: boolean };
 }
 export interface LlmResult {
   text: string;
   provider: string;
   model: string;
   tier: Tier;
+  /** Coût réel mesuré en € (null/absent si non mesuré). */
+  costEur?: number | null;
 }
 export type AgentLlm = (req: LlmRequest) => Promise<LlmResult>;
 
@@ -71,10 +78,26 @@ export interface ToolOutcome {
   artifact?: ToolArtifact;
 }
 
+/** Source réellement consultée pendant la run (page lue ou résultat de recherche). */
+export interface AgentSource {
+  url: string;
+  title?: string;
+  /** Date de publication (ISO ou texte) si connue. */
+  date?: string;
+  kind: 'page' | 'search';
+  /** Nom du média quand l'adresse n'est qu'une redirection. */
+  site?: string;
+  readable?: boolean;
+}
+
 export interface RunMemory {
   /** URLs que read_url a le droit d'ouvrir : celles de la demande + celles des résultats de recherche. */
   allowedUrls: Set<string>;
+  /** Sources consultées avec succès (alimente la preuve de fraîcheur et le pied de réponse). */
+  sources?: AgentSource[];
 }
+
+export type StrategyMode = 'simple' | 'duo' | 'trio';
 
 export interface ToolContext {
   uid: string;
@@ -120,6 +143,7 @@ export type RunStatus = 'done' | 'step_limit' | 'time_limit' | 'repeat' | 'cance
 
 export type AgentEvent =
   | { type: 'run_started'; runId: string; goal: string; maxSteps: number; tools: string[] }
+  | { type: 'strategy'; level: 1 | 2 | 3; mode: StrategyMode; label: string; roles: Record<string, string>; paid: boolean; degradedFrom?: StrategyMode }
   | { type: 'thinking'; step: number; message: string }
   | { type: 'step_started'; step: number; tool: string; label: string; spoken: string; args: Record<string, unknown>; clientSide: boolean }
   | { type: 'needs_confirmation'; step: number; confirmId: string; tool: string; summary: string; details: string[]; costEur?: number; expiresAt: number }

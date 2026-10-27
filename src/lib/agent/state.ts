@@ -29,6 +29,8 @@ export interface AgentRunState {
   maxSteps: number;
   steps: StepView[];
   thinking?: string;
+  /** Stratégie choisie (discrète) : « Mode simple gratuit », « Duo de modèles », « Trio de modèles ». */
+  strategy?: { label: string; mode: 'simple' | 'duo' | 'trio'; paid: boolean; degradedFrom?: string };
   pending: PendingConfirm | null;
   final?: { status: AgentRunStatus; text: string };
   error?: { code: string; message: string };
@@ -74,6 +76,8 @@ function applyEvent(s: AgentRunState, e: AgentStreamEvent): AgentRunState {
   switch (e.type) {
     case 'run_started':
       return { ...s, runId: e.runId, maxSteps: e.maxSteps };
+    case 'strategy':
+      return { ...s, strategy: { label: e.label, mode: e.mode, paid: e.paid, degradedFrom: e.degradedFrom } };
     case 'thinking':
       return { ...s, thinking: e.message };
     case 'step_started':
