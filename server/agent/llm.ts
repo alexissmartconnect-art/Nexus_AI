@@ -29,11 +29,14 @@ export function createOrchestratorLlm(input: {
         maxOutputTokens: req.maxOutputTokens ?? 1800,
         apiKeys: input.apiKeys as Partial<Record<ProviderId, string>>,
         subject: `uid:${input.uid}`,
-        freeOnly: true,
+        // Gratuit par défaut. Un modèle payant n'est tenté que s'il est explicitement épinglé par le runner
+        // (rôle de duo/trio, confirmation utilisateur + plafonds déjà validés) et alors SEUL ce modèle est essayé.
+        freeOnly: !req.pin?.paid,
+        ...(req.pin ? { provider: req.pin.provider as ProviderId, ...(req.pin.model ? { model: req.pin.model } : {}), ...(req.pin.paid ? { pinnedOnly: true } : {}) } : {}),
         excludeCandidates: req.exclude as Array<{ provider: ProviderId; model: string }> | undefined,
       },
       deps,
     );
-    return { text: out.text, provider: out.provider, model: out.model, tier: out.tier };
+    return { text: out.text, provider: out.provider, model: out.model, tier: out.tier, costEur: out.costEur ?? null };
   };
 }

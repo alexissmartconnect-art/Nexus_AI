@@ -175,6 +175,8 @@ export interface OrchestratorInput {
   freeOnly?: boolean;
   /** Couples fournisseur+modèle à ne pas utiliser (bascule de modèle après une sortie invalide). */
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
+  /** Seul le modèle épinglé (`provider`+`model`) est tenté : aucune cascade (mini-agent : rôle payant plafonné). */
+  pinnedOnly?: boolean;
   /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (coffre : réglages du compte). */
   providerRegions?: Partial<Record<string, { region?: string; workspaceId?: string }>>;
 }
@@ -363,6 +365,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     const banned = input.excludeCandidates;
     candidates = candidates.filter((c) => !banned.some((b) => b.provider === c.provider && b.model === c.model));
   }
+
+  if (input.pinnedOnly && input.model) candidates = candidates.slice(0, 1);
 
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
 

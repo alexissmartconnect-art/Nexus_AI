@@ -12,7 +12,10 @@ export type AuditEntry =
   | { t: 'run_start'; runId: string; goal: string; tools: string[]; maxSteps: number }
   | { t: 'step'; runId: string; step: number; tool: string; args: Record<string, unknown>; ok: boolean; summary: string; ms: number }
   | { t: 'confirm'; runId: string; step: number; tool: string; outcome: string }
-  | { t: 'run_end'; runId: string; status: string; steps: number; final: string };
+  | { t: 'run_end'; runId: string; status: string; steps: number; final: string }
+  | { t: 'strategy'; runId: string; uidHash: string; level: number; targetLevel: number; mode: string; roles: Record<string, string>; paid: boolean; score: number; fresh: boolean; reasons: string[]; degradedFrom?: string; why?: string }
+  | { t: 'review'; runId: string; role: string; ok: boolean; problems: string[] }
+  | { t: 'paid_spend'; runId: string; uidHash: string; role: string; model: string; eur: number; estimated: boolean };
 
 export interface AuditRunSummary {
   runId: string;
@@ -56,6 +59,11 @@ export class AgentAudit {
     return path.join(this.dir, `${name}.jsonl`);
   }
 
+  /** Identifiant d'utilisateur haché (HMAC, 12 hex) pour les entrées d'audit : jamais l'uid en clair dans un champ de contenu. */
+  uidHash(uid: string): string {
+    return crypto.createHmac('sha256', this.secret()).update(`nexus-agent-uid:${uid}`).digest('hex').slice(0, 12);
+  }
+
   async append(uid: string, entry: AuditEntry, knownSecrets: readonly string[] = []): Promise<void> {
     try {
       const file = this.fileFor(uid);
@@ -63,6 +71,7 @@ export class AgentAudit {
       let safe: AuditEntry = { ...entry } as AuditEntry;
       if (safe.t === 'run_start') safe = { ...safe, goal: String(clip(safe.goal, 300)) };
       if (safe.t === 'step') safe = { ...safe, args: clipArgs(safe.args), summary: String(clip(safe.summary, 300)) };
+      if (safe.t === 'review') safe = { ...safe, problems: safe.problems.slice(0, 5).map((x) => String(clip(x, 200))) };
       if (safe.t === 'run_end') safe = { ...safe, final: String(clip(safe.final, 300)) };
       const line = JSON.stringify(redactDeep({ ts: this.now(), ...safe }, knownSecrets)) + '\n';
       try {
@@ -91,11 +100,12 @@ export class AgentAudit {
   }
 
   /** Compteurs réhydratés au premier usage d'un utilisateur (survivent au redémarrage). */
-  async usageOf(uid: string): Promise<{ runStarts: number[]; toolCalls: number[] }> {
+  async usageOf(uid: string): Promise<{ runStarts: number[]; toolCalls: number[]; paid: Array<{ t: number; eur: number }> }> {
     const rows = await this.readLines(uid);
     return {
       runStarts: rows.filter((r) => r.t === 'run_start').map((r) => Number(r.ts)).filter(Number.isFinite),
       toolCalls: rows.filter((r) => r.t === 'step').map((r) => Number(r.ts)).filter(Number.isFinite),
+      paid: rows.filter((r) => r.t === 'paid_spend' && Number.isFinite(Number(r.ts)) && Number(r.eur) > 0).map((r) => ({ t: Number(r.ts), eur: Number(r.eur) })),
     };
   }
 

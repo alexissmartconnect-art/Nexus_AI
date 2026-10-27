@@ -16,6 +16,7 @@ export interface AgentArtifact {
 
 export type AgentStreamEvent =
   | { type: 'run_started'; runId: string; goal: string; maxSteps: number; tools: string[] }
+  | { type: 'strategy'; level: 1 | 2 | 3; mode: 'simple' | 'duo' | 'trio'; label: string; roles: Record<string, string>; paid: boolean; degradedFrom?: 'simple' | 'duo' | 'trio' }
   | { type: 'thinking'; step: number; message: string }
   | { type: 'step_started'; step: number; tool: string; label: string; spoken: string; args: Record<string, unknown>; clientSide: boolean }
   | { type: 'needs_confirmation'; step: number; confirmId: string; tool: string; summary: string; details: string[]; costEur?: number; expiresAt: number }

@@ -141,6 +141,11 @@ export const AgentBox: React.FC<Props> = ({ apiKeys, onCreateNote, controller, c
       )}
 
       {state.goal && <p className="mt-3 text-xs text-zinc-400">Tâche : <span className="text-zinc-200">{state.goal}</span></p>}
+      {state.strategy && (
+        <p className="mt-1 text-[11px] text-zinc-500" data-testid="agent-strategy">
+          {state.strategy.label}{state.strategy.paid ? ' · payant plafonné' : ''}{state.strategy.degradedFrom ? ` (repli depuis ${state.strategy.degradedFrom === 'trio' ? 'le trio' : 'le duo'})` : ''}
+        </p>
+      )}
 
       {state.steps.length > 0 && (
         <ol className="mt-2 space-y-1.5" aria-label="Étapes">
