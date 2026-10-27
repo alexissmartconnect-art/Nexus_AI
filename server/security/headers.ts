@@ -6,9 +6,10 @@ function parseList(raw: string | undefined): string[] {
 }
 
 /**
- * En-têtes de sécurité. La CSP complète (script-src) n'est volontairement pas imposée : l'application
- * exécute des aperçus/ateliers HTML dans des iframes sandbox et Firebase/Vite injectent des scripts.
- * On impose en revanche l'anti-clickjacking, HSTS, le non-sniffing et la limitation des API navigateur.
+ * En-têtes de sécurité. La CSP impose frame-ancestors, base-uri, object-src et form-action. Le script-src n'est
+ * volontairement pas restreint : Vite/Firebase injectent des scripts et l'application charge des CDN ; les aperçus HTML
+ * générés sont, eux, isolés par un iframe sandbox SANS allow-same-origin (voir src/lib/previewSandbox.ts).
+ * On impose en outre l'anti-clickjacking, HSTS, le non-sniffing et la limitation des API navigateur.
  *  - ALLOWED_FRAME_ANCESTORS : origines autorisées à intégrer l'app dans une iframe (ex. AI Studio). Défaut : 'self'.
  */
 export function createSecurityHeadersMiddleware(env: NodeJS.ProcessEnv = process.env): RequestHandler {
@@ -18,7 +19,7 @@ export function createSecurityHeadersMiddleware(env: NodeJS.ProcessEnv = process
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), geolocation=(), payment=(), usb=()');
-    res.setHeader('Content-Security-Policy', `frame-ancestors ${frameAncestors}`);
+    res.setHeader('Content-Security-Policy', `frame-ancestors ${frameAncestors}; base-uri 'self'; object-src 'none'; form-action 'self'`);
     if (ancestors.length === 0) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     // Popup de connexion Google (Firebase) : « same-origin » seul casserait window.opener.
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');

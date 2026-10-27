@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import { Check, Copy, Terminal, Play, Loader2, RotateCcw, AlertCircle, CheckCircle2, Eye, Code2 } from 'lucide-react';
 import { analyzeCodeWithController } from '../lib/codeControllerEngine';
 import { CodeControllerDrawer } from './CodeControllerDrawer';
+import { PREVIEW_SANDBOX_CHAT, withPreviewStorageShim } from '../lib/previewSandbox';
 
 interface MarkdownRendererProps {
   content: string;
@@ -344,10 +345,10 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
             <span className="text-zinc-500">Isolation Iframe & Tailwind</span>
           </div>
           <iframe
-            srcDoc={preparedHtml}
+            srcDoc={withPreviewStorageShim(preparedHtml)}
             title="Live Code Preview"
             className="w-full h-80 rounded-lg border border-white/10 bg-[#0d0f17] shadow-inner"
-            sandbox="allow-scripts allow-modals allow-same-origin"
+            sandbox={PREVIEW_SANDBOX_CHAT}
           />
         </div>
       ) : (

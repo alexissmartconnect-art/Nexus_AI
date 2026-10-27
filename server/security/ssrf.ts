@@ -1,5 +1,6 @@
 import dns from 'node:dns';
 import net from 'node:net';
+import { Agent as UndiciAgent, fetch as undiciFetch } from 'undici';
 
 // SSRF & Host Validation Helpers (Zero Trust & Anti-Evasion Hardened)
 
@@ -23,6 +24,19 @@ function embeddedIpv4FromIpv6(host: string): string | null {
     return `${n[6] >> 8}.${n[6] & 255}.${n[7] >> 8}.${n[7] & 255}`;
   }
   return null;
+}
+
+/**
+ * Notations IPv4 « exotiques » que les résolveurs interprètent (inet_aton) : 0177.0.0.1 (octal), 0x7f.0.0.1 (hexa),
+ * 127.1 (moins de 4 groupes). Seuls les hôtes dont TOUS les groupes sont numériques sont concernés : un nom
+ * légitime comme www.07.fr ou 3d.2024.example.com n'est pas une IP et reste autorisé.
+ */
+export function isEvasiveNumericHost(host: string): boolean {
+  if (net.isIP(host)) return false;
+  const labels = host.split('.');
+  if (labels.some((l) => !/^(0x[0-9a-f]+|\d+)$/i.test(l))) return false;
+  if (labels.length !== 4) return true;
+  return labels.some((l) => /^0x/i.test(l) || (l.length > 1 && l.startsWith('0')));
 }
 
 export function isPrivateOrMetadataHost(hostname: string): boolean {
@@ -52,7 +66,7 @@ export function isPrivateOrMetadataHost(hostname: string): boolean {
   if (/^(0x[0-9a-f]+|\d+)$/i.test(host)) {
     return true;
   }
-  if (/\b0\d+/g.test(host)) {
+  if (isEvasiveNumericHost(host)) {
     return true;
   }
 
@@ -142,12 +156,13 @@ const defaultLookup: HostLookup = async (hostname) => {
 };
 
 /**
- * Refuse un nom d'hôte qui RÉSOUT vers une adresse interne (rebinding DNS, domaine pointant sur 127.0.0.1…).
+ * Résout le nom d'hôte UNE fois et refuse s'il pointe vers une adresse interne. Renvoie les adresses validées :
+ * l'appelant doit se connecter à CES adresses (épinglage), sans refaire de résolution DNS (anti-rebinding / TOCTOU).
  * Une IP littérale a déjà été validée par isSafeUrl ; un échec de résolution est refusé (fail-closed).
  */
-export async function assertHostResolvesPublic(hostname: string, lookup: HostLookup = defaultLookup): Promise<void> {
+export async function resolvePublicAddresses(hostname: string, lookup: HostLookup = defaultLookup): Promise<string[]> {
   const host = hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(host)) return;
+  if (net.isIP(host)) return [host];
   let addresses: string[];
   try {
     addresses = await lookup(host);
@@ -157,11 +172,64 @@ export async function assertHostResolvesPublic(hostname: string, lookup: HostLoo
   if (addresses.length === 0 || addresses.some((a) => isPrivateOrMetadataHost(a))) {
     throw new Error(`Accès refusé vers une URL non sécurisée ou interne (SSRF) : ${host} résout vers une adresse non publique.`);
   }
+  return addresses;
 }
 
+export async function assertHostResolvesPublic(hostname: string, lookup: HostLookup = defaultLookup): Promise<void> {
+  await resolvePublicAddresses(hostname, lookup);
+}
+
+export interface PinnedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+/** Transport qui se connecte obligatoirement à `pin` (TLS/SNI et en-tête Host restent ceux du nom d'hôte d'origine). */
+export type PinnedFetch = (url: string, init: RequestInit, pin: PinnedAddress) => Promise<Response>;
+
+/**
+ * Transport par défaut : undici avec un `lookup` de connexion figé sur l'adresse déjà validée.
+ * Un Agent par saut, fermé dès les en-têtes reçus (close() laisse le corps se terminer).
+ */
+export const defaultPinnedFetch: PinnedFetch = async (url, init, pin) => {
+  const agent = new UndiciAgent({
+    keepAliveTimeout: 10,
+    keepAliveMaxTimeout: 10,
+    connect: {
+      lookup: ((_host: string, opts: { all?: boolean } | undefined, cb: (...a: unknown[]) => void) => {
+        if (opts && opts.all) cb(null, [{ address: pin.address, family: pin.family }]);
+        else cb(null, pin.address, pin.family);
+      }) as never,
+    },
+  });
+  try {
+    const res = await undiciFetch(url, { ...(init as object), dispatcher: agent } as never);
+    void agent.close().catch(() => {});
+    return res as unknown as Response;
+  } catch (e) {
+    void agent.destroy().catch(() => {});
+    throw e;
+  }
+};
+
 export interface SafeFetchDeps {
+  /** Remplace entièrement le transport (tests) : aucun épinglage n'est alors appliqué. */
   fetchImpl?: typeof fetch;
+  /** Transport épinglé (tests). Par défaut : defaultPinnedFetch. */
+  pinnedFetch?: PinnedFetch;
   lookup?: HostLookup;
+}
+
+/** En-têtes conservés quand une redirection change d'origine : jamais d'Authorization, Cookie ou clé personnalisée. */
+const CROSS_ORIGIN_SAFE_HEADERS = new Set(['user-agent', 'accept', 'accept-language', 'accept-encoding']);
+
+function stripSensitiveHeaders(headers: HeadersInit | undefined): HeadersInit | undefined {
+  if (!headers) return headers;
+  const out: Record<string, string> = {};
+  new Headers(headers).forEach((value, key) => {
+    if (CROSS_ORIGIN_SAFE_HEADERS.has(key.toLowerCase())) out[key] = value;
+  });
+  return out;
 }
 
 export async function safeFetchWithTimeout(
@@ -171,8 +239,8 @@ export async function safeFetchWithTimeout(
   maxRedirects = 4,
   deps: SafeFetchDeps = {}
 ): Promise<Response> {
-  const doFetch = deps.fetchImpl ?? fetch;
   let currentUrl = urlStr;
+  let currentOptions = options;
   let remainingRedirects = maxRedirects;
 
   while (true) {
@@ -180,7 +248,8 @@ export async function safeFetchWithTimeout(
       throw new Error(`Accès refusé vers une URL non sécurisée ou interne (SSRF): ${currentUrl}`);
     }
 
-    await assertHostResolvesPublic(new URL(currentUrl).hostname, deps.lookup);
+    // Une seule résolution DNS par saut : elle sert à la fois à la validation ET à la connexion.
+    const addresses = await resolvePublicAddresses(new URL(currentUrl).hostname, deps.lookup);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -192,11 +261,14 @@ export async function safeFetchWithTimeout(
 
     let response: Response;
     try {
-      response = await doFetch(currentUrl, {
-        ...options,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
+      const init: RequestInit = { ...currentOptions, redirect: 'manual', signal: controller.signal };
+      if (deps.fetchImpl) {
+        response = await deps.fetchImpl(currentUrl, init);
+      } else {
+        const address = addresses[0];
+        const pin: PinnedAddress = { address, family: net.isIP(address) === 6 ? 6 : 4 };
+        response = await (deps.pinnedFetch ?? defaultPinnedFetch)(currentUrl, init, pin);
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -212,11 +284,16 @@ export async function safeFetchWithTimeout(
       }
       remainingRedirects--;
 
+      let nextUrl: string;
       try {
-        currentUrl = new URL(location, currentUrl).href;
+        nextUrl = new URL(location, currentUrl).href;
       } catch {
         throw new Error(`En-tête de redirection HTTP invalide: ${location}`);
       }
+      if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+        currentOptions = { ...currentOptions, headers: stripSensitiveHeaders(currentOptions.headers) };
+      }
+      currentUrl = nextUrl;
       continue;
     }
 

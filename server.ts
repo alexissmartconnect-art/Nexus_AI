@@ -114,6 +114,7 @@ import {
   safeFetchWithTimeout,
   fetchWithTimeout,
 } from './server/security/ssrf';
+import { createPageReaderHandler, loadInspectUrl, fetchStylesheets, capSnippet } from './server/routes/pageReader';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -1606,55 +1607,13 @@ app.post('/api/web-clone/inspect', async (req, res) => {
     const headersMap: Record<string, string> = {};
 
     if (url && typeof url === 'string' && url.trim()) {
-      targetUrl = url.trim();
-      if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-        targetUrl = `https://${targetUrl}`;
-      }
-
-      let parsed: URL;
-      try {
-        parsed = new URL(targetUrl);
-      } catch {
-        return res.status(400).json({ error: 'Format d\'URL invalide.' });
-      }
-
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return res.status(400).json({ error: 'Protocole non supporté (seuls HTTP et HTTPS sont autorisés).' });
-      }
-
-      if (isPrivateOrMetadataHost(parsed.hostname)) {
-        return res.status(403).json({
-          error: 'Accès interdit : Hôte privé, réseau interne ou métadonnées bloqué (protection SSRF).',
-        });
-      }
-
-      try {
-        const fetchRes = await safeFetchWithTimeout(targetUrl, {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            Accept:
-              'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-            'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-            'Sec-Ch-Ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-            'Sec-Ch-Ua-Mobile': '?0',
-            'Sec-Ch-Ua-Platform': '"Windows"',
-            'Upgrade-Insecure-Requests': '1',
-          },
-        }, 20000);
-
-        fetchRes.headers.forEach((val, key) => {
-          headersMap[key.toLowerCase()] = val;
-        });
-
-        rawHtml = await fetchRes.text();
-      } catch (fetchErr: any) {
-        return res.status(502).json({
-          error: `Impossible de contacter le site cible : ${fetchErr?.message || 'Délai d\'attente dépassé'}`,
-        });
-      }
+      const loaded = await loadInspectUrl(url);
+      if ('error' in loaded) return res.status(loaded.status).json({ error: loaded.error });
+      targetUrl = loaded.targetUrl;
+      rawHtml = loaded.rawHtml;
+      for (const [k, v] of Object.entries(loaded.headers)) headersMap[k] = v;
     } else if (htmlSnippet && typeof htmlSnippet === 'string' && htmlSnippet.trim()) {
-      rawHtml = htmlSnippet;
+      rawHtml = capSnippet(htmlSnippet);
       targetUrl = 'https://source-locale.inspect';
     } else if (customPrompt && typeof customPrompt === 'string' && customPrompt.trim()) {
       const cleanPrompt = customPrompt.trim();
@@ -1750,26 +1709,8 @@ app.post('/api/web-clone/inspect', async (req, res) => {
 
       if (cssUrls.length > 0) {
         try {
-          const cssPromises = cssUrls.map(async (u) => {
-            try {
-              const r = await safeFetchWithTimeout(u, {
-                headers: {
-                  'User-Agent':
-                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-                  Accept: 'text/css,*/*;q=0.1',
-                },
-              }, 6000);
-              if (r.ok) {
-                const text = await r.text();
-                return text.slice(0, 300000);
-              }
-              return '';
-            } catch {
-              return '';
-            }
-          });
+          const fetchedSheets = await fetchStylesheets(cssUrls);
 
-          const fetchedSheets = await Promise.all(cssPromises);
           const validSheets = fetchedSheets.filter((s) => s.length > 0);
           externalStylesheetsScanned = validSheets.length;
           cssCorpus = validSheets.join('\n\n');
@@ -2551,9 +2492,8 @@ Fournis le code complet, modulaire, propre et sans aucun placeholder, prêt à �
       technicalVocabulary,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Erreur lors de l\'inspection du site';
-    console.error('[API /api/web-clone/inspect error]:', message);
-    res.status(500).json({ error: message });
+    console.error('[API /api/web-clone/inspect error]:', error instanceof Error ? error.message : String(error));
+    res.status(500).json({ error: 'Erreur lors de l’inspection du site. Réessaie dans un instant.' });
   }
 });
 
@@ -2653,92 +2593,11 @@ function cuesToVtt(cues: Array<{ startTime: string; endTime: string; text: strin
 }
 
 // ==========================================
-// AUTONOMOUS BROWSER OPERATOR (MANUS / NEXUS)
-// Safe Web Proxy & DOM Navigator with SSRF protection
+// LECTEUR DE PAGE (ex-Browser Operator) : lecture HTTP simple, sans navigateur ni session utilisateur.
+// SSRF vérifié, corps plafonné à 1,5 Mo, erreurs génériques (détail dans les journaux uniquement).
 // ==========================================
-app.post('/api/browser-operator/fetch-page', async (req, res) => {
-  try {
-    const { url } = req.body;
-    if (!url || typeof url !== 'string' || !url.trim()) {
-      return res.status(400).json({ error: 'URL requise pour la navigation.' });
-    }
+app.post('/api/browser-operator/fetch-page', createPageReaderHandler());
 
-    let targetUrl = url.trim();
-    if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
-      targetUrl = `https://${targetUrl}`;
-    }
-
-    let parsed: URL;
-    try {
-      parsed = new URL(targetUrl);
-    } catch {
-      return res.status(400).json({ error: 'Format d\'URL invalide.' });
-    }
-
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return res.status(400).json({ error: 'Protocole non supporté.' });
-    }
-
-    if (isPrivateOrMetadataHost(parsed.hostname)) {
-      return res.status(403).json({
-        error: 'Accès interdit : Hôte privé, réseau interne ou métadonnées bloqué (protection SSRF).',
-      });
-    }
-
-    const fetchRes = await safeFetchWithTimeout(targetUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-      },
-    }, 15000);
-
-    const rawHtml = await fetchRes.text();
-    const titleMatch = rawHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
-    const title = titleMatch ? titleMatch[1].trim() : parsed.hostname;
-
-    // Extract links
-    const linkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    const links: Array<{ text: string; href: string }> = [];
-    let lMatch;
-    while ((lMatch = linkRegex.exec(rawHtml)) !== null && links.length < 30) {
-      const rawHref = lMatch[1];
-      const linkText = lMatch[2].replace(/<[^>]+>/g, '').trim();
-      if (linkText && rawHref && !rawHref.startsWith('#') && !rawHref.startsWith('javascript:')) {
-        try {
-          const absoluteHref = new URL(rawHref, targetUrl).href;
-          links.push({ text: linkText.slice(0, 80), href: absoluteHref });
-        } catch {}
-      }
-    }
-
-    // Extract clean body text
-    const bodyMatch = rawHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-    const bodyContent = bodyMatch ? bodyMatch[1] : rawHtml;
-    const cleanText = bodyContent
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 12000);
-
-    return res.json({
-      url: targetUrl,
-      title,
-      status: fetchRes.status,
-      contentSnippet: cleanText,
-      links,
-      timestamp: new Date().toISOString(),
-    });
-  } catch (err: any) {
-    console.error('[Browser Operator Fetch Error]:', err?.message);
-    return res.status(500).json({ error: err?.message || 'Erreur lors de la navigation vers la page.' });
-  }
-});
-
-// Audio Transcription & SRT Subtitle Generator endpoint
 app.post('/api/audio/transcribe-srt', async (req, res) => {
   try {
     const {
@@ -6121,209 +5980,6 @@ app.get('/api/agent/cockpit/logs', (req, res) => {
 app.post('/api/agent/cockpit/clear-logs', (req, res) => {
   cockpitAgentState.logs = []; saveCockpitState();
   res.json({ ok: true, message: 'Logs Cockpit effacés avec succès' });
-});
-
-// 6. Browser Operator: Real Server-Side Web Fetch & Scraper
-app.post('/api/browser/fetch-page', async (req, res) => {
-  try {
-    const { url } = req.body || {};
-    if (!url || typeof url !== 'string') {
-      return res.status(400).json({ ok: false, error: 'URL manquante ou invalide.' });
-    }
-
-    let cleanUrl = url.trim();
-    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-      cleanUrl = 'https://' + cleanUrl;
-    }
-
-    if (!isSafeUrl(cleanUrl)) {
-      return res.status(400).json({
-        ok: false,
-        error: 'URL non autorisée par la politique de sécurité (les hôtes internes et metadata cloud sont interdits).',
-      });
-    }
-
-    const response = await fetchWithTimeout(cleanUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-      },
-    }, 15000);
-
-    if (!response.ok) {
-      return res.status(response.status).json({
-        ok: false,
-        error: `Échec du chargement de la page : HTTP ${response.status} (${response.statusText})`,
-        status: response.status,
-      });
-    }
-
-    const html = await response.text();
-
-    // Extract real title
-    const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    const title = titleMatch ? titleMatch[1].trim() : cleanUrl;
-
-    // Extract meta description
-    const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
-    const description = descMatch ? descMatch[1].trim() : '';
-
-    // Extract interactive elements from DOM
-    const elements: Array<{
-      tagId: number;
-      type: 'button' | 'input' | 'link' | 'heading' | 'card' | 'text';
-      label: string;
-      selector: string;
-      href?: string;
-      rect: { x: number; y: number; width: number; height: number };
-    }> = [];
-
-    let tagCounter = 1;
-
-    // Headings (H1, H2)
-    const headingMatches = html.matchAll(/<(h[1-3])[^>]*>([\s\S]*?)<\/\1>/gi);
-    for (const match of headingMatches) {
-      if (tagCounter > 15) break;
-      const cleanText = match[2].replace(/<[^>]+>/g, '').trim();
-      if (cleanText.length > 2 && cleanText.length < 120) {
-        elements.push({
-          tagId: tagCounter++,
-          type: 'heading',
-          label: cleanText,
-          selector: `${match[1]}`,
-          rect: { x: 30, y: 80 + tagCounter * 30, width: 480, height: 35 },
-        });
-      }
-    }
-
-    // Links (a[href])
-    const linkMatches = html.matchAll(/<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi);
-    for (const match of linkMatches) {
-      if (tagCounter > 15) break;
-      const href = match[1];
-      const cleanText = match[2].replace(/<[^>]+>/g, '').trim();
-      if (cleanText.length > 3 && cleanText.length < 90 && !href.startsWith('#') && !href.startsWith('javascript:')) {
-        let fullHref = href;
-        try {
-          fullHref = href.startsWith('http') ? href : new URL(href, cleanUrl).toString();
-        } catch {
-          // keep original
-        }
-        elements.push({
-          tagId: tagCounter++,
-          type: 'link',
-          label: cleanText,
-          href: fullHref,
-          selector: `a[href="${href.slice(0, 30)}"]`,
-          rect: { x: 30, y: 80 + tagCounter * 32, width: 440, height: 30 },
-        });
-      }
-    }
-
-    // Inputs & Forms
-    const inputMatches = html.matchAll(/<input\s+[^>]*name=["']([^"']+)["'][^>]*>/gi);
-    for (const match of inputMatches) {
-      if (tagCounter > 20) break;
-      elements.push({
-        tagId: tagCounter++,
-        type: 'input',
-        label: `Champ (${match[1]})`,
-        selector: `input[name="${match[1]}"]`,
-        rect: { x: 120, y: 70 + tagCounter * 20, width: 320, height: 36 },
-      });
-    }
-
-    // Clean text snippet
-    const strippedBody = html
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    // Build clean renderable HTML for sandboxed iframe
-    let renderedHtml = html;
-    renderedHtml = renderedHtml.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-    const baseTag = `\n<base href="${cleanUrl}" target="_blank" />\n<style>body{max-width:100%!important;overflow-x:hidden!important;font-family:system-ui,-apple-system,sans-serif;}</style>\n`;
-    if (/<head[^>]*>/i.test(renderedHtml)) {
-      renderedHtml = renderedHtml.replace(/<head[^>]*>/i, `$&${baseTag}`);
-    } else {
-      renderedHtml = `<head>${baseTag}</head>${renderedHtml}`;
-    }
-
-    return res.json({
-      ok: true,
-      url: cleanUrl,
-      status: response.status,
-      title,
-      description,
-      elements: elements.slice(0, 15),
-      textSnippet: strippedBody.slice(0, 4000),
-      rawLength: html.length,
-      renderedHtml,
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({
-      ok: false,
-      error: `Erreur lors de la navigation vers la page : ${msg}`,
-    });
-  }
-});
-
-// Browser Operator: Live Real Web Search Engine
-app.post('/api/browser/search', async (req, res) => {
-  try {
-    const { query } = req.body || {};
-    if (!query || typeof query !== 'string' || !query.trim()) {
-      return res.status(400).json({ ok: false, error: 'Requête de recherche vide.' });
-    }
-
-    const cleanQuery = query.trim().slice(0, 300);
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`;
-
-    const response = await fetchWithTimeout(searchUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-      },
-    }, 12000);
-
-    if (!response.ok) {
-      return res.status(response.status).json({
-        ok: false,
-        error: `Moteur de recherche indisponible : HTTP ${response.status}`,
-      });
-    }
-
-    const html = await response.text();
-    const titleMatches = [...html.matchAll(/<h2 class="result__title">[\s\S]*?<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
-    const snippetMatches = [...html.matchAll(/<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/gi)];
-
-    const results = titleMatches.map((tm, idx) => {
-      const rawUrl = tm[1];
-      const uddg = rawUrl.match(/uddg=([^&]+)/);
-      const url = uddg ? decodeURIComponent(uddg[1]) : rawUrl;
-      const title = tm[2].replace(/<[^>]+>/g, '').trim();
-      const snippet = snippetMatches[idx] ? snippetMatches[idx][1].replace(/<[^>]+>/g, '').trim() : '';
-      return { title, url, snippet };
-    }).filter(r => (r.url.startsWith('http://') || r.url.startsWith('https://')) && !r.url.includes('duckduckgo.com') && !r.url.includes('ad_domain'));
-
-    return res.json({
-      ok: true,
-      query: cleanQuery,
-      total: results.length,
-      results: results.slice(0, 10),
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({
-      ok: false,
-      error: `Erreur du moteur de recherche : ${msg}`,
-    });
-  }
 });
 
 // Safe browser auto-opener for local desktops (no-op in headless cloud containers)

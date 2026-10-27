@@ -46,13 +46,82 @@ export async function captureIframeVisualSnapshot(
   pagePath = 'index.html',
   consoleErrors: string[] = []
 ): Promise<VisualRenderSnapshot> {
-  const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-  if (!iframeDoc || !iframeDoc.body) {
-    throw new Error("Impossible d'accéder au document de l'iframe pour la capture visuelle.");
-  }
-
   const width = iframe.clientWidth || 1024;
   const height = iframe.clientHeight || 768;
+
+  // L'aperçu est sandboxé sans allow-same-origin : on demande à l'iframe un instantané sérialisé de son DOM,
+  // puis on le rend dans une copie inerte (sandbox sans allow-scripts) lisible par l'application.
+  const html = await requestIframeHtml(iframe);
+  const inert = createInertSnapshotFrame(html, width, height);
+  try {
+    return await captureFromDocument(await inert.ready, iframe, width, height, deviceMode, pagePath, consoleErrors);
+  } finally {
+    inert.dispose();
+  }
+}
+
+/** Demande au document sandboxé son HTML courant (protocole postMessage STUDIO_REQUEST_SNAPSHOT). */
+export function requestIframeHtml(iframe: HTMLIFrameElement, timeoutMs = 4000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const target = iframe.contentWindow;
+    if (!target) {
+      reject(new Error("Impossible d'accéder à l'aperçu pour la capture visuelle."));
+      return;
+    }
+    const requestId = `snap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== target) return;
+      const d = event.data;
+      if (!d || d.type !== 'STUDIO_SNAPSHOT_HTML' || d.requestId !== requestId || typeof d.html !== 'string') return;
+      cleanup();
+      resolve(d.html);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("L'aperçu n'a pas répondu à la demande de capture visuelle."));
+    }, timeoutMs);
+    window.addEventListener('message', onMessage);
+    // Origine opaque : seul '*' permet de joindre l'iframe ; le contenu du message n'a rien de sensible.
+    target.postMessage({ type: 'STUDIO_REQUEST_SNAPSHOT', requestId }, '*');
+  });
+}
+
+/**
+ * Copie inerte : sandbox="allow-same-origin" SANS allow-scripts. Aucun script ne peut s'y exécuter, donc lire son
+ * document depuis l'application est sans risque.
+ */
+function createInertSnapshotFrame(html: string, width: number, height: number): { ready: Promise<Document>; dispose: () => void } {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;height:${height}px;border:0;visibility:hidden;pointer-events:none;`;
+  const ready = new Promise<Document>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Copie de capture trop lente.')), 6000);
+    frame.onload = () => {
+      clearTimeout(timer);
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body) reject(new Error("Impossible d'accéder au document de capture."));
+      else resolve(doc);
+    };
+  });
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+  return { ready, dispose: () => frame.remove() };
+}
+
+async function captureFromDocument(
+  iframeDoc: Document,
+  iframe: HTMLIFrameElement,
+  width: number,
+  height: number,
+  deviceMode: string,
+  pagePath: string,
+  consoleErrors: string[]
+): Promise<VisualRenderSnapshot> {
 
   // 1. Audit DOM approfondi de la page
   const metrics = auditIframeDom(iframeDoc, consoleErrors);

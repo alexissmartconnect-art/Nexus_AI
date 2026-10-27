@@ -34,6 +34,7 @@ import { WebProjectFile, PremiumSiteConfig } from './webStudioTypes';
 import { generatePremiumReactProject, buildReactLivePreviewHtml } from './webStudioAiService';
 import { generateHostingerNextPhpBundle } from './hostingerNextPhpGenerator';
 import { WEB_MODEL_OPTIONS } from '../../lib/webStudioFree';
+import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim } from '../../lib/previewSandbox';
 
 interface WebPremiumReactGeneratorTabProps {
   apiKeys?: ApiKeyRecord[];
@@ -834,8 +835,8 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                   {livePreviewHtml ? (
                     <iframe
                       title="React Live Preview"
-                      srcDoc={livePreviewHtml}
-                      sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+                      srcDoc={withPreviewStorageShim(livePreviewHtml)}
+                      sandbox={PREVIEW_SANDBOX_STUDIO}
                       className="w-full h-full border-0 bg-[#07090e]"
                     />
                   ) : isGenerating ? (

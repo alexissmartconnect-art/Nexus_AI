@@ -403,12 +403,12 @@ describe('Affichage des raccourcis & disposition des outils par thème', () => {
     assert.equal(toolTitles.length, catalog.SYSTEM_TOOLS_CATALOG.length);
 
     await actFn(async () => {
-      typeInto(container.querySelector('input[aria-label="Filtrer les studios"]'), 'manus');
+      typeInto(container.querySelector('input[aria-label="Filtrer les studios"]'), 'lecteur');
     });
     await actFn(async () => {});
     const filtered = Array.from(container.querySelectorAll('button[title]'))
       .map((button) => button.getAttribute('title') || '')
-      .filter((title) => title.startsWith('Navigateur Autonome'));
+      .filter((title) => title.startsWith('Lecteur de page'));
     assert.equal(filtered.length, 1);
     await actFn(async () => root.unmount());
   });

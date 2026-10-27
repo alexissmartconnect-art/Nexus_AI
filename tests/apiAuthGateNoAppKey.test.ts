@@ -39,7 +39,7 @@ const post = (path: string, headers: Record<string, string> = {}, body: unknown 
 
 describe('barrière /api/* (production, APP_API_KEY absente)', () => {
   test('/api/* n’est jamais public : 401 sans identité, y compris avec une clé personnelle', async () => {
-    for (const path of ['/api/proton/send', '/api/browser/search', '/api/ai/run', '/api/mcp/call']) {
+    for (const path of ['/api/proton/send', '/api/browser-operator/fetch-page', '/api/ai/run', '/api/mcp/call']) {
       const res = await post(path);
       assert.equal(res.status, 401, path);
       assert.doesNotMatch(((await res.json()) as { error: string }).error, /APP_API_KEY/, 'APP_API_KEY est optionnelle : le message ne la réclame plus');
