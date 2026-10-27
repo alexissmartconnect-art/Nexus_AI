@@ -139,7 +139,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
       description: 'Lit une page web publique : texte et liens',
     },
     { id: 'video_viral', label: 'Analyseur Vidéo Viral', icon: Flame, badge: 'Social' },
-    { id: 'skills_academy', label: 'Académie des Compétences', icon: GraduationCap, badge: 'Savoirs' },
+    { id: 'skills_academy', label: 'Mes méthodes IA', icon: GraduationCap, badge: 'Méthodes' },
     { id: 'budget', label: 'Factures, Devis & Budget', icon: PieChart, badge: 'Cash' },
   ];
 

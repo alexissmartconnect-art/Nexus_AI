@@ -41,7 +41,7 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
   const inStudio = currentMode === 'chat_sandbox';
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#080a14] text-white">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#080a14] text-white">
       {!inStudio && (
         <div className="flex shrink-0 items-center gap-3 border-b border-white/10 bg-[#0d101c] px-4 py-2.5">
           <button onClick={() => setCurrentMode('chat_sandbox')} className={BTN_SECONDARY}>

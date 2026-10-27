@@ -18,7 +18,7 @@ export const ProjectAuditorView: React.FC<ProjectAuditorViewProps> = ({
 }) => {
   const mode = (initialSubTab === 'chat_sandbox' || initialSubTab === 'premium_generator' ? initialSubTab : initialMode) as 'chat_sandbox' | 'builder' | 'cloner' | 'auditor' | 'premium_generator';
   return (
-    <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
+    <div className="flex w-full min-h-0 flex-1 flex-col overflow-hidden">
       <WebFactoryStudioView
         apiKeys={apiKeys}
         initialMode={mode}

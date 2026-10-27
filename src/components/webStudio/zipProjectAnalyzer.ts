@@ -1,5 +1,34 @@
 import JSZip from 'jszip';
 import { WebProjectFile } from './webStudioTypes';
+import {
+  countDuplicates,
+  detectEntry,
+  detectWrapperPrefix,
+  isBackupPath,
+  isJunkPath,
+  isSensitivePath,
+  mimeForPath,
+  normalizeEntryPath,
+} from './zipPaths';
+import type { SiteAssetEntry, SiteAssetState } from './siteAssetStore';
+
+/** Limites d'import (navigateur). */
+export const ZIP_IMPORT_LIMITS = {
+  maxZipBytes: 800 * 1024 * 1024,
+  maxEntries: 20000,
+  /** Au-delà, un fichier « texte » est traité comme un asset binaire (non édité par l'IA). */
+  maxTextFileBytes: 5 * 1024 * 1024,
+};
+
+export type ZipImportErrorCode = 'empty' | 'corrupt' | 'too_large' | 'too_many_files';
+
+/** Erreur d'import avec message prêt à afficher (français). */
+export class ZipImportError extends Error {
+  constructor(public readonly code: ZipImportErrorCode, message: string) {
+    super(message);
+    this.name = 'ZipImportError';
+  }
+}
 
 export type DetectedProjectType = 'wordpress_theme' | 'nodejs_app' | 'static_website' | 'generic';
 
@@ -23,44 +52,21 @@ export interface ZipAnalysisResult {
   summary: string;
   details: string[];
   reproductionNotes: string;
-}
-
-/**
- * Strips common root directory prefix if all files in the ZIP reside inside a single top-level folder
- */
-function normalizeZipFilePaths(filePaths: string[]): Record<string, string> {
-  const mapping: Record<string, string> = {};
-  if (filePaths.length === 0) return mapping;
-
-  const validPaths = filePaths.filter((p) => !p.endsWith('/'));
-  if (validPaths.length === 0) {
-    filePaths.forEach((p) => {
-      mapping[p] = p;
-    });
-    return mapping;
-  }
-
-  // Find common prefix
-  const firstParts = validPaths[0].split('/');
-  let commonPrefix = '';
-
-  if (firstParts.length > 1) {
-    const candidate = firstParts[0] + '/';
-    const allHaveCandidate = validPaths.every((p) => p.startsWith(candidate));
-    if (allHaveCandidate) {
-      commonPrefix = candidate;
-    }
-  }
-
-  filePaths.forEach((p) => {
-    if (commonPrefix && p.startsWith(commonPrefix)) {
-      mapping[p] = p.slice(commonPrefix.length);
-    } else {
-      mapping[p] = p;
-    }
-  });
-
-  return mapping;
+  /** Infos d'import du site (point d'entrée, assets binaires, avertissements). */
+  site: {
+    entryPath: string | null;
+    webRoot: string;
+    assetCount: number;
+    assetBytes: number;
+    mediaCount: number;
+    duplicateFiles: number;
+    ignoredBackups: number;
+    ignoredJunk: number;
+    sensitiveSkipped: string[];
+    warnings: string[];
+  };
+  /** Binaires du site (null si le projet est synthétisé : thème WordPress / Node.js). */
+  assetStore: SiteAssetState | null;
 }
 
 /**
@@ -273,55 +279,134 @@ export async function analyzeAndExtractZip(
   source: File | Blob | ArrayBuffer,
   originalFilename = 'projet.zip'
 ): Promise<ZipAnalysisResult> {
-  const zip = new JSZip();
-  let zipData: JSZip;
+  const sourceBytes = source instanceof ArrayBuffer ? source.byteLength : source.size;
+  if (sourceBytes === 0) {
+    throw new ZipImportError('empty', "L'archive ZIP est vide (0 octet).");
+  }
+  if (sourceBytes > ZIP_IMPORT_LIMITS.maxZipBytes) {
+    throw new ZipImportError(
+      'too_large',
+      `Archive trop volumineuse (${Math.round(sourceBytes / 1048576)} Mo) : la limite est de ${Math.round(ZIP_IMPORT_LIMITS.maxZipBytes / 1048576)} Mo. Retire les vidéos/médias lourds ou découpe le site.`,
+    );
+  }
 
-  if (source instanceof File || source instanceof Blob) {
-    const arrayBuffer = await source.arrayBuffer();
-    zipData = await zip.loadAsync(arrayBuffer);
-  } else {
-    zipData = await zip.loadAsync(source);
+  let zipData: JSZip;
+  try {
+    const buffer = source instanceof ArrayBuffer ? source : await source.arrayBuffer();
+    zipData = await new JSZip().loadAsync(buffer);
+  } catch (err: any) {
+    throw new ZipImportError(
+      'corrupt',
+      `Archive ZIP illisible ou corrompue (${String(err?.message || err).slice(0, 120)}). Vérifie que le fichier est un vrai .zip complet et réessaie.`,
+    );
   }
 
   const rawEntries = Object.keys(zipData.files);
-  const pathMapping = normalizeZipFilePaths(rawEntries);
+  if (rawEntries.length > ZIP_IMPORT_LIMITS.maxEntries) {
+    throw new ZipImportError(
+      'too_many_files',
+      `Archive trop riche (${rawEntries.length} entrées) : la limite est de ${ZIP_IMPORT_LIMITS.maxEntries}. Retire les dossiers inutiles (node_modules, caches…).`,
+    );
+  }
 
-  const extractedFiles: WebProjectFile[] = [];
-  let totalSize = 0;
-  const languages: Record<string, number> = {};
-
-  // Read all files
+  // 1) Tri des entrées AVANT toute normalisation de préfixe : parasites, secrets, chemins dangereux, sauvegardes.
+  const kept: Array<{ clean: string; entry: JSZip.JSZipObject }> = [];
+  const ignored = { junk: 0, unsafe: 0, backups: 0 };
+  const sensitiveSkipped: string[] = [];
   for (const rawPath of rawEntries) {
     const entry = zipData.files[rawPath];
     if (entry.dir) continue;
-
-    // Filter junk
-    if (rawPath.includes('__MACOSX') || rawPath.endsWith('.DS_Store') || rawPath.endsWith('Thumbs.db')) {
+    const clean = normalizeEntryPath(rawPath);
+    if (!clean) {
+      ignored.unsafe++;
       continue;
     }
-    // Skip heavy node_modules or .git if present in the zip
-    if (rawPath.includes('node_modules/') || rawPath.includes('.git/')) {
+    if (isJunkPath(clean)) {
+      ignored.junk++;
       continue;
     }
+    if (isSensitivePath(clean)) {
+      sensitiveSkipped.push(clean);
+      continue;
+    }
+    kept.push({ clean, entry });
+  }
+  if (kept.length === 0) {
+    throw new ZipImportError('empty', "L'archive ZIP ne contient aucun fichier exploitable (dossiers vides ou fichiers système uniquement).");
+  }
 
-    const normalizedPath = pathMapping[rawPath] || rawPath;
+  // 2) Dossier englobant / racine web (public_html…) retiré, puis sauvegardes écartées.
+  const prefix = detectWrapperPrefix(kept.map((k) => k.clean));
+  const projectEntries: Array<{ path: string; entry: JSZip.JSZipObject }> = [];
+  for (const k of kept) {
+    const path = k.clean.slice(prefix.length);
+    if (isBackupPath(path)) {
+      ignored.backups++;
+      continue;
+    }
+    projectEntries.push({ path, entry: k.entry });
+  }
+
+  const extractedFiles: WebProjectFile[] = [];
+  const assetEntries = new Map<string, SiteAssetEntry>();
+  let totalSize = 0;
+  let assetBytes = 0;
+  const languages: Record<string, number> = {};
+  const dupInput: Array<{ size: number; crc: string | number | undefined }> = [];
+
+  for (const { path: normalizedPath, entry } of projectEntries) {
     const ext = normalizedPath.includes('.') ? normalizedPath.split('.').pop()?.toLowerCase() || 'txt' : 'txt';
     languages[ext] = (languages[ext] || 0) + 1;
+    const meta = (entry as any)._data || {};
+    const declaredSize: number = typeof meta.uncompressedSize === 'number' ? meta.uncompressedSize : 0;
+    const crc: string | undefined = meta.crc32 !== undefined ? String(meta.crc32) : undefined;
+    dupInput.push({ size: declaredSize, crc });
 
-    if (isTextOrCodeFile(normalizedPath)) {
+    if (isTextOrCodeFile(normalizedPath) && declaredSize <= ZIP_IMPORT_LIMITS.maxTextFileBytes) {
       try {
         const content = await entry.async('string');
         totalSize += content.length;
-        extractedFiles.push({
-          path: normalizedPath,
-          content,
-          size: content.length,
-          language: ext,
-        });
+        extractedFiles.push({ path: normalizedPath, content, size: content.length, language: ext });
+        continue;
       } catch (err) {
         console.warn(`Could not read file ${normalizedPath} as text:`, err);
       }
     }
+    assetEntries.set(normalizedPath, {
+      path: normalizedPath,
+      size: declaredSize,
+      crc,
+      mime: mimeForPath(normalizedPath),
+      zipObject: entry,
+    });
+    assetBytes += declaredSize;
+  }
+
+  if (extractedFiles.length === 0 && assetEntries.size === 0) {
+    throw new ZipImportError('empty', "L'archive ZIP ne contient aucun fichier exploitable.");
+  }
+
+  const entryDetection = detectEntry([...extractedFiles.map((f) => f.path), ...assetEntries.keys()]);
+  const duplicates = countDuplicates(dupInput);
+  const mediaCount = [...assetEntries.values()].filter((a) => /^(video|audio)\//.test(a.mime)).length;
+  const warnings: string[] = [];
+  if (sensitiveSkipped.length > 0) {
+    warnings.push(
+      `${sensitiveSkipped.length} fichier(s) sensible(s) NON importé(s) pour protéger tes secrets : ${sensitiveSkipped.slice(0, 5).join(', ')}${sensitiveSkipped.length > 5 ? '…' : ''}. Pense à les retirer de l'archive.`,
+    );
+  }
+  if (ignored.backups > 0) {
+    warnings.push(`${ignored.backups} fichier(s) de sauvegarde ignoré(s) (ex. index.pre-…html, *.bak).`);
+  }
+  if (duplicates.duplicateFiles > 0) {
+    warnings.push(
+      `${duplicates.duplicateFiles} fichier(s) en doublon détecté(s) (${(duplicates.duplicateBytes / 1048576).toFixed(1)} Mo) : partagés dans l'aperçu.`,
+    );
+  }
+  if (entryDetection.entryPath && entryDetection.otherIndexes.length > 0) {
+    warnings.push(
+      `Plusieurs index.html trouvés : « ${entryDetection.entryPath} » est la page d'accueil (${entryDetection.otherIndexes.slice(0, 3).join(', ')} traité(s) comme sous-page).`,
+    );
   }
 
   // Characteristics Detection
@@ -332,7 +417,7 @@ export async function analyzeAndExtractZip(
   const hasPackageJson = extractedFiles.some((f) => f.path.toLowerCase() === 'package.json' || f.path.toLowerCase().endsWith('/package.json'));
   const hasHtaccess = extractedFiles.some((f) => f.path.toLowerCase().endsWith('.htaccess'));
   const hasReactOrVite = extractedFiles.some((f) => f.path.toLowerCase().includes('.tsx') || f.path.toLowerCase().includes('.jsx') || f.path.toLowerCase().includes('vite.config'));
-  const hasHtmlIndex = extractedFiles.some((f) => f.path.toLowerCase() === 'index.html' || f.path.toLowerCase().endsWith('/index.html'));
+  const hasHtmlIndex = entryDetection.entryPath !== null;
 
   // Project Type classification
   let projectType: DetectedProjectType = 'generic';
@@ -344,7 +429,7 @@ export async function analyzeAndExtractZip(
   let reproductionNotes = '';
 
   // 1. Check WordPress
-  if (hasWordPressStyleHeader || (hasPhpFiles && (hasStyleCss || extractedFiles.some((f) => f.path.toLowerCase().includes('functions.php'))))) {
+  if (hasWordPressStyleHeader || (hasPhpFiles && !hasHtmlIndex && (hasStyleCss || extractedFiles.some((f) => f.path.toLowerCase().includes('functions.php'))))) {
     projectType = 'wordpress_theme';
     typeLabel = 'Thème WordPress 6+';
     badgeColor = 'bg-blue-500/20 text-blue-300 border-blue-500/40';
@@ -424,7 +509,10 @@ export async function analyzeAndExtractZip(
     badgeColor = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
     icon = '🌐';
 
-    details.push(`Point d'entrée index.html valide détecté avec feuilles de styles et scripts associés.`);
+    details.push(`Point d'entrée détecté : ${entryDetection.entryPath} (feuilles de styles, scripts et médias résolus depuis l'archive).`);
+    if (assetEntries.size > 0) {
+      details.push(`${assetEntries.size} fichier(s) binaire(s) conservé(s) pour l'aperçu (${(assetBytes / 1048576).toFixed(1)} Mo : images, polices, vidéos…).`);
+    }
     if (hasHtaccess) {
       details.push(`Fichier de configuration Apache / Hostinger (.htaccess) détecté.`);
     }
@@ -467,7 +555,15 @@ export async function analyzeAndExtractZip(
     }
   }
 
-  const summary = `Archive "${originalFilename}" analysée avec succès : ${extractedFiles.length} fichiers décompressés (${(totalSize / 1024).toFixed(1)} Ko). Type détecté : ${typeLabel}.`;
+  const isStaticSite = projectType === 'static_website';
+  const finalEntry = isStaticSite ? entryDetection : detectEntry(extractedFiles.map((f) => f.path));
+  const assetStore: SiteAssetState | null = isStaticSite
+    ? { entries: assetEntries, entryPath: finalEntry.entryPath, webRoot: finalEntry.webRoot, totalBytes: assetBytes }
+    : null;
+  const textFileCount = extractedFiles.length;
+  const summary = `Archive "${originalFilename}" analysée avec succès : ${textFileCount} fichiers de code${
+    isStaticSite && assetEntries.size > 0 ? ` et ${assetEntries.size} ressources (images, polices, médias)` : ''
+  } importés (${(totalSize / 1024).toFixed(1)} Ko de texte). Type détecté : ${typeLabel}.`;
 
   return {
     projectName,
@@ -480,7 +576,7 @@ export async function analyzeAndExtractZip(
       totalFiles: extractedFiles.length,
       totalSize,
       languages,
-      hasWordPressTheme: hasWordPressStyleHeader || (hasPhpFiles && hasStyleCss),
+      hasWordPressTheme: projectType === 'wordpress_theme',
       hasPackageJson,
       hasHtaccess,
       hasPhp: hasPhpFiles,
@@ -489,6 +585,19 @@ export async function analyzeAndExtractZip(
     summary,
     details,
     reproductionNotes,
+    site: {
+      entryPath: finalEntry.entryPath,
+      webRoot: finalEntry.webRoot,
+      assetCount: assetEntries.size,
+      assetBytes,
+      mediaCount,
+      duplicateFiles: duplicates.duplicateFiles,
+      ignoredBackups: ignored.backups,
+      ignoredJunk: ignored.junk,
+      sensitiveSkipped,
+      warnings,
+    },
+    assetStore,
   };
 }
 

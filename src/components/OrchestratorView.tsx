@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { appendSkillsToSystemPrompt, getChatSkillsPrompt } from '../lib/skillsStorage';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Send,
@@ -186,6 +187,8 @@ interface OrchestratorViewProps {
   onClearInjectedPrompt?: () => void;
   isAdmin?: boolean;
   userEmail?: string;
+  /** Identifiant du compte connecté : sert à lire SES méthodes IA (jamais celles d'un autre compte). */
+  userId?: string;
   onOpenOrb?: () => void;
   onOpenCommandPalette?: () => void;
 }
@@ -214,6 +217,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   onClearInjectedPrompt,
   isAdmin = false,
   userEmail,
+  userId,
   onOpenOrb,
   onOpenCommandPalette,
 }) => {
@@ -1804,9 +1808,12 @@ Règles :
         ? '\n\n[RECHERCHE WEB ACTIVÉE] Un outil de recherche web en temps réel est activé pour cette requête. Si des résultats de recherche te sont fournis par l\'outil, appuie ta réponse dessus, cite les sources avec leurs liens, et ne prétends pas être hors-ligne. Si aucun résultat ne t\'est fourni, dis-le honnêtement au lieu d\'inventer des sources.'
         : '';
 
-      const targetSystemPrompt = isAgentMode
+      const baseSystemPrompt = isAgentMode
         ? getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur') + webInstructionAddition + webSearchInstruction
         : systemPrompt + webInstructionAddition + webSearchInstruction;
+      // « Mes méthodes » : seulement si l'utilisateur a allumé l'interrupteur, uniquement ses méthodes ACTIVES,
+      // avec plafond de taille. Ajouté à l'envoi, jamais enregistré dans la conversation.
+      const targetSystemPrompt = appendSkillsToSystemPrompt(baseSystemPrompt, getChatSkillsPrompt(userId));
 
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
@@ -3464,10 +3471,10 @@ ${transcript}`,
                       </div>
                       <div>
                         <div className="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">
-                          Prompts &amp; Académie
+                          Prompts &amp; méthodes
                         </div>
                         <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                          Fiches de compétences, prompts d'élite &amp; bloc-notes IA.
+                          Mes méthodes, prompts prêts à l'emploi &amp; bloc-notes.
                         </p>
                       </div>
                     </div>

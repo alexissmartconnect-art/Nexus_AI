@@ -322,12 +322,12 @@ export function analyzeAssistantIntent(rawPrompt: string): AssistantIntentResult
     return {
       targetTool: 'skills_academy',
       isDispatchable: true,
-      assistantSpokenPhrase: "Bienvenue dans l'Académie des Compétences pour maîtriser les workflows IA avancés.",
-      displayMessage: `🎓 **Accès à l'Académie des Compétences IA**\n\nGuides interactifs, bibliothèques de compétences et perfectionnement de prompts opérationnels.`,
+      assistantSpokenPhrase: "Voici tes méthodes IA.",
+      displayMessage: `🎓 **Mes méthodes IA**\n\nCrée tes méthodes et choisis de les appliquer dans le chat.`,
       routeTab: 'skills_academy',
       openLivePreview: false,
       autoExecuteInChat: false,
-      actionBadge: '🎓 Académie des Compétences',
+      actionBadge: '🎓 Mes méthodes IA',
     };
   }
 
