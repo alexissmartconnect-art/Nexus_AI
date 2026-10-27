@@ -6,7 +6,7 @@
  * (cf. breakerKey).
  */
 import { createHash } from 'node:crypto';
-import { MASTER_MODELS_CATALOG, USD_TO_EUR } from '../../src/lib/pricing';
+import { MASTER_MODELS_CATALOG, getUsdToEur } from '../../src/lib/pricing';
 import type { AiProviderError, ProviderId } from './types';
 
 export type Tier = 'free' | 'paid';
@@ -228,7 +228,7 @@ export function estimateCallEur(model: string, promptChars: number, maxOutputTok
   const completionPerM = entry?.pricing?.completionPerM ?? 8;
   const promptTokens = Math.ceil(promptChars / 3);
   const outTokens = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : 2048;
-  return ((promptTokens / 1_000_000) * promptPerM + (outTokens / 1_000_000) * completionPerM) * USD_TO_EUR;
+  return ((promptTokens / 1_000_000) * promptPerM + (outTokens / 1_000_000) * completionPerM) * getUsdToEur();
 }
 
 /** Remet à zéro l'état partagé du processus (pauses, dépense du jour) — tests et administration. */

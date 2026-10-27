@@ -1,8 +1,20 @@
 import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
 import { inferProviderFromModelId } from './modelDefaults';
 import { providerKeyUrl } from './providerUrls';
+import { FX_MAX, FX_MIN, type PricingCatalog } from './pricingCatalog';
 
-export const USD_TO_EUR = 0.92;
+/** Taux de repli (dernier recours) tant qu'aucun catalogue de tarifs n'a été appliqué. */
+export const DEFAULT_USD_TO_EUR = 0.92;
+let usdToEur = DEFAULT_USD_TO_EUR;
+
+/** Taux USD → EUR courant (mis à jour par le catalogue de tarifs dynamique, cf. pricingCatalog.ts). */
+export function getUsdToEur(): number {
+  return usdToEur;
+}
+
+export function setUsdToEur(rate: number): void {
+  if (Number.isFinite(rate) && rate >= FX_MIN && rate <= FX_MAX) usdToEur = rate;
+}
 
 export const CAPABILITY_METADATA: Record<
   ModelCapability,
@@ -1121,7 +1133,31 @@ export function calculateCostEur(
   const costUsd =
     (promptTokens / 1_000_000) * model.pricing.promptPerM +
     (completionTokens / 1_000_000) * model.pricing.completionPerM;
-  return Number((costUsd * USD_TO_EUR).toFixed(5));
+  return Number((costUsd * getUsdToEur()).toFixed(5));
+}
+
+/** Tarifs d'origine (codés en dur) de chaque modèle, mémorisés avant toute mise à jour dynamique. */
+const BASELINE_PRICING = new Map<string, { promptPerM: number; completionPerM: number } | undefined>();
+
+/**
+ * Applique le catalogue dynamique (tarifs des modèles + taux de change) au catalogue en mémoire.
+ * Un modèle absent du catalogue retrouve son tarif d'origine. Le drapeau `cost` (gratuit/payant) n'est jamais modifié.
+ */
+export function applyPricingCatalogToModels(catalog: Pick<PricingCatalog, 'models' | 'fx'>): void {
+  setUsdToEur(catalog.fx.rate);
+  const byId = new Map(catalog.models.map((m) => [m.id, m]));
+  for (const model of MASTER_MODELS_CATALOG) {
+    if (!BASELINE_PRICING.has(model.id)) {
+      BASELINE_PRICING.set(model.id, model.pricing ? { ...model.pricing } : undefined);
+    }
+    const live = byId.get(model.id);
+    if (live) {
+      model.pricing = { promptPerM: live.promptPerM, completionPerM: live.completionPerM };
+    } else {
+      const base = BASELINE_PRICING.get(model.id);
+      if (base) model.pricing = { ...base };
+    }
+  }
 }
 
 // Filter and Sort Models Engine

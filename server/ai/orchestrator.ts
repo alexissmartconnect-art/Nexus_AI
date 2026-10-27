@@ -15,7 +15,7 @@ import { breakerKey } from './breakerKey';
 import { resolveAnthropicModel } from '../../src/lib/anthropicModels';
 import { QualityGate } from '../../src/lib/aiRouter/qualityGate';
 import type { RouterMessage, RoutingStrategy, TaskIntent } from '../../src/lib/aiRouter/types';
-import { MASTER_MODELS_CATALOG, USD_TO_EUR } from '../../src/lib/pricing';
+import { MASTER_MODELS_CATALOG, getUsdToEur } from '../../src/lib/pricing';
 import { assessRequest, messagesToText, paidProvidersFromEnv, PrivacyRefusalError, redactText, type PrivacyAssessment } from './policy';
 import { PROVIDER_RETENTION } from './policy';
 import type { AiQuota, PeekDecision, QuotaSource } from './quota';
@@ -147,7 +147,7 @@ export function priceEur(provider: ProviderId, model: string, usage: AiUsage): P
   if (!usage.measured) return { costEur: null, known: false };
   const usd =
     (usage.promptTokens / 1_000_000) * entry.pricing.promptPerM + (usage.completionTokens / 1_000_000) * entry.pricing.completionPerM;
-  return { costEur: Number((usd * USD_TO_EUR).toFixed(5)), known: true };
+  return { costEur: Number((usd * getUsdToEur()).toFixed(5)), known: true };
 }
 
 export interface FallbackRecord {

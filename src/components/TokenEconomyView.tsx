@@ -19,18 +19,25 @@ import {
 import { getCacheStats, clearCache } from '../lib/semanticCache';
 import { ExpenseRecord } from '../types';
 import { MASTER_MODELS_CATALOG } from '../lib/pricing';
+import { usePricingCatalog } from '../lib/usePricingCatalog';
+import { SubscriptionArbitrageCard } from './SubscriptionArbitrageCard';
 
 export interface TokenEconomyViewProps {
   expenses: ExpenseRecord[];
   onNavigateTab: (tab: string) => void;
   onOpenVault: () => void;
+  /** Compte connecté : les choix d'abonnements sont propres à chaque compte. */
+  uid?: string | null;
 }
 
 export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
   expenses,
   onNavigateTab,
   onOpenVault,
+  uid,
 }) => {
+  // Charge le catalogue dynamique (tarifs des modèles + taux) et rafraîchit le tableau ci-dessous.
+  usePricingCatalog(Boolean(uid));
   const [cacheStats, setCacheStats] = useState(getCacheStats());
   const [clearedToast, setClearedToast] = useState(false);
 
@@ -87,6 +94,9 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* ARBITRAGE ABONNEMENTS (tarifs dynamiques) */}
+      <SubscriptionArbitrageCard uid={uid} expenses={expenses} />
 
       {/* 4 KEY METRICS CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -251,7 +261,7 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
             Catalogue Unifié des Tarifs Réels (Par Million de Tokens)
           </h3>
           <span className="text-[11px] text-zinc-400 font-mono">
-            Source unique : src/lib/pricing.ts
+            Tarifs en USD · actualisés automatiquement chaque mois
           </span>
         </div>
 
@@ -273,10 +283,10 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
                   <td className="py-2.5 px-3 font-semibold text-white">{m.label}</td>
                   <td className="py-2.5 px-3 uppercase text-zinc-400">{m.provider}</td>
                   <td className="py-2.5 px-3 text-emerald-400">
-                    {m.pricing?.promptPerM ? `${m.pricing.promptPerM.toFixed(3)} €` : '0.00 € (Gratuit)'}
+                    {m.pricing?.promptPerM ? `${m.pricing.promptPerM.toFixed(3)} $` : '0.00 $ (Gratuit)'}
                   </td>
                   <td className="py-2.5 px-3 text-cyan-400">
-                    {m.pricing?.completionPerM ? `${m.pricing.completionPerM.toFixed(3)} €` : '0.00 € (Gratuit)'}
+                    {m.pricing?.completionPerM ? `${m.pricing.completionPerM.toFixed(3)} $` : '0.00 $ (Gratuit)'}
                   </td>
                   <td className="py-2.5 px-3 text-zinc-400">{m.contextWindow || 'N/A'}</td>
                   <td className="py-2.5 px-3">

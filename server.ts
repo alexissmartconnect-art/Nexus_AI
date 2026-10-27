@@ -116,6 +116,9 @@ import {
   safeFetchWithTimeout,
   fetchWithTimeout,
 } from './server/security/ssrf';
+import { PricingStore } from './server/pricing/store';
+import { createPricingRouter } from './server/routes/pricing';
+import { applyPricingCatalogToModels, getUsdToEur, MASTER_MODELS_CATALOG as PRICED_MODELS } from './src/lib/pricing';
 import { createPageReaderHandler, loadInspectUrl, fetchStylesheets, capSnippet } from './server/routes/pageReader';
 
 const app = express();
@@ -2601,6 +2604,14 @@ function cuesToVtt(cues: Array<{ startTime: string; endTime: string; text: strin
 // ==========================================
 app.post('/api/browser-operator/fetch-page', createPageReaderHandler());
 
+// Tarifs dynamiques (abonnements, modèles, taux USD→EUR) : cache .data/pricing, actualisation mensuelle automatique.
+const pricingStore = new PricingStore({
+  modelIds: () => PRICED_MODELS.filter((m) => m.pricing && m.pricing.promptPerM + m.pricing.completionPerM > 0).map((m) => m.id),
+  onCatalog: (catalog) => applyPricingCatalogToModels(catalog),
+});
+applyPricingCatalogToModels(pricingStore.get());
+app.use('/api/pricing', createPricingRouter(pricingStore, (req) => isServerAdminUser(req)));
+
 app.post('/api/audio/transcribe-srt', async (req, res) => {
   try {
     const {
@@ -3971,8 +3982,8 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
                 description: raw.description || `${raw.name} opéré par OpenRouter.`,
                 maxTokens: contextLength,
                 capabilities: caps,
-                inputCostEur: Math.round(promptPriceUsd * 0.92 * 100) / 100,
-                outputCostEur: Math.round(compPriceUsd * 0.92 * 100) / 100,
+                inputCostEur: Math.round(promptPriceUsd * getUsdToEur() * 100) / 100,
+                outputCostEur: Math.round(compPriceUsd * getUsdToEur() * 100) / 100,
                 speedScore: isFree ? 88 : 94,
                 qualityScore: lowerName.includes('claude-3.7') || lowerName.includes('gpt-4.5') || lowerName.includes('r1') ? 99 : 92,
                 isFreeTier: isFree,
@@ -7247,6 +7258,8 @@ async function startServer() {
     console.log(`[Cockpit Server] Live API WebSocket ready on ws://0.0.0.0:${PORT}/api/live`);
     console.log(`[Cockpit Server] Application accessible sur ${localUrl}`);
     openBrowser(localUrl);
+    // Rattrapage de l'actualisation mensuelle des tarifs (non bloquant) + vérification toutes les 6 h.
+    pricingStore.start();
   });
 }
 

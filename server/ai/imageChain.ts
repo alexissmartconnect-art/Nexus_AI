@@ -24,7 +24,7 @@ import { generateImage as cloudflareImage } from './adapters/cloudflare';
 import { CooldownStore, PaidBudgetGuard, cooldownPlan, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
 import { AiProviderError, type AiAdapterContext, type ProviderId } from './types';
 import { AGNES_IMAGE_PRIMARY, AGNES_IMAGE_SECONDARY } from '../../src/lib/modelDefaults';
-import { USD_TO_EUR } from '../../src/lib/pricing';
+import { getUsdToEur } from '../../src/lib/pricing';
 
 export const GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 export const AGNES_IMAGE_TERTIARY = 'agnes-image-2.5-flash';
@@ -282,7 +282,7 @@ export async function generateImageChain(input: ImageChainInput): Promise<ImageC
           const item = json?.data?.[0];
           if (item?.b64_json) image = `data:${item.media_type || 'image/png'};base64,${item.b64_json}`;
           const usd = Number(json?.usage?.cost);
-          costEur = Number.isFinite(usd) && usd > 0 ? usd * USD_TO_EUR : PAID_IMAGE_ESTIMATE_EUR;
+          costEur = Number.isFinite(usd) && usd > 0 ? usd * getUsdToEur() : PAID_IMAGE_ESTIMATE_EUR;
         } else {
           for (const p of json?.candidates?.[0]?.content?.parts ?? []) {
             const d = p?.inlineData ?? p?.inline_data;
