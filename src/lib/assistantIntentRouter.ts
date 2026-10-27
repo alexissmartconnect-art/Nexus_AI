@@ -229,20 +229,20 @@ export function analyzeAssistantIntent(rawPrompt: string): AssistantIntentResult
     };
   }
 
-  // 6. Manus Browser Operator & Deep Web Scraping
+  // 6. Lecteur de page (lecture d'une page web publique)
   const isBrowserQuery =
-    /\b(navigue sur|scrappe|scrape|recherche approfondie|extrais les donnees|agent navigateur|manus|fouille le web)\b/.test(norm);
+    /\b(navigue sur|lis la page|lire la page|scrappe|scrape|extrais les donnees|agent navigateur|manus)\b/.test(norm);
 
   if (isBrowserQuery) {
     return {
       targetTool: 'browser_operator',
       isDispatchable: true,
-      assistantSpokenPhrase: "J'active l'Agent Navigateur Manus pour explorer le web et extraire vos données.",
-      displayMessage: `🌐 **Activation de l'Agent Navigateur Manus**\n\nNavigation autonome, extraction de données et scraping structuré multi-pages en direct.`,
+      assistantSpokenPhrase: "J'ouvre le Lecteur de page pour lire une page web publique.",
+      displayMessage: `🌐 **Lecteur de page**\n\nColle l'adresse d'une page web publique : j'en extrais le texte et les liens.`,
       routeTab: 'browser_operator',
       openLivePreview: false,
       autoExecuteInChat: false,
-      actionBadge: '🌐 Agent Navigateur Manus',
+      actionBadge: '🌐 Lecteur de page',
     };
   }
 

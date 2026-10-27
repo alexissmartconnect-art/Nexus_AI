@@ -770,10 +770,10 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
             <button
               onClick={() => onNavigateTab('browser_operator')}
               className="flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 shadow-md shadow-cyan-500/10"
-              title="Ouvrir l'Opérateur de Navigateur Autonome (Manus Operator)"
+              title="Ouvrir le Lecteur de page"
             >
               <Globe className="h-4 w-4 text-cyan-400" />
-              <span>🌐 Opérateur Navigateur (Manus)</span>
+              <span>🌐 Lecteur de page</span>
               <span className="rounded bg-cyan-400 text-black px-1.5 py-0.2 text-[9px] font-black uppercase">Nouveau</span>
             </button>
           )}

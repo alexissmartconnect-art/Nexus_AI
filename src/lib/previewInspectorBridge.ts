@@ -321,6 +321,7 @@ export function generatePreviewInspectorBridgeScript(previewSessionId: string): 
 
   // Handle messages from Parent
   window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
 

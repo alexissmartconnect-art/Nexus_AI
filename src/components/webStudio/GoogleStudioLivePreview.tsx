@@ -41,6 +41,7 @@ import { instrumentProjectFilesForPreview } from '../../lib/previewSourceInstrum
 import { stripLocalAssetRefs } from './webStudioPreviewBuilder';
 import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
+import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim, isMessageFromFrame } from '../../lib/previewSandbox';
 
 interface GoogleStudioLivePreviewProps {
   files: WebProjectFile[];
@@ -221,6 +222,17 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
 <script>
   (function() {
     const knownHtmlPages = ${knownPages};
+
+    // 0. Snapshot : l'aperçu est sandboxé (origine opaque), le parent ne peut pas lire son DOM.
+    // Il demande donc un instantané sérialisé du DOM courant (rendu ensuite dans une copie inerte, sans script).
+    window.addEventListener('message', (event) => {
+      if (event.source !== window.parent) return;
+      const d = event.data;
+      if (!d || d.type !== 'STUDIO_REQUEST_SNAPSHOT') return;
+      try {
+        window.parent.postMessage({ type: 'STUDIO_SNAPSHOT_HTML', requestId: d.requestId, html: '<!DOCTYPE html>' + document.documentElement.outerHTML }, '*');
+      } catch (err) {}
+    });
 
     // 1. Console & Error Telemetry Dispatcher
     const sendLog = (type, args) => {
@@ -452,9 +464,9 @@ html, body {
     }
 
     if (mergedHtml.includes('<head>')) {
-      return mergedHtml.replace('<head>', `<head>${telemetryScript}`);
+      return withPreviewStorageShim(mergedHtml.replace('<head>', `<head>${telemetryScript}`));
     }
-    return `${telemetryScript}${mergedHtml}`;
+    return withPreviewStorageShim(`${telemetryScript}${mergedHtml}`);
   }, [files, currentPagePath, htmlFiles, instrumentedFiles]);
 
   // Keep iframe srcdoc synchronized in real-time whenever generatedHtml changes
@@ -467,6 +479,8 @@ html, body {
   // Listen to postMessages from iframe
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      // L'aperçu est sandboxé (origine opaque « null ») : on n'accepte que les messages de CETTE iframe.
+      if (!isMessageFromFrame(event, iframeRef.current)) return;
       if (event.data && typeof event.data === 'object') {
         const { type } = event.data;
 
@@ -785,7 +799,7 @@ html, body {
             srcDoc={generatedHtml}
             title="Google Studio Live Sandbox Preview"
             className="w-full h-full min-h-full border-0 bg-[#090b14]"
-            sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups"
+            sandbox={PREVIEW_SANDBOX_STUDIO}
           />
         </div>
 

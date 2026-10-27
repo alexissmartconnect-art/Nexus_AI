@@ -133,10 +133,10 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
     { id: 'agent_autonomous', label: 'Agent Smith Autonome', icon: BrainCircuit, badge: 'Agent' },
     {
       id: 'browser_operator',
-      label: 'Navigateur Autonome (Manus)',
+      label: 'Lecteur de page',
       icon: Globe,
-      badge: 'Manus',
-      description: 'Délégation automatique, formulaires & extraction via session locale',
+      badge: 'Lecture web',
+      description: 'Lit une page web publique : texte et liens',
     },
     { id: 'video_viral', label: 'Analyseur Vidéo Viral', icon: Flame, badge: 'Social' },
     { id: 'skills_academy', label: 'Académie des Compétences', icon: GraduationCap, badge: 'Savoirs' },
