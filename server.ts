@@ -6423,11 +6423,13 @@ print(f"Rendu terminé : {n_frames} frames générées en {width}x{height} à {f
         });
 
         if (runResult.code !== 0 || !fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+          logServerError('[python-render]', new Error(`${runResult.stderr}\n${runResult.stdout}`.slice(0, 2000)));
           return res.status(500).json({
             success: false,
             error: 'Échec de génération du fichier MP4 par Python + FFmpeg (processus en erreur ou fichier absent/vide).',
-            stdout: runResult.stdout,
-            stderr: runResult.stderr,
+            // Sortie du processus : uniquement dans le journal serveur (chemins temporaires, versions, traces).
+            stdout: '',
+            stderr: '',
           });
         }
 
@@ -6482,8 +6484,8 @@ print(f"Rendu terminé : {n_frames} frames générées en {width}x{height} à {f
           renderId,
           videoUrl: `/api/python/video/${renderId}`,
           downloadUrl: `/api/python/video/${renderId}/download`,
-          stdout: runResult.stdout.trim(),
-          stderr: runResult.stderr.trim(),
+          stdout: safeUpstreamMessage(runResult.stdout.trim(), ''),
+          stderr: safeUpstreamMessage(runResult.stderr.trim(), ''),
           ffprobe: {
             codec: ffprobeData?.streams?.[0]?.codec_name || 'h264',
             width: ffprobeData?.streams?.[0]?.width || (mode === 'preview' ? 480 : 960),
