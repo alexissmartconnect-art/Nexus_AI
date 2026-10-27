@@ -10,6 +10,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // ADMINISTRATEURS : les règles Firestore ne peuvent pas lire les variables d'environnement.
+    // Deux voies, à garder cohérentes avec ADMIN_EMAILS (server/middleware/auth.ts) :
+    //  1. les e-mails vérifiés listés ci-dessous (admins « historiques », identiques aux valeurs par défaut du serveur) ;
+    //  2. le custom claim Firebase `admin: true` (à poser avec le SDK Admin) pour tout administrateur ajouté via
+    //     ADMIN_EMAILS sur Hostinger : plus besoin de modifier ce fichier ni de le redéployer.
+    // Un admin ne lit JAMAIS apiKeys / conversations / notes / history / data d'un autre utilisateur (voir plus bas).
     function isAdmin() {
       return isSignedIn() && (
         // email_verified : un compte non vérifié ne peut pas se faire passer pour l'administrateur.
