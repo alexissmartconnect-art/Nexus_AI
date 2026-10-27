@@ -1,0 +1,355 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026-10-27",
+  "subscriptions": [
+    {
+      "id": "chatgpt_plus",
+      "label": "ChatGPT Plus",
+      "vendor": "OpenAI",
+      "amount": 20,
+      "currency": "USD",
+      "source": {
+        "url": "https://developers.openai.com/codex/pricing",
+        "label": "OpenAI — tarifs ChatGPT / Codex"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    },
+    {
+      "id": "chatgpt_pro",
+      "label": "ChatGPT Pro (à partir de)",
+      "vendor": "OpenAI",
+      "amount": 100,
+      "currency": "USD",
+      "source": {
+        "url": "https://developers.openai.com/codex/pricing",
+        "label": "OpenAI — tarifs ChatGPT / Codex"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    },
+    {
+      "id": "claude_pro",
+      "label": "Claude Pro",
+      "vendor": "Anthropic",
+      "amount": 20,
+      "currency": "USD",
+      "source": {
+        "url": "https://claude.com/pricing",
+        "label": "Anthropic — claude.com/pricing"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    },
+    {
+      "id": "claude_max",
+      "label": "Claude Max (à partir de)",
+      "vendor": "Anthropic",
+      "amount": 100,
+      "currency": "USD",
+      "source": {
+        "url": "https://claude.com/pricing",
+        "label": "Anthropic — claude.com/pricing"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    },
+    {
+      "id": "google_ai_plus",
+      "label": "Google AI Plus",
+      "vendor": "Google",
+      "amount": 4.99,
+      "currency": "EUR",
+      "source": {
+        "url": "https://gemini.google/subscriptions/",
+        "label": "Google — gemini.google/subscriptions"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    },
+    {
+      "id": "google_ai_pro",
+      "label": "Google AI Pro",
+      "vendor": "Google",
+      "amount": 21.99,
+      "currency": "EUR",
+      "source": {
+        "url": "https://gemini.google/subscriptions/",
+        "label": "Google — gemini.google/subscriptions"
+      },
+      "verifiedAt": "2026-10-27",
+      "verifiedBy": "auto",
+      "status": "verified"
+    }
+  ],
+  "models": [
+    {
+      "id": "gemini-3.5-flash",
+      "promptPerM": 1.5,
+      "completionPerM": 9,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "gemini/gemini-3.5-flash",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "promptPerM": 2,
+      "completionPerM": 12,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "gemini/gemini-3.1-pro-preview",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "promptPerM": 0.3,
+      "completionPerM": 2.5,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "gemini/gemini-3.5-flash-lite",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "mistral/mistral-large-latest",
+      "promptPerM": 0.5,
+      "completionPerM": 1.5,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "mistral/mistral-large-latest",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "mistral/codestral-latest",
+      "promptPerM": 0.3,
+      "completionPerM": 0.9,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "mistral/codestral-latest",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "mistral/ministral-8b-latest",
+      "promptPerM": 0.15,
+      "completionPerM": 0.15,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "mistral/ministral-8b-latest",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/anthropic/claude-sonnet-5.5",
+      "promptPerM": 2,
+      "completionPerM": 10,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "anthropic/claude-sonnet-5.5",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/openai/gpt-6.1-sol",
+      "promptPerM": 2,
+      "completionPerM": 10,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "openai/gpt-6.1-sol",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/anthropic/claude-sonnet-4.5",
+      "promptPerM": 3,
+      "completionPerM": 15,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "anthropic/claude-sonnet-4.5",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/openai/gpt-4o",
+      "promptPerM": 2.5,
+      "completionPerM": 10,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "openai/gpt-4o",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/openai/o3-mini",
+      "promptPerM": 1.1,
+      "completionPerM": 4.4,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "openai/o3-mini",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/deepseek/deepseek-chat",
+      "promptPerM": 0.2574,
+      "completionPerM": 1.0287,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "deepseek/deepseek-chat",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/deepseek/deepseek-v4.1-flash",
+      "promptPerM": 0.14,
+      "completionPerM": 0.42,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "deepseek/deepseek-v4.1-flash",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/deepseek/deepseek-v4-pro",
+      "promptPerM": 0.877134,
+      "completionPerM": 1.754268,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "deepseek/deepseek-v4-pro",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/moonshotai/kimi-k2.5",
+      "promptPerM": 0.5,
+      "completionPerM": 2.5,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "moonshotai/kimi-k2.5",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/moonshotai/kimi-k3",
+      "promptPerM": 0.189,
+      "completionPerM": 11.5,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "moonshotai/kimi-k3",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/qwen/qwen-2.5-coder-32b-instruct",
+      "promptPerM": 0.66,
+      "completionPerM": 1,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "qwen/qwen-2.5-coder-32b-instruct",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "groq/openai/gpt-oss-120b",
+      "promptPerM": 0.15,
+      "completionPerM": 0.6,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "groq/openai/gpt-oss-120b",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "groq/openai/gpt-oss-20b",
+      "promptPerM": 0.075,
+      "completionPerM": 0.3,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "groq/openai/gpt-oss-20b",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "promptPerM": 0.5,
+      "completionPerM": 3,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "gemini/gemini-3-flash-preview",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "openrouter/openai/gpt-4o-mini",
+      "promptPerM": 0.15,
+      "completionPerM": 0.6,
+      "source": {
+        "url": "https://openrouter.ai/api/v1/models",
+        "label": "OpenRouter — /api/v1/models"
+      },
+      "sourceKey": "openai/gpt-4o-mini",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "groq/qwen/qwen3.8-27b",
+      "promptPerM": 0.8,
+      "completionPerM": 4,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "groq/qwen/qwen3.8-27b",
+      "verifiedAt": "2026-10-27"
+    },
+    {
+      "id": "qwen3.8-flash",
+      "promptPerM": 0.15,
+      "completionPerM": 0.47,
+      "source": {
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+        "label": "litellm — model_prices_and_context_window.json"
+      },
+      "sourceKey": "dashscope/qwen3.8-flash",
+      "verifiedAt": "2026-10-27"
+    }
+  ],
+  "fx": {
+    "base": "USD",
+    "quote": "EUR",
+    "rate": 0.89686,
+    "date": "2026-10-27",
+    "source": {
+      "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+      "label": "Banque centrale européenne"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import type { AIProviderId, ApiKeyRecord } from '../types';
+import { getSubscriptionPrefsStorageKey, mergePrefs, sanitizePrefs, type SubscriptionPrefs } from './subscriptionArbitrage';
 import { getMcpServersStorageKey, getUserApiKeyStorageKey, getUserStorageKey } from './userStorageKeys';
 
 export const OFFICIAL_PROVIDER_IDS = [
@@ -58,6 +59,8 @@ export interface UserAccountSettings {
   toolFavorites?: unknown;
   toolLayout?: unknown;
   mcpServers?: unknown[];
+  /** Arbitrage abonnements : abonnements cochés et prix saisis à la main (par compte). */
+  subscriptionPrefs?: SubscriptionPrefs;
   updatedAt?: number;
 }
 
@@ -340,6 +343,11 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const favoritesRaw = localStorage.getItem('nexus_tools_favorites_v1');
     const layoutRaw = localStorage.getItem('nexus_tools_layout_v1');
     const mcpRaw = localStorage.getItem(getMcpServersStorageKey(uid));
+    // Le plus récent entre le choix local et celui déjà présent dans le cliché de réglages.
+    const subscriptionPrefsLocal = mergePrefs(
+      existing.subscriptionPrefs,
+      parseJsonSetting(localStorage.getItem(getSubscriptionPrefsStorageKey(uid)))
+    );
 
     let customPriorityOrder = existing.customPriorityOrder;
     if (priorityRaw) {
@@ -406,6 +414,7 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
       ...(favoritesParsed !== undefined ? { toolFavorites: favoritesParsed } : {}),
       ...(layoutParsed !== undefined ? { toolLayout: layoutParsed } : {}),
       ...(Array.isArray(mcpParsed) ? { mcpServers: mcpParsed } : {}),
+      ...(subscriptionPrefsLocal.updatedAt > 0 ? { subscriptionPrefs: subscriptionPrefsLocal } : {}),
       updatedAt: existing.updatedAt || Date.now(),
     };
   } catch {
@@ -545,6 +554,12 @@ export function applyAccountSettingsToRuntime(
     }
     if (Array.isArray(settings.mcpServers)) {
       localStorage.setItem(getMcpServersStorageKey(uid), JSON.stringify(settings.mcpServers));
+    }
+    if (settings.subscriptionPrefs !== undefined) {
+      const key = getSubscriptionPrefsStorageKey(uid);
+      const local = parseJsonSetting(localStorage.getItem(key));
+      const winner = mergePrefs(local, sanitizePrefs(settings.subscriptionPrefs));
+      if (winner.updatedAt > 0) localStorage.setItem(key, JSON.stringify(winner));
     }
     if (persistSnapshot) {
       const current = loadLocalAccountSettings(uid);

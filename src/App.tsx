@@ -41,6 +41,7 @@ import {
 import { NexusTopBar } from './components/NexusTopBar';
 import { NexusOrbHomeView } from './components/NexusOrbHomeView';
 import { TokenEconomyView } from './components/TokenEconomyView';
+import { loadPricingCatalog } from './lib/usePricingCatalog';
 import { CloudSessionDiagnosticModal } from './components/CloudSessionDiagnosticModal';
 import { LaptekLogoIcon } from './components/LaptekLogoIcon';
 import { getOrchestratorLeadModel, getStoredApiKeysFromStorage } from './lib/pricing';
@@ -923,6 +924,11 @@ export default function App() {
     };
   }, [currentUser]);
 
+  // Tarifs dynamiques (modèles + taux USD→EUR) : chargés dès la connexion pour que tous les coûts affichés soient à jour.
+  useEffect(() => {
+    if (currentUser?.uid) void loadPricingCatalog();
+  }, [currentUser?.uid]);
+
   const handleOpenLegal = (tab: LegalTabId = 'cgu') => {
     setLegalModalTab(tab);
     setIsLegalModalOpen(true);
@@ -1717,6 +1723,7 @@ export default function App() {
                 expenses={expenses}
                 onNavigateTab={handleNavigateTab}
                 onOpenVault={() => handleNavigateTab('api_vault')}
+                uid={currentUser?.uid}
               />
             )}
 
