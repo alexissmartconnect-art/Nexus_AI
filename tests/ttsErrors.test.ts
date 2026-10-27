@@ -68,7 +68,7 @@ describe('Live : fermeture de session décrite d\'après la vraie cause', () => 
   });
   it('le client utilise describeLiveClose et le serveur transmet code+motif', () => {
     assert.match(readFileSync('src/lib/liveApiClient.ts', 'utf8'), /describeLiveClose\(\{ code: data\.code/);
-    assert.match(readFileSync('server.ts', 'utf8'), /type: 'session_closed', code:/);
+    assert.match(readFileSync('server/live/gateway.ts', 'utf8'), /type: 'session_closed', code:/);
   });
 });
 

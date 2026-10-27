@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'http';
-import { WebSocketServer, WebSocket } from 'ws';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -9,7 +8,7 @@ import os from 'os';
 import net from 'net';
 import { spawn, execFile, execSync } from 'child_process';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
+import { GoogleGenAI, Modality } from '@google/genai';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { simpleParser } from 'mailparser';
@@ -46,6 +45,7 @@ import { resolveRequestAccountKeys, resolveRequestAccountContext } from './serve
 import { resolveImageKeys } from './server/ai/imageKeys';
 import { mapGeminiApiModel } from './server/config/geminiCatalog';
 import { sanitizeLiveVoice, LIVE_SPEECH_LANGUAGE } from './src/lib/liveVoice';
+import { attachLiveGateway } from './server/live/gateway';
 import { apiNotFoundHandler, globalErrorHandler, installProcessHandlers } from './server/runtime/errorHandling';
 import { buildCreditsStatus } from './server/credits/status';
 import { isTikTokUrl as isTikTokVideoUrl, isYouTubeVideoUrl } from './server/security/videoUrl';
@@ -7034,175 +7034,33 @@ app.post('/api/proton/calendar/create-ics', (req, res) => {
   }
 });
 
-// Live API WebSocket Gateway for real-time voice streaming with gemini-3.8-live
+// Live API WebSocket Gateway (voix temps réel) : identité Firebase vérifiée obligatoire, limites de débit/taille.
+// Toute la logique vit dans server/live/gateway.ts (testée avec de vraies connexions WebSocket).
 function setupLiveApiWebSocket(server: http.Server) {
-  const wss = new WebSocketServer({ noServer: true });
-
-  server.on('upgrade', (request, socket, head) => {
-    try {
-      const pathname = request.url ? new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname : '';
-      if (pathname === '/api/live' || pathname === '/live') {
-        if (!isRequestOriginAllowed(request.headers.origin, request.headers.host)) {
-          socket.destroy();
-          return;
-        }
-        wss.handleUpgrade(request, socket, head, (ws) => {
-          wss.emit('connection', ws, request);
-        });
-      }
-    } catch {
-      socket.destroy();
-    }
-  });
-
-  wss.on('connection', (clientWs: WebSocket) => {
-    let session: any = null;
-    let isSessionActive = false;
-
-    const cleanupSession = () => {
-      isSessionActive = false;
-      if (session) {
-        try {
-          session.close?.();
-        } catch {}
-        session = null;
-      }
-    };
-
-    clientWs.on('message', async (rawData: Buffer | string) => {
-      try {
-        const msg = JSON.parse(rawData.toString());
-
-        // 1. Initialiser la session Live API (gemini-3.8-live / gemini-3.8-live-extended-thinking)
-        if (msg.type === 'init' || msg.action === 'init') {
-          const {
-            model = 'gemini-3.8-live',
-            voiceName = 'Zephyr',
-            systemInstruction = "Tu es l'assistant vocal Nexus IA, réactif, ultra-fluide, concis et empathique.",
-            apiKey,
-          } = msg;
-
-          let effectiveKey = isValidGeminiApiKey(apiKey) ? apiKey.trim() : '';
-          if (!effectiveKey && ALLOW_SERVER_KEY_FALLBACK && isValidGeminiApiKey(process.env.GEMINI_API_KEY)) {
-            const claims = typeof msg.idToken === 'string' ? await verifyFirebaseIdToken(msg.idToken) : null;
-            if (isAdminClaims(claims)) effectiveKey = process.env.GEMINI_API_KEY!.trim();
-          }
-
-          if (!effectiveKey) {
-            clientWs.send(JSON.stringify({ type: 'error', error: 'Clé API Gemini requise pour la session Live API.' }));
-            return;
-          }
-
-          const ai = new GoogleGenAI({ apiKey: effectiveKey });
-          const targetModel = model === 'gemini-3.8-live-extended-thinking' ? 'gemini-3.8-live-extended-thinking' : 'gemini-3.8-live';
-
-          try {
-            cleanupSession();
-            session = await ai.live.connect({
-              model: targetModel,
-              config: {
-                responseModalities: [Modality.AUDIO],
-                speechConfig: {
-                  languageCode: LIVE_SPEECH_LANGUAGE,
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: sanitizeLiveVoice(voiceName) },
-                  },
-                },
-                systemInstruction: systemInstruction,
-                outputAudioTranscription: {},
-                inputAudioTranscription: {},
-              },
-              callbacks: {
-                onmessage: (liveMsg: LiveServerMessage) => {
-                  if (clientWs.readyState !== WebSocket.OPEN) return;
-
-                  // Model audio chunk (PCM 24kHz)
-                  // TOUTES les parties audio du message sont relayées (avant : seulement parts[0] → morceaux de
-                  // phrase perdus = trous et claquements à chaque raccord).
-                  for (const part of liveMsg.serverContent?.modelTurn?.parts ?? []) {
-                    const mime = String(part?.inlineData?.mimeType ?? 'audio/pcm');
-                    if (part?.inlineData?.data && mime.startsWith('audio/')) {
-                      clientWs.send(JSON.stringify({ type: 'audio', audio: part.inlineData.data }));
-                    }
-                  }
-
-                  // Interruption notice
-                  if (liveMsg.serverContent?.interrupted) {
-                    clientWs.send(JSON.stringify({ type: 'interrupted', interrupted: true }));
-                  }
-
-                  // Output transcription (what the model said)
-                  const outputText = (liveMsg.serverContent as any)?.outputAudioTranscription?.text;
-                  if (outputText) {
-                    clientWs.send(JSON.stringify({ type: 'model_transcript', text: outputText }));
-                  }
-
-                  // Input transcription (what the user said)
-                  const inputText = (liveMsg.serverContent as any)?.inputAudioTranscription?.text;
-                  if (inputText) {
-                    clientWs.send(JSON.stringify({ type: 'user_transcript', text: inputText }));
-                  }
-
-                  // Turn completed
-                  if (liveMsg.serverContent?.turnComplete) {
-                    clientWs.send(JSON.stringify({ type: 'turn_complete', turnComplete: true }));
-                  }
-                },
-                onerror: (err: any) => {
-                  console.error('[Gemini Live Session error]:', err?.message || err);
-                  if (clientWs.readyState === WebSocket.OPEN) {
-                    clientWs.send(JSON.stringify({ type: 'error', error: err?.message || 'Erreur de communication Live API' }));
-                  }
-                },
-                onclose: (closeEvt: any) => {
-                  isSessionActive = false;
-                  if (clientWs.readyState === WebSocket.OPEN) {
-                    clientWs.send(JSON.stringify({ type: 'session_closed', code: closeEvt?.code ?? null, reason: String(closeEvt?.reason ?? '').slice(0, 300) }));
-                  }
-                },
-              },
-            });
-
-            isSessionActive = true;
-            clientWs.send(JSON.stringify({ type: 'ready', model: targetModel, voiceName }));
-          } catch (err: any) {
-            console.error('[Live API connect failed]:', err);
-            clientWs.send(JSON.stringify({ type: 'error', error: err?.message || 'Échec d\'initialisation de la session Live API' }));
-          }
-          return;
-        }
-
-        // 2. Real-time microphone audio input chunk
-        if (msg.audio && isSessionActive && session) {
-          session.sendRealtimeInput({
-            audio: {
-              data: msg.audio,
-              mimeType: msg.mimeType || 'audio/pcm;rate=16000',
-            },
-          });
-          return;
-        }
-
-        // 3. User text input
-        if (msg.text && isSessionActive && session) {
-          session.sendClientContent({
-            turns: [{ role: 'user', parts: [{ text: msg.text }] }],
-            turnComplete: true,
-          });
-          return;
-        }
-      } catch (e: any) {
-        console.warn('[Live API WS payload error]:', e?.message || e);
-      }
-    });
-
-    clientWs.on('close', () => {
-      cleanupSession();
-    });
-
-    clientWs.on('error', () => {
-      cleanupSession();
-    });
+  attachLiveGateway(server, {
+    isOriginAllowed: isRequestOriginAllowed,
+    verifyToken: (token) => verifyFirebaseIdToken(token),
+    isAdmin: (claims) => isAdminClaims(claims),
+    isValidApiKey: isValidGeminiApiKey,
+    serverKey: () => (ALLOW_SERVER_KEY_FALLBACK && isValidGeminiApiKey(process.env.GEMINI_API_KEY) ? process.env.GEMINI_API_KEY!.trim() : ''),
+    sanitizeVoice: sanitizeLiveVoice,
+    connectLive: async ({ apiKey, model, voiceName, systemInstruction, callbacks }) => {
+      const ai = new GoogleGenAI({ apiKey });
+      return ai.live.connect({
+        model,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            languageCode: LIVE_SPEECH_LANGUAGE,
+            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+          },
+          systemInstruction,
+          outputAudioTranscription: {},
+          inputAudioTranscription: {},
+        },
+        callbacks: callbacks as any,
+      }) as any;
+    },
   });
 }
 
