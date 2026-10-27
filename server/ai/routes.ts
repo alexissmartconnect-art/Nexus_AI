@@ -219,6 +219,10 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     apiKeys,
     subject: '',
     stream: body.stream === true,
+    // Garde-fou de coût : tout palier payant exige une estimation + un jeton de confirmation à usage unique
+    // (aussi avec une clé personnelle). Le jeton ne s'obtient qu'après l'alerte 402 PAID_CONFIRMATION_REQUIRED.
+    requirePaidConfirmation: true,
+    paidConfirmToken: typeof body.paidConfirmToken === 'string' && body.paidConfirmToken.trim() ? body.paidConfirmToken.trim().slice(0, 120) : undefined,
   };
 }
 
@@ -270,7 +274,7 @@ function sendError(res: Response, err: unknown): void {
     return;
   }
   if (err instanceof AiOrchestratorError) {
-    res.status(err.status).json({ error: err.message, code: err.code, fallbacks: err.fallbacks });
+    res.status(err.status).json({ error: err.message, code: err.code, fallbacks: err.fallbacks, ...(err.paid ? { paid: err.paid } : {}) });
     return;
   }
   if (err instanceof AiProviderError) {
@@ -332,7 +336,7 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
     }
     if (wantsSse) {
       const message = err instanceof Error ? err.message : 'Erreur interne.';
-      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks } : {};
+      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks, ...(err.paid ? { paid: err.paid } : {}) } : {};
       res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
       res.end();
       return;
@@ -391,7 +395,7 @@ export function legacyStream(provider: ProviderId | null) {
       res.end();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur interne.';
-      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks } : {};
+      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks, ...(err.paid ? { paid: err.paid } : {}) } : {};
       res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
       res.end();
     }

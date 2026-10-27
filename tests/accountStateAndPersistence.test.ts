@@ -1,4 +1,5 @@
 import { describe, it, beforeEach } from 'node:test';
+import { sharedCostGuard } from '../server/cost/costGuard';
 import assert from 'node:assert/strict';
 import express from 'express';
 import type { Server } from 'node:http';
@@ -56,6 +57,25 @@ async function withServer(
   } finally {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
+}
+
+/**
+ * Garde-fou de coût : un palier PAYANT (même avec une clé personnelle) exige un plafond > 0 puis une confirmation à usage
+ * unique. Ces tests vérifient la plomberie des clés, pas la facturation : on joue donc le parcours « Continuer » complet.
+ */
+async function postRunConfirmed(base: string, headers: Record<string, string>, body: Record<string, unknown>, subject: string): Promise<Response> {
+  await sharedCostGuard().setCaps(subject, { perGenerationEur: 1, perDayEur: 5 });
+  const send = (extra: Record<string, unknown> = {}) => fetch(`${base}/api/ai/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ ...body, ...extra }),
+  });
+  const first = await send();
+  if (first.status !== 402) return first;
+  const payload: any = await first.json();
+  assert.equal(payload.code, 'PAID_CONFIRMATION_REQUIRED');
+  assert.ok(payload.paid?.confirmToken, 'le 402 doit fournir le jeton de confirmation');
+  return send({ paidConfirmToken: payload.paid.confirmToken });
 }
 
 describe('Persistance des clés API et paramètres par compte utilisateur', () => {
@@ -261,18 +281,11 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
 
       // 3. Appeler /api/ai/run SANS repasser apiKeys dans le body et SANS .env serveur :
       // le coffre serveur du compte injecte automatiquement la clé DeepSeek de l'utilisateur !
-      const runRes = await fetch(`${base}/api/ai/run`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-uid': uid,
-        },
-        body: JSON.stringify({
-          provider: 'deepseek',
-          model: 'deepseek-chat',
-          messages: [{ role: 'user', content: 'Bonjour DeepSeek' }],
-        }),
-      });
+      const runRes = await postRunConfirmed(base, { 'x-user-uid': uid }, {
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+        messages: [{ role: 'user', content: 'Bonjour DeepSeek' }],
+      }, `uid:${uid}`);
       assert.equal(runRes.status, 200);
       const runBody = await runRes.json();
       assert.equal(runBody.provider, 'deepseek');
@@ -352,15 +365,11 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
 
     await withServer(app, async (base) => {
       for (const prov of ['anthropic', 'openai', 'qwen', 'agnes'] as const) {
-        const res = await fetch(`${base}/api/ai/run`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: prov,
-            messages: [{ role: 'user', content: `Test ${prov}` }],
-            apiKeys: { [prov]: `key-for-${prov}-123456789` },
-          }),
-        });
+        const res = await postRunConfirmed(base, { 'x-user-uid': `uid-providers-${prov}` }, {
+          provider: prov,
+          messages: [{ role: 'user', content: `Test ${prov}` }],
+          apiKeys: { [prov]: `key-for-${prov}-123456789` },
+        }, `uid:uid-providers-${prov}`);
         assert.equal(res.status, 200, `Attendu 200 pour ${prov}`);
         const body = await res.json();
         assert.equal(body.provider, prov);

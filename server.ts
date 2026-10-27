@@ -29,6 +29,8 @@ import { isProductionMode } from './server/runtime/mode';
 import { createApiRateLimiter } from './server/middleware/rateLimit';
 import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
+import { registerCostRoutes, authorizeOrRespond, costSummary } from './server/cost/routes';
+import { sharedCostGuard } from './server/cost/costGuard';
 import { runOrchestrated, AiOrchestratorError } from './server/ai/orchestrator';
 import { transcribeWithWhisperCompatible } from './server/ai/whisper';
 import { transcribeAudioWithFallbacks } from './server/ai/transcription';
@@ -213,6 +215,7 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Route IA unique (POST /api/ai/run) + alias @deprecated — voir server/ai/routes.ts
 const aiDeps = registerAiRoutes(app);
 registerMediaRoutes(app, aiDeps);
+registerCostRoutes(app, aiDeps);
 registerAgentRoutes(app, aiDeps);
 
 // Validation helper for Gemini API key
@@ -5088,6 +5091,8 @@ app.post('/api/media/generate-image', async (req, res) => {
 
 // Universal Video Generation API for Chat Orchestrator & Studios
 app.post('/api/media/generate-video', async (req, res) => {
+  // Garde-fou de coût : réservation libérée si l'appel fournisseur n'aboutit pas.
+  let releaseCost: (() => Promise<void>) | null = null;
   try {
     const {
       prompt,
@@ -5119,6 +5124,9 @@ app.post('/api/media/generate-video', async (req, res) => {
 
       const mmBase = await minimaxBaseFor(req);
       const durNum = duration === '6s' ? 6 : duration === '10s' ? 6 : 5;
+      const mmGrant = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: 'minimax:video-01', seconds: 6 }, req.body?.costConfirmToken);
+      if (!mmGrant) return;
+      releaseCost = () => sharedCostGuard().release(mmGrant.subject, mmGrant.auth);
       const createPayload = {
         model: 'video-01',
         prompt: cleanPrompt,
@@ -5154,6 +5162,7 @@ app.post('/api/media/generate-video', async (req, res) => {
       }
 
       if (!mmTaskRes || !mmTaskRes.ok) {
+        await releaseCost?.().catch(() => undefined);
         return res.status(502).json({
           ok: false,
           error: `Échec du serveur MiniMax : ${lastErrorText || 'Impossible de contacter l\'API de génération vidéo'}`,
@@ -5164,6 +5173,7 @@ app.post('/api/media/generate-video', async (req, res) => {
       const taskId = taskData?.task_id;
 
       if (!taskId) {
+        await releaseCost?.().catch(() => undefined);
         return res.status(500).json({
           ok: false,
           error: taskData?.base_resp?.status_msg || 'Identifiant de tâche vidéo introuvable dans la réponse MiniMax.',
@@ -5181,6 +5191,7 @@ app.post('/api/media/generate-video', async (req, res) => {
         duration: `${durNum}s`,
         aspectRatio,
         seed,
+        cost: costSummary(mmGrant.auth),
         creditInfo: '🎁 Clé MiniMax active (Rendu vidéo réel en cours)',
       });
     }
@@ -5203,12 +5214,25 @@ app.post('/api/media/generate-video', async (req, res) => {
         const secondsNum = parseInt(String(req.body.seconds || (duration === '10s' ? 10 : 5)), 10);
         const validSeconds = Math.min(12, Math.max(4, isNaN(secondsNum) ? 5 : secondsNum));
 
+        // GRATUIT PAR DÉFAUT : sans modèle explicite on utilise le Flash (gratuit, 720P). Un modèle payant exige
+        // un jeton de confirmation (devis → « Continuer ») et un plafond > 0 : aucune dépense silencieuse.
+        const rawAgnesModel = typeof req.body.model === 'string' ? req.body.model.trim() : '';
+        const agnesModel = rawAgnesModel || 'agnes-video-2.5-flash';
+        if (!/^agnes-[a-z0-9.-]{2,60}$/.test(agnesModel)) {
+          return res.status(400).json({ ok: false, error: 'Modèle Agnes invalide.', code: 'UNKNOWN_MODEL' });
+        }
+        const agnesIsFlash = /-flash$/.test(agnesModel);
+        const agnesSize = agnesIsFlash ? '720P' : String(req.body.size || '720P').toUpperCase();
+        const agnesGrant = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: `agnes:${agnesModel}`, seconds: validSeconds, resolution: agnesSize.toLowerCase() }, req.body?.costConfirmToken);
+        if (!agnesGrant) return;
+        releaseCost = () => sharedCostGuard().release(agnesGrant.subject, agnesGrant.auth);
+
         const agnesVideoPayload: Record<string, any> = {
-          model: req.body.model || 'agnes-video-2.5',
+          model: agnesModel,
           prompt: cleanPrompt,
           mode,
           seconds: String(validSeconds),
-          size: req.body.size || '720P',
+          size: agnesSize,
           aspect_ratio: aspectRatio === '9:16' ? '9:16' : aspectRatio === '1:1' ? '1:1' : aspectRatio === '4:3' ? '4:3' : aspectRatio === '3:4' ? '3:4' : aspectRatio === '21:9' ? '21:9' : '16:9',
           n: 1,
         };
@@ -5246,7 +5270,8 @@ app.post('/api/media/generate-video', async (req, res) => {
             status: directUrl ? 'completed' : 'processing',
             prompt: cleanPrompt,
             engine: 'agnes-video',
-            model: 'Agnes Video 2.5',
+            model: agnesModel,
+            cost: costSummary(agnesGrant.auth),
             mode,
             seconds: String(validSeconds),
             size: agnesVideoPayload.size,
@@ -5256,13 +5281,16 @@ app.post('/api/media/generate-video', async (req, res) => {
           });
         }
 
-        const errMsg = vData?.message || vData?.error?.message || `Erreur Agnes Video (${resp.status})`;
+        await releaseCost?.().catch(() => undefined);
+        const errMsg = vData?.message || vData?.error?.message || vData?.code || `Erreur Agnes Video (${resp.status})`;
         return res.status(resp.status || 500).json({
           ok: false,
-          error: `Échec génération Agnes Video : ${errMsg}`,
+          error: `Échec génération Agnes Video : ${errMsg}. Rien n'a été facturé.`,
+          code: typeof vData?.code === 'string' ? vData.code : undefined,
           raw: vData,
         });
       } catch (err: any) {
+        await releaseCost?.().catch(() => undefined);
         return res.status(500).json({
           ok: false,
           error: `Erreur Agnes Video : ${err?.message || 'Serveur vidéo indisponible'}`,
@@ -5283,6 +5311,7 @@ app.post('/api/media/generate-video', async (req, res) => {
       error: `Le moteur "${engine}" n'est pas configuré. Veuillez utiliser "MiniMax Video-01" avec votre clé API MiniMax (https://platform.minimax.io/console/access).`,
     });
   } catch (err: unknown) {
+    await releaseCost?.().catch(() => undefined);
     const msg = err instanceof Error ? err.message : 'Erreur de génération vidéo';
     console.error('[API /api/media/generate-video error]:', msg);
     res.status(500).json({ ok: false, error: msg });
@@ -5305,7 +5334,10 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });
     }
 
-    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
+    // Le suivi doit interroger le MÊME modèle que la création (flash gratuit ou 2.5 payant) ; anciennes tâches : 2.5.
+    const modelParam = String((req.query?.model as string) || req.body?.model || '').trim();
+    const statusModel = /^agnes-[a-z0-9.-]{2,60}$/.test(modelParam) ? modelParam : 'agnes-video-2.5';
+    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=${encodeURIComponent(statusModel)}`;
     const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
@@ -5344,10 +5376,12 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
 
 // Explicit video creation aliases for Asset Factory & Omni Production Studio
 app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => {
+  let releaseCost: (() => Promise<void>) | null = null;
   try {
     const {
       prompt,
-      model = 'agnes-video-2.5',
+      // GRATUIT PAR DÉFAUT (le défaut historique agnes-video-2.5 est payant). Payant = jeton de confirmation + plafond.
+      model = 'agnes-video-2.5-flash',
       duration = 5,
       resolution = '720P',
       size = '720P',
@@ -5361,6 +5395,9 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       return res.status(400).json({ ok: false, error: 'Le prompt est obligatoire pour créer une tâche vidéo.' });
     }
 
+    if (typeof model !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,60}$/i.test(model)) {
+      return res.status(400).json({ ok: false, error: 'Modèle vidéo invalide.', code: 'UNKNOWN_MODEL' });
+    }
     const isAgnes = model.includes('agnes') || !model.includes('minimax');
     if (isAgnes) {
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
@@ -5376,13 +5413,18 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
 
       const mode = first_frame || last_frame ? 'keyframe' : 'text';
       const validSeconds = Math.min(12, Math.max(4, Number(duration) || 5));
+      const agnesModel = model.includes('agnes') ? model : 'agnes-video-2.5-flash';
+      const taskSize = /-flash$/.test(agnesModel) ? '720P' : String(size || resolution || '720P').toUpperCase();
+      const taskGrant = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: `agnes:${agnesModel}`, seconds: validSeconds, resolution: taskSize.toLowerCase() }, req.body?.costConfirmToken);
+      if (!taskGrant) return;
+      releaseCost = () => sharedCostGuard().release(taskGrant.subject, taskGrant.auth);
 
       const agnesVideoPayload: Record<string, any> = {
-        model: 'agnes-video-2.5',
+        model: agnesModel,
         prompt: prompt.trim(),
         mode,
         seconds: String(validSeconds),
-        size: size || resolution || '720P',
+        size: taskSize,
         aspect_ratio: aspect_ratio === '9:16' ? '9:16' : aspect_ratio === '1:1' ? '1:1' : '16:9',
         n: 1,
       };
@@ -5413,11 +5455,13 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
           videoId,
           status: directUrl ? 'completed' : 'processing',
           videoUrl: directUrl || '',
-          model: 'Agnes Video 2.5',
-          creditInfo: '🌟 Agnes Video 2.5 Active',
+          model: agnesModel,
+          cost: costSummary(taskGrant.auth),
+          creditInfo: '🌟 Agnes Video Active',
         });
       }
 
+      await releaseCost?.().catch(() => undefined);
       const errMsg = vData?.message || vData?.error?.message || `Erreur HTTP Agnes Video (${resp.status})`;
       return res.status(resp.status || 500).json({
         ok: false,
@@ -5439,6 +5483,10 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
       });
     }
 
+    const mmGrant2 = await authorizeOrRespond(req, res, sharedCostGuard(), { modelId: 'minimax:video-01', seconds: 6 }, req.body?.costConfirmToken);
+    if (!mmGrant2) return;
+    releaseCost = () => sharedCostGuard().release(mmGrant2.subject, mmGrant2.auth);
+
     const resp = await fetchT(`${mmBase}/v1/video_generation`, {
       method: 'POST',
       headers: {
@@ -5458,14 +5506,17 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
         videoId: taskId,
         status: 'processing',
         model: 'MiniMax Video-01',
+        cost: costSummary(mmGrant2.auth),
       });
     }
 
+    await releaseCost?.().catch(() => undefined);
     return res.status(500).json({
       ok: false,
       error: taskData?.base_resp?.status_msg || 'Échec création de la tâche vidéo MiniMax',
     });
   } catch (err: any) {
+    await releaseCost?.().catch(() => undefined);
     return res.status(500).json({
       ok: false,
       error: `Erreur serveur vidéo : ${err?.message || 'Indisponible'}`,
@@ -5490,7 +5541,10 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });
     }
 
-    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=agnes-video-2.5`;
+    // Le suivi doit interroger le MÊME modèle que la création (flash gratuit ou 2.5 payant) ; anciennes tâches : 2.5.
+    const modelParam = String((req.query?.model as string) || req.body?.model || '').trim();
+    const statusModel = /^agnes-[a-z0-9.-]{2,60}$/.test(modelParam) ? modelParam : 'agnes-video-2.5';
+    const agnesUrl = `${providerOrigin('agnes')}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=${encodeURIComponent(statusModel)}`;
     const resp = await fetchT(agnesUrl, {
       method: 'GET',
       headers: {
