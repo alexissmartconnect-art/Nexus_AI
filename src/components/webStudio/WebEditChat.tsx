@@ -63,7 +63,7 @@ export const WebEditChat: React.FC<Props> = (p) => {
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col rounded-2xl border border-white/10 bg-[#0d101c]">
+    <div className="flex min-h-0 w-full flex-1 flex-col rounded-2xl border border-white/10 bg-[#0d101c]">
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
         <span className="text-xs font-semibold text-zinc-300">Modifier mon site</span>
         <button onClick={() => setShowOptions((v) => !v)} className={BTN_ICON} aria-label="Options" aria-expanded={showOptions} title="Options (modèle, façon de travailler)">
