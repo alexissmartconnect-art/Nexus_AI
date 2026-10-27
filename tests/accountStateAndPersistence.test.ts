@@ -275,7 +275,9 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       const getBody = await getRes.json();
       assert.equal(getBody.ok, true);
       const savedDeepseek = getBody.state.apiKeys.find((k: any) => k.provider === 'deepseek');
-      assert.equal(savedDeepseek?.key, 'sk-personal-deepseek-account-key-999');
+      assert.equal(savedDeepseek?.key, '', 'le GET ne renvoie jamais la clé en clair');
+      assert.equal(savedDeepseek?.hasKey, true);
+      assert.doesNotMatch(JSON.stringify(getBody), /sk-personal-deepseek-account-key-999/);
       assert.equal(getBody.state.settings.orchestratorLead, 'deepseek-chat');
       assert.equal(getBody.state.settings.dailyBudgetEur, 15);
 

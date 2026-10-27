@@ -251,6 +251,13 @@ export interface ApiKeyRecord {
   notes?: string;
   date: string;
   baseUrl?: string;
+  /**
+   * Renseignés par le serveur quand il renvoie une clé MASQUÉE (`key` vide) : une clé existe côté coffre.
+   * Renvoyés tels quels au serveur, ils signifient « ne touche pas à cette clé ». Jamais enregistrés.
+   */
+  hasKey?: boolean;
+  keyHint?: string;
+  masked?: boolean;
 }
 
 export interface Profile {

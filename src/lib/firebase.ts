@@ -34,6 +34,7 @@ import {
   loadLocalAccountSettings,
   normalizeAndMergeApiKeys,
   saveLocalAccountSettings,
+  stripKeyMaskMeta,
   syncAccountStateToServer,
   type UserAccountSettings,
 } from './accountState';
@@ -490,7 +491,8 @@ export const saveUserApiKeysToCloud = async (
   });
 
   try {
-    const cleanKeys = sanitizeForFirestore(apiKeys || []);
+    // Métadonnées « clé masquée par le serveur » : propres au coffre serveur, jamais écrites dans Firestore.
+    const cleanKeys = sanitizeForFirestore((apiKeys || []).map((k: any) => (k && typeof k === 'object' ? stripKeyMaskMeta(k) : k)));
     const timestamp = new Date().toISOString();
 
     // 1. Sauvegarde dans la collection dédiée /users/{userId}/apiKeys/vault
