@@ -42,6 +42,7 @@ import {
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret } from './server/account/store';
+import { safeErrorMessage, safeUpstreamMessage, logServerError } from './server/security/publicError';
 import {
   IMAGE_PROXY_PATH,
   createImageProxyHandler,
@@ -334,7 +335,8 @@ app.get('/api/health/system', (req, res) => {
       },
     });
   } catch (err: any) {
-    res.status(500).json({ status: 'error', error: err?.message || 'Erreur interne de télémétrie' });
+    logServerError('[telemetry]', err);
+    res.status(500).json({ status: 'error', error: safeErrorMessage(err, 'Erreur interne de télémétrie.') });
   }
 });
 
@@ -376,7 +378,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || 'Clé API Invalide (Google n\'a pas autorisé cette clé)';
+        const msg = safeUpstreamMessage(errData?.error?.message, 'Clé API Invalide (Google n\'a pas autorisé cette clé)');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -423,7 +425,7 @@ app.post('/api/health/provider', async (req, res) => {
 
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const rawMsg = errData?.error?.message || 'API key is invalid.';
+        const rawMsg = safeUpstreamMessage(errData?.error?.message, 'API key is invalid.');
         const keyPrefix = cleanKey.length > 8 ? `${cleanKey.slice(0, 8)}... (${cleanKey.length} car.)` : 'clé trop courte';
         
         const msg = isServerKey
@@ -516,7 +518,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        let msg = errData?.error?.message || errData?.message || 'Clé API DashScope / Qwen invalide ou non autorisée';
+        let msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API DashScope / Qwen invalide ou non autorisée');
         // 401 uniquement : clé d'une autre région → on le dit et on donne le bon lien. Un 403 de quota gratuit n'est PAS un souci de région.
         if (resp.status === 401) {
           const detected = await detectKeyRegion({ provider: 'qwen', apiKey: key, current: qwenTarget.regionId as any, fetchImpl: fetch }).catch(() => null);
@@ -567,7 +569,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API DeepSeek invalide ou non autorisée';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API DeepSeek invalide ou non autorisée');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -617,7 +619,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API Agnes AI invalide ou non autorisée';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API Agnes AI invalide ou non autorisée');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -666,7 +668,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API Anthropic invalide ou non autorisée';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API Anthropic invalide ou non autorisée');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -712,7 +714,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API OpenAI invalide ou quota épuisé';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API OpenAI invalide ou quota épuisé');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -758,7 +760,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API Groq invalide ou révoquée';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API Groq invalide ou révoquée');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -804,7 +806,7 @@ app.post('/api/health/provider', async (req, res) => {
       }
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({}));
-        const msg = errData?.error?.message || errData?.message || 'Clé API Mistral invalide';
+        const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, 'Clé API Mistral invalide');
         return res.json({ ok: false, error: msg, latency });
       }
 
@@ -881,7 +883,8 @@ app.post('/api/health/provider', async (req, res) => {
 
     return res.json({ ok: true, provider, timestamp: Date.now() });
   } catch (err: any) {
-    return res.status(500).json({ ok: false, error: err.message });
+    logServerError('[api]', err);
+    return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur interne du serveur.') });
   }
 });
 
@@ -933,7 +936,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
 
       if (!response.ok) {
         const errJson = await response.json().catch(() => ({}));
-        res.write(`data: ${JSON.stringify({ error: errJson.error?.message || 'Anthropic API error', done: true })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: safeUpstreamMessage(errJson.error?.message, 'Anthropic API error'), done: true })}\n\n`);
         return res.end();
       }
 
@@ -988,7 +991,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
 
     if (!response.ok) {
       const errJson = await response.json().catch(() => ({}));
-      res.write(`data: ${JSON.stringify({ error: errJson.error?.message || 'Anthropic HTTP error', done: true })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: safeUpstreamMessage(errJson.error?.message, 'Anthropic HTTP error'), done: true })}\n\n`);
       return res.end();
     }
 
@@ -1027,7 +1030,8 @@ app.post('/api/stream/anthropic', async (req, res) => {
     res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'anthropic', model })}\n\n`);
     res.end();
   } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'Anthropic stream error', done: true })}\n\n`);
+    logServerError('[anthropic-stream]', err);
+    res.write(`data: ${JSON.stringify({ error: safeErrorMessage(err, 'Erreur du flux Anthropic.'), done: true })}\n\n`);
     res.end();
   }
 });
@@ -1122,7 +1126,8 @@ app.post('/api/stream/agnes', async (req, res) => {
     res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'agnes', model: cleanModel })}\n\n`);
     res.end();
   } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'Agnes AI stream error', done: true })}\n\n`);
+    logServerError('[agnes-stream]', err);
+    res.write(`data: ${JSON.stringify({ error: safeErrorMessage(err, 'Erreur du flux Agnes AI.'), done: true })}\n\n`);
     res.end();
   }
 });
@@ -1234,7 +1239,7 @@ app.post('/api/stream/qwen', async (req, res) => {
 
     if (!upstreamResponse.ok) {
       const errData = await upstreamResponse.json().catch(() => ({}));
-      const msg = errData?.error?.message || errData?.message || `Erreur DashScope HTTP ${upstreamResponse.status}`;
+      const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, `Erreur DashScope HTTP ${upstreamResponse.status}`);
       res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
       return res.end();
     }
@@ -1280,7 +1285,8 @@ app.post('/api/stream/qwen', async (req, res) => {
     res.end();
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError' || err?.message?.includes('abort');
-    const msg = isTimeout ? 'Délai d’attente dépassé (timeout DashScope Alibaba Cloud)' : err?.message || 'Erreur flux DashScope';
+    logServerError('[dashscope-stream]', err);
+    const msg = isTimeout ? 'Délai d’attente dépassé (timeout DashScope Alibaba Cloud)' : safeErrorMessage(err, 'Erreur du flux DashScope.');
     res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
     res.end();
   }
@@ -1343,7 +1349,7 @@ app.post('/api/qwen/chat', async (req, res) => {
     const data = await upstreamResponse.json().catch(() => ({}));
     if (!upstreamResponse.ok) {
       return res.status(upstreamResponse.status).json({
-        error: data?.error?.message || data?.message || `Erreur DashScope Alibaba (${upstreamResponse.status})`,
+        error: safeUpstreamMessage(data?.error?.message || data?.message, `Erreur DashScope Alibaba (${upstreamResponse.status})`),
       });
     }
 
@@ -1361,7 +1367,8 @@ app.post('/api/qwen/chat', async (req, res) => {
     });
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError' || err?.message?.includes('abort');
-    const msg = isTimeout ? 'Délai d’attente dépassé (timeout DashScope Alibaba Cloud)' : err?.message || 'Erreur interne Qwen';
+    logServerError('[qwen]', err);
+    const msg = isTimeout ? 'Délai d’attente dépassé (timeout DashScope Alibaba Cloud)' : safeErrorMessage(err, 'Erreur interne Qwen.');
     res.status(isTimeout ? 504 : 500).json({ error: msg });
   }
 });
@@ -1411,7 +1418,7 @@ app.post('/api/stream/openai', async (req, res) => {
 
     if (!upstreamResponse.ok) {
       const errData = await upstreamResponse.json().catch(() => ({}));
-      const msg = errData?.error?.message || `Erreur HTTP OpenAI (${upstreamResponse.status})`;
+      const msg = safeUpstreamMessage(errData?.error?.message, `Erreur HTTP OpenAI (${upstreamResponse.status})`);
       res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
       return res.end();
     }
@@ -1454,7 +1461,8 @@ app.post('/api/stream/openai', async (req, res) => {
     res.write(`data: ${JSON.stringify({ text: '', done: true, provider: 'openai', model: cleanModel })}\n\n`);
     res.end();
   } catch (err: any) {
-    res.write(`data: ${JSON.stringify({ error: err.message || 'OpenAI stream error', done: true })}\n\n`);
+    logServerError('[openai-stream]', err);
+    res.write(`data: ${JSON.stringify({ error: safeErrorMessage(err, 'Erreur du flux OpenAI.'), done: true })}\n\n`);
     res.end();
   }
 });
@@ -2777,8 +2785,9 @@ ${filterFillers ? '- Nettoyage audio : supprime les hésitations parasites ("euh
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Audio transcription error';
+    const publicMsg = safeErrorMessage(error, 'Audio transcription error');
     console.error('[API /api/audio/transcribe-srt error]:', message);
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: publicMsg });
   }
 });
 
@@ -3827,6 +3836,7 @@ ${antiHallucinationDirectives}`;
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Video analysis error';
+    const publicMsg = safeErrorMessage(error, 'Video analysis error');
     console.error('[API /api/video/analyze-viral error]:', message);
     // Message français actionnable (402 crédits, 429 quota, clé…) — jamais le JSON brut Google.
     sendClassifiedAiError(res, error, 'Impossible d’effectuer l’analyse vidéo.');
@@ -4249,7 +4259,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
     res.json(responseData);
   } catch (error: any) {
     console.error('[API /api/models/live-catalog error]:', error?.message || error);
-    res.status(500).json({ error: error?.message || 'Error syncing models' });
+    res.status(500).json({ error: safeErrorMessage(error, 'Synchronisation des modèles impossible.') });
   }
 });
 
@@ -4326,7 +4336,7 @@ app.post('/api/openrouter/status', async (req, res) => {
 
     if (upstream && upstream.status === 401) {
       const errData = await upstream.json().catch(() => ({}));
-      const rawMsg = errData?.error?.message || 'API key is invalid.';
+      const rawMsg = safeUpstreamMessage(errData?.error?.message, 'API key is invalid.');
       return res.json({
         ok: false,
         error: `Clé API OpenRouter invalide ou révoquée (${rawMsg}). Vérifiez sur https://openrouter.ai/keys.`,
@@ -4341,7 +4351,8 @@ app.post('/api/openrouter/status', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur OpenRouter ping';
-    res.json({ ok: false, error: msg });
+    const publicMsg = safeErrorMessage(err, 'Erreur OpenRouter ping');
+    res.json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4388,7 +4399,8 @@ app.post('/api/proxy/ping', async (req, res) => {
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Ping error';
-    res.status(500).json({ ok: false, error: message });
+    const publicMsg = safeErrorMessage(error, 'Ping error');
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4428,7 +4440,8 @@ app.post('/api/krea/status', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de connexion à Krea.ai';
-    res.json({ ok: false, error: msg });
+    const publicMsg = safeErrorMessage(err, 'Erreur de connexion à Krea.ai');
+    res.json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4496,8 +4509,9 @@ app.post('/api/krea/generate', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de génération Krea.ai';
+    const publicMsg = safeErrorMessage(err, 'Erreur de génération Krea.ai');
     console.error('[API /api/krea/generate error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4574,7 +4588,8 @@ app.post('/api/minimax/status', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur MiniMax';
-    res.json({ ok: false, error: msg });
+    const publicMsg = safeErrorMessage(err, 'Erreur MiniMax');
+    res.json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4664,8 +4679,9 @@ app.post('/api/minimax/generate', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de génération MiniMax';
+    const publicMsg = safeErrorMessage(err, 'Erreur de génération MiniMax');
     console.error('[API /api/minimax/generate error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4742,7 +4758,7 @@ app.post('/api/minimax/video/create', async (req, res) => {
           lastError = errData?.base_resp?.status_msg || errData?.message || `HTTP ${resp.status}`;
         }
       } catch (err: any) {
-        lastError = err?.message || 'Network error';
+        lastError = safeErrorMessage(err, 'Erreur réseau');
       }
     }
 
@@ -4780,8 +4796,9 @@ app.post('/api/minimax/video/create', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur MiniMax Video create';
+    const publicMsg = safeErrorMessage(err, 'Erreur MiniMax Video create');
     console.error('[API /api/minimax/video/create error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -4882,8 +4899,9 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur MiniMax Video query';
+    const publicMsg = safeErrorMessage(err, 'Erreur MiniMax Video query');
     console.error('[API /api/minimax/video/query error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -5003,7 +5021,7 @@ app.post('/api/media/generate-image', async (req, res) => {
         }
         preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: failure });
       } catch (e: any) {
-        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: e?.message || 'Erreur réseau' });
+        preAttempts.push({ provider: thirdParty.name, model: thirdParty.model, ok: false, reason: safeErrorMessage(e, 'Erreur réseau') });
       }
     }
 
@@ -5042,8 +5060,9 @@ app.post('/api/media/generate-image', async (req, res) => {
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur de génération d’image';
+    const publicMsg = safeErrorMessage(err, 'Erreur de génération d’image');
     console.error('[API /api/media/generate-image error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -5115,7 +5134,7 @@ app.post('/api/media/generate-video', async (req, res) => {
             lastErrorText = await resp.text().catch(() => '');
           }
         } catch (e: any) {
-          lastErrorText = e?.message || 'Erreur réseau MiniMax';
+          lastErrorText = safeErrorMessage(e, 'Erreur réseau MiniMax');
         }
       }
 
@@ -5251,7 +5270,7 @@ app.post('/api/media/generate-video', async (req, res) => {
         await releaseCost?.().catch(() => undefined);
         return res.status(500).json({
           ok: false,
-          error: `Erreur Agnes Video : ${err?.message || 'Serveur vidéo indisponible'}`,
+          error: `Erreur Agnes Video : ${safeErrorMessage(err, 'Serveur vidéo indisponible')}`,
         });
       }
     }
@@ -5271,8 +5290,9 @@ app.post('/api/media/generate-video', async (req, res) => {
   } catch (err: unknown) {
     await releaseCost?.().catch(() => undefined);
     const msg = err instanceof Error ? err.message : 'Erreur de génération vidéo';
+    const publicMsg = safeErrorMessage(err, 'Erreur de génération vidéo');
     console.error('[API /api/media/generate-video error]:', msg);
-    res.status(500).json({ ok: false, error: msg });
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -5309,7 +5329,7 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
     if (!resp.ok) {
       return res.status(resp.status).json({
         ok: false,
-        error: data?.message || data?.error?.message || `Erreur Agnes Video (${resp.status})`,
+        error: safeUpstreamMessage(data?.message || data?.error?.message, `Erreur Agnes Video (${resp.status})`),
         raw: data,
       });
     }
@@ -5327,7 +5347,7 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
   } catch (err: any) {
     return res.status(500).json({
       ok: false,
-      error: `Erreur statut vidéo : ${err?.message || 'Serveur indisponible'}`,
+      error: `Erreur statut vidéo : ${safeErrorMessage(err, 'Serveur indisponible')}`,
     });
   }
 });
@@ -5477,7 +5497,7 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
     await releaseCost?.().catch(() => undefined);
     return res.status(500).json({
       ok: false,
-      error: `Erreur serveur vidéo : ${err?.message || 'Indisponible'}`,
+      error: `Erreur serveur vidéo : ${safeErrorMessage(err, 'Indisponible')}`,
     });
   }
 });
@@ -5516,7 +5536,7 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
     if (!resp.ok) {
       return res.status(resp.status).json({
         ok: false,
-        error: data?.message || data?.error?.message || `Erreur Agnes Video (${resp.status})`,
+        error: safeUpstreamMessage(data?.message || data?.error?.message, `Erreur Agnes Video (${resp.status})`),
       });
     }
 
@@ -5532,7 +5552,7 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
   } catch (err: any) {
     return res.status(500).json({
       ok: false,
-      error: `Erreur statut vidéo : ${err?.message || 'Serveur indisponible'}`,
+      error: `Erreur statut vidéo : ${safeErrorMessage(err, 'Serveur indisponible')}`,
     });
   }
 });
@@ -5664,7 +5684,8 @@ app.post('/api/media/storyboard/vision-lock', async (req, res) => {
 
     return res.status(500).json({ ok: false, error: 'Impossible d’extraire le verrouillage visuel.' });
   } catch (err: any) {
-    return res.status(500).json({ ok: false, error: err?.message || 'Erreur serveur vision' });
+    logServerError('[vision]', err);
+    return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur serveur vision.') });
   }
 });
 
@@ -5746,7 +5767,8 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
       sceneIndex,
     });
   } catch (err: any) {
-    return res.status(500).json({ ok: false, error: err?.message || 'Erreur QA' });
+    logServerError('[qa]', err);
+    return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur du contrôle qualité.') });
   }
 });
 
@@ -5757,7 +5779,8 @@ app.get('/api/credits/status', (req, res) => {
     res.json({ ok: true, data: buildCreditsStatus(isServerAdminUser(req) ? process.env : {}) });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Erreur statut services';
-    res.status(500).json({ ok: false, error: msg });
+    const publicMsg = safeErrorMessage(err, 'Erreur statut services');
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -5834,7 +5857,8 @@ app.post('/api/agent/cockpit/sync', (req, res) => {
       },
     });
   } catch (err: unknown) {
-    res.status(500).json({ error: String(err) });
+    logServerError('[cockpit]', err);
+    res.status(500).json({ error: safeErrorMessage(err, 'Erreur interne du cockpit.') });
   }
 });
 
@@ -5889,7 +5913,8 @@ Rédige directement la réponse formulée par l'assistant, naturelle et percutan
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ ok: false, error: errorMsg });
+    const publicMsg = safeErrorMessage(err, 'Erreur interne du serveur.');
+    res.status(500).json({ ok: false, error: publicMsg });
   }
 });
 
@@ -5980,7 +6005,8 @@ Rédige la réponse de l'assistant :`;
       timestamp: new Date().toISOString(),
     });
   } catch (err: unknown) {
-    res.status(500).json({ error: String(err) });
+    logServerError('[cockpit]', err);
+    res.status(500).json({ error: safeErrorMessage(err, 'Erreur interne du cockpit.') });
   }
 });
 
@@ -6132,7 +6158,8 @@ pause`;
           error: 'Package Hostinger non trouvé. Exécutez npm run build:hostinger.',
         });
       } catch (err: any) {
-        res.status(500).json({ error: err?.message || 'Erreur lors du téléchargement Hostinger ZIP' });
+        logServerError('[hostinger-zip]', err);
+        res.status(500).json({ error: safeErrorMessage(err, 'Erreur lors du téléchargement du ZIP Hostinger.') });
       }
     };
 
@@ -6218,7 +6245,8 @@ print(json.dumps(res))
           },
         });
       } catch (error: any) {
-        return res.status(500).json({ success: false, error: error?.message || 'Erreur status Python' });
+        logServerError('[python-status]', error);
+        return res.status(500).json({ success: false, error: safeErrorMessage(error, 'Erreur de statut Python.') });
       }
     });
 
@@ -6453,7 +6481,7 @@ print(f"Rendu terminé : {n_frames} frames générées en {width}x{height} à {f
       } catch (err: any) {
         return res.status(500).json({
           success: false,
-          error: err?.message || 'Erreur lors de l\'exécution du script Python.',
+          error: safeErrorMessage(err, 'Erreur lors de l\'exécution du script Python.'),
         });
       }
     });
@@ -6619,7 +6647,7 @@ app.post('/api/proton/test-connection', async (req, res) => {
     }
     console.error('[Proton API] Erreur test de connexion:', err.message);
     return res.status(400).json({
-      error: `Échec de connexion Proton : ${err.message || 'Erreur réseau ou identifiants incorrects'}.`,
+      error: `Échec de connexion Proton : ${safeErrorMessage(err, 'Erreur réseau ou identifiants incorrects')}.`,
     });
   }
 });
@@ -6761,7 +6789,7 @@ app.post('/api/proton/messages', async (req, res) => {
     }
     console.error('[Proton API] Erreur messages:', err.message);
     return res.status(400).json({
-      error: `Impossible de récupérer les courriels Proton : ${err.message}`,
+      error: `Impossible de récupérer les courriels Proton : ${safeErrorMessage(err, 'erreur de connexion à la boîte')}`,
     });
   }
 });
@@ -6826,7 +6854,7 @@ app.post('/api/proton/send', async (req, res) => {
   } catch (err: any) {
     console.error('[Proton API] Erreur envoi email:', err.message);
     return res.status(400).json({
-      error: `Échec de l'envoi via Proton SMTP : ${err.message}`,
+      error: `Échec de l'envoi via Proton SMTP : ${safeErrorMessage(err, 'erreur de connexion SMTP')}`,
     });
   }
 });
@@ -6866,7 +6894,8 @@ app.post('/api/proton/mark-read', async (req, res) => {
     return res.json({ status: 'success', uid, read });
   } catch (err: any) {
     if (imapClient) await imapClient.logout().catch(() => {});
-    return res.status(400).json({ error: err.message });
+    logServerError('[proton]', err);
+    return res.status(400).json({ error: safeErrorMessage(err, 'Opération Proton impossible.') });
   }
 });
 
@@ -6916,7 +6945,8 @@ app.post('/api/proton/trash', async (req, res) => {
     return res.json({ status: 'success', message: 'Message supprimé', uid });
   } catch (err: any) {
     if (imapClient) await imapClient.logout().catch(() => {});
-    return res.status(400).json({ error: err.message });
+    logServerError('[proton]', err);
+    return res.status(400).json({ error: safeErrorMessage(err, 'Opération Proton impossible.') });
   }
 });
 
@@ -6977,7 +7007,8 @@ app.post('/api/proton/calendar/create-ics', (req, res) => {
       filename: `rendez-vous-proton-${Date.now()}.ics`,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    logServerError('[proton]', err);
+    return res.status(500).json({ error: safeErrorMessage(err, 'Opération Proton impossible.') });
   }
 });
 

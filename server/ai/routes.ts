@@ -6,6 +6,7 @@
  * Aucune réponse simulée : une erreur réelle devient un code HTTP explicite.
  * Aucun contenu de prompt n'est journalisé.
  */
+import { safeErrorMessage, logServerError } from '../security/publicError';
 import { providerHostPairs, providerHasRegions, normalizeProviderRegion, isValidWorkspaceId } from '../config/providerUrls';
 import { sharedLiveCatalog, startCatalogSweeper, type LiveModelCatalog } from './liveCatalog';
 import type { Express, Request, Response } from 'express';
@@ -379,7 +380,7 @@ export function legacyStream(provider: ProviderId | null) {
       });
     } catch (err) {
       res.setHeader('Content-Type', 'text/event-stream');
-      res.write(`data: ${JSON.stringify({ error: err instanceof Error ? err.message : 'Requête invalide.', done: true })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: err instanceof BadRequest ? err.message : 'Requête invalide.', done: true })}\n\n`);
       return res.end();
     }
     res.setHeader('Content-Type', 'text/event-stream');
@@ -513,7 +514,8 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
         providers,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Statut de quota indisponible.' });
+      logServerError('[api/ai/quota]', err);
+      res.status(500).json({ error: safeErrorMessage(err, 'Statut de quota indisponible.') });
     }
   });
 
@@ -538,7 +540,8 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
         },
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message.slice(0, 200) : 'Sonde indisponible.' });
+      logServerError('[api/health/providers]', err);
+      res.status(500).json({ error: safeErrorMessage(err, 'Sonde indisponible.') });
     }
   });
 

@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { isProductionMode } from './mode';
+import { safeErrorMessage } from '../security/publicError';
 
 /** 404 JSON pour toute route /api/* inconnue (sinon le fallback SPA renverrait du HTML avec un 200). */
 export const apiNotFoundHandler: RequestHandler = (req, res, next) => {
@@ -24,7 +25,8 @@ export const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => 
     err?.type === 'entity.parse.failed' ? 'Corps de requête JSON invalide.' :
     // Production : un 5xx ne renvoie jamais le message brut (chemins, SDK, requêtes) ; il reste dans le journal.
     status >= 500 && isProductionMode() ? 'Erreur interne du serveur.' :
-    (typeof err?.message === 'string' && err.message) || 'Erreur interne du serveur.';
+    // 4xx : seuls les messages rédigés pour l'utilisateur passent ; une exception interne est remplacée.
+    status >= 500 ? safeErrorMessage(err, 'Erreur interne du serveur.') : safeErrorMessage(err, 'Requête invalide.');
 
   console.error(`[Erreur ${status}] ${req.method} ${req.path}:`, err instanceof Error ? err.stack || err.message : err);
 
