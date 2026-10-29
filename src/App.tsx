@@ -1766,6 +1766,7 @@ export default function App() {
                     onSendToOrchestrator={handleUsePrompt}
                     onNavigateTab={handleNavigateTab}
                     apiKeys={apiKeys}
+                    userKey={currentUser?.uid ? `${currentUser.uid}_${currentProfile.id}` : currentProfile.id}
                   />
                 ) : (
                   <NotesView

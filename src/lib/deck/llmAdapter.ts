@@ -1,5 +1,5 @@
 import { executeOrchestratedChat, generateMediaImage } from '../orchestratorEngine';
-import type { ApiKeyRecord } from '../../types';
+import type { ApiKeyRecord, Attachment } from '../../types';
 import type { DeckImageFn, DeckLlm } from './generate';
 import { isPortableImage } from './image';
 
@@ -11,7 +11,7 @@ export function modelChain(selected: string): string[] {
 
 /** LLM texte : passe par la cascade serveur (quotas gratuits d'abord, clés du Coffre de l'utilisateur). */
 export function makeClientLlm(apiKeys: ApiKeyRecord[]): DeckLlm {
-  return async ({ model, system, user, signal }) => {
+  return async ({ model, system, user, signal, images }) => {
     const res = await executeOrchestratedChat({
       systemInstruction: system,
       messages: [{ id: `deck-${Date.now()}`, role: 'user', content: user, timestamp: new Date().toISOString() }],
@@ -19,10 +19,17 @@ export function makeClientLlm(apiKeys: ApiKeyRecord[]): DeckLlm {
       apiKeys,
       signal,
       suppressMcpTools: true,
+      attachments: images?.length ? images.map((dataUrl, i) => imageAttachment(dataUrl, i)) : undefined,
     });
     if (!res?.text?.trim()) throw new Error('Réponse vide du modèle.');
     return res.text;
   };
+}
+
+/** Image de référence (data URL) → pièce jointe vision de la cascade. */
+export function imageAttachment(dataUrl: string, i = 0): Attachment {
+  const type = /^data:([^;,]+)/.exec(dataUrl)?.[1] || 'image/jpeg';
+  return { name: `reference-${i + 1}.${type.split('/')[1] || 'jpg'}`, type, size: Math.round((dataUrl.length * 3) / 4), dataUrl, mediaKind: 'image' };
 }
 
 function ratioFor(width: number, height: number): string {

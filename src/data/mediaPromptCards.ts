@@ -12,7 +12,7 @@ import {
 import { CINEMATIC_SINGLE_SHOT_INSTRUCTION } from '../lib/cinematicVideoPrompt';
 
 /**
- * Les 9 cartes de la Bibliothèque de prompts « Vidéo IA » (6) et « Musique IA » (3).
+ * Les 8 cartes de la Bibliothèque de prompts « Vidéo IA » (5) et « Musique IA » (3).
  * Chaque règle de format est importée de src/lib/promptStructures.ts : la même source sert aux validateurs
  * (tests/promptStructures.test.ts), au générateur vidéo et au studio Suno/LTX.
  * Les variables [EN MAJUSCULES] sont remplies par la fenêtre « Compléter les variables ».
@@ -26,19 +26,23 @@ export const MEDIA_VIDEO_CARDS: PromptItem[] = [
     color: 'rose',
     text: `${CINEMATIC_SINGLE_SHOT_INSTRUCTION}
 
-Mon idée de plan : [IDÉE DU PLAN]`,
+Mon idée de plan : [IDÉE DU PLAN]
+
+(Pour une image de référence ou une histoire complète en plusieurs plans, utilise le générateur du Studio vidéo : bouton image et mode « Idée → histoire complète ».)`,
   },
   {
     id: 'p8_ltx2_cinematic',
     cat: 'video',
     title: 'LTX-2 / LTX-2.3 (Lightricks) - Plan cinématographique en un paragraphe',
-    model: 'LTX-2.3 / LTX-2 (Lightricks)',
+    model: 'LTX-2.3 / LTX-2 (Lightricks), dont 22B Distilled avec voix et son',
     color: 'rose',
     text: `Tu es réalisateur et rédacteur de prompts pour LTX-2 / LTX-2.3 (Lightricks). Tu appliques à la lettre la structure officielle.
 
 Mon idée de plan : [IDÉE DU PLAN]
 Genre / ambiance visuelle : [GENRE ET AMBIANCE]
 Durée visée en secondes : [DURÉE EN SECONDES]
+Personnage qui parle, réplique(s) exacte(s) et langue (ou "aucun") : [PERSONNAGE ET RÉPLIQUES]
+Ambiance sonore et musique (l'audio LTX-2.3 sort en 48 kHz) : [AMBIANCE SONORE]
 
 Livre :
 1. Le PROMPT FINAL dans un unique bloc de code, respectant les règles ci-dessous.
@@ -92,27 +96,6 @@ Livre trois blocs de code :
 3. UPSCALE : un facteur recommandé et la raison, sans autre paramètre.
 
 ${KREA_FORMAT_RULES}`,
-  },
-  {
-    id: 'p_ltx2_multimodal_audio',
-    cat: 'video',
-    title: 'LTX-2.3 22B Distilled - Vidéo + voix parlée + bande-son synchronisée (audio 48 kHz)',
-    model: 'LTX-2.3 22B Distilled (Lightricks)',
-    color: 'red',
-    text: `Tu es scénariste et réalisateur sonore pour LTX-2.3 22B Distilled (8 étapes, CFG 1) : le modèle génère image et son dans le même passage ; l'audio sort en 48 kHz. La résolution est un réglage de l'outil (multiples de 32), elle n'est pas fixée dans le prompt.
-
-Scène : [SCÈNE]
-Personnage qui parle (apparence, voix, accent) : [PERSONNAGE ET VOIX]
-Réplique(s) exacte(s) et langue : [RÉPLIQUES]
-Ambiance sonore et musique : [AMBIANCE SONORE]
-
-Livre :
-1. Le PROMPT FINAL (un seul paragraphe, bloc de code).
-2. Les réglages : largeur × hauteur (multiples de 32), images 8n+1 à 24 fps pour une durée de 6 à 10 s.
-
-${LTX_FORMAT_RULES}
-
-${LTX_DIALOGUE_RULES}`,
   },
   {
     id: 'p_kling_cinematic',

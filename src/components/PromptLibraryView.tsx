@@ -39,6 +39,8 @@ interface PromptLibraryViewProps {
   onSendToOrchestrator: (promptText: string, modelId?: string) => void;
   onNavigateTab?: (tab: string) => void;
   apiKeys?: ApiKeyRecord[];
+  /** Utilisateur + profil courant (mémorise le dernier modèle vidéo choisi). */
+  userKey?: string | null;
 }
 
 export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
@@ -48,6 +50,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   onSendToOrchestrator,
   onNavigateTab,
   apiKeys = [],
+  userKey,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -379,6 +382,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
             onSendToOrchestrator={onSendToOrchestrator}
             onSavePrompt={onAddPrompt}
             apiKeys={apiKeys}
+            userKey={userKey}
           />
         </div>
       )}
