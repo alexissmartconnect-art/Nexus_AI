@@ -169,8 +169,11 @@ export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
   'nvidia/nemotron-3-nano-omni:free': 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'anthropic/claude-3.5-sonnet': 'anthropic/claude-sonnet-5.5',
   'openrouter/anthropic/claude-3.5-sonnet': 'openrouter/anthropic/claude-sonnet-5.5',
-  'openai/o3-mini': 'openai/o3',
-  'openrouter/openai/o3-mini': 'openrouter/openai/o3',
+  // o3-mini (1,1 $/4,4 $) → GPT-5 Nano : raisonnement léger OpenAI le moins cher (0,05 $/0,40 $ au 29/10/2026).
+  'openai/o3-mini': 'openai/gpt-5-nano',
+  'openrouter/openai/o3-mini': 'openrouter/openai/gpt-5-nano',
+  'openai/o3': 'openai/gpt-5-nano',
+  'openrouter/openai/o3': 'openrouter/openai/gpt-5-nano',
   'mistralai/mistral-small-24b-instruct-2501:free': 'google/gemma-4-26b-a4b-it:free',
   'openrouter/mistralai/mistral-small-24b-instruct-2501:free': 'openrouter/google/gemma-4-26b-a4b-it:free',
   'qwen-turbo': 'qwen-flash',

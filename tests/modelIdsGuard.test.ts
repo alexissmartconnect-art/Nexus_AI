@@ -48,7 +48,7 @@ describe('middleware des routes directes', () => {
     const body = { model: 'qwen-turbo', fallbackModels: ['openrouter/openai/o3-mini', 'gpt-4o'] };
     const changes = redirectDeadModelsInBody(body);
     assert.equal(body.model, 'qwen-flash');
-    assert.equal(body.fallbackModels[0], 'openrouter/openai/o3');
+    assert.equal(body.fallbackModels[0], 'openrouter/openai/gpt-5-nano');
     assert.equal(body.fallbackModels[1], 'gpt-4o');
     assert.equal(changes.length, 2);
   });

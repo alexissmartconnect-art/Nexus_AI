@@ -1,4 +1,5 @@
 import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
+import { liveModelLabel, setLiveModelLabels } from './liveModelLabels';
 import { inferProviderFromModelId } from './modelDefaults';
 import { providerKeyUrl } from './providerUrls';
 import { FX_MAX, FX_MIN, type PricingCatalog } from './pricingCatalog';
@@ -664,22 +665,22 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'openrouter/openai/o3',
-    label: 'o3 (OpenAI via OpenRouter)',
+    id: 'openrouter/openai/gpt-5-nano',
+    label: 'GPT-5 Nano (OpenAI via OpenRouter)',
     provider: 'openrouter',
     caps: ['text', 'code', 'reasoning', 'long'],
     tier: 4,
     cost: 'cheap',
-    contextWindow: '200K tokens',
-    contextWindowNum: 200000,
-    maxOutputTokens: 16384,
+    contextWindow: '400K tokens',
+    contextWindowNum: 400000,
+    maxOutputTokens: 128000,
     speedTps: 80,
     status: 'available',
     freeTier: false,
     openRouterTier: 'paid_model',
     priorityOrder: 12,
-    description: 'Moteur de raisonnement profond pour sciences, mathématiques et programmation via OpenRouter.',
-    pricing: { promptPerM: 1.10, completionPerM: 4.40 },
+    description: 'Raisonnement léger OpenAI, le moins cher de la gamme (remplace o3-mini).',
+    pricing: { promptPerM: 0.05, completionPerM: 0.4 },
     capabilitiesDetailed: {
       vision: false,
       audio: false,
@@ -1131,6 +1132,16 @@ export function applyPricingCatalogToModels(catalog: Pick<PricingCatalog, 'model
       const base = BASELINE_PRICING.get(model.id);
       if (base) model.pricing = { ...base };
     }
+  }
+}
+
+/** Libellés : le nom publié par le catalogue live remplace le libellé codé en dur (repli hors ligne). */
+const BASELINE_LABELS = new Map<string, string>();
+export function applyLiveLabelsToModels(liveModels: Array<{ id?: unknown; name?: unknown; label?: unknown }>): void {
+  setLiveModelLabels(liveModels);
+  for (const model of MASTER_MODELS_CATALOG) {
+    if (!BASELINE_LABELS.has(model.id)) BASELINE_LABELS.set(model.id, model.label);
+    model.label = liveModelLabel(model.id, BASELINE_LABELS.get(model.id) as string);
   }
 }
 
@@ -2072,6 +2083,8 @@ export async function syncLiveModelsCatalog(
       ? data.models.map(normalizeLiveModelSpec).filter((model: ModelSpec | null): model is ModelSpec => model !== null)
       : [];
 
+    if (Array.isArray(data.models)) applyLiveLabelsToModels(data.models);
+
     // Fallback to MASTER_MODELS_CATALOG if returned empty
     if (returnedModels.length === 0) {
       returnedModels = MASTER_MODELS_CATALOG;
@@ -2107,3 +2120,6 @@ export async function syncLiveModelsCatalog(
   }
 }
 
+
+// Au chargement : réapplique les derniers noms live mémorisés (aucun réseau).
+if (typeof window !== 'undefined') applyLiveLabelsToModels([]);

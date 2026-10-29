@@ -90,7 +90,7 @@ export const VERIFIED_MODELS = {
       'claude-3.5-haiku': 'anthropic/claude-haiku-4.5',
       'gpt-4o': 'openai/gpt-4o',
       'gpt-4o-mini': 'openai/gpt-4o-mini',
-      'o3-mini': 'openai/o3', // openai/o3-mini absent d'OpenRouter au 29/10/2026
+      'o3-mini': 'openai/gpt-5-nano', // o3-mini retiré d'OpenRouter ; GPT-5 Nano = raisonnement léger le moins cher
       'deepseek-r1': 'deepseek/deepseek-chat',
       'deepseek-chat': 'deepseek/deepseek-chat',
       'qwen-2.5-coder-32b': 'qwen/qwen-2.5-coder-32b-instruct',

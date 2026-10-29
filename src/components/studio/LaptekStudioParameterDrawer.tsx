@@ -116,7 +116,7 @@ export const LaptekStudioParameterDrawer: React.FC<LaptekStudioParameterDrawerPr
     'openrouter/anthropic/claude-sonnet-4.5',
     'openrouter/anthropic/claude-sonnet-5.5',
     'openrouter/openai/gpt-4o',
-    'openrouter/openai/o3',
+    'openrouter/openai/gpt-5-nano',
     'openrouter/deepseek/deepseek-chat',
     'openrouter/qwen/qwen-2.5-coder-32b-instruct',
     'mistral/mistral-large-latest',

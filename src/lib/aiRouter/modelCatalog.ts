@@ -7,6 +7,7 @@
 
 import { ModelMetadata } from './types';
 import { VERIFIED_MODELS_REGISTRY } from './capabilityRegistry';
+import { liveModelLabel, setLiveModelLabels } from '../liveModelLabels';
 
 interface CachedCatalog {
   timestamp: number;
@@ -50,14 +51,16 @@ export class ModelCatalog {
       if (response.ok) {
         const data = await response.json();
         if (data && Array.isArray(data.models) && data.models.length > 0) {
-          const liveMap: Record<string, ModelMetadata> = { ...VERIFIED_MODELS_REGISTRY };
+          setLiveModelLabels(data.models);
+          const liveMap: Record<string, ModelMetadata> = {};
+          for (const [k, v] of Object.entries(VERIFIED_MODELS_REGISTRY)) liveMap[k] = { ...v, name: liveModelLabel(k, v.name) };
 
           for (const m of data.models) {
             if (m.id) {
               const existing = liveMap[m.id];
               liveMap[m.id] = {
                 id: m.id,
-                name: m.name || m.label || existing?.name || m.id,
+                name: liveModelLabel(m.id, m.name || m.label || existing?.name || m.id),
                 provider: m.provider || existing?.provider || 'openrouter',
                 capabilities: Array.isArray(m.capabilities)
                   ? m.capabilities.map((c: string) => c.toUpperCase())
