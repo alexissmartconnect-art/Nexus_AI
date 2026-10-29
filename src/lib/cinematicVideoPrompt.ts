@@ -4,6 +4,8 @@
  * Module pur : le LLM est injecté (testable sans réseau). Le garde-fou de coût reste celui de la cascade serveur.
  */
 
+import { clampShotCount, videoModelConstraintText, type VideoModelLimits } from './videoModelLimits';
+
 /** Texte de l'instruction, intégré tel quel. */
 export const CINEMATIC_SINGLE_SHOT_INSTRUCTION = `Tu dois générer un prompt multimédia cinématographique structuré exactement selon ce formalisme :
 integrated_multimodal_description: [Shot 1] Description cinématographique détaillée d’un plan unique (durée approximative, type de plan, mouvement de caméra, environnement, action principale, détails visuels importants, expression et regard du sujet, éventuel dialogue synchronisé). Le dialogue éventuel doit être placé ainsi : (S1) <d>[Langue] Texte du dialogue.</d> et intégré naturellement dans l’action. Termine en précisant que la parole se synchronise aux lèvres et que le plan se termine proprement.
@@ -18,10 +20,27 @@ Règles :
 
 export const CINEMATIC_SECTIONS = ['integrated_multimodal_description', 'overall_soundscape', 'non_diegetic_music'] as const;
 
-export function buildCinematicSystemInstruction(): string {
-  return `${CINEMATIC_SINGLE_SHOT_INSTRUCTION}
+/** Variante pour les modèles muets : seule la description reste, sans dialogue ni son. */
+export const CINEMATIC_SILENT_INSTRUCTION = `Tu dois générer un prompt vidéo cinématographique structuré exactement selon ce formalisme :
+integrated_multimodal_description: [Shot 1] Description cinématographique détaillée d’un plan unique (durée approximative, type de plan, mouvement de caméra, environnement, action principale, détails visuels importants, expression et regard du sujet). Termine en précisant que le plan se termine proprement.
+Règles :
+- Un seul plan (single take).
+- Style cinématographique et précis.
+- Description visuelle riche mais fluide.
+- Vidéo muette : aucun dialogue, aucune section de son ni de musique.
+- Rester dans le format exact ci-dessus, sans ajouter d’autres sections.`;
 
-Réponds uniquement par les trois lignes de sections, sans titre, sans markdown, sans bloc de code ni commentaire.`;
+export interface CinematicTarget { maxShotSec?: number; maxStorySec?: number; audio?: boolean; constraints?: string }
+
+function withTarget(base: string, t?: CinematicTarget): string {
+  return t?.constraints ? `${base}\n\n${t.constraints}` : base;
+}
+
+export function buildCinematicSystemInstruction(target?: CinematicTarget): string {
+  const silent = target?.audio === false;
+  return withTarget(`${silent ? CINEMATIC_SILENT_INSTRUCTION : CINEMATIC_SINGLE_SHOT_INSTRUCTION}
+
+Réponds uniquement par ${silent ? 'la ligne integrated_multimodal_description' : 'les trois lignes de sections'}, sans titre, sans markdown, sans bloc de code ni commentaire.`, target);
 }
 
 export const CINEMATIC_IMAGE_RULE = `Une image de référence est jointe : reprends fidèlement son sujet (apparence, tenue, traits), son look (lumière, couleurs, grain, optique), son décor et son style. Décris-les explicitement dans la description, sans écrire « sur l'image » ni « la photo ».`;
@@ -34,13 +53,24 @@ export const CINEMATIC_STORY_RULES = `Mode HISTOIRE COMPLÈTE : à partir de l'i
 - Garde exactement les mêmes personnages (nom, apparence, tenue, voix), le même décor et le même style visuel d'un plan à l'autre ; répète ces détails dans chaque plan pour qu'il soit autonome.
 - Chaque description se termine en précisant que la parole se synchronise aux lèvres et que le plan se termine proprement.`;
 
-export function buildCinematicStorySystemInstruction(shots?: number): string {
-  return `${CINEMATIC_SINGLE_SHOT_INSTRUCTION.replace('- Un seul plan (single take).', '- Chaque plan est une prise unique (single take).')}
+export function buildCinematicStorySystemInstruction(shots?: number, target?: CinematicTarget): string {
+  const silent = target?.audio === false;
+  const base = silent ? CINEMATIC_SILENT_INSTRUCTION : CINEMATIC_SINGLE_SHOT_INSTRUCTION;
+  const rules = silent
+    ? CINEMATIC_STORY_RULES.replace(', puis overall_soundscape, puis non_diegetic_music', ' (aucune section de son)').replace(', voix)', ')').replace('que la parole se synchronise aux lèvres et ', '')
+    : CINEMATIC_STORY_RULES;
+  return withTarget(`${base.replace('- Un seul plan (single take).', '- Chaque plan est une prise unique (single take).')}
 
-${CINEMATIC_STORY_RULES}
+${rules}
 ${shots ? `- Nombre de plans : ${shots}.` : '- Nombre de plans : entre 3 et 6 selon l\'idée.'}
 
-Réponds uniquement par les blocs de plans, sans titre, sans markdown, sans bloc de code ni commentaire.`;
+Réponds uniquement par les blocs de plans, sans titre, sans markdown, sans bloc de code ni commentaire.`, target);
+}
+
+/** Durée annoncée dans une description (premier « N s » / « N secondes »), ou null. */
+export function statedSeconds(block: string): number | null {
+  const m = block.match(/(\d+(?:[.,]\d+)?)\s*(?:s|sec|secondes?|seconds?)\b/i);
+  return m ? Number(m[1].replace(',', '.')) : null;
 }
 
 export function buildCinematicUserPrompt(request: string, o: { language?: string; dialogue?: string; hasImage?: boolean; story?: boolean } = {}): string {
@@ -63,21 +93,26 @@ export function cleanCinematicText(raw: string): string {
     .trim();
 }
 
-export function validateCinematicPrompt(text: string, shot = 1): CinematicCheck {
+export function validateCinematicPrompt(text: string, shot = 1, target?: CinematicTarget): CinematicCheck {
   const errors: string[] = [];
   const t = text || '';
-  const pos = CINEMATIC_SECTIONS.map((s) => {
+  const silent = target?.audio === false;
+  const sections: readonly string[] = silent ? CINEMATIC_SECTIONS.slice(0, 1) : CINEMATIC_SECTIONS;
+  const pos = sections.map((s) => {
     const re = new RegExp(`^\\s*${s}\\s*:`, 'gm');
     const hits = [...t.matchAll(re)];
     if (hits.length === 0) errors.push(`Section manquante : ${s}.`);
     if (hits.length > 1) errors.push(`Section en double : ${s}.`);
     return hits[0]?.index ?? -1;
   });
-  if (pos.every((p) => p >= 0) && !(pos[0] < pos[1] && pos[1] < pos[2])) errors.push('Sections dans le désordre (attendu : description, soundscape, musique).');
+  if (!silent && pos.every((p) => p >= 0) && !(pos[0] < pos[1] && pos[1] < pos[2])) errors.push('Sections dans le désordre (attendu : description, soundscape, musique).');
   if (pos[0] > 0 && t.slice(0, pos[0]).trim()) errors.push('Texte en trop avant integrated_multimodal_description.');
-  const extra = t.match(/^\s*([a-z][a-z_]{2,})\s*:/gm)?.map((m) => m.trim().replace(/:$/, '').trim()).filter((k) => !(CINEMATIC_SECTIONS as readonly string[]).includes(k)) ?? [];
+  const extra = t.match(/^\s*([a-z][a-z_]{2,})\s*:/gm)?.map((m) => m.trim().replace(/:$/, '').trim()).filter((k) => !sections.includes(k)) ?? [];
   if (extra.length) errors.push(`Sections non autorisées : ${[...new Set(extra)].join(', ')}.`);
-  const desc = pos[0] >= 0 ? t.slice(pos[0], pos[1] > pos[0] ? pos[1] : undefined) : '';
+  const desc = pos[0] >= 0 ? t.slice(pos[0], pos[1] !== undefined && pos[1] > pos[0] ? pos[1] : undefined) : '';
+  const sec = desc ? statedSeconds(desc) : null;
+  if (target?.maxShotSec && sec !== null && sec > target.maxShotSec) errors.push(`Plan trop long : ${sec} s (max ${target.maxShotSec} s pour ce modèle).`);
+  if (silent && /<d>|\(S\d+\)/.test(t)) errors.push('Modèle muet : aucun dialogue autorisé.');
   if (desc && !new RegExp(`^\\s*integrated_multimodal_description\\s*:\\s*\\[Shot ${shot}\\]`).test(desc)) errors.push(`La description doit commencer par [Shot ${shot}].`);
   const otherShots = [...t.matchAll(/\[Shot\s*(\d+)\]/gi)].filter((m) => Number(m[1]) !== shot);
   if (otherShots.length) errors.push(`Un seul plan par bloc autorisé ([Shot ${shot}] uniquement).`);
@@ -91,16 +126,20 @@ export function validateCinematicPrompt(text: string, shot = 1): CinematicCheck 
 }
 
 /** Histoire multi-plans : chaque bloc doit passer le validateur du plan unique, numérotés 1, 2, 3… */
-export function validateCinematicStory(text: string, minShots = 2): CinematicCheck {
+export function validateCinematicStory(text: string, minShots = 2, target?: CinematicTarget & { maxShots?: number }): CinematicCheck {
   const t = (text || '').trim();
   const starts = [...t.matchAll(/^\s*integrated_multimodal_description\s*:/gm)].map((m) => m.index ?? 0);
   const errors: string[] = [];
   if (starts.length < minShots) errors.push(`Histoire trop courte : ${starts.length} plan(s), au moins ${minShots} attendus.`);
   if (starts.length && t.slice(0, starts[0]).trim()) errors.push('Texte en trop avant le premier plan.');
+  if (target?.maxShots && starts.length > target.maxShots) errors.push(`Trop de plans : ${starts.length} (max ${target.maxShots}).`);
+  let total = 0;
   starts.forEach((s, i) => {
     const block = t.slice(s, starts[i + 1] ?? t.length).trim();
-    for (const e of validateCinematicPrompt(block, i + 1).errors) errors.push(`Plan ${i + 1} : ${e}`);
+    total += statedSeconds(block) ?? 0;
+    for (const e of validateCinematicPrompt(block, i + 1, target).errors) errors.push(`Plan ${i + 1} : ${e}`);
   });
+  if (target?.maxStorySec && total > target.maxStorySec) errors.push(`Histoire trop longue : ${total} s (max ${target.maxStorySec} s).`);
   return { ok: errors.length === 0, errors };
 }
 
@@ -127,14 +166,19 @@ export interface CinematicResult { text: string; check: CinematicCheck; model?: 
  * Essaie les modèles dans l'ordre (gratuits d'abord). Sur le premier modèle qui répond, une seule relance
  * (même modèle, erreurs jointes) si le format est faux. Pas d'autre essai payant : on rend le dernier texte, marqué non conforme.
  */
-export async function generateCinematicPrompt(request: string, opt: { llm: CinematicLlm; models: string[]; language?: string; dialogue?: string; image?: string | null; mode?: 'shot' | 'story'; shots?: number; signal?: AbortSignal }): Promise<CinematicResult> {
+export async function generateCinematicPrompt(request: string, opt: { llm: CinematicLlm; models: string[]; language?: string; dialogue?: string; image?: string | null; mode?: 'shot' | 'story'; shots?: number; target?: VideoModelLimits; signal?: AbortSignal }): Promise<CinematicResult> {
   const req = (request || '').trim();
   if (!req) throw new Error(opt.mode === 'story' ? 'Décris ton idée de vidéo en quelques mots.' : 'Décris ton plan en quelques mots.');
   const story = opt.mode === 'story';
+  const m = opt.target;
+  const shots = story && opt.shots ? (m ? clampShotCount(m, opt.shots) : opt.shots) : undefined;
+  const target = m ? { maxShotSec: m.maxShotSec, maxStorySec: m.maxStorySec, maxShots: m.maxShots, audio: m.audio, constraints: videoModelConstraintText(m, story, shots) } : undefined;
   const images = opt.image ? [opt.image] : undefined;
-  const system = story ? buildCinematicStorySystemInstruction(opt.shots) : buildCinematicSystemInstruction();
-  const user = buildCinematicUserPrompt(req, { ...opt, hasImage: !!images, story });
-  const validate = (x: string) => (story ? validateCinematicStory(x) : validateCinematicPrompt(x));
+  const system = story ? buildCinematicStorySystemInstruction(shots, target) : buildCinematicSystemInstruction(target);
+  const dialogue = m && !m.dialogue ? undefined : opt.dialogue;
+  const user = buildCinematicUserPrompt(req, { ...opt, dialogue, hasImage: !!images, story })
+    + (images && m && !m.imageToVideo ? `\nLe modèle ${m.label} ne prend pas d'image en entrée : décris tout dans le texte.` : '');
+  const validate = (x: string) => (story ? validateCinematicStory(x, 2, target) : validateCinematicPrompt(x, 1, target));
   const llm: CinematicLlm = (a) => opt.llm(images ? { ...a, images } : a);
   const log: string[] = [];
   for (const model of cinematicModelOrder(opt.models, !!images)) {

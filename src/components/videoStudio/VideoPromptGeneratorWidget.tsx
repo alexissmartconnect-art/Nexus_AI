@@ -23,6 +23,7 @@ import { Fl2vaGenerateResult, generateFl2vaPrompt } from '../../lib/fl2vaGenerat
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { StoryWindowsPanel } from './StoryWindowsPanel';
 import { CinematicResult, generateCinematicPrompt, splitCinematicStory } from '../../lib/cinematicVideoPrompt';
+import { VIDEO_MODEL_LIMITS, getVideoModelLimits, loadVideoModelChoice, saveVideoModelChoice, videoModelLimitsLine } from '../../lib/videoModelLimits';
 
 /** Lit l'image de référence et la réduit (1024 px max, JPEG) pour rester léger dans la requête gratuite. */
 async function readReferenceImage(file: File, maxSide = 1024): Promise<string> {
@@ -55,6 +56,8 @@ interface VideoPromptGeneratorWidgetProps {
   /** Clés du Coffre de l'utilisateur (la chaîne gratuite passe d'abord). */
   apiKeys?: ApiKeyRecord[];
   defaultModel?: string;
+  /** Utilisateur / profil courant : la clé du dernier modèle vidéo choisi. */
+  userKey?: string | null;
 }
 
 export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProps> = ({
@@ -63,6 +66,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   defaultEngine = 'ltx2',
   apiKeys = [],
   defaultModel = 'agnes/agnes-2.5-flash',
+  userKey,
 }) => {
   const [engine, setEngine] = useState<VideoEngine>(defaultEngine);
   const [subjectAction, setSubjectAction] = useState('A cyberpunk runner sprints across rain-slicked rooftops and leaps over a glowing neon billboard');
@@ -101,6 +105,9 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [cineCopied, setCineCopied] = useState(false);
   const [cineMode, setCineMode] = useState<'shot' | 'story'>('shot');
   const [cineImage, setCineImage] = useState<string | null>(null);
+  const [cineTarget, setCineTarget] = useState<string>(() => loadVideoModelChoice(userKey));
+  const target = getVideoModelLimits(cineTarget);
+  const pickTarget = (id: string) => { setCineTarget(id); saveVideoModelChoice(userKey, id); };
   const cineFileRef = React.useRef<HTMLInputElement>(null);
 
   const handleCineImage = async (file: File | undefined) => {
@@ -124,6 +131,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         dialogue: cineDialogue,
         image: cineImage,
         mode: cineMode,
+        target,
       }));
     } catch (e) {
       setCineError((e as Error).message || 'Génération impossible.');
@@ -331,6 +339,13 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
                 className={`px-2 py-1 font-semibold cursor-pointer ${cineMode === m ? 'bg-rose-600 text-white' : 'text-zinc-300 hover:bg-white/10'}`}>{l}</button>
             ))}
           </div>
+        </div>
+        <div>
+          <select aria-label="Modèle vidéo cible" data-testid="cine-target" value={target.id} onChange={(e) => pickTarget(e.target.value)}
+            className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white focus:outline-none focus:border-rose-500">
+            {VIDEO_MODEL_LIMITS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+          <p data-testid="cine-target-limits" className="mt-1 text-[11px] text-zinc-400" title={`Source : ${target.source} · vérifié le ${target.checkedAt}`}>{videoModelLimitsLine(target)}</p>
         </div>
         <textarea
           id="cine-idea"
