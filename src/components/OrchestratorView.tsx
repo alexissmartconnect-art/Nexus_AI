@@ -652,7 +652,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const CHEF_PRESETS = [
     { id: 'gemini-3.5-flash', label: '🌐 Gemini 3.5 Flash (Chef Vision & 1M Tokens)', desc: 'Vision multimodale HD, 1M de contexte et coordination de toutes les API' },
     { id: 'gemini-3.1-pro-preview', label: '👑 Gemini 3.1 Pro (2M Tokens)', desc: 'Contexte XXL 2M tokens, analyse profonde et grand raisonnement' },
-    { id: 'openrouter/free', label: '🆓 OpenRouter Free (Routeur Gratuit)', desc: 'Bascule auto gratuite : DeepSeek, Llama 3.3, Qwen' },
+    { id: 'openrouter/free', label: '🆓 OpenRouter Free (Routeur Gratuit)', desc: 'Bascule auto gratuite : DeepSeek, GPT-OSS, Qwen' },
     { id: 'groq/openai/gpt-oss-120b', label: '🚀 Groq GPT-OSS 120B', desc: 'Inférence LPU ultra-rapide 500+ tok/s' },
     { id: 'mistral/codestral-latest', label: '⚡ Mistral Codestral', desc: 'Architecture logicielle & dev 256k' },
     { id: 'mistral/mistral-large-latest', label: '🇪🇺 Mistral Large 2', desc: 'IA souveraine européenne et conformité RGPD' },

@@ -103,7 +103,7 @@ export const ArenaView: React.FC<ArenaViewProps> = ({ apiKeys = [], onLogExpense
   // Arena Matchup State (2 or 3 models)
   const [numFighters, setNumFighters] = useState<2 | 3>(3);
   const [modelA, setModelA] = useState('gemini-3.5-flash');
-  const [modelB, setModelB] = useState('claude-3-7-sonnet');
+  const [modelB, setModelB] = useState('claude-sonnet-5-5');
   const [modelC, setModelC] = useState('openrouter/free');
   
   const [prompt, setPrompt] = useState('');

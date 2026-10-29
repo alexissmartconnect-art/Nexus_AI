@@ -245,7 +245,6 @@ Renvoie UNIQUEMENT le JSON strict au même format exact :
             >
               <option value="agnes/agnes-2.5-flash" className="bg-[#121422] text-fuchsia-300 font-bold">🌸 Agnes 2.5 Flash (512k Contexte - 100% Inclus $0)</option>
               <option value="agnes/agnes-3.0-flash" className="bg-[#121422] text-fuchsia-300 font-bold">🌸 Agnes 3.0 Flash (Multimodal &amp; Raisonnement)</option>
-              <option value="agnes/agnes-2.5-pro" className="bg-[#121422] text-fuchsia-300">🌸 Agnes 2.5 Pro (Deep Agentic)</option>
               <option value="auto" className="bg-[#121422] text-white">✨ Auto-Routeur Intelligent</option>
               <option value="gemini-3.5-flash" className="bg-[#121422] text-white">Gemini 3.5 Flash</option>
               <option value="gemini-3.1-pro-preview" className="bg-[#121422] text-white">Gemini 3.1 Pro (Raisonnement)</option>
@@ -482,7 +481,7 @@ Renvoie UNIQUEMENT le JSON strict au même format exact :
                   isActive={isOptimizingCv}
                   variant="overlay"
                   label="Optimisation du CV par l'IA"
-                  modelName="Gemini 3.8 Flash"
+                  modelName="Gemini 3.5 Flash"
                   steps={[
                     'Analyse de la cohérence du parcours & compétences',
                     'Reformulation orientée impact, chiffres & résultats',

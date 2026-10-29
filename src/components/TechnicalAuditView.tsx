@@ -87,7 +87,7 @@ const PROVIDERS_CONFIG: Array<{
   { id: 'gemini', name: 'Google Gemini (Chef d’Orchestre IA - 3.8 Flash & 3.1 Pro Vision)', category: 'llm_cloud', icon: '✨', providerKey: 'gemini', docUrl: 'https://aistudio.google.com/apikey' },
   { id: 'openrouter', name: 'OpenRouter (Catalogue Multi-IA 300+ & Routeur Gratuit)', category: 'llm_cloud', icon: '🌐', providerKey: 'openrouter', docUrl: 'https://openrouter.ai/keys' },
   { id: 'mistral', name: 'Mistral AI (Large 2 & Codestral 256k - Souveraineté)', category: 'llm_cloud', icon: '🌪️', providerKey: 'mistral', docUrl: 'https://console.mistral.ai/api-keys' },
-  { id: 'groq', name: 'Groq Cloud (Llama 3.3 70B & Mixtral - LPU >500 tok/s)', category: 'llm_cloud', icon: '⚡', providerKey: 'groq', docUrl: 'https://console.groq.com/keys' },
+  { id: 'groq', name: 'Groq Cloud (GPT-OSS 120B & Qwen3.8 27B - LPU >500 tok/s)', category: 'llm_cloud', icon: '⚡', providerKey: 'groq', docUrl: 'https://console.groq.com/keys' },
   { id: 'agnes', name: 'Agnes AI (Zéro Rétention, Contexte 512k, Multimodal)', category: 'llm_cloud', icon: '🌸', providerKey: 'agnes', docUrl: 'https://www.agnes-ai.com/en/docs/overview' },
 ];
 

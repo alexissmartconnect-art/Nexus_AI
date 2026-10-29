@@ -92,7 +92,7 @@ Le moteur intelligent analyse la requête entrante et tente d'interroger en prio
 Requête Utilisateur 
   ↳ Tentative 1 : Gemini 2.5 Pro (Haute Raisonnement)
       ↳ [Erreur 503] 
-  ↳ Secours Immédiat : Gemini 3.8 Flash
+  ↳ Secours Immédiat : Gemini 3.5 Flash
       ↳ [Succès 200 OK] -> Réponse fluide sans interruption
 \`\`\`
 
@@ -126,7 +126,7 @@ Les clés d'accès API sont stockées dans le coffre local chiffré par dérivat
 const PRESET_TOPICS = [
   {
     title: '📑 Audit Stratégique Multi-IA 2026',
-    prompt: 'Rédige un dossier de recherche complet et ultra-professionnel sur la transition des entreprises vers un cockpit unifié multi-LLM (Gemini 2.5, Claude 3.7, GPT-4.5) avec analyse du ROI, plan d’action et gouvernance des données.',
+    prompt: 'Rédige un dossier de recherche complet et ultra-professionnel sur la transition des entreprises vers un cockpit unifié multi-LLM (Gemini 2.5, Claude Sonnet 5.5, GPT-4o) avec analyse du ROI, plan d’action et gouvernance des données.',
     category: 'Stratégie & ROI',
   },
   {
@@ -590,7 +590,7 @@ Rédige au moins 4 à 5 sections substantielles en français soigné, profession
                 isActive={isGenerating}
                 variant="overlay"
                 label="Recherche Approfondie & Rédaction du Dossier"
-                modelName="Gemini 3.8 Flash"
+                modelName="Gemini 3.5 Flash"
                 steps={[
                   'Formulation du plan directeur & axes de recherche',
                   'Synthèse des points clés & synthèse exécutive',

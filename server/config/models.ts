@@ -79,7 +79,7 @@ export const VERIFIED_MODELS = {
   qwen: {
     max: 'qwen-max',
     plus: 'qwen-plus',
-    turbo: 'qwen-turbo',
+    flash: 'qwen-flash', // qwen-turbo : absent de GET /models (intl) au 29/10/2026, successeur officiel qwen-flash
     vl: 'qwen3-vl-plus', // qwen-vl-max : 404 model_not_found (vérifié le 26/10/2026)
   },
   openrouter: {
@@ -90,7 +90,7 @@ export const VERIFIED_MODELS = {
       'claude-3.5-haiku': 'anthropic/claude-haiku-4.5',
       'gpt-4o': 'openai/gpt-4o',
       'gpt-4o-mini': 'openai/gpt-4o-mini',
-      'o3-mini': 'openai/o3-mini',
+      'o3-mini': 'openai/o3', // openai/o3-mini absent d'OpenRouter au 29/10/2026
       'deepseek-r1': 'deepseek/deepseek-chat',
       'deepseek-chat': 'deepseek/deepseek-chat',
       'qwen-2.5-coder-32b': 'qwen/qwen-2.5-coder-32b-instruct',

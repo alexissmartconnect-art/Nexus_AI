@@ -118,7 +118,7 @@ const BLOG_POSTS: BlogPost[] = [
 
 ### Pourquoi MCP change la donne ?
 Auparavant, chaque modèle ou fournisseur nécessitait des wrappers spécifiques pour le *Function Calling*. Avec MCP :
-1. **Interopérabilité totale** : Un même serveur MCP (par exemple votre base PostgreSQL locale ou un repo GitHub) fonctionne indifféremment avec Gemini, Claude 3.7, GPT-4o ou DeepSeek.
+1. **Interopérabilité totale** : Un même serveur MCP (par exemple votre base PostgreSQL locale ou un repo GitHub) fonctionne indifféremment avec Gemini, Claude Sonnet 5.5, GPT-4o ou DeepSeek.
 2. **Contrôle et sécurité** : Les autorisations de lecture/écriture restent sous contrôle strict de l'utilisateur, avec confirmation avant exécution critique.
 3. **Écosystème modulaire** : Ajoutez un outil en un clic sans recompiler votre application.`,
   },

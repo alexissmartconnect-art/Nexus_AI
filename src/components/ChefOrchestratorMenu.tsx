@@ -268,7 +268,7 @@ export const ChefOrchestratorMenu: React.FC<ChefOrchestratorMenuProps> = ({
           </div>
           <p>
             OpenRouter exige un solde de compte créditeur (&gt; 0,00$) même pour interroger ses modèles étiquetés <code>:free</code>.
-            Si votre compte OpenRouter est à 0$, le Chef basculera automatiquement vers <strong>Groq Llama 3.3 70B</strong> ou <strong>Gemini Flash</strong>, qui fonctionnent à 100% gratuitement sans aucun dépôt ni carte bancaire.
+            Si votre compte OpenRouter est à 0$, le Chef basculera automatiquement vers <strong>Groq GPT-OSS 120B</strong> ou <strong>Gemini Flash</strong>, qui fonctionnent à 100% gratuitement sans aucun dépôt ni carte bancaire.
           </p>
         </div>
 
@@ -295,15 +295,15 @@ export const ChefOrchestratorMenu: React.FC<ChefOrchestratorMenuProps> = ({
             id="chefFallbackSelect"
           >
             <option value="groq/openai/gpt-oss-120b">
-              ⚡ Groq Llama 3.3 70B (Ultra-Rapide & Quota généreux gratuit)
+              ⚡ Groq GPT-OSS 120B (Ultra-Rapide & Quota généreux gratuit)
             </option>
             <option value="openrouter/free">
               🆓 OpenRouter Free Cascade (100% Zéro token payant)
             </option>
             <option value="gemini-3.5-flash">
-              🌐 Gemini 3.8 Flash (Vision & 1M Contexte Gratuit)
+              🌐 Gemini 3.5 Flash (Vision & 1M Contexte Gratuit)
             </option>
-            <option value="mistral/codestral-2501">
+            <option value="mistral/codestral-latest">
               🌪️ Mistral Codestral
             </option>
           </select>

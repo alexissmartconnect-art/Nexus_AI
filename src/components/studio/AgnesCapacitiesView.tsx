@@ -670,7 +670,7 @@ export const AgnesCapacitiesView: React.FC = () => {
                   <Zap className="h-5 w-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-white">Groq LPU (Llama 3.3 70B)</h4>
+                  <h4 className="text-sm font-bold text-white">Groq LPU (GPT-OSS 120B)</h4>
                   <span className="text-[10px] text-zinc-400">GroqCloud Inférence</span>
                 </div>
               </div>

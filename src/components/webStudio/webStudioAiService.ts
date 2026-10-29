@@ -16,7 +16,7 @@ export interface AiModificationResult {
 }
 
 const GLOBAL_STUDIO_STANDARDS = `
-STANDARDS DE DESIGN & QUALITÉ HAUT DE GAMME (STYLE CLAUDE 3.7 / GEMINI 3.8 / GOOGLE AI STUDIO) :
+STANDARDS DE DESIGN & QUALITÉ HAUT DE GAMME (STYLE CLAUDE SONNET 5.5 / GEMINI 3.8 / GOOGLE AI STUDIO) :
 1. TYPOGRAPHIE & COULEURS DE LUXE :
    - Intègre les polices Google Fonts adaptées : Plus Jakarta Sans ou Inter (corps), Playfair Display ou Syne ou Outfit (titres).
    - Utilise Tailwind CSS (CDN https://cdn.tailwindcss.com) avec une palette raffinée (fonds sombres profonds #07090e / #0d111c, accents ambrés, violets ou cyan, bordures subtiles border-white/10, effets glassmorphism backdrop-blur-md).

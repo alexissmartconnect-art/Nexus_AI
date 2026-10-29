@@ -77,7 +77,7 @@ const MODULE_GUIDES: Record<
     complexity: 'Facile',
     badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
     description:
-      'Interface principale pour discuter simultanément ou individuellement avec les meilleurs modèles du marché (Gemini 2.5, Claude 3.7 Sonnet, GPT-4o, DeepSeek R1, Llama 3.3).',
+      'Interface principale pour discuter simultanément ou individuellement avec les meilleurs modèles du marché (Gemini 2.5, Claude Sonnet 5.5, GPT-4o, DeepSeek V4 Pro, GPT-OSS).',
     securityInfo:
       'Les clés API saisies sont chiffrées en AES-256 localement et transitent via un proxy HTTPS sécurisé SSRF.',
     prerequisites: [
@@ -88,7 +88,7 @@ const MODULE_GUIDES: Record<
         number: 1,
         title: 'Sélectionnez votre Modèle IA',
         detail:
-          'Utilisez le menu déroulant en haut de l\'écran pour choisir le modèle le plus adapté à votre tâche (Raisonnement avec DeepSeek R1, Créativité avec Claude 3.7, Vitesse avec Gemini Flash).',
+          'Utilisez le menu déroulant en haut de l\'écran pour choisir le modèle le plus adapté à votre tâche (Raisonnement avec DeepSeek V4 Pro, Créativité avec Claude Sonnet 5.5, Vitesse avec Gemini Flash).',
       },
       {
         number: 2,
@@ -144,7 +144,7 @@ const MODULE_GUIDES: Record<
       },
     ],
     proTips: [
-      'Consultez régulièrement les fiches pour découvrir les nouveautés des modèles Claude 3.7 et Gemini 3.8.',
+      'Consultez régulièrement les fiches pour découvrir les nouveautés des modèles Claude Sonnet 5.5 et Gemini 3.8.',
     ],
     suggestedQuestions: [
       'Comment fonctionne la chaîne de production multi-agents ?',
@@ -204,7 +204,7 @@ const MODULE_GUIDES: Record<
         number: 1,
         title: 'Choisissez 2 ou 3 Modèles Concurrents',
         detail:
-          'Sélectionnez par exemple Claude 3.7 Sonnet vs DeepSeek R1 vs Gemini 3.7 Flash.',
+          'Sélectionnez par exemple Claude Sonnet 5.5 vs DeepSeek V4 Pro vs Gemini 3.7 Flash.',
       },
       {
         number: 2,
@@ -273,7 +273,7 @@ const MODULE_GUIDES: Record<
     securityInfo:
       'Les commandes sont exécutées dans un bac à sable restreint. Les connexions WebSockets au serveur local sont chiffrées.',
     prerequisites: [
-      'Clé API avec quotas suffisants (Gemini 3.8 Flash ou Claude 3.7 recommandés).',
+      'Clé API avec quotas suffisants (Gemini 3.5 Flash ou Claude Sonnet 5.5 recommandés).',
       'Script d\'agent local optionnel pour la prise de contrôle système.',
     ],
     steps: [

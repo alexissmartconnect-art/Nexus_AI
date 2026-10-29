@@ -128,7 +128,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     bgLight: 'bg-cyan-500/10',
     keyUrl: providerKeyUrl('gemini'),
     tagline: 'Inférence multimodale native (Vision, Audio, Vidéo, Code, PDF) avec contexte 1M à 2M tokens.',
-    modelsSummary: 'Gemini 3.8 Flash, Gemini 3.1 Pro, Gemini 2.0 Flash',
+    modelsSummary: 'Gemini 3.5 Flash, Gemini 3.1 Pro, Gemini 3.5 Flash',
     placeholder: 'AIzaSy... (laissez vide pour utiliser le serveur natif)',
     isServerCapable: true,
   },
@@ -142,21 +142,21 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     bgLight: 'bg-violet-500/10',
     keyUrl: providerKeyUrl('openrouter'),
     tagline: 'Passerelle universelle donnant accès à 300+ modèles IA et au Routeur Gratuit via une seule clé.',
-    modelsSummary: 'Routeur Gratuit (:free), Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Llama 3.3',
+    modelsSummary: 'Routeur Gratuit (:free), Claude Sonnet 5.5, DeepSeek V4 Pro, GPT-4o, GPT-OSS',
     placeholder: 'sk-or-v1-...',
     isServerCapable: false,
   },
   {
     id: 'anthropic',
     name: 'Anthropic Claude',
-    badge: 'Claude 3.7 Sonnet & Haiku',
+    badge: 'Claude Sonnet 5.5 & Haiku',
     emoji: '🧠',
     color: 'text-amber-400',
     borderColor: 'border-amber-500/30',
     bgLight: 'bg-amber-500/10',
     keyUrl: providerKeyUrl('anthropic'),
-    tagline: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet.',
-    modelsSummary: 'Claude 3.7 Sonnet, Claude 3.5 Haiku',
+    tagline: 'Modèles de raisonnement avancé et codage fluide avec Claude Sonnet 5.5.',
+    modelsSummary: 'Claude Sonnet 5.5, Claude Haiku 5.5',
     placeholder: 'sk-ant-api...',
     isServerCapable: false,
   },
@@ -177,14 +177,14 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
   {
     id: 'deepseek',
     name: 'DeepSeek',
-    badge: 'DeepSeek V3 & R1',
+    badge: 'DeepSeek V4.1 Flash & V4 Pro',
     emoji: '🐳',
     color: 'text-blue-400',
     borderColor: 'border-blue-500/30',
     bgLight: 'bg-blue-500/10',
     keyUrl: providerKeyUrl('deepseek'),
     tagline: 'Raisonnement CoT ouvert et codage haute précision à très bas coût.',
-    modelsSummary: 'DeepSeek V3, DeepSeek R1 Reasoning',
+    modelsSummary: 'DeepSeek V4.1 Flash, DeepSeek V4 Pro',
     placeholder: 'sk-...',
     isServerCapable: false,
   },
@@ -205,14 +205,14 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
   {
     id: 'groq',
     name: 'Groq Cloud',
-    badge: 'Llama 3.3 70B & Mixtral (LPU)',
+    badge: 'GPT-OSS 120B & Qwen3.8 27B (LPU)',
     emoji: '⚡',
     color: 'text-rose-400',
     borderColor: 'border-rose-500/30',
     bgLight: 'bg-rose-500/10',
     keyUrl: providerKeyUrl('groq'),
     tagline: 'Inférence ultra-rapide (>500 tokens/s) sur processeur LPU avec quotas gratuits généreux.',
-    modelsSummary: 'Llama 3.3 70B Versatile, Mixtral 8x7B (Temps Réel)',
+    modelsSummary: 'GPT-OSS 120B, Qwen3.8 27B 8x7B (Temps Réel)',
     placeholder: 'gsk_...',
     isServerCapable: false,
   },
@@ -1031,9 +1031,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         onClick={() => handleLeadChange('gemini-3.5-flash')}
                         className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-2.5 py-2 text-xs font-bold text-cyan-300 transition-all shrink-0"
-                        title="Basculer instantanément sur Gemini 3.8 Flash (Chef Suprême Vision)"
+                        title="Basculer instantanément sur Gemini 3.5 Flash (Chef Suprême Vision)"
                       >
-                        ✨ Gemini 3.8 Flash
+                        ✨ Gemini 3.5 Flash
                       </button>
                     )}
                   </div>
@@ -1094,13 +1094,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       id="settingsFallbackSelect"
                     >
                       <option value="groq/openai/gpt-oss-120b">
-                        ⚡ Groq Llama 3.3 70B (Ultra-Rapide & Quota généreux)
+                        ⚡ Groq GPT-OSS 120B (Ultra-Rapide & Quota généreux)
                       </option>
                       <option value="openrouter/free">
                         🆓 OpenRouter Free Cascade (100% Zéro token payant)
                       </option>
                       <option value="gemini-3.5-flash">
-                        🤖 Gemini 3.8 Flash (Vision & Raisonnement 1M)
+                        🤖 Gemini 3.5 Flash (Vision & Raisonnement 1M)
                       </option>
                       <option value="mistral/codestral-latest">
                         🌪️ Mistral Codestral (Code 256k)

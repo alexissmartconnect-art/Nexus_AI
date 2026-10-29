@@ -51,7 +51,7 @@ export function parseChatMentions(text: string): MentionParsingResult {
   if (lower.includes('@gemini')) targetModels.push('gemini-3.5-flash');
   if (lower.includes('@claude')) targetModels.push('openrouter/anthropic/claude-sonnet-4.5');
   if (lower.includes('@deepseek')) targetModels.push('openrouter/deepseek/deepseek-chat');
-  if (lower.includes('@mistral') || lower.includes('@codestral')) targetModels.push('mistral/codestral-2501');
+  if (lower.includes('@mistral') || lower.includes('@codestral')) targetModels.push('mistral/codestral-latest');
   if (lower.includes('@groq') || lower.includes('@llama')) targetModels.push('groq/openai/gpt-oss-120b');
   if (lower.includes('@openai') || lower.includes('@gpt')) targetModels.push('openrouter/openai/gpt-4o-mini');
 
