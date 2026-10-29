@@ -17,6 +17,7 @@ import {
   base64ToBytes,
   findSpeechBoundary,
   parsePcmMimeRate,
+  createTtsPlaybackContext,
   prepareUtterance,
 } from './voiceAudioCore';
 
@@ -585,11 +586,10 @@ export class NexusSpeechSynthesizer {
   private getOrCreateAudioContext(): AudioContext {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!this.audioContext || this.audioContext.state === 'closed') {
-      try {
-        this.audioContext = new AudioCtx({ sampleRate: 24000 });
-      } catch {
-        this.audioContext = new AudioCtx();
-      }
+      // Cadence NATIVE de la carte son : un contexte forcé à 24 kHz est rééchantillonné en continu par
+      // l'OS/le navigateur (WASAPI sous Windows) → grésillement « pshhh » audible dans les blancs entre les mots.
+      // Le buffer TTS reste étiqueté à sa vraie cadence (24 kHz) ; le navigateur le rééchantillonne proprement à la lecture.
+      this.audioContext = createTtsPlaybackContext(AudioCtx);
     }
     return this.audioContext;
   }

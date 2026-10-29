@@ -77,6 +77,16 @@ function toSigned(v: number): number {
   return v & 0x8000 ? v - 0x10000 : v;
 }
 
+/**
+ * Contexte de lecture TTS à la cadence native du périphérique (AUCUNE option sampleRate).
+ * Forcer `{ sampleRate: 24000 }` fait rééchantillonner tout le flux de sortie en continu par l'OS
+ * (Chrome/WASAPI) : grésillement bref entre les mots, masqué pendant la voix. Le buffer 24 kHz est
+ * rééchantillonné une seule fois, proprement, par le navigateur.
+ */
+export function createTtsPlaybackContext<T>(Ctor: new (options?: AudioContextOptions) => T): T {
+  return new Ctor();
+}
+
 // ---------------------------------------------------------------------------
 // Rampes, découpe des silences
 // ---------------------------------------------------------------------------
