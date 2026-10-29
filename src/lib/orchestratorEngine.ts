@@ -464,7 +464,7 @@ async function callOpenRouter(
       const mRaw = openRouterModel.replace('mistral/', '');
       if (mRaw.includes('small')) openRouterModel = 'mistralai/mistral-small-24b-instruct-2501';
       else if (mRaw.includes('large')) openRouterModel = 'mistralai/mistral-large-4-0';
-      else if (mRaw.includes('codestral')) openRouterModel = 'mistralai/codestral-2501';
+      else if (mRaw.includes('codestral')) openRouterModel = 'mistralai/codestral-2508';
       else openRouterModel = `mistralai/${mRaw}`;
     } else if (!openRouterModel.includes('/')) {
       if (openRouterModel.includes('gemini')) openRouterModel = FREE_OPENROUTER_MODEL;
@@ -1828,11 +1828,11 @@ export async function executeOrchestratedChat(
   if (mistralKey && !candidates.some((c) => c.provider === 'mistral')) {
     candidates.push({
       provider: 'mistral',
-      model: 'codestral-2501',
+      model: 'codestral-latest',
       key: mistralKey,
       executor: () =>
         callMistral(
-          'codestral-2501',
+          'codestral-latest',
           messages,
           mistralKey || '',
           systemInstruction,

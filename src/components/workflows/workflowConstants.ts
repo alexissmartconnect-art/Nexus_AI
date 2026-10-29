@@ -17,7 +17,7 @@ export const WORKFLOW_PROVIDERS_CATALOG: WorkflowProviderOption[] = [
     models: [
       { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', description: 'Idéal synthèse, structuration & vitesse multimodale' },
       { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', description: 'Architectures complexes, code & contexte XXL 2M tokens' },
-      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', description: 'Inférence temps réel à très faible latence' },
+      { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', description: 'Inférence temps réel à très faible latence' },
     ],
   },
   {
@@ -29,11 +29,10 @@ export const WORKFLOW_PROVIDERS_CATALOG: WorkflowProviderOption[] = [
       { id: 'openrouter/free', name: 'OpenRouter Free Cascade', description: 'Bascule auto gratuite et résiliente' },
       { id: 'openrouter/anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5 (via OpenRouter)', description: 'Raisonnement hybride & code expert' },
       { id: 'openrouter/deepseek/deepseek-chat', name: 'DeepSeek Chat (via OpenRouter)', description: 'Pensée en profondeur & math/algo' },
-      { id: 'openrouter/deepseek/deepseek-chat', name: 'DeepSeek V3 (via OpenRouter)', description: 'Génération ultra-rapide 671B' },
       { id: 'openrouter/openai/gpt-4o', name: 'OpenAI GPT-4o (via OpenRouter)', description: 'Polyvalent de référence mondiale' },
       { id: 'openrouter/free', name: 'GPT-OSS 120B Free (via OpenRouter)', description: 'Open-weights de pointe gratuit' },
       { id: 'openrouter/qwen/qwen-2.5-coder-32b-instruct', name: 'Qwen 2.5 Coder 32B (via OpenRouter)', description: 'Spécialiste programmation & refacto' },
-      { id: 'openrouter/mistralai/codestral-2501', name: 'Mistral Codestral 2501 (via OpenRouter)', description: 'Codeur d’élite Mistral 80+ langages' },
+      { id: 'openrouter/mistralai/codestral-2508', name: 'Mistral Codestral 2508 (via OpenRouter)', description: 'Codeur d’élite Mistral 80+ langages' },
     ],
   },
   {

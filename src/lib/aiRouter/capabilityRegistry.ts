@@ -90,9 +90,9 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
     tokensPerSec: 135,
     status: 'active',
   },
-  'openrouter/mistralai/mistral-small-24b-instruct-2501:free': {
-    id: 'openrouter/mistralai/mistral-small-24b-instruct-2501:free',
-    name: 'Mistral Small 24B (Free OpenRouter)',
+  'openrouter/google/gemma-4-26b-a4b-it:free': {
+    id: 'openrouter/google/gemma-4-26b-a4b-it:free',
+    name: 'Gemma 4 26B (Free OpenRouter)',
     provider: 'openrouter',
     capabilities: ['TEXT', 'FAST', 'FREE', 'CODE', 'REASONING', 'STRUCTURED_OUTPUT'],
     contextWindow: 32768,
@@ -110,7 +110,7 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   // OpenRouter High-Performance Models
   'openrouter/anthropic/claude-sonnet-4.5': {
     id: 'openrouter/anthropic/claude-sonnet-4.5',
-    name: 'Claude 3.7 Sonnet',
+    name: 'Claude Sonnet 5.5',
     provider: 'openrouter',
     capabilities: ['TEXT', 'CODE', 'REASONING', 'LONG_CONTEXT', 'VISION', 'MULTIMODAL', 'TOOLS', 'STRUCTURED_OUTPUT'],
     contextWindow: 200000,
@@ -126,7 +126,7 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   },
   'openrouter/deepseek/deepseek-chat': {
     id: 'openrouter/deepseek/deepseek-chat',
-    name: 'DeepSeek V3',
+    name: 'DeepSeek Chat',
     provider: 'openrouter',
     capabilities: ['TEXT', 'FAST', 'CHEAP', 'CODE', 'LONG_CONTEXT', 'STRUCTURED_OUTPUT'],
     contextWindow: 65536,
@@ -176,9 +176,9 @@ export const VERIFIED_MODELS_REGISTRY: Record<string, ModelMetadata> = {
   },
 
   // Mistral Native Models
-  'mistral/codestral-2501': {
-    id: 'mistral/codestral-2501',
-    name: 'Codestral 2501',
+  'mistral/codestral-latest': {
+    id: 'mistral/codestral-latest',
+    name: 'Codestral',
     provider: 'mistral',
     capabilities: ['TEXT', 'FAST', 'CODE', 'LONG_CONTEXT', 'TOOLS', 'STRUCTURED_OUTPUT'],
     contextWindow: 262144,

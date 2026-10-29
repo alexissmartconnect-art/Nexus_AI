@@ -5,7 +5,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
     id: 'squad-avengers-fullstack',
     name: 'Escouade Avengers Multi-IA (Relais)',
     icon: '⚡',
-    description: '3 IA spécialisées collaborant à la suite : Architecte (Claude/DeepSeek) ➔ Développeur (Codestral) ➔ Auditeur SecOps (Groq Llama 3.3).',
+    description: '3 IA spécialisées collaborant à la suite : Architecte (Claude/DeepSeek) ➔ Développeur (Codestral) ➔ Auditeur SecOps (Groq GPT-OSS).',
     mode: 'squad_relay',
     members: [
       {
@@ -19,7 +19,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       {
         id: 'member-dev',
         roleName: 'Thor Developer (Code & Implémentation)',
-        modelId: 'mistral/codestral-2501',
+        modelId: 'mistral/codestral-latest',
         provider: 'mistral',
         emoji: '⚡',
         systemInstruction: 'Tu es le Développeur Lead Full-Stack. En t’appuyant sur l’analyse de l’Architecte, rédige le code complet, prêt pour la production, sans raccourci ni omission.',
@@ -43,7 +43,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
     members: [
       {
         id: 'council-gemini',
-        roleName: 'Google Gemini 3.8 Flash (Vision & 1M Contexte)',
+        roleName: 'Google Gemini 3.5 Flash (Vision & 1M Contexte)',
         modelId: 'gemini-3.5-flash',
         provider: 'gemini',
         emoji: '🌐',
@@ -51,7 +51,7 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
       },
       {
         id: 'council-deepseek',
-        roleName: 'DeepSeek R1 / Claude 3.7 (OpenRouter)',
+        roleName: 'DeepSeek V4 Pro / Claude Sonnet 5.5 (OpenRouter)',
         modelId: 'openrouter/deepseek/deepseek-chat',
         provider: 'openrouter',
         emoji: '🀄',
@@ -74,21 +74,21 @@ export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
     members: [
       {
         id: 'arena-claude',
-        roleName: 'Claude 3.7 Sonnet',
+        roleName: 'Claude Sonnet 5.5',
         modelId: 'openrouter/anthropic/claude-sonnet-4.5',
         provider: 'openrouter',
         emoji: '🧠',
       },
       {
         id: 'arena-gemini',
-        roleName: 'Gemini 3.8 Flash',
+        roleName: 'Gemini 3.5 Flash',
         modelId: 'gemini-3.5-flash',
         provider: 'gemini',
         emoji: '🌐',
       },
       {
         id: 'arena-groq',
-        roleName: 'Groq Llama 3.3 70B',
+        roleName: 'Groq GPT-OSS 120B',
         modelId: 'groq/openai/gpt-oss-120b',
         provider: 'groq',
         emoji: '🚀',

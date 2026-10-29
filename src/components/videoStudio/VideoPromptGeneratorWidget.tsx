@@ -20,6 +20,7 @@ import { AspectRatio, VideoEngine, buildVideoPrompt } from '../../lib/videoPromp
 import { Fl2vaGenerateResult, generateFl2vaPrompt } from '../../lib/fl2vaGenerate';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { StoryWindowsPanel } from './StoryWindowsPanel';
+import { CinematicResult, generateCinematicPrompt } from '../../lib/cinematicVideoPrompt';
 
 interface VideoPromptGeneratorWidgetProps {
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
@@ -65,6 +66,30 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [aiError, setAiError] = useState<string | null>(null);
   const [h3Mode, setH3Mode] = useState<'scene' | 'story'>('scene');
   const storyMode = engine === 'minimax_h3' && h3Mode === 'story';
+  const [cineIdea, setCineIdea] = useState('');
+  const [cineLang, setCineLang] = useState('Français');
+  const [cineDialogue, setCineDialogue] = useState('');
+  const [cineResult, setCineResult] = useState<CinematicResult | null>(null);
+  const [cineBusy, setCineBusy] = useState(false);
+  const [cineError, setCineError] = useState<string | null>(null);
+  const [cineCopied, setCineCopied] = useState(false);
+
+  const handleCinematic = async () => {
+    setCineBusy(true);
+    setCineError(null);
+    try {
+      setCineResult(await generateCinematicPrompt(cineIdea, {
+        llm: makeClientLlm(apiKeys),
+        models: modelChain(defaultModel),
+        language: cineLang,
+        dialogue: cineDialogue,
+      }));
+    } catch (e) {
+      setCineError((e as Error).message || 'Génération impossible.');
+    } finally {
+      setCineBusy(false);
+    }
+  };
 
   const handleFormalise = async () => {
     setAiBusy(true);
@@ -251,6 +276,60 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
             🎥 Kling 4.0
           </button>
         </div>
+      </div>
+
+      <div data-testid="cinematic-prompt" className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
+        <label htmlFor="cine-idea" className="font-semibold text-rose-200 flex items-center gap-1.5">
+          <Film className="h-3.5 w-3.5" />
+          <span>Prompt vidéo cinématographique (plan unique)</span>
+        </label>
+        <textarea
+          id="cine-idea"
+          value={cineIdea}
+          onChange={(e) => setCineIdea(e.target.value)}
+          rows={2}
+          placeholder="Ex : une vieille pêcheuse répare son filet au lever du soleil et dit « La mer reviendra »"
+          className="w-full rounded-xl border border-white/10 bg-black/40 p-2.5 text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500 font-sans"
+        />
+        <button
+          onClick={handleCinematic}
+          disabled={cineBusy || !cineIdea.trim()}
+          className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer"
+        >
+          {cineBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          <span>{cineBusy ? 'Génération…' : 'Générer le prompt'}</span>
+        </button>
+        <details className="text-zinc-300">
+          <summary className="cursor-pointer font-semibold">Personnaliser</summary>
+          <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
+            <label className="flex items-center gap-1.5">
+              <span>Langue du dialogue</span>
+              <select value={cineLang} onChange={(e) => setCineLang(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-white">
+                {['Français', 'English', 'Español', 'Deutsch', 'Italiano', 'Português', '日本語'].map((l) => (<option key={l} value={l}>{l}</option>))}
+              </select>
+            </label>
+            <input value={cineDialogue} onChange={(e) => setCineDialogue(e.target.value)} placeholder="Réplique exacte (facultatif)" className="rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-white" />
+          </div>
+        </details>
+        {cineError && <p className="text-red-300">⛔ {cineError}</p>}
+        {cineResult && (
+          <div className="space-y-2">
+            <p className={cineResult.check.ok ? 'text-emerald-300' : 'text-amber-300'}>
+              {cineResult.check.ok ? `✅ Format respecté${cineResult.model ? ` (${cineResult.model})` : ''}.` : `⚠️ Format incomplet après une relance : ${cineResult.check.errors.join(' ')}`}
+            </p>
+            <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/50 p-3 text-zinc-100 font-mono text-[11px]">{cineResult.text}</pre>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => { navigator.clipboard.writeText(cineResult.text); setCineCopied(true); setTimeout(() => setCineCopied(false), 2000); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 cursor-pointer">
+                {cineCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}<span>{cineCopied ? 'Copié' : 'Copier'}</span>
+              </button>
+              {onSendToOrchestrator && (
+                <button onClick={() => onSendToOrchestrator(cineResult.text)} className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 cursor-pointer">
+                  <Send className="h-3.5 w-3.5" /><span>Envoyer au chat</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {engine === 'minimax_h3' && (

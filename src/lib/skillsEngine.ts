@@ -5,6 +5,7 @@
  * Tous les appels IA passent par `executeOrchestratedChat` : gratuit d'abord, et tout palier payant
  * déclenche l'alerte de coût existante (`costGuardClient`) — rien n'est dépensé sans accord explicite.
  */
+import { liveModelLabel } from './liveModelLabels';
 import type { SkillCategory, SkillItem, SkillLevel } from '../types/skills';
 import type { ApiKeyRecord } from '../types';
 import { executeOrchestratedChat } from './orchestratorEngine';
@@ -40,13 +41,13 @@ const MODEL_LABELS: Record<string, { label: string; hint: string }> = {
 
 /** Liste du sélecteur : uniquement des modèles réels et gratuits, avec leur vrai nom. */
 export function getInternModelOptions(): InternModelOption[] {
-  return Object.entries(MODEL_LABELS).map(([id, v]) => ({ id, ...v }));
+  return Object.entries(MODEL_LABELS).map(([id, v]) => ({ id, ...v, label: liveModelLabel(id, v.label) }));
 }
 
 /** Nom lisible d'un modèle ; un identifiant inconnu est affiché tel quel (jamais un faux nom). */
 export function internModelLabel(modelId: string): string {
   const id = redirectDeadModel(modelId) || modelId;
-  return MODEL_LABELS[id]?.label ?? MODEL_LABELS[modelId]?.label ?? modelId;
+  return liveModelLabel(id, MODEL_LABELS[id]?.label ?? MODEL_LABELS[modelId]?.label ?? modelId);
 }
 
 // ───────────────────────── API par compte (garde l'ancien vocabulaire pour les appelants) ─────────────────────────

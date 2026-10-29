@@ -90,7 +90,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     label: '💰 100% Gratuits & Économiques',
     emoji: '💰',
     tagline: 'Zéro coût ou tarif dérisoire',
-    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 3.8 Flash, Ollama, Pollinations.',
+    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 3.5 Flash, Ollama, Pollinations.',
     cap: 'all',
     sort: 'price_asc',
     recommendedModelId: 'openrouter/free',
@@ -588,7 +588,7 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-300 mt-0.5">
-                    Modèle officiel OpenRouter (https://openrouter.ai/openrouter/free) : sélectionne automatiquement parmi les meilleurs LLM gratuits actifs (DeepSeek R1, Llama 3.3, Qwen, Gemini).
+                    Modèle officiel OpenRouter (https://openrouter.ai/openrouter/free) : sélectionne automatiquement parmi les meilleurs LLM gratuits actifs (DeepSeek V4 Pro, GPT-OSS, Qwen, Gemini).
                   </p>
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import { ModelSpec, AIProviderId, ModelCapability, ModelSortOption, Attachment, ApiKeyRecord } from '../types';
+import { liveModelLabel, setLiveModelLabels } from './liveModelLabels';
 import { inferProviderFromModelId } from './modelDefaults';
 import { providerKeyUrl } from './providerUrls';
 import { FX_MAX, FX_MIN, type PricingCatalog } from './pricingCatalog';
@@ -154,7 +155,7 @@ export const PROVIDER_METADATA: Partial<
     label: 'OpenRouter (Catalogue Multi-IA 300+)',
     emoji: '🔀',
     region: 'Routage mondial unifié',
-    hint: 'Passerelle universelle donnant accès à 300+ modèles (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Qwen 2.5 Coder, Llama 3.3...) avec une seule clé.',
+    hint: 'Passerelle universelle donnant accès à 300+ modèles (Claude Sonnet 5.5, DeepSeek V4 Pro, GPT-4o, Qwen 2.5 Coder, GPT-OSS...) avec une seule clé.',
     hasFreeTier: true,
     directBrowserCORS: true,
     keyUrl: providerKeyUrl('openrouter'),
@@ -164,7 +165,7 @@ export const PROVIDER_METADATA: Partial<
     label: 'Anthropic Claude (Sonnet & Haiku)',
     emoji: '🧠',
     region: 'USA / Global',
-    hint: 'Modèles de raisonnement avancé et codage fluide avec Claude 3.7 Sonnet et Claude 3.5 Haiku.',
+    hint: 'Modèles de raisonnement avancé et codage fluide avec Claude Sonnet 5.5 et Claude Haiku 5.5.',
     hasFreeTier: false,
     directBrowserCORS: false,
     keyUrl: providerKeyUrl('anthropic'),
@@ -184,7 +185,7 @@ export const PROVIDER_METADATA: Partial<
     label: 'DeepSeek (V3 Chat & Reasoner)',
     emoji: '🐳',
     region: 'Asie / Global',
-    hint: 'Raisonnement CoT ouvert (DeepSeek R1) et codage haute précision (DeepSeek V3) à tarif ultra-compétitif.',
+    hint: 'Raisonnement CoT ouvert (DeepSeek V4 Pro) et codage haute précision (DeepSeek V4.1 Flash) à tarif ultra-compétitif.',
     hasFreeTier: false,
     directBrowserCORS: false,
     keyUrl: providerKeyUrl('deepseek'),
@@ -204,7 +205,7 @@ export const PROVIDER_METADATA: Partial<
     label: 'Groq Cloud (GPT-OSS 120B & 20B)',
     emoji: '⚡',
     region: 'Inférence LPU Haute Vitesse',
-    hint: 'Inférence ultra-rapide (>500 tokens/sec) sur processeurs LPU avec Llama 3.3 70B et Mixtral 8x7B. Quotas gratuits très généreux.',
+    hint: 'Inférence ultra-rapide (>500 tokens/sec) sur processeurs LPU avec GPT-OSS 120B et Qwen3.8 27B 8x7B. Quotas gratuits très généreux.',
     hasFreeTier: true,
     directBrowserCORS: false,
     keyUrl: providerKeyUrl('groq'),
@@ -635,33 +636,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
       agent: true,
     },
   },
-  {
-    id: 'openrouter/anthropic/claude-3.5-sonnet',
-    label: 'Claude 3.5 Sonnet (Anthropic via OpenRouter)',
-    provider: 'openrouter',
-    caps: ['text', 'vision', 'pdf', 'code', 'reasoning', 'long'],
-    tier: 4,
-    cost: 'paid',
-    contextWindow: '200K tokens',
-    contextWindowNum: 200000,
-    maxOutputTokens: 8192,
-    speedTps: 90,
-    status: 'available',
-    freeTier: false,
-    openRouterTier: 'paid_model',
-    priorityOrder: 10,
-    description: 'Référence éprouvée pour le développement web, l’architecture et la rédaction via OpenRouter.',
-    pricing: { promptPerM: 3.0, completionPerM: 15.0 },
-    capabilitiesDetailed: {
-      vision: true,
-      audio: false,
-      video: false,
-      code: true,
-      reasoning: true,
-      toolCalling: true,
-      agent: true,
-    },
-  },
+
   {
     id: 'openrouter/openai/gpt-4o',
     label: 'GPT-4o (OpenAI via OpenRouter)',
@@ -690,22 +665,22 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: 'openrouter/openai/o3-mini',
-    label: 'o3-mini (OpenAI via OpenRouter)',
+    id: 'openrouter/openai/gpt-5-nano',
+    label: 'GPT-5 Nano (OpenAI via OpenRouter)',
     provider: 'openrouter',
     caps: ['text', 'code', 'reasoning', 'long'],
     tier: 4,
     cost: 'cheap',
-    contextWindow: '200K tokens',
-    contextWindowNum: 200000,
-    maxOutputTokens: 16384,
+    contextWindow: '400K tokens',
+    contextWindowNum: 400000,
+    maxOutputTokens: 128000,
     speedTps: 80,
     status: 'available',
     freeTier: false,
     openRouterTier: 'paid_model',
     priorityOrder: 12,
-    description: 'Moteur de raisonnement profond pour sciences, mathématiques et programmation via OpenRouter.',
-    pricing: { promptPerM: 1.10, completionPerM: 4.40 },
+    description: 'Raisonnement léger OpenAI, le moins cher de la gamme (remplace o3-mini).',
+    pricing: { promptPerM: 0.05, completionPerM: 0.4 },
     capabilitiesDetailed: {
       vision: false,
       audio: false,
@@ -718,7 +693,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
   },
   {
     id: 'openrouter/deepseek/deepseek-chat',
-    label: 'DeepSeek V3 (DeepSeek via OpenRouter)',
+    label: 'DeepSeek Chat (DeepSeek via OpenRouter)',
     provider: 'openrouter',
     caps: ['text', 'code', 'fast', 'long'],
     tier: 2,
@@ -896,7 +871,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     status: 'available',
     freeTier: true,
     priorityOrder: 17,
-    description: 'Modèle ouvert 120B sur Groq LPU (repli n°3 du chat), quota gratuit. Remplace Llama 3.3 70B (retiré par Groq).',
+    description: 'Modèle ouvert 120B sur Groq LPU (repli n°3 du chat), quota gratuit. Remplace GPT-OSS 120B (retiré par Groq).',
     pricing: { promptPerM: 0.59, completionPerM: 0.79 },
     capabilitiesDetailed: {
       vision: false,
@@ -922,7 +897,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     status: 'available',
     freeTier: true,
     priorityOrder: 18,
-    description: 'Modèle ouvert 20B sur Groq LPU, très rapide, quota gratuit. Remplace Mixtral 8x7B (décommissionné).',
+    description: 'Modèle ouvert 20B sur Groq LPU, très rapide, quota gratuit. Remplace Qwen3.8 27B 8x7B (décommissionné).',
     pricing: { promptPerM: 0.24, completionPerM: 0.24 },
     capabilitiesDetailed: {
       vision: false,
@@ -1160,6 +1135,16 @@ export function applyPricingCatalogToModels(catalog: Pick<PricingCatalog, 'model
   }
 }
 
+/** Libellés : le nom publié par le catalogue live remplace le libellé codé en dur (repli hors ligne). */
+const BASELINE_LABELS = new Map<string, string>();
+export function applyLiveLabelsToModels(liveModels: Array<{ id?: unknown; name?: unknown; label?: unknown }>): void {
+  setLiveModelLabels(liveModels);
+  for (const model of MASTER_MODELS_CATALOG) {
+    if (!BASELINE_LABELS.has(model.id)) BASELINE_LABELS.set(model.id, model.label);
+    model.label = liveModelLabel(model.id, BASELINE_LABELS.get(model.id) as string);
+  }
+}
+
 // Filter and Sort Models Engine
 export function filterAndSortModels(
   models: ModelSpec[],
@@ -1279,7 +1264,7 @@ export interface ChefPreset {
 export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
   {
     id: 'gemini-3.5-flash',
-    name: 'Gemini 3.8 Flash (Google Direct)',
+    name: 'Gemini 3.5 Flash (Google Direct)',
     provider: 'Google AI Direct',
     badge: 'Chef Vision & 1M Tokens · Gratuit',
     desc: 'Vision multimodale haute fidélité (images, UI, schémas, graphiques, vidéo), 1 million de tokens de contexte, raisonnement cognitif étendu et coordination temps-réel de toutes les autres API spécialisées.',
@@ -1322,7 +1307,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
     name: 'OpenRouter Free Cascade',
     provider: 'OpenRouter Gateway',
     badge: '100% Zéro Token Payant',
-    desc: 'Cascade automatique sur les meilleurs modèles gratuits (Llama 3.3, Qwen 2.5, Gemma, DeepSeek).',
+    desc: 'Cascade automatique sur les meilleurs modèles gratuits (GPT-OSS, Qwen 2.5, Gemma, DeepSeek).',
     freeOrPaid: 'free',
     avatar: '🆓',
     recommendedRole: 'Chef économique 100% gratuit',
@@ -1339,7 +1324,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
   },
   {
     id: 'openrouter/anthropic/claude-sonnet-4.5',
-    name: 'Claude 3.7 Sonnet (via OpenRouter)',
+    name: 'Claude Sonnet 5.5 (via OpenRouter)',
     provider: 'OpenRouter / Anthropic',
     badge: 'Maître Architecte (Thinking)',
     desc: 'Capacité de réflexion hybride de pointe, parfait pour diriger et ordonner du code complexe.',
@@ -1349,7 +1334,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
   },
   {
     id: 'openrouter/deepseek/deepseek-chat',
-    name: 'DeepSeek R1 (via OpenRouter)',
+    name: 'DeepSeek V4 Pro (via OpenRouter)',
     provider: 'OpenRouter / DeepSeek',
     badge: 'Raisonnement Économique',
     desc: 'Chaîne de pensée approfondie (Chain-of-Thought) et déductions logiques complexes.',
@@ -1369,7 +1354,7 @@ export const CHEF_ORCHESTRATEUR_PRESETS: ChefPreset[] = [
   },
   {
     id: 'groq/openai/gpt-oss-120b',
-    name: 'Llama 3.3 70B (Groq LPU)',
+    name: 'GPT-OSS 120B (Groq LPU)',
     provider: 'Groq',
     badge: 'Ultra-Vitesse (Gratuit)',
     desc: 'Vitesse de dispatch instantanée (>500 t/s) avec quotas gratuits très généreux.',
@@ -1677,7 +1662,7 @@ export function determineSmartAutoRoute(
   const pickBestWorker = (preferCode: boolean, preferSpeed: boolean): string => {
     if (!isDelegationActive) return activeLead;
     if (preferCode) {
-      if (hasMistral) return 'mistral/codestral-2501';
+      if (hasMistral) return 'mistral/codestral-latest';
       if (hasGroq) return 'groq/openai/gpt-oss-120b';
       if (hasOpenRouter) return 'openrouter/free';
       return activeLead;
@@ -1685,13 +1670,13 @@ export function determineSmartAutoRoute(
     if (preferSpeed) {
       if (hasGroq) return 'groq/openai/gpt-oss-120b';
       if (hasOpenRouter) return 'openrouter/free';
-      if (hasMistral) return 'mistral/codestral-2501';
+      if (hasMistral) return 'mistral/codestral-latest';
       return activeLead;
     }
     // General / balanced
     if (hasGroq) return 'groq/openai/gpt-oss-120b';
     if (hasOpenRouter) return 'openrouter/free';
-    if (hasMistral) return 'mistral/codestral-2501';
+    if (hasMistral) return 'mistral/codestral-latest';
     return activeLead;
   };
 
@@ -1824,7 +1809,7 @@ export function determineSmartAutoRoute(
 
   // 2. CHANSON / AUDIO ROUTING
   if (hasAudio) {
-    const worker = isDelegationActive ? 'openrouter/nvidia/nemotron-3-nano-omni:free' : activeLead;
+    const worker = isDelegationActive ? 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' : activeLead;
     return {
       category: 'Audio & Analyse Musicale',
       reason: 'Fichier audio ou flux sonore détecté.',
@@ -1851,7 +1836,7 @@ export function determineSmartAutoRoute(
   // 3. VIDÉO NATIVE / CLIPS
   if (hasVideo) {
     // If native video parsing is needed, the Chef handles if capable, otherwise specialized worker
-    const worker = activeLead.includes('gemini') ? activeLead : 'openrouter/nvidia/nemotron-3-nano-omni:free';
+    const worker = activeLead.includes('gemini') ? activeLead : 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
     return {
       category: 'Analyse Vidéo Multimodale',
       reason: 'Fichier vidéo ou flux temporel nécessitant compréhension visuelle native.',
@@ -1974,8 +1959,8 @@ export function autoDetectTaskProfile(
 
 /**
  * Synchronise en direct la liste des modèles disponibles auprès des API officielles configurées :
- * - OpenRouter (300+ modèles incluant Claude 3.7/3.5, GPT-4o, DeepSeek R1, Llama 3.3, Qwen 2.5 Coder...)
- * - Google Gemini (Gemini 3.8 Flash, Pro, etc.)
+ * - OpenRouter (300+ modèles incluant Claude Sonnet 5.5/3.5, GPT-4o, DeepSeek V4 Pro, GPT-OSS, Qwen 2.5 Coder...)
+ * - Google Gemini (Gemini 3.5 Flash, Pro, etc.)
  * - Mistral AI (Mistral Large 2, Codestral, Ministral...)
  */
 const LIVE_MODEL_CAPABILITIES: ModelCapability[] = [
@@ -2098,6 +2083,8 @@ export async function syncLiveModelsCatalog(
       ? data.models.map(normalizeLiveModelSpec).filter((model: ModelSpec | null): model is ModelSpec => model !== null)
       : [];
 
+    if (Array.isArray(data.models)) applyLiveLabelsToModels(data.models);
+
     // Fallback to MASTER_MODELS_CATALOG if returned empty
     if (returnedModels.length === 0) {
       returnedModels = MASTER_MODELS_CATALOG;
@@ -2133,3 +2120,6 @@ export async function syncLiveModelsCatalog(
   }
 }
 
+
+// Au chargement : réapplique les derniers noms live mémorisés (aucun réseau).
+if (typeof window !== 'undefined') applyLiveLabelsToModels([]);

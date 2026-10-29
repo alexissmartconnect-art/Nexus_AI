@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -234,6 +235,8 @@ function isSsrfSafeUrl(targetUrl: string): boolean {
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+// Modèles retirés → successeur, pour TOUTES les routes /api (directes comprises).
+app.use(deadModelMiddleware);
 
 // Route IA unique (POST /api/ai/run) + alias @deprecated — voir server/ai/routes.ts
 const aiDeps = registerAiRoutes(app);
@@ -485,7 +488,7 @@ app.post('/api/health/provider', async (req, res) => {
             remainingCredits = Math.max(0, total - usage);
             creditInfo = ` • Solde : $${remainingCredits.toFixed(2)}`;
             if (remainingCredits <= 0) {
-              creditInfo += ' ⚠️ (Crédit épuisé : attention, OpenRouter bloque parfois même les modèles gratuits sans dépôt minimum préalable. Privilégiez Groq Llama 3.3 ou Gemini)';
+              creditInfo += ' ⚠️ (Crédit épuisé : attention, OpenRouter bloque parfois même les modèles gratuits sans dépôt minimum préalable. Privilégiez Groq GPT-OSS ou Gemini)';
             }
           }
         }
@@ -712,8 +715,8 @@ app.post('/api/health/provider', async (req, res) => {
         timestamp: Date.now(),
         latency,
         message: isServerKey
-          ? 'Actif via serveur Admin (ANTHROPIC_API_KEY) • Claude 3.7 Sonnet & 3.5 opérationnels'
-          : 'Clé API Anthropic valide • Claude 3.7 Sonnet (Thinking), Claude 3.5 Sonnet & Haiku opérationnels',
+          ? 'Actif via serveur Admin (ANTHROPIC_API_KEY) • Claude Sonnet 5.5 & 3.5 opérationnels'
+          : 'Clé API Anthropic valide • Claude Sonnet 5.5 (Thinking), Claude Sonnet 5.5 & Haiku opérationnels',
       });
     }
 
@@ -804,8 +807,8 @@ app.post('/api/health/provider', async (req, res) => {
         timestamp: Date.now(),
         latency,
         message: isServerKey
-          ? 'Actif via serveur Admin (GROQ_API_KEY) • Llama 3.3 70B & Mixtral ultra-rapides'
-          : 'Clé API Groq valide • Llama 3.3 70B & Mixtral opérationnels (Inférence LPU)',
+          ? 'Actif via serveur Admin (GROQ_API_KEY) • GPT-OSS 120B & Qwen3.8 27B ultra-rapides'
+          : 'Clé API Groq valide • GPT-OSS 120B & Qwen3.8 27B opérationnels (Inférence LPU)',
       });
     }
 
@@ -1505,23 +1508,23 @@ app.post('/api/stream/openai', async (req, res) => {
 
 // Normalize Gemini model name for the @google/genai SDK
 function normalizeGeminiModel(model: string): string {
-  if (!model) return 'gemini-3.8-flash';
+  if (!model) return 'gemini-3.5-flash';
   const m = model.toLowerCase().trim();
   // Map non-SDK names / aliases to official models
-  if (m === 'gemini-flash' || m === 'gemini-flash-latest' || m === 'gemini-3.7-flash' || m === 'gemini-3.8-flash') {
-    return 'gemini-3.8-flash';
+  if (m === 'gemini-flash' || m === 'gemini-flash-latest' || m === 'gemini-3.7-flash' || m === 'gemini-3.8-flash') { // model-guard:legacy-alias
+    return 'gemini-3.5-flash';
   }
   if (m === 'gemini-pro' || m === 'gemini-3.7-pro' || m === 'gemini-3.1-pro' || m === 'gemini-3.1-pro-preview') {
     return 'gemini-3.1-pro-preview';
   }
-  if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-3.1-flash-lite') {
-    return 'gemini-3.1-flash-lite';
+  if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-3.1-flash-lite') { // model-guard:legacy-alias
+    return 'gemini-3.5-flash-lite';
   }
-  if (m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite' || m === 'gemini-2.5-pro') {
+  if (m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite' || m === 'gemini-2.5-pro') { // model-guard:legacy-alias
     // gemini-2.5-flash n'est plus disponible pour les nouveaux comptes Google :
     // redirection vers la génération actuelle (404 "models/gemini-2.5-flash").
-    if (m === 'gemini-2.5-flash') return 'gemini-3.8-flash';
-    if (m === 'gemini-2.5-flash-lite') return 'gemini-3.1-flash-lite';
+    if (m === 'gemini-2.5-flash') return 'gemini-3.5-flash'; // model-guard:legacy-alias
+    if (m === 'gemini-2.5-flash-lite') return 'gemini-3.5-flash-lite'; // model-guard:legacy-alias
     return 'gemini-3.1-pro-preview';
   }
   return model;
@@ -2350,7 +2353,7 @@ app.post('/api/web-clone/inspect', async (req, res) => {
       },
     ];
 
-    // 8. Turnkey AI Specification Prompt (Prompt pour Cursor / Claude 3.7 / Gemini / v0)
+    // 8. Turnkey AI Specification Prompt (Prompt pour Cursor / Claude Sonnet 5.5 / Gemini / v0)
     const aiSpecificationPrompt = `Tu es un Architecte Frontend Senior & UI/UX Designer d'élite.
 Je souhaite que tu développes une application web moderne S'INSPIRANT directement de l'ergonomie, du design system et de la direction artistique du site ${targetUrl}.
 
@@ -2755,9 +2758,9 @@ ${filterFillers ? '- Nettoyage audio : supprime les hésitations parasites ("euh
     };
 
     // Use stable high-performance Gemini models with fallback cascade
-    const modelCascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+    const modelCascade = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
     let rawSrtResult = '';
-    let usedModel = 'gemini-3.8-flash';
+    let usedModel = 'gemini-3.5-flash';
     let lastErr: Error | null = null;
 
     for (const mod of modelCascade) {
@@ -3675,7 +3678,7 @@ ${antiHallucinationDirectives}`;
 
     // --- Étage 1 : Gemini direct ------------------------------------------------
     if (ai) {
-      const cascade = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+      const cascade = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
       for (const mod of cascade) {
         try {
           const config: any = {
@@ -5929,7 +5932,7 @@ Message entrant à traiter :
 Rédige directement la réponse formulée par l'assistant, naturelle et percutante :`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-3.5-flash',
       contents: prompt,
     });
 
@@ -6021,7 +6024,7 @@ Message entrant :
 Rédige la réponse de l'assistant :`;
 
       const aiRes = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-3.5-flash',
         contents: prompt,
       });
       if (aiRes.text) reply = aiRes.text.trim();

@@ -2142,7 +2142,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                           <option value="gemini-3.5-flash" className="bg-[#121422] text-white">Gemini 3.5 Flash</option>
                           <option value="openrouter/anthropic/claude-sonnet-4.5" className="bg-[#121422] text-white">Claude Sonnet 4.5</option>
                           <option value="openrouter/deepseek/deepseek-chat" className="bg-[#121422] text-white">DeepSeek Chat</option>
-                          <option value="openrouter/mistralai/mistral-large-2411" className="bg-[#121422] text-white">Mistral Large</option>
+                          <option value="openrouter/mistralai/mistral-large-4-0" className="bg-[#121422] text-white">Mistral Large</option>
                           <option value="openrouter/openai/gpt-4o-mini" className="bg-[#121422] text-white">GPT-4o Mini</option>
                         </select>
                       </div>
@@ -2326,7 +2326,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                       <option value="gemini-3.5-flash" className="bg-[#121422] text-white">Gemini 3.5 Flash</option>
                       <option value="openrouter/anthropic/claude-sonnet-4.5" className="bg-[#121422] text-white">Claude Sonnet 4.5</option>
                       <option value="openrouter/deepseek/deepseek-chat" className="bg-[#121422] text-white">DeepSeek Chat</option>
-                      <option value="openrouter/mistralai/mistral-large-2411" className="bg-[#121422] text-white">Mistral Large</option>
+                      <option value="openrouter/mistralai/mistral-large-4-0" className="bg-[#121422] text-white">Mistral Large</option>
                       <option value="openrouter/openai/gpt-4o-mini" className="bg-[#121422] text-white">GPT-4o Mini</option>
                     </select>
                   </div>

@@ -9,14 +9,25 @@ import {
   SUNO_FORMAT_RULES,
   UDIO_FORMAT_RULES,
 } from '../lib/promptStructures';
+import { CINEMATIC_SINGLE_SHOT_INSTRUCTION } from '../lib/cinematicVideoPrompt';
 
 /**
- * Les 8 cartes de la Bibliothèque de prompts « Vidéo IA » (5) et « Musique IA » (3).
+ * Les 9 cartes de la Bibliothèque de prompts « Vidéo IA » (6) et « Musique IA » (3).
  * Chaque règle de format est importée de src/lib/promptStructures.ts : la même source sert aux validateurs
  * (tests/promptStructures.test.ts), au générateur vidéo et au studio Suno/LTX.
  * Les variables [EN MAJUSCULES] sont remplies par la fenêtre « Compléter les variables ».
  */
 export const MEDIA_VIDEO_CARDS: PromptItem[] = [
+  {
+    id: 'p_video_cinematic_single_shot',
+    cat: 'video',
+    title: 'Prompt vidéo cinématographique (plan unique)',
+    model: 'Tous moteurs vidéo (dialogue synchronisé)',
+    color: 'rose',
+    text: `${CINEMATIC_SINGLE_SHOT_INSTRUCTION}
+
+Mon idée de plan : [IDÉE DU PLAN]`,
+  },
   {
     id: 'p8_ltx2_cinematic',
     cat: 'video',

@@ -281,7 +281,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-white truncate">
-                  Groq Llama 3.3 / Mistral Small
+                  Groq GPT-OSS / Mistral Small
                 </div>
                 <div className="text-[10px] text-zinc-400 mt-1">
                   150 à 400 tok/s. Idéal pour le chat réactif sans attente.
@@ -303,7 +303,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-white truncate">
-                  Claude 3.5 Haiku / GPT-4o-mini
+                  Claude Haiku 5.5 / GPT-4o-mini
                 </div>
                 <div className="text-[10px] text-zinc-400 mt-1">
                   80 à 120 tok/s. Rigueur d'écriture, code propre et synthèse.
@@ -325,7 +325,7 @@ export const AnonymityTelemetryModal: React.FC<AnonymityTelemetryModalProps> = (
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-white truncate">
-                  Claude 3.7 Sonnet / DeepSeek R1
+                  Claude Sonnet 5.5 / DeepSeek V4 Pro
                 </div>
                 <div className="text-[10px] text-zinc-400 mt-1">
                   Réflexion architecturale, résolution de bugs épineux.

@@ -757,7 +757,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           { id: 'openrouter', providerId: 'openrouter', label: 'OpenRouter (Catalogue Multi-IA)', key: '' },
           { id: 'gemini', providerId: 'gemini', label: 'Google Gemini (Serveur ou Clé Perso)', key: '' },
           { id: 'mistral', providerId: 'mistral', label: 'Mistral AI (Large & Codestral)', key: '' },
-          { id: 'groq', providerId: 'groq', label: 'Groq Cloud (Llama 3.3 70B & Mixtral)', key: '' },
+          { id: 'groq', providerId: 'groq', label: 'Groq Cloud (GPT-OSS 120B & Qwen3.8 27B)', key: '' },
           { id: 'agnes', providerId: 'agnes', label: 'Agnes AI (Agent Intelligent & Multimodal)', key: '' },
         ];
 
@@ -838,7 +838,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
             recommendation = 'Obtenez une clé sur https://aistudio.google.com/apikey et assurez-vous qu’elle commence par AIzaSy...';
           } else if (pId === 'openrouter') {
             if (res.status === 402 || errMsg.includes('402')) {
-              recommendation = 'OpenRouter exige désormais un solde supérieur à 0$ pour traiter les requêtes. Rechargez votre compte sur https://openrouter.ai/credits ou utilisez Groq Llama 3.3 qui est 100% gratuit.';
+              recommendation = 'OpenRouter exige désormais un solde supérieur à 0$ pour traiter les requêtes. Rechargez votre compte sur https://openrouter.ai/credits ou utilisez Groq GPT-OSS qui est 100% gratuit.';
             } else {
               recommendation = 'Générez votre clé sur https://openrouter.ai/keys et mettez à jour votre coffre.';
             }
@@ -1633,7 +1633,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Une seule clé OpenRouter débloque l'accès à <strong>300+ modèles IA</strong> (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Gemini 3.8 Flash, Llama 3.3, Mistral, Qwen) avec bascule automatique instantanée en cas de saturation ou de panne de quota.
+              Une seule clé OpenRouter débloque l'accès à <strong>300+ modèles IA</strong> (Claude Sonnet 5.5, DeepSeek V4 Pro, GPT-4o, Gemini 3.5 Flash, GPT-OSS, Mistral, Qwen) avec bascule automatique instantanée en cas de saturation ou de panne de quota.
             </p>
           </div>
 

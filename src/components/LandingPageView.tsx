@@ -362,7 +362,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               02. Orchestrateur Multi-Modèles
             </h3>
             <p className="text-xs text-zinc-400 font-light leading-relaxed">
-              Consensus et routage dynamique parmi les meilleurs modèles au monde : Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Mistral Large 2 et Qwen.
+              Consensus et routage dynamique parmi les meilleurs modèles au monde : Claude Sonnet 5.5, DeepSeek V4 Pro, GPT-4o, Mistral Large 2 et Qwen.
             </p>
           </div>
 
