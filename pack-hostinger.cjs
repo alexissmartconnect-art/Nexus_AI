@@ -44,7 +44,7 @@ if (fs.existsSync(path.join('build', 'server.cjs'))) {
   console.error(' !! build/server.cjs absent : `npm run build` a échoué ?');
   process.exit(1);
 }
-for (const stale of [path.join('dist', 'server.cjs'), path.join('dist', 'server.cjs.map'), 'server.cjs.map']) {
+for (const stale of [path.join('dist', 'server.cjs.map'), 'server.cjs.map']) {
   if (fs.existsSync(stale)) {
     fs.rmSync(stale, { force: true });
     console.log(` -> supprimé ${stale} (ne doit jamais être déployé)`);

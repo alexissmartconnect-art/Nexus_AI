@@ -13,7 +13,6 @@ const path = require('path');
 
 const root = process.cwd();
 const targets = [
-  path.join('dist', 'server.cjs'),
   path.join('dist', 'server.cjs.map'),
   path.join('dist', 'server.cjs.link'),
 ];
@@ -36,4 +35,13 @@ if (!fs.existsSync(expected)) {
   process.exit(1);
 }
 
+// Hostinger (hPanel, Node.js géré) lance `dist/server.cjs` comme fichier d'entrée.
+// On y écrit un simple relais vers build/server.cjs (aucun code serveur exposé ;
+// le bouclier statique bloque de toute façon /server.cjs). Sans lui : 503.
+fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+fs.writeFileSync(
+  path.join(root, 'dist', 'server.cjs'),
+  "// Relais d'entrée pour Hostinger : le vrai serveur est dans build/server.cjs\nrequire('../build/server.cjs');\n",
+);
+console.log('[prune] dist/server.cjs = relais vers build/server.cjs (entrée Hostinger)');
 console.log(`[prune] dist/ ne contient aucun artefact serveur (${removed} nettoyé(s))`);

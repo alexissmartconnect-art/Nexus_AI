@@ -1,0 +1,39 @@
+// Garde-fou anti-503 : Hostinger démarre `dist/server.cjs`. Le build doit le produire
+// et ce relais doit réellement démarrer le serveur (/api/health répond).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const root = process.cwd();
+const entry = join(root, 'dist', 'server.cjs');
+
+test('build:server produit le relais dist/server.cjs attendu par Hostinger', () => {
+  if (!existsSync(join(root, 'build', 'server.cjs'))) {
+    execFileSync('npm', ['run', 'build:server'], { cwd: root, stdio: 'ignore' });
+  } else {
+    execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'ignore' });
+  }
+  assert.ok(existsSync(entry), 'dist/server.cjs absent : Hostinger répondra 503');
+  assert.match(readFileSync(entry, 'utf8'), /require\('\.\.\/build\/server\.cjs'\)/);
+});
+
+test('démarrage via dist/server.cjs sans clés : /api/health répond 200', async () => {
+  const port = 39000 + Math.floor(Math.random() * 500);
+  const child = spawn(process.execPath, [entry], {
+    cwd: root,
+    env: { PATH: process.env.PATH ?? '', NODE_ENV: 'production', PORT: String(port) },
+    stdio: 'ignore',
+  });
+  try {
+    let status = 0;
+    for (let i = 0; i < 60 && status !== 200; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      try { status = (await fetch(`http://127.0.0.1:${port}/api/health`)).status; } catch { /* pas encore prêt */ }
+    }
+    assert.equal(status, 200);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
