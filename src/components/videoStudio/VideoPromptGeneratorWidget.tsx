@@ -13,6 +13,8 @@ import {
   BookmarkPlus,
   RefreshCw,
   Zap,
+  ImagePlus,
+  X,
 } from 'lucide-react';
 import { ApiKeyRecord, PromptItem } from '../../types';
 import { H3CameraType, H3_CAMERA_TYPES } from '../../lib/promptStructures';
@@ -20,7 +22,31 @@ import { AspectRatio, VideoEngine, buildVideoPrompt } from '../../lib/videoPromp
 import { Fl2vaGenerateResult, generateFl2vaPrompt } from '../../lib/fl2vaGenerate';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { StoryWindowsPanel } from './StoryWindowsPanel';
-import { CinematicResult, generateCinematicPrompt } from '../../lib/cinematicVideoPrompt';
+import { CinematicResult, generateCinematicPrompt, splitCinematicStory } from '../../lib/cinematicVideoPrompt';
+
+/** Lit l'image de référence et la réduit (1024 px max, JPEG) pour rester léger dans la requête gratuite. */
+async function readReferenceImage(file: File, maxSide = 1024): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error('Choisis un fichier image.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image illisible.'));
+      el.src = url;
+    });
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Image illisible.');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 interface VideoPromptGeneratorWidgetProps {
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
@@ -73,6 +99,19 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [cineBusy, setCineBusy] = useState(false);
   const [cineError, setCineError] = useState<string | null>(null);
   const [cineCopied, setCineCopied] = useState(false);
+  const [cineMode, setCineMode] = useState<'shot' | 'story'>('shot');
+  const [cineImage, setCineImage] = useState<string | null>(null);
+  const cineFileRef = React.useRef<HTMLInputElement>(null);
+
+  const handleCineImage = async (file: File | undefined) => {
+    if (!file) return;
+    setCineError(null);
+    try {
+      setCineImage(await readReferenceImage(file));
+    } catch (e) {
+      setCineError((e as Error).message || 'Image illisible.');
+    }
+  };
 
   const handleCinematic = async () => {
     setCineBusy(true);
@@ -83,6 +122,8 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         models: modelChain(defaultModel),
         language: cineLang,
         dialogue: cineDialogue,
+        image: cineImage,
+        mode: cineMode,
       }));
     } catch (e) {
       setCineError((e as Error).message || 'Génération impossible.');
@@ -279,26 +320,52 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
       </div>
 
       <div data-testid="cinematic-prompt" className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs">
-        <label htmlFor="cine-idea" className="font-semibold text-rose-200 flex items-center gap-1.5">
-          <Film className="h-3.5 w-3.5" />
-          <span>Prompt vidéo cinématographique (plan unique)</span>
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="cine-idea" className="font-semibold text-rose-200 flex items-center gap-1.5">
+            <Film className="h-3.5 w-3.5" />
+            <span>Prompt vidéo cinématographique</span>
+          </label>
+          <div role="radiogroup" aria-label="Mode" className="flex rounded-lg border border-white/10 overflow-hidden">
+            {([['shot', 'Plan unique'], ['story', 'Idée → histoire complète']] as const).map(([m, l]) => (
+              <button key={m} type="button" role="radio" aria-checked={cineMode === m} onClick={() => setCineMode(m)}
+                className={`px-2 py-1 font-semibold cursor-pointer ${cineMode === m ? 'bg-rose-600 text-white' : 'text-zinc-300 hover:bg-white/10'}`}>{l}</button>
+            ))}
+          </div>
+        </div>
         <textarea
           id="cine-idea"
           value={cineIdea}
           onChange={(e) => setCineIdea(e.target.value)}
           rows={2}
-          placeholder="Ex : une vieille pêcheuse répare son filet au lever du soleil et dit « La mer reviendra »"
+          placeholder={cineMode === 'story'
+            ? 'Ton idée en une phrase, ex : un robot jardinier découvre la dernière fleur de la ville'
+            : 'Ex : une vieille pêcheuse répare son filet au lever du soleil et dit « La mer reviendra »'}
           className="w-full rounded-xl border border-white/10 bg-black/40 p-2.5 text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500 font-sans"
         />
-        <button
-          onClick={handleCinematic}
-          disabled={cineBusy || !cineIdea.trim()}
-          className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer"
-        >
-          {cineBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-          <span>{cineBusy ? 'Génération…' : 'Générer le prompt'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={cineFileRef} type="file" accept="image/*" className="hidden" data-testid="cine-image-input"
+            onChange={(e) => { void handleCineImage(e.target.files?.[0]); e.target.value = ''; }} />
+          {cineImage ? (
+            <span className="relative inline-flex">
+              <img src={cineImage} alt="Image de référence" className="h-9 w-9 rounded-lg object-cover border border-white/20" />
+              <button type="button" aria-label="Retirer l'image" onClick={() => setCineImage(null)}
+                className="absolute -top-1.5 -right-1.5 rounded-full bg-black/80 p-0.5 text-white cursor-pointer"><X className="h-3 w-3" /></button>
+            </span>
+          ) : (
+            <button type="button" onClick={() => cineFileRef.current?.click()} title="Image de référence (sujet, look, décor, style)"
+              className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 cursor-pointer">
+              <ImagePlus className="h-3.5 w-3.5" /><span>Image</span>
+            </button>
+          )}
+          <button
+            onClick={handleCinematic}
+            disabled={cineBusy || !cineIdea.trim()}
+            className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 px-3 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer"
+          >
+            {cineBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+            <span>{cineBusy ? 'Génération…' : cineMode === 'story' ? 'Créer l\'histoire' : 'Générer le prompt'}</span>
+          </button>
+        </div>
         <details className="text-zinc-300">
           <summary className="cursor-pointer font-semibold">Personnaliser</summary>
           <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -315,7 +382,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         {cineResult && (
           <div className="space-y-2">
             <p className={cineResult.check.ok ? 'text-emerald-300' : 'text-amber-300'}>
-              {cineResult.check.ok ? `✅ Format respecté${cineResult.model ? ` (${cineResult.model})` : ''}.` : `⚠️ Format incomplet après une relance : ${cineResult.check.errors.join(' ')}`}
+              {cineResult.check.ok ? `✅ Format respecté${cineMode === 'story' ? ` · ${splitCinematicStory(cineResult.text).length} plans` : ''}${cineResult.model ? ` (${cineResult.model})` : ''}.` : `⚠️ Format incomplet après une relance : ${cineResult.check.errors.join(' ')}`}
             </p>
             <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/50 p-3 text-zinc-100 font-mono text-[11px]">{cineResult.text}</pre>
             <div className="flex flex-wrap gap-2">

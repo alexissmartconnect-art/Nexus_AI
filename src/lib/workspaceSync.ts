@@ -182,9 +182,32 @@ export const mergeCustomPrompts = (
 ): PromptWithTime[] => mergeById(local, cloud, (p) => p.updatedAt ?? 0, tombs);
 
 /** Liste finale des prompts : défauts du code + prompts perso (les défauts ne sont jamais stockés). */
+/** Clé de comparaison : minuscules, sans accents, ponctuation et espaces réduits. */
+export function normalizePromptKey(s: string | undefined): string {
+  return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Supprime les doublons (même id, même titre+texte, ou même texte) en gardant la première occurrence :
+ * les prompts par défaut passent avant les copies de l'utilisateur, qui ne sont jamais fusionnés entre eux
+ * s'ils diffèrent réellement.
+ */
+export function dedupePrompts<T extends PromptItem>(list: T[]): T[] {
+  const ids = new Set<string>();
+  const bodies = new Set<string>();
+  const out: T[] = [];
+  for (const p of list) {
+    const body = normalizePromptKey(p.text);
+    if (ids.has(p.id) || (body && bodies.has(body))) continue;
+    ids.add(p.id);
+    if (body) bodies.add(body);
+    out.push(p);
+  }
+  return out;
+}
+
 export function withDefaultPrompts(defaults: PromptItem[], custom: PromptWithTime[]): PromptItem[] {
-  const defaultIds = new Set(defaults.map((d) => d.id));
-  return [...defaults, ...custom.filter((p) => !defaultIds.has(p.id))];
+  return dedupePrompts([...defaults, ...custom]);
 }
 
 /** Ids présents avant et absents après => suppression explicite, enregistrée avec la date `now`. */

@@ -18,6 +18,8 @@ import { composeImagePrompt, fallbackImagePrompt, imagePriority, layoutWantsImag
 // ---------------------------------------------------------------------------
 
 export interface LlmRequest {
+  /** Images jointes (data URL), envoyées au modèle multimodal. */
+  images?: string[];
   model: string;
   system: string;
   user: string;
