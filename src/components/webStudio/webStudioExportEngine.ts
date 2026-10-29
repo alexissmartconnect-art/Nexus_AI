@@ -2,6 +2,28 @@ import { getAssetBlob, getSiteAssets } from './siteAssetStore';
 import JSZip from 'jszip';
 import { WebProjectFile, ExportFormatId } from './webStudioTypes';
 import { generateHostingerNextPhpBundle } from './hostingerNextPhpGenerator';
+import { buildReactLivePreviewHtml, isBundlerReactProject } from './webStudioPreviewBuilder';
+
+/** Formats déposés tels quels sur un hébergement statique : la page doit marcher sans `npm run build`. */
+const STATIC_DEPLOY_FORMATS = new Set<ExportFormatId>(['hostinger_cpanel', 'single_html', 'vercel_netlify', 'pwa_bundle']);
+
+/**
+ * Projet Vite/React source : son index.html charge /src/main.tsx, que le navigateur ne sait pas exécuter
+ * (page blanche une fois déposé sur Hostinger). On remplace la page d'entrée par une page autonome qui
+ * exécute les vrais modules (React + transpilation TSX dans le navigateur). Les sources restent dans
+ * l'archive pour un vrai `npm run build` plus tard.
+ */
+export function makeStaticDeployableFiles(files: WebProjectFile[], projectName = 'Projet Web'): WebProjectFile[] {
+  if (!isBundlerReactProject(files)) return files;
+  const safeTitle = projectName.replace(/</g, '&lt;');
+  const html = buildReactLivePreviewHtml(files, projectName).replace(
+    /<title>[\s\S]*?<\/title>/,
+    () => `<title>${safeTitle}</title>`,
+  );
+  const pages = files.filter((f) => /(^|\/)index\.html?$/i.test(f.path)).sort((a, b) => a.path.split('/').length - b.path.split('/').length);
+  const entryPath = pages[0]?.path ?? 'index.html';
+  return [{ path: entryPath, content: html }, ...files.filter((f) => f.path !== entryPath)];
+}
 
 /**
  * Inlines all CSS and JS files into a single standalone HTML document
@@ -1239,14 +1261,16 @@ export async function createExportZipBlob(opts: {
   format: ExportFormatId;
   projectName: string;
 }): Promise<{ blob: Blob; filename: string }> {
-  const { files, format, projectName } = opts;
+  const { format, projectName } = opts;
   const zip = new JSZip();
   const safeName = projectName.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'projet_web';
 
+  const deployable = STATIC_DEPLOY_FORMATS.has(format) ? makeStaticDeployableFiles(opts.files, projectName) : opts.files;
+  const files = deployable;
   let exportFiles: WebProjectFile[] = files;
 
   if (format === 'single_html') {
-    const singleHtml = buildSingleHtmlBundle(files, projectName);
+    const singleHtml = isBundlerReactProject(opts.files) ? files[0].content : buildSingleHtmlBundle(files, projectName);
     return {
       blob: new Blob([singleHtml], { type: 'text/html;charset=utf-8' }),
       filename: `${safeName}_standalone.html`,
@@ -1289,12 +1313,19 @@ export async function createExportZipBlob(opts: {
   // Site importé depuis un ZIP : on réinjecte ses ressources binaires (images, polices, audio/vidéo) à leur emplacement
   // d'origine, sauf pour les formats qui réorganisent complètement l'arborescence.
   const siteAssets = getSiteAssets();
-  if (siteAssets && siteAssets.entryPath && exportFiles.some((f) => f.path === siteAssets.entryPath)) {
+  if (siteAssets && siteAssets.entryPath && (exportFiles.some((f) => f.path === siteAssets.entryPath) || opts.files.some((f) => f.path === siteAssets.entryPath))) {
     const present = new Set(exportFiles.map((f) => f.path));
     for (const entry of siteAssets.entries.values()) {
       if (present.has(entry.path)) continue;
       const blob = await getAssetBlob(entry);
-      zip.file(entry.path, blob, { compression: ALREADY_COMPRESSED_RE.test(entry.path) ? 'STORE' : 'DEFLATE' });
+      const compression = ALREADY_COMPRESSED_RE.test(entry.path) ? 'STORE' : 'DEFLATE';
+      zip.file(entry.path, blob, { compression });
+      // Vite sert public/ à la racine du site : la page autonome référence /logo.png, pas /public/logo.png.
+      const publicPrefix = `${siteAssets.webRoot}public/`;
+      if (deployable !== opts.files && entry.path.startsWith(publicPrefix)) {
+        const rootPath = siteAssets.webRoot + entry.path.slice(publicPrefix.length);
+        if (!present.has(rootPath)) zip.file(rootPath, blob, { compression });
+      }
     }
   }
 
