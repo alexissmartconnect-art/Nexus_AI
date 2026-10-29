@@ -10,7 +10,12 @@
  *   - --strict : code de sortie 1 si un modèle codé en dur est absent d'un catalogue interrogé avec succès.
  * Fournisseur sans clé : « non vérifié » (jamais compté comme un échec).
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bareModelId, scanHardcodedModelIds } from './lib/modelIdScan';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 import { modelsRequestFor, parseModelIds, isCatalogProvider, type CatalogProvider } from '../server/ai/liveCatalog';
 import { findSuccessor } from '../server/ai/modelSuccessor';
 import { VERIFIED_MODELS } from '../server/config/models';
@@ -57,7 +62,10 @@ export function hardcodedModels(): Record<CatalogProvider, string[]> {
       OPENROUTER_DEEPSEEK_PRO,
       OPENROUTER_KIMI,
       OPENROUTER_KIMI_LATEST,
-      ...redirectTargets(/^[a-z0-9-]+\/[a-z0-9.-]+$/i).filter((m) => !/^(groq|agnes)\//.test(m) && !/^openrouter\//.test(m)),
+      // Cibles de redirection OpenRouter (préfixe de routage « openrouter/ » retiré ; groq/, agnes/, mistral/ = API directes).
+      ...redirectTargets(/^(openrouter\/)?[a-z0-9-]+\/[a-z0-9.:-]+$/i)
+        .map((m) => m.replace(/^openrouter\//, ''))
+        .filter((m) => !/^(groq|agnes|mistral|models|gemini|dashscope)\//.test(m)),
     ]).filter((m) => m.includes('/')),
   };
 }
@@ -87,6 +95,7 @@ async function main() {
   const asJson = argv.includes('--json');
   const hard = hardcodedModels();
   const rows: Row[] = [];
+  const liveUnion = new Set<string>();
 
   for (const provider of Object.keys(hard) as CatalogProvider[]) {
     if (!isCatalogProvider(provider)) continue;
@@ -108,7 +117,13 @@ async function main() {
         continue;
       }
       const ids = parseModelIds(provider, await res.json());
+      if (provider === 'openrouter') {
+        // La liste authentifiée est filtrée par les préférences du compte : on y ajoute le catalogue public complet.
+        const pub = await fetch('https://openrouter.ai/api/v1/models', { cache: 'no-store', signal: AbortSignal.timeout(20_000) }).catch(() => null);
+        if (pub?.ok) for (const id of parseModelIds('openrouter', await pub.json())) if (!ids.includes(id)) ids.push(id);
+      }
       const have = new Set(ids);
+      for (const id of ids) { liveUnion.add(id); liveUnion.add(id.replace(/^models\//, '')); }
       const missing = list.filter((m) => !have.has(m) && !have.has(m.replace(/^models\//, '')));
       const successors: Record<string, string> = {};
       for (const m of missing) {
@@ -129,6 +144,25 @@ async function main() {
       const miss = r.missing.map((m) => (r.successors[m] ? `${m} → ${r.successors[m]}` : m)).join(', ') || '—';
       console.log(`${r.provider} | ${r.hardcoded} | ${r.inApi ?? '?'} | ${miss} | ${r.status}${r.note ? ` (${r.note})` : ''}`);
     }
+  }
+  // Littéraux codés en dur partout dans le code (pas seulement les tables par défaut).
+  const literalHits = scanHardcodedModelIds(ROOT);
+  if (liveUnion.size) {
+    const absent = [...new Set(literalHits.map((h) => h.id))].filter((id) => !liveUnion.has(id) && !liveUnion.has(bareModelId(id)));
+    console.log(`\nlittéraux de modèle absents des catalogues vérifiés (${absent.length}) : ${absent.join(', ') || '—'}`);
+  }
+  if (argv.includes('--write-snapshot')) {
+    if (!liveUnion.size) { console.error('aucun catalogue joignable : snapshot inchangé'); process.exit(2); }
+    const snapPath = join(ROOT, 'src/data/modelCatalogSnapshot.json');
+    const prev = existsSync(snapPath) ? JSON.parse(readFileSync(snapPath, 'utf8')) : {};
+    const verified = new Set<string>();
+    for (const h of literalHits) {
+      if (liveUnion.has(h.id)) verified.add(h.id);
+      if (liveUnion.has(bareModelId(h.id))) verified.add(bareModelId(h.id));
+    }
+    const next = { ...prev, verifiedAt: new Date().toISOString().slice(0, 10), verifiedProviders: rows.filter((r) => r.inApi).map((r) => r.provider), live: [...verified].sort() };
+    writeFileSync(snapPath, JSON.stringify(next, null, 2) + '\n');
+    console.log(`snapshot écrit : ${snapPath} (${verified.size} identifiants vivants)`);
   }
   if (strict && rows.some((r) => r.status === 'obsolète')) process.exit(1);
 }

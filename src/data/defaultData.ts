@@ -47,7 +47,7 @@ export const DEFAULT_PROMPTS: PromptItem[] = [
     id: 'p_chef_orchestrateur',
     cat: 'code',
     title: '👑 Chef Orchestrateur des 16 Agents d\'Élite (Chaîne de Production)',
-    model: 'Gemini 3.7 Flash / Claude 3.7 / DeepSeek R1',
+    model: 'Gemini 3.7 Flash / Claude Sonnet 5.5 / DeepSeek V4 Pro',
     color: 'emerald',
     text: `Tu es le CHEF ORCHESTRATEUR d'une bibliothèque d'agents spécialisés. Pour chaque demande, analyse le besoin, sélectionne les agents réellement utiles et impose leur ordre d'intervention. Ne fais jamais intervenir tous les agents inutilement.
 
@@ -73,7 +73,7 @@ OBJECTIF : coordonner une véritable chaîne de production : ANALYSER → PLANIF
     id: 'p_nova_motion_agent',
     cat: 'code',
     title: '🎬 Agent Nova : Ingénieur Python Animation, Motion & Rendu Vidéo',
-    model: 'Gemini 3.8 Flash / Claude 3.7 / GPT-4o',
+    model: 'Gemini 3.5 Flash / Claude Sonnet 5.5 / GPT-4o',
     color: 'fuchsia',
     text: `Tu es Nova, un ingénieur logiciel autonome spécialisé en Python : animation, motion design, génération vidéo frame par frame, montage automatique et traitement d'images.
 
@@ -224,7 +224,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 1 : Iron Architect (Spécifications, Parcours UX & Modèle Données)',
         description: 'Établit le cahier des charges technique, l’arborescence des pages, les formulaires d’urgence et les interfaces TypeScript.',
-        modelSpecialty: 'OpenRouter (Claude 3.7 / DeepSeek R1 / Gemini 3.1 Pro)',
+        modelSpecialty: 'OpenRouter (Claude Sonnet 5.5 / DeepSeek V4 Pro / Gemini 3.1 Pro)',
         provider: 'openrouter',
         modelId: 'openrouter/anthropic/claude-sonnet-4.5',
         webSearch: false,
@@ -234,7 +234,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 2 : Vision Designer & Frontend Lead (Composants React & Tailwind)',
         description: 'Rédige le code frontend interactif, accessible, mobile-first avec Tailwind CSS et animations soignées.',
-        modelSpecialty: 'OpenRouter (OpenAI GPT-4o / Claude 3.5 / Gemini 3.7 Flash)',
+        modelSpecialty: 'OpenRouter (OpenAI GPT-4o / Claude Sonnet 5.5 / Gemini 3.7 Flash)',
         provider: 'openrouter',
         modelId: 'openrouter/openai/gpt-4o-mini',
         webSearch: false,
@@ -253,7 +253,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 4 : Hulk QA & Security Guardian (Audit OWASP, Tests & Déploiement)',
         description: 'Vérifie la robustesse, colmate les failles de sécurité, rédige les tests unitaires et fournit la documentation de mise en ligne.',
-        modelSpecialty: 'Groq (Llama 3.3 70B) / OpenRouter Security / Gemini Flash',
+        modelSpecialty: 'Groq (GPT-OSS 120B) / OpenRouter Security / Gemini Flash',
         provider: 'groq',
         modelId: 'groq/openai/gpt-oss-120b',
         webSearch: false,
@@ -272,7 +272,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 1 : Recherche Factuelle & Données Récentes',
         description: 'Collecte des faits marquants, chiffres clés du marché et signaux faibles.',
-        modelSpecialty: 'Gemini 3.8 Flash + Grounding Web (Vision & 1M Contexte)',
+        modelSpecialty: 'Gemini 3.5 Flash + Grounding Web (Vision & 1M Contexte)',
         provider: 'gemini',
         modelId: 'gemini-3.5-flash',
         webSearch: true,
@@ -281,7 +281,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 2 : Analyse Critique, Risques & Biais (SWOT)',
         description: 'Examen des failles, dépendances, défis réglementaires et opportunités manquées.',
-        modelSpecialty: 'OpenRouter (DeepSeek R1 / Claude 3.7 / Gemini 3.1 Pro)',
+        modelSpecialty: 'OpenRouter (DeepSeek V4 Pro / Claude Sonnet 5.5 / Gemini 3.1 Pro)',
         provider: 'openrouter',
         modelId: 'openrouter/deepseek/deepseek-chat',
         webSearch: false,
@@ -291,7 +291,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 3 : Synthèse & Feuille de Route Actionnable',
         description: 'Plan d’action par trimestre, jalons clés et matrice de priorisation (ROI vs Effort).',
-        modelSpecialty: 'Mistral Large / Gemini 3.8 Flash / OpenRouter',
+        modelSpecialty: 'Mistral Large / Gemini 3.5 Flash / OpenRouter',
         provider: 'mistral',
         modelId: 'mistral/mistral-small-latest',
         webSearch: false,
@@ -318,7 +318,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 2 : Profilage de Performance & Dette Technique',
         description: 'Analyse de complexité temporelle/spatiale O(n), fuites mémoire et scalabilité.',
-        modelSpecialty: 'Groq (Llama 3.3 70B Hyper-Fast)',
+        modelSpecialty: 'Groq (GPT-OSS 120B Hyper-Fast)',
         provider: 'groq',
         modelId: 'groq/openai/gpt-oss-120b',
         systemPrompt: 'Tu es un architecte logiciel spécialisé en haute performance. Analyse les goulots d’étranglement, la lisibilité et propose les patterns de conception adaptés.',
@@ -326,7 +326,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 3 : Patch de Production & Tests Unitaires',
         description: 'Code refactoré prêt pour la production avec gestion des erreurs et tests Jest/Vitest.',
-        modelSpecialty: 'Gemini 3.8 Flash / OpenRouter Qwen Coder',
+        modelSpecialty: 'Gemini 3.5 Flash / OpenRouter Qwen Coder',
         provider: 'gemini',
         modelId: 'gemini-3.5-flash',
         systemPrompt: 'Tu es un tech lead senior. Rédige le code TypeScript/JavaScript complet, blindé, propre, commenté, accompagné de ses tests unitaires complets.',
@@ -344,7 +344,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 1 : Article Pilier Approfondi (SEO & Storytelling)',
         description: 'Article structuré avec accroche, sous-titres H2/H3, études de cas et conclusion.',
-        modelSpecialty: 'OpenRouter (Claude 3.7 / Gemini 3.1 Pro / GPT-4o)',
+        modelSpecialty: 'OpenRouter (Claude Sonnet 5.5 / Gemini 3.1 Pro / GPT-4o)',
         provider: 'openrouter',
         modelId: 'openrouter/anthropic/claude-sonnet-4.5',
         systemPrompt: 'Tu es un rédacteur en chef et copywriter d’élite. Rédige un article riche de 600 à 900 mots captivant, avec des analogies fortes et une structure claire.',
@@ -352,7 +352,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 2 : Posts LinkedIn Viraux (Format Carrousel & Texte)',
         description: 'Hooks magnétiques, interlignage aéré, call-to-action et hashtags pertinents.',
-        modelSpecialty: 'Gemini 3.8 Flash',
+        modelSpecialty: 'Gemini 3.5 Flash',
         provider: 'gemini',
         modelId: 'gemini-3.5-flash',
         systemPrompt: 'Tu es un ghostwriter LinkedIn cumulant des millions de vues. Crée 2 variantes de posts à fort engagement : une axée sur une leçon contre-intuitive, une axée sur la méthode.',
@@ -360,7 +360,7 @@ export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
       {
         title: 'Agent 3 : Thread X / Twitter Percutant (5-7 tweets)',
         description: 'Tweet d’accroche puissant, pépites actionnables et appel à retweeter.',
-        modelSpecialty: 'Mistral Small / Groq Llama 3.3 / OpenRouter',
+        modelSpecialty: 'Mistral Small / Groq GPT-OSS / OpenRouter',
         provider: 'mistral',
         modelId: 'mistral/mistral-small-latest',
         systemPrompt: 'Tu es un stratège de contenu sur X/Twitter. Rédige un thread de 5 à 7 tweets concis, rythmés avec emojis ciblés et synthèse finale.',
@@ -403,7 +403,7 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     provider: 'gemini',
     service: 'Google Gemini API',
     key: '',
-    notes: 'Clé API Google AI Studio personnelle (Gemini 3.8 Flash, 3.1 Pro).',
+    notes: 'Clé API Google AI Studio personnelle (Gemini 3.5 Flash, 3.1 Pro).',
     date: '01/09/2026',
   },
   {
@@ -411,7 +411,7 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     provider: 'openrouter',
     service: 'OpenRouter (Catalogue Multi-IA)',
     key: '',
-    notes: 'Accès unifié à tous les modèles mondiaux (Claude 3.7 Sonnet, DeepSeek R1, GPT-4o, Qwen 2.5 Coder...) via une seule clé sans abonnement.',
+    notes: 'Accès unifié à tous les modèles mondiaux (Claude Sonnet 5.5, DeepSeek V4 Pro, GPT-4o, Qwen 2.5 Coder...) via une seule clé sans abonnement.',
     date: '01/09/2026',
   },
   {
@@ -419,7 +419,7 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     provider: 'anthropic',
     service: 'Anthropic Claude Direct',
     key: '',
-    notes: 'API officielle Anthropic (Claude 3.7 Sonnet, Claude 3.5 Haiku, Opus).',
+    notes: 'API officielle Anthropic (Claude Sonnet 5.5, Claude Haiku 5.5, Opus).',
     date: '01/09/2026',
   },
   {
@@ -427,15 +427,15 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     provider: 'openai',
     service: 'OpenAI Direct (GPT-4o / o3)',
     key: '',
-    notes: 'API officielle OpenAI (GPT-4o, o3-mini, GPT-4.5).',
+    notes: 'API officielle OpenAI (GPT-4o, o3-mini, GPT-4o).',
     date: '01/09/2026',
   },
   {
     id: 'k_deepseek',
     provider: 'deepseek',
-    service: 'DeepSeek V3 / R1 API',
+    service: 'DeepSeek V4 API',
     key: '',
-    notes: 'API officielle DeepSeek (DeepSeek-V3 Chat & DeepSeek-R1 Reasoner).',
+    notes: 'API officielle DeepSeek (DeepSeek V4.1 Flash & DeepSeek V4 Pro).',
     date: '01/09/2026',
   },
   {
@@ -449,9 +449,9 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
   {
     id: 'k_groq',
     provider: 'groq',
-    service: 'Groq Cloud (Llama 3.3 70B & Mixtral)',
+    service: 'Groq Cloud (GPT-OSS 120B & Qwen3.8 27B)',
     key: '',
-    notes: 'Ultra haute vitesse d’inférence temps réel LPU (>500 tokens/s avec Llama 3.3 70B & Mixtral).',
+    notes: 'Ultra haute vitesse d’inférence temps réel LPU (>500 tokens/s avec GPT-OSS 120B & Qwen3.8 27B).',
     date: '01/09/2026',
   },
   {
