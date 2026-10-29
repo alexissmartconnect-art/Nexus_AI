@@ -38,7 +38,7 @@ import {
   RevisionSourceManifest,
 } from '../../lib/visualInspectorTypes';
 import { instrumentProjectFilesForPreview } from '../../lib/previewSourceInstrumenter';
-import { stripLocalAssetRefs } from './webStudioPreviewBuilder';
+import { stripLocalAssetRefs, buildReactLivePreviewHtml, isReactSourceEntryPage } from './webStudioPreviewBuilder';
 import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
 import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim, isMessageFromFrame } from '../../lib/previewSandbox';
@@ -458,6 +458,12 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
 
     let mergedHtml = htmlContent;
 
+    // Projet Vite/React (source .tsx) : la page charge /src/main.tsx, illisible tel quel par le navigateur.
+    // On rend les vrais modules via le mini-bundler, sinon l'aperçu reste noir (#root vide).
+    const reactEntry = isReactSourceEntryPage(files, currentTargetFile?.path);
+    if (reactEntry) {
+      mergedHtml = buildReactLivePreviewHtml(files, 'Aperçu');
+    } else {
     // Neutralise les références locales <link>/<script src> (404 dans un srcdoc) :
     // le contenu CSS/JS du projet est injecté juste en dessous.
     mergedHtml = stripLocalAssetRefs(mergedHtml, new Set(files.map((f) => normalizeProjectPath(f.path))));
@@ -498,6 +504,8 @@ html, body {
       }
     }
 
+    }
+
     // Inject Preview Inspector Bridge Script
     const bridgeScript = generatePreviewInspectorBridgeScript(previewSessionIdRef.current);
     if (mergedHtml.includes('</body>')) {
@@ -530,7 +538,8 @@ html, body {
       instrumentedFiles.find((f) => f.path.toLowerCase() === currentPagePath.toLowerCase());
     if (!target) return null;
     const index = buildSiteIndex(files, siteAssets);
-    let html = rewriteHtmlForVfs(target.content, target.path, index);
+    const source = isReactSourceEntryPage(files, target.path) ? buildReactLivePreviewHtml(files, 'Aperçu') : target.content;
+    let html = rewriteHtmlForVfs(source, target.path, index);
     const telemetry = buildTelemetryScript(JSON.stringify(htmlFiles.map((f) => f.path)));
     const bridge = generatePreviewInspectorBridgeScript(previewSessionIdRef.current);
     if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => `${m}${telemetry}`);

@@ -173,11 +173,20 @@ function parseImportClause(clause: string): ImportBinding {
 function emitImportBindings(
   binding: ImportBinding,
   sourceLabel: string,
-  resolved: string | null
+  resolved: string | null,
+  assetPath: string | null = null
 ): string[] {
   const lines: string[] = [];
   if (binding.isTypeOnly) return lines;
   const mod = resolved ? `__mods[${JSON.stringify(resolved)}]` : null;
+
+  // Import d'un fichier statique (image, police, média) : Vite renvoie son URL. On renvoie le chemin
+  // du fichier dans le projet, relatif à la racine du site (résolu ensuite par le runtime VFS ou le serveur).
+  if (!resolved && assetPath) {
+    if (binding.defaultName) lines.push(`const ${binding.defaultName} = ${JSON.stringify(assetPath)};`);
+    if (binding.namespaceName) lines.push(`const ${binding.namespaceName} = { default: ${JSON.stringify(assetPath)} };`);
+    return lines;
+  }
 
   if (resolved && mod) {
     if (binding.defaultName) lines.push(`const ${binding.defaultName} = ${mod}.default;`);
@@ -244,7 +253,30 @@ function emitImportBindings(
   return lines;
 }
 
-function rewriteModule(code: string, modulePath: string, modulePaths: Set<string>): { code: string; deps: string[] } {
+const STATIC_ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|m4a|pdf|txt)$/i;
+
+/** Chemin projet d'un import d'asset (`./assets/logo.png`, `/logo.svg`), ou null si ce n'en est pas un. */
+export function resolveAssetImport(fromPath: string, spec: string, rootDir = ''): string | null {
+  const clean = spec.split('?')[0];
+  if (!STATIC_ASSET_RE.test(clean) || !(clean.startsWith('.') || clean.startsWith('/'))) return null;
+  // URL publique servie depuis la racine du site (comme Vite) : public/ est servi à la racine.
+  const toUrl = (projectPath: string) => {
+    let rel = rootDir && projectPath.startsWith(rootDir) ? projectPath.slice(rootDir.length) : projectPath;
+    rel = rel.replace(/^public\//, '');
+    return '/' + rel;
+  };
+  if (clean.startsWith('/')) return '/' + clean.replace(/^\/+/, '');
+  const stack = fromPath.split('/');
+  stack.pop();
+  for (const part of clean.split('/')) {
+    if (part === '.' || part === '') continue;
+    if (part === '..') stack.pop();
+    else stack.push(part);
+  }
+  return toUrl(stack.join('/'));
+}
+
+function rewriteModule(code: string, modulePath: string, modulePaths: Set<string>, rootDir = ''): { code: string; deps: string[] } {
   const deps: string[] = [];
 
   // 1. Imports
@@ -254,7 +286,7 @@ function rewriteModule(code: string, modulePath: string, modulePaths: Set<string
       const resolved = resolveModulePath(modulePath, spec, modulePaths);
       if (resolved && !deps.includes(resolved)) deps.push(resolved);
       const binding = parseImportClause(clause);
-      const lines = emitImportBindings(binding, spec, resolved);
+      const lines = emitImportBindings(binding, spec, resolved, resolved ? null : resolveAssetImport(modulePath, spec, rootDir));
       return lines.length ? lines.join('\n') + '\n' : '';
     }
   );
@@ -354,7 +386,7 @@ function rewriteModule(code: string, modulePath: string, modulePaths: Set<string
   return { code: body + '\n' + tailLines.join('\n') + '\n', deps };
 }
 
-function buildModuleRegistry(modules: ModuleFile[], entryPath: string): string {
+function buildModuleRegistry(modules: ModuleFile[], entryPath: string, rootDir = ''): string {
   const moduleMap = new Map(modules.map((m) => [m.path, m]));
   const modulePaths = new Set(moduleMap.keys());
 
@@ -366,7 +398,7 @@ function buildModuleRegistry(modules: ModuleFile[], entryPath: string): string {
     visited.add(p);
     const mod = moduleMap.get(p);
     if (!mod) return;
-    const { deps } = rewriteModule(mod.content, p, modulePaths);
+    const { deps } = rewriteModule(mod.content, p, modulePaths, rootDir);
     for (const d of deps) visit(d);
     ordered.push(p);
   };
@@ -378,7 +410,7 @@ function buildModuleRegistry(modules: ModuleFile[], entryPath: string): string {
   const chunks: string[] = [];
   for (const p of ordered) {
     const mod = moduleMap.get(p)!;
-    const { code } = rewriteModule(mod.content, p, modulePaths);
+    const { code } = rewriteModule(mod.content, p, modulePaths, rootDir);
     chunks.push(`__mods[${JSON.stringify(p)}] = (() => {\n  const __exports = {};\n${code}\n  return __exports;\n})();`);
   }
   return chunks.join('\n\n');
@@ -526,6 +558,21 @@ function composeShell(opts: {
 </html>`;
 }
 
+/**
+ * Projet « source » à compiler (Vite/CRA) : la page HTML charge un module .tsx/.jsx/.ts
+ * (ex. <script type="module" src="/src/main.tsx">) que le navigateur ne sait pas exécuter tel quel.
+ * Sans bundling, l'aperçu et l'export restent une page vide (#root jamais rempli).
+ */
+export function isBundlerReactProject(files: WebProjectFile[]): boolean {
+  const paths = files.map((f) => normalizeProjectPath(f.path));
+  const hasJsxModule = paths.some((p) => /\.(tsx|jsx)$/i.test(p) && isPreviewModule(p));
+  if (!hasJsxModule) return false;
+  const html = files.find((f) => /(^|\/)index\.html?$/i.test(normalizeProjectPath(f.path)));
+  if (html && /<script\b[^>]*\bsrc=["'][^"']+\.(tsx|jsx|ts)(\?[^"']*)?["']/i.test(html.content)) return true;
+  const pkg = files.find((f) => normalizeProjectPath(f.path) === 'package.json');
+  return !!pkg && /"(vite|react-scripts|@vitejs\/plugin-react)"/.test(pkg.content);
+}
+
 /** Aperçu React honnête : exécute les VRAIS fichiers générés (App/main + composants). */
 export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: string = 'React App'): string {
   const normalized: ModuleFile[] = files.map((f) => ({ path: normalizeProjectPath(f.path), content: f.content }));
@@ -552,7 +599,9 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
   }
 
   try {
-    const registry = buildModuleRegistry(modules, entryInfo.entry);
+    const indexHtml = normalized.find((f) => /(^|\/)index\.html?$/i.test(f.path));
+    const rootDir = indexHtml && indexHtml.path.includes('/') ? indexHtml.path.slice(0, indexHtml.path.lastIndexOf('/') + 1) : '';
+    const registry = buildModuleRegistry(modules, entryInfo.entry, rootDir);
     const bootTail = entryInfo.selfBoot
       ? `;(function(){ try { __mods[${JSON.stringify(entryInfo.entry)}]; } catch(e) { console.error(e); } })();`
       : `;(function(){
@@ -593,4 +642,12 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
       bundle: `document.getElementById('root').innerHTML = '<div style="padding:2.5rem;font-family:sans-serif"><h1 style="color:#b91c1c">Erreur de préparation de l\\'aperçu</h1><pre style="white-space:pre-wrap">' + ${JSON.stringify(String(err?.message || err))} + '</pre></div>';`,
     });
   }
+}
+
+/** Vrai si `pagePath` est la page d'entrée d'un projet Vite/React à compiler (elle doit être rendue par le bundler). */
+export function isReactSourceEntryPage(files: WebProjectFile[], pagePath: string | undefined): boolean {
+  if (!pagePath || !/\.html?$/i.test(pagePath) || !isBundlerReactProject(files)) return false;
+  const page = files.find((f) => f.path === pagePath);
+  if (page && /<script\b[^>]*\bsrc=["'][^"']+\.(tsx|jsx|ts)(\?[^"']*)?["']/i.test(page.content)) return true;
+  return /^index\.html?$/i.test(normalizeProjectPath(pagePath));
 }

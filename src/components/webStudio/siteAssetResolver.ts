@@ -80,7 +80,7 @@ export class SiteIndex {
     const decoded = safeDecode(noHash);
     const absolute = decoded.startsWith('/');
     const bases = absolute
-      ? [this.webRoot, '']
+      ? [this.webRoot, this.webRoot + 'public/', '']
       : [fromDir];
     for (const base of bases) {
       const joined = normalizeSegments(absolute ? base + decoded.slice(1) : base + decoded);

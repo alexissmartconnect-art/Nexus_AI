@@ -79,7 +79,7 @@ const RUNTIME_SOURCE = String.raw`
       if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(u)) return null;
       u = dec(u.split('#')[0].split('?')[0]);
       var absolute = u.charAt(0) === '/';
-      var bases = absolute ? [webRoot, ''] : [fromDir];
+      var bases = absolute ? [webRoot, webRoot + 'public/', ''] : [fromDir]; // public/ est servi à la racine (Vite)
       for (var b = 0; b < bases.length; b++) {
         var joined = norm(absolute ? bases[b] + u.slice(1) : bases[b] + u);
         if (joined === null) continue;
