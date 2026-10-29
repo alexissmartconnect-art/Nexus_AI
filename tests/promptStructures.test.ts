@@ -214,10 +214,10 @@ describe('Générateur vidéo (widget) : sorties valides pour chaque moteur', ()
 describe('Bibliothèque de prompts : les 8 cartes média', () => {
   const ids = ['p8_ltx2_cinematic', 'p9_minimax_h3'];
   it('5 cartes vidéo + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
-    assert.equal(MEDIA_VIDEO_CARDS.length, 5);
+    assert.equal(MEDIA_VIDEO_CARDS.length, 6);
     assert.equal(MEDIA_MUSIC_CARDS.length, 3);
     const all = new Set(MEDIA_PROMPT_CARDS.map((c) => c.id));
-    assert.equal(all.size, 8);
+    assert.equal(all.size, 9);
     for (const c of MEDIA_PROMPT_CARDS) {
       const inDefaults = DEFAULT_PROMPTS.filter((p) => p.id === c.id);
       assert.equal(inDefaults.length, 1, `${c.id} doit apparaître une seule fois`);
