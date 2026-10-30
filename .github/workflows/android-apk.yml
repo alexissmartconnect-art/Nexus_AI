@@ -13,15 +13,22 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Use Android SDK supplied by the runner
+        shell: bash
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' > "$RUNNER_TEMP/android-sdk.log" 2>&1 || {
+            cat "$RUNNER_TEMP/android-sdk.log"
+            echo "::error::Android SDK preparation failed; inspect the SDK step log."
+            exit 1
+          }
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
@@ -32,7 +39,17 @@ jobs:
           key: nexus-android-test-signing-v1
       - name: Compile installable test APK
         working-directory: android
-        run: gradle --no-daemon assembleDebug
+        run: |
+          gradle --no-daemon assembleDebug > "$RUNNER_TEMP/android-build.log" 2>&1 || {
+            cat "$RUNNER_TEMP/android-build.log"
+            python3 - <<'PYERROR'
+          import os, pathlib
+          text = pathlib.Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text()[-12000:]
+          print('::error::' + text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PYERROR
+            exit 1
+          }
+          cat "$RUNNER_TEMP/android-build.log"
       - name: Prepare APK and website verification file
         shell: bash
         run: |
