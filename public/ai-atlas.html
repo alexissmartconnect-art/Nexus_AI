@@ -1,0 +1,1690 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b14">
+  <meta name="description" content="AI Atlas — un cockpit premium pour naviguer dans l'écosystème de l'intelligence artificielle.">
+  <title>AI Atlas — Le cockpit des IA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #070a12;
+      --bg-soft: #0c101b;
+      --panel: rgba(15, 20, 33, .78);
+      --panel-strong: #111726;
+      --panel-light: rgba(24, 31, 49, .9);
+      --line: rgba(164, 180, 217, .15);
+      --line-strong: rgba(164, 180, 217, .25);
+      --text: #f5f7ff;
+      --muted: #9da8c1;
+      --muted-2: #6f7a95;
+      --cyan: #62e6ff;
+      --violet: #9b7cff;
+      --pink: #ff7ac8;
+      --green: #6ce7a5;
+      --amber: #ffd37c;
+      --radius: 22px;
+      --shadow: 0 22px 70px rgba(0, 0, 0, .34);
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% -5%, rgba(95, 81, 255, .19), transparent 31rem),
+        radial-gradient(circle at 94% 7%, rgba(0, 211, 255, .11), transparent 28rem),
+        radial-gradient(circle at 72% 82%, rgba(220, 43, 158, .08), transparent 30rem),
+        var(--bg);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: -.01em;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: .24;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, .02) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .02) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: linear-gradient(to bottom, black, transparent 94%);
+      z-index: -1;
+    }
+    a { color: inherit; text-decoration: none; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    ::selection { background: rgba(98, 230, 255, .28); color: white; }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 258px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 26px 17px 18px;
+      border-right: 1px solid var(--line);
+      background: rgba(8, 11, 20, .78);
+      backdrop-filter: blur(24px);
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 10px 25px;
+    }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      border-radius: 13px;
+      color: #d9fbff;
+      background: linear-gradient(140deg, rgba(98, 230, 255, .35), rgba(132, 98, 255, .32));
+      border: 1px solid rgba(127, 229, 255, .62);
+      box-shadow: 0 0 24px rgba(86, 196, 255, .28), inset 0 0 20px rgba(255, 255, 255, .08);
+    }
+    .brand-mark svg { width: 25px; height: 25px; }
+    .brand-name {
+      display: block;
+      font-weight: 800;
+      font-size: 14px;
+      line-height: 1.1;
+      letter-spacing: .16em;
+    }
+    .brand-sub {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted-2);
+      font-size: 10px;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .side-label {
+      padding: 12px 12px 8px;
+      color: #5e6a84;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    .nav-list { display: grid; gap: 5px; }
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px 12px;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: 13px;
+      background: transparent;
+      text-align: left;
+      transition: .22s var(--ease);
+    }
+    .nav-item svg { width: 17px; height: 17px; opacity: .72; flex: 0 0 auto; }
+    .nav-item span:not(.nav-count) { flex: 1; }
+    .nav-item:hover { color: var(--text); background: rgba(255, 255, 255, .045); }
+    .nav-item.active {
+      color: #eafcff;
+      border-color: rgba(98, 230, 255, .22);
+      background: linear-gradient(100deg, rgba(53, 197, 231, .13), rgba(142, 107, 255, .1));
+      box-shadow: inset 3px 0 0 var(--cyan), 0 7px 22px rgba(0, 0, 0, .1);
+    }
+    .nav-item.active svg { opacity: 1; color: var(--cyan); }
+    .nav-count {
+      min-width: 21px;
+      padding: 2px 6px;
+      color: var(--cyan);
+      border: 1px solid rgba(98, 230, 255, .2);
+      border-radius: 999px;
+      font-size: 10px;
+      text-align: center;
+    }
+    .sidebar-spacer { flex: 1; }
+    .side-card {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(30, 38, 62, .72), rgba(13, 17, 29, .66));
+      overflow: hidden;
+      position: relative;
+    }
+    .side-card::after {
+      content: "";
+      width: 80px;
+      height: 80px;
+      position: absolute;
+      right: -32px;
+      bottom: -33px;
+      border-radius: 50%;
+      background: var(--violet);
+      filter: blur(28px);
+      opacity: .35;
+    }
+    .side-card-head { display: flex; gap: 8px; align-items: center; font-size: 12px; font-weight: 700; }
+    .pulse-dot { width: 7px; height: 7px; display: inline-block; border-radius: 99px; background: var(--green); box-shadow: 0 0 12px var(--green); }
+    .side-card p { margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .side-foot { padding: 17px 11px 0; color: #59647d; font-size: 10px; line-height: 1.55; }
+
+    main { min-width: 0; padding: 0 38px 62px; }
+    .topbar {
+      min-height: 84px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      position: sticky;
+      top: 0;
+      z-index: 8;
+      background: linear-gradient(to bottom, rgba(7, 10, 18, .94) 60%, rgba(7, 10, 18, 0));
+      backdrop-filter: blur(4px);
+    }
+    .breadcrumbs { flex: 1; color: var(--muted-2); font-size: 12px; }
+    .breadcrumbs strong { color: var(--text); font-weight: 650; }
+    .search-box {
+      width: min(340px, 34vw);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 11px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: rgba(15, 20, 34, .76);
+      transition: .2s var(--ease);
+    }
+    .search-box:focus-within { border-color: rgba(98, 230, 255, .55); box-shadow: 0 0 0 4px rgba(98, 230, 255, .08), 0 0 28px rgba(48, 198, 235, .08); }
+    .search-box svg { flex: 0 0 auto; width: 16px; color: var(--muted-2); }
+    .search-box input { width: 100%; min-width: 0; color: var(--text); border: 0; outline: 0; background: transparent; font-size: 12px; }
+    .search-box input::placeholder { color: #65718b; }
+    kbd { padding: 3px 5px; color: #8190aa; border: 1px solid rgba(161, 177, 213, .2); border-radius: 5px; font-size: 10px; line-height: 1; }
+    .icon-btn, .outline-btn, .primary-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 12px;
+      transition: .2s var(--ease);
+    }
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: rgba(15, 20, 34, .72);
+    }
+    .icon-btn:hover, .outline-btn:hover { color: var(--text); border-color: rgba(98, 230, 255, .42); background: rgba(98, 230, 255, .08); }
+    .icon-btn svg, .outline-btn svg, .primary-btn svg { width: 16px; height: 16px; }
+    .outline-btn, .primary-btn { padding: 10px 14px; font-size: 12px; font-weight: 700; }
+    .outline-btn { color: #d1dbf3; border: 1px solid var(--line); background: rgba(21, 27, 44, .75); }
+    .primary-btn {
+      color: #041019;
+      border: 1px solid rgba(154, 246, 255, .85);
+      background: linear-gradient(110deg, #73efff, #a8a2ff);
+      box-shadow: 0 7px 22px rgba(98, 230, 255, .15);
+    }
+    .primary-btn:hover { transform: translateY(-2px); box-shadow: 0 11px 28px rgba(98, 230, 255, .26); }
+    .primary-btn:active, .outline-btn:active, .icon-btn:active { transform: scale(.97); }
+
+    .hero {
+      position: relative;
+      min-height: 322px;
+      display: grid;
+      grid-template-columns: 1.15fr .85fr;
+      gap: 20px;
+      align-items: stretch;
+      padding: 34px 0 25px;
+    }
+    .hero-copy { display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 1; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; width: fit-content; color: var(--cyan); font-size: 10px; font-weight: 800; letter-spacing: .17em; text-transform: uppercase; }
+    .eyebrow::before { content: ""; width: 24px; height: 1px; background: linear-gradient(90deg, transparent, var(--cyan)); box-shadow: 0 0 9px var(--cyan); }
+    h1 { max-width: 680px; margin: 15px 0 13px; font-size: clamp(34px, 4vw, 59px); line-height: .99; letter-spacing: -.065em; font-weight: 780; }
+    .hero h1 em { font-style: normal; color: transparent; background: linear-gradient(110deg, #f8fbff 8%, #9cefff 43%, #a18cff 85%); background-clip: text; -webkit-background-clip: text; }
+    .hero-description { max-width: 585px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.7; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 25px; }
+    .hero-visual {
+      min-height: 320px;
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+      border: 1px solid rgba(183, 193, 222, .2);
+      border-radius: 26px;
+      background:
+        radial-gradient(ellipse at 52% 53%, rgba(125, 106, 227, .17), transparent 30%),
+        radial-gradient(circle at 13% 88%, rgba(82, 210, 229, .08), transparent 27%),
+        linear-gradient(132deg, #171a24 0%, #0c0e15 51%, #17131f 100%);
+      box-shadow: 0 30px 90px rgba(0, 0, 0, .38), inset 0 1px rgba(255, 255, 255, .1), inset 0 -1px rgba(172, 183, 218, .12);
+    }
+    .hero-visual::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      opacity: .23;
+      background-image: radial-gradient(rgba(226, 235, 255, .62) .6px, transparent .7px);
+      background-size: 19px 19px;
+      mask-image: radial-gradient(ellipse at center, black 9%, transparent 72%);
+    }
+    .hero-visual::after {
+      content: "";
+      position: absolute;
+      inset: 11px;
+      z-index: 6;
+      border: 1px solid rgba(229, 237, 255, .06);
+      border-radius: 18px;
+      pointer-events: none;
+    }
+    .scene-grid {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      opacity: .28;
+      background-image: linear-gradient(rgba(193, 207, 239, .08) 1px, transparent 1px), linear-gradient(90deg, rgba(193, 207, 239, .08) 1px, transparent 1px);
+      background-size: 42px 42px;
+      transform: perspective(560px) rotateX(61deg) scale(1.5) translateY(56px);
+      transform-origin: center bottom;
+      mask-image: linear-gradient(to top, black, transparent 78%);
+    }
+    .scene-topline { position: absolute; top: 18px; left: 20px; right: 20px; z-index: 8; display: flex; align-items: center; justify-content: space-between; color: #818aa0; font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .scene-topline span { display: inline-flex; align-items: center; gap: 8px; }
+    .scene-topline .scene-status { color: #bec8dc; }
+    .scene-topline .scene-status::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #a6efc7; box-shadow: 0 0 12px #7cf1b7; }
+    .scene-mark { position: absolute; left: 17px; top: 52px; z-index: 0; color: transparent; font-size: clamp(144px, 21vw, 218px); font-weight: 850; line-height: .75; letter-spacing: -.15em; opacity: .11; -webkit-text-stroke: 1px rgba(227, 233, 255, .68); user-select: none; }
+    .scene-map { position: absolute; inset: 43px 3px 31px; width: calc(100% - 6px); height: calc(100% - 74px); overflow: visible; opacity: .9; }
+    .scene-map .constellation { fill: none; stroke: url(#sceneRoute); stroke-width: 1; stroke-dasharray: 1 8; stroke-linecap: round; animation: constellationFlow 16s linear infinite; }
+    .scene-map .constellation-solid { fill: none; stroke: rgba(196, 186, 255, .25); stroke-width: .7; }
+    .scene-map .orbit { fill: none; stroke: rgba(201, 207, 239, .2); stroke-width: .7; stroke-dasharray: 1 8; }
+    .scene-map .dot { fill: #b4f3ff; stroke: #f2fdff; stroke-width: .65; filter: url(#sceneGlow); }
+    .scene-map .dot-violet { fill: #c6b7ff; stroke: #f2edff; }
+    .scene-map .dot-dim { fill: #778198; stroke: #d0d7e8; opacity: .65; }
+    @keyframes constellationFlow { to { stroke-dashoffset: -110; } }
+    .focus-orb { position: absolute; top: 52%; left: 50%; width: 126px; height: 126px; z-index: 4; display: grid; place-items: center; transform: translate(-50%, -50%) rotate(45deg); border: 1px solid rgba(226, 237, 255, .66); border-radius: 25px; background: linear-gradient(135deg, rgba(222, 250, 255, .22), rgba(101, 89, 196, .18) 44%, rgba(13, 15, 27, .8) 82%); box-shadow: 0 26px 42px rgba(0, 0, 0, .27), 0 0 42px rgba(119, 196, 255, .22), inset 1px 1px 0 rgba(255,255,255,.23), inset -10px -10px 26px rgba(136, 105, 255, .14); animation: focusFloat 7s ease-in-out infinite; }
+    .focus-orb::before { content: ""; position: absolute; inset: 11px; border: 1px solid rgba(197, 243, 255, .25); border-radius: 17px; background: linear-gradient(135deg, rgba(255,255,255,.07), transparent 42%); }
+    .focus-orb::after { content: ""; position: absolute; inset: -18px; border: 1px solid rgba(132, 224, 255, .16); border-radius: 34px; transform: rotate(-18deg); box-shadow: 0 0 30px rgba(115, 159, 255, .1); }
+    @keyframes focusFloat { 0%, 100% { margin-top: 0; } 50% { margin-top: -7px; } }
+    .focus-orb-inner { display: flex; flex-direction: column; align-items: center; gap: 5px; position: relative; z-index: 1; transform: rotate(-45deg); }
+    .focus-orb-inner svg { width: 45px; height: 45px; filter: drop-shadow(0 0 10px rgba(117, 231, 255, .58)); }
+    .focus-orb-inner span { color: #d8f7ff; font-size: 7px; font-weight: 850; letter-spacing: .17em; }
+    .focus-tag { position: absolute; z-index: 5; display: grid; grid-template-columns: auto 1fr; column-gap: 7px; align-items: center; min-width: 92px; padding: 8px 10px; border: 1px solid rgba(177, 191, 225, .18); border-radius: 10px; background: rgba(17, 20, 31, .68); box-shadow: 0 11px 26px rgba(0,0,0,.2), inset 0 1px rgba(255,255,255,.07); backdrop-filter: blur(13px); }
+    .focus-tag .tag-index { grid-row: span 2; color: #75e5ff; font-size: 8px; font-weight: 850; }
+    .focus-tag strong { color: #e6ebf9; font-size: 9px; font-weight: 780; letter-spacing: .08em; text-transform: uppercase; }
+    .focus-tag small { margin-top: 2px; color: #7d879e; font-size: 8px; }
+    .focus-tag.a { top: 86px; left: 21px; }
+    .focus-tag.b { top: 70px; right: 22px; }
+    .focus-tag.c { bottom: 43px; left: 38px; }
+    .focus-tag.d { right: 31px; bottom: 39px; }
+    .focus-tag.b .tag-index, .focus-tag.d .tag-index { color: #ba9dff; }
+    .scene-readout { position: absolute; left: 20px; right: 20px; bottom: 16px; z-index: 8; display: flex; align-items: center; justify-content: space-between; color: #6e7990; font-size: 9px; letter-spacing: .1em; text-transform: uppercase; }
+    .scene-readout strong { color: #c5d8e8; font-weight: 780; }
+    .scene-readout .readout-line { width: 72px; height: 1px; margin: 0 8px; background: linear-gradient(90deg, transparent, rgba(143, 228, 255, .58), transparent); }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 5px 0 31px; }
+
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 5px 0 31px; }
+    .stat-card { min-width: 0; padding: 15px 16px; border: 1px solid var(--line); border-radius: 17px; background: linear-gradient(145deg, rgba(22, 28, 46, .84), rgba(12, 16, 28, .6)); box-shadow: inset 0 1px rgba(255, 255, 255, .04); }
+    .stat-label { display: block; color: var(--muted-2); font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .stat-value { display: block; margin-top: 8px; color: #f1f7ff; font-size: 23px; font-weight: 760; letter-spacing: -.05em; }
+    .stat-sub { display: block; margin-top: 3px; color: #7f8aa2; font-size: 10px; }
+
+    .section { padding-top: 19px; scroll-margin-top: 86px; }
+    .section + .section { margin-top: 45px; }
+    .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 17px; }
+    .section-kicker { color: var(--cyan); font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    h2 { margin: 7px 0 0; font-size: clamp(23px, 2.5vw, 31px); letter-spacing: -.045em; }
+    .section-intro { max-width: 620px; margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .section-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+    .filter-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 17px; }
+    .model-prompt-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; margin-bottom: 12px; padding: 15px 16px; border: 1px solid rgba(113, 212, 239, .2); border-radius: 18px; background: linear-gradient(105deg, rgba(23, 37, 53, .82), rgba(27, 22, 47, .72)); box-shadow: inset 0 1px rgba(255,255,255,.06), 0 12px 35px rgba(0,0,0,.13); }
+    .model-prompt-copy { min-width: 0; }
+    .model-prompt-kicker { color: var(--cyan); font-size: 9px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
+    .model-prompt-title { display: block; margin-top: 5px; color: #eff5ff; font-size: 14px; font-weight: 780; }
+    .model-prompt-copy p { margin: 4px 0 0; color: #8f9bb4; font-size: 11px; line-height: 1.45; }
+    .model-prompt-controls { display: flex; align-items: flex-end; gap: 8px; }
+    .model-prompt-select-wrap { display: grid; gap: 5px; }
+    .model-prompt-select-wrap label { color: #7f8ba6; font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+    .model-prompt-select { min-width: 190px; padding: 10px 30px 10px 11px; color: #e9efff; border: 1px solid rgba(148, 176, 220, .22); border-radius: 10px; outline: none; background: #151b2b; font-size: 11px; font-weight: 700; }
+    .model-prompt-select:focus { border-color: rgba(98, 230, 255, .58); box-shadow: 0 0 0 3px rgba(98, 230, 255, .08); }
+    .model-prompt-select option { color: #e9efff; background: #111624; }
+    .model-prompt-load { white-space: nowrap; }
+    .model-prompt-load svg { width: 15px; height: 15px; }
+
+    .filter-btn { padding: 8px 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; background: rgba(14, 19, 32, .67); font-size: 11px; transition: .2s var(--ease); }
+    .filter-btn:hover { color: var(--text); border-color: rgba(155, 124, 255, .42); }
+    .filter-btn.active { color: #dcfbff; border-color: rgba(98, 230, 255, .48); background: linear-gradient(100deg, rgba(98, 230, 255, .15), rgba(155, 124, 255, .13)); box-shadow: 0 0 18px rgba(98, 230, 255, .07); }
+    .result-count { align-self: center; margin-left: auto; color: var(--muted-2); font-size: 11px; }
+
+    .directory-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+    .tool-card {
+      min-width: 0;
+      min-height: 298px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 19px;
+      background: linear-gradient(145deg, rgba(19, 25, 42, .9), rgba(10, 14, 25, .78));
+      box-shadow: 0 12px 35px rgba(0, 0, 0, .11), inset 0 1px rgba(255, 255, 255, .04);
+      transition: transform .25s var(--ease), border-color .25s var(--ease), box-shadow .25s var(--ease);
+    }
+    .tool-card::before { content: ""; position: absolute; top: -80px; right: -65px; width: 160px; height: 160px; border-radius: 50%; background: var(--accent); opacity: .11; filter: blur(24px); pointer-events: none; }
+    .tool-card:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--accent), white 24%); box-shadow: 0 17px 42px rgba(0, 0, 0, .22), 0 0 30px color-mix(in srgb, var(--accent), transparent 84%); }
+    .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .tool-ident { display: flex; align-items: center; min-width: 0; gap: 11px; }
+    .tool-icon {
+      width: 44px;
+      height: 44px;
+      display: grid;
+      place-items: center;
+      position: relative;
+      flex: 0 0 auto;
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent), white 13%);
+      border-radius: 14px;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--accent), transparent 84%), rgba(6, 10, 18, .75));
+      box-shadow: 0 0 18px color-mix(in srgb, var(--accent), transparent 84%), inset 0 0 12px color-mix(in srgb, var(--accent), transparent 88%);
+    }
+    .tool-icon svg { width: 23px; height: 23px; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent), transparent 34%)); }
+    .tool-mark { position: absolute; right: 3px; bottom: 2px; color: white; font-size: 7px; font-weight: 850; line-height: 1; letter-spacing: -.06em; opacity: .9; }
+    .tool-name { min-width: 0; }
+    .tool-name h3 { overflow: hidden; margin: 0; color: #f4f6ff; font-size: 14px; font-weight: 740; text-overflow: ellipsis; white-space: nowrap; }
+    .tool-name p { margin: 4px 0 0; overflow: hidden; color: var(--muted-2); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+    .fav-btn { width: 30px; height: 30px; display: grid; place-items: center; flex: 0 0 auto; color: #66738f; border: 1px solid transparent; border-radius: 9px; background: transparent; transition: .2s var(--ease); }
+    .fav-btn:hover { color: var(--pink); border-color: rgba(255, 122, 200, .25); background: rgba(255, 122, 200, .08); }
+    .fav-btn.is-fav { color: var(--pink); }
+    .fav-btn svg { width: 16px; height: 16px; }
+    .tool-desc { min-height: 40px; margin: 17px 0 14px; color: #aab4ca; font-size: 12px; line-height: 1.52; }
+    .tool-meta { display: flex; align-items: center; gap: 7px; min-height: 22px; margin-bottom: 14px; }
+    .tool-tag, .tool-badge { display: inline-flex; align-items: center; padding: 4px 7px; border-radius: 6px; font-size: 9px; font-weight: 700; letter-spacing: .02em; }
+    .tool-tag { color: #aebce0; background: rgba(135, 151, 193, .1); }
+    .tool-badge { color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent), transparent 74%); background: color-mix(in srgb, var(--accent), transparent 91%); }
+    .card-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+    .launch-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; flex: 1; color: #06121a; border: 0; border-radius: 9px; background: linear-gradient(105deg, color-mix(in srgb, var(--accent), white 22%), color-mix(in srgb, var(--accent), #9d8cff 38%)); font-size: 11px; font-weight: 800; transition: .2s var(--ease); }
+    .launch-btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+    .launch-btn svg { width: 13px; height: 13px; }
+    .copy-link { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; color: #8694af; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.025); transition: .2s var(--ease); }
+    .copy-link:hover { color: var(--cyan); border-color: rgba(98, 230, 255, .35); }
+    .copy-link svg { width: 14px; height: 14px; }
+    .empty-state { grid-column: 1 / -1; padding: 50px 20px; color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 18px; text-align: center; }
+    .empty-state strong { display: block; margin-bottom: 7px; color: var(--text); }
+
+    .directory-note {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: -3px 0 14px;
+      color: #7f8ca8;
+      font-size: 10px;
+      line-height: 1.45;
+    }
+    .directory-note svg { width: 14px; height: 14px; flex: 0 0 auto; color: var(--cyan); }
+    .tool-hover {
+      position: absolute;
+      inset: 8px;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      padding: 15px;
+      overflow: hidden;
+      border: 1px solid color-mix(in srgb, var(--accent), white 24%);
+      border-radius: 15px;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--accent), #10172a 88%), rgba(7, 11, 21, .96));
+      box-shadow: 0 15px 36px rgba(0, 0, 0, .45), 0 0 28px color-mix(in srgb, var(--accent), transparent 83%), inset 0 1px rgba(255,255,255,.11);
+      opacity: 0;
+      transform: translateY(8px) scale(.98);
+      pointer-events: none;
+      transition: opacity .22s var(--ease), transform .22s var(--ease);
+      backdrop-filter: blur(17px);
+    }
+    .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; transform: translateY(0) scale(1); }
+    .hover-kicker { color: var(--accent); font-size: 9px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
+    .hover-specialty { display: block; margin: 5px 0 12px; color: #f4f7ff; font-size: 14px; line-height: 1.2; }
+    .hover-cost-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0 8px; border-top: 1px solid rgba(161, 179, 218, .15); border-bottom: 1px solid rgba(161, 179, 218, .15); }
+    .hover-cost-label { color: #9eabc7; font-size: 10px; }
+    .hover-cost-value { color: #e8efff; font-size: 10px; font-weight: 750; text-align: right; }
+    .cost-meter { display: flex; gap: 3px; margin-top: 7px; }
+    .cost-pip { width: 20px; height: 3px; border-radius: 99px; background: rgba(169, 184, 220, .2); }
+    .cost-pip.active { background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent), transparent 22%); }
+    .hover-cost-note { margin: 6px 0 11px; color: #77849f; font-size: 9px; line-height: 1.35; }
+    .hover-examples-title { margin-bottom: 7px; color: #9eabc7; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .creation-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .creation-chip { padding: 5px 7px; color: #d9e4fb; border: 1px solid rgba(165, 183, 223, .17); border-radius: 7px; background: rgba(255,255,255,.05); font-size: 9px; line-height: 1.1; }
+    .hover-footnote { margin-top: auto; padding-top: 10px; color: #64718d; font-size: 9px; }
+    .hover-model-prompt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 9px; padding: 7px 9px; color: #07131b; border: 0; border-radius: 8px; background: linear-gradient(105deg, #83edff, #b9a7ff); font-size: 9px; font-weight: 850; pointer-events: auto; }
+    .hover-model-prompt:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    .hover-model-prompt svg { width: 12px; height: 12px; }
+
+    .split-grid { display: grid; grid-template-columns: minmax(220px, .74fr) minmax(0, 1.26fr); gap: 14px; }
+    .glass-panel { border: 1px solid var(--line); border-radius: 21px; background: linear-gradient(145deg, rgba(20, 26, 44, .86), rgba(11, 15, 26, .72)); box-shadow: var(--shadow), inset 0 1px rgba(255, 255, 255, .04); }
+    .prompt-list { padding: 9px; }
+    .prompt-item { width: 100%; display: block; padding: 13px 13px 12px; color: var(--muted); border: 1px solid transparent; border-radius: 14px; background: transparent; text-align: left; transition: .2s var(--ease); }
+    .prompt-item + .prompt-item { margin-top: 4px; }
+    .prompt-item:hover { color: var(--text); background: rgba(255,255,255,.035); }
+    .prompt-item.active { color: var(--text); border-color: rgba(155, 124, 255, .27); background: linear-gradient(110deg, rgba(155, 124, 255, .14), rgba(78, 195, 255, .06)); }
+    .prompt-item-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .prompt-item strong { font-size: 12px; font-weight: 740; }
+    .prompt-item .prompt-type { color: var(--violet); font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+    .prompt-item p { display: -webkit-box; margin: 7px 0 0; overflow: hidden; color: #7f8aa2; font-size: 11px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    .prompt-editor { min-width: 0; padding: 16px; }
+    .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .editor-title { display: flex; align-items: center; gap: 9px; color: #e8efff; font-size: 13px; font-weight: 740; }
+    .editor-title svg { width: 17px; color: var(--cyan); }
+    .editor-status { color: var(--green); font-size: 10px; }
+    .editor-area { width: 100%; min-height: 254px; resize: vertical; padding: 15px; color: #e2eaff; border: 1px solid rgba(146, 160, 198, .18); border-radius: 14px; outline: none; background: rgba(5, 8, 16, .56); font-size: 13px; line-height: 1.7; transition: .2s var(--ease); }
+    .editor-area:focus, .note-area:focus, .note-title:focus { border-color: rgba(98, 230, 255, .5); box-shadow: 0 0 0 4px rgba(98, 230, 255, .07); }
+    .editor-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 11px; }
+    .char-count { color: #6e7a95; font-size: 10px; }
+    .editor-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+
+    .notes-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 14px; }
+    .note-board { padding: 16px; }
+    .note-title { width: 100%; padding: 7px 0 12px; color: var(--text); border: 0; border-bottom: 1px solid var(--line); outline: none; background: transparent; font-size: 19px; font-weight: 740; letter-spacing: -.035em; }
+    .note-title::placeholder { color: #5f6c87; }
+    .note-area { width: 100%; min-height: 265px; padding: 16px 0 4px; resize: vertical; color: #cbd5ea; border: 0; outline: 0; background: transparent; font-size: 13px; line-height: 1.8; }
+    .note-area::placeholder { color: #66728d; }
+    .note-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .save-status { display: inline-flex; align-items: center; gap: 7px; color: #7f8ca8; font-size: 10px; }
+    .save-status .pulse-dot { width: 6px; height: 6px; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+    .note-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+    .note-side { padding: 16px; }
+    .note-side h3 { margin: 0 0 12px; font-size: 13px; }
+    .note-tip { display: flex; gap: 9px; padding: 11px 0; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .note-tip:last-child { border-bottom: 0; }
+    .note-tip svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--cyan); }
+
+    .footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 53px; padding-top: 18px; color: #5f6b84; border-top: 1px solid var(--line); font-size: 10px; }
+    .footer strong { color: #96a5c2; }
+    .toast { position: fixed; right: 22px; bottom: 22px; z-index: 30; display: flex; align-items: center; gap: 9px; max-width: min(340px, calc(100vw - 44px)); padding: 12px 15px; color: #eafeff; border: 1px solid rgba(98, 230, 255, .35); border-radius: 13px; background: rgba(13, 24, 38, .94); box-shadow: 0 15px 40px rgba(0, 0, 0, .38), 0 0 28px rgba(98, 230, 255, .12); font-size: 12px; opacity: 0; transform: translateY(12px); pointer-events: none; transition: .28s var(--ease); }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast svg { width: 16px; color: var(--green); flex: 0 0 auto; }
+
+    @media (hover: none), (max-width: 870px) {
+      .tool-hover {
+        position: relative;
+        inset: auto;
+        margin-top: 14px;
+        opacity: 1;
+        transform: none;
+        pointer-events: auto;
+      }
+    }
+    @media (max-width: 1180px) {
+      .directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hero { grid-template-columns: 1fr .72fr; }
+      main { padding-inline: 27px; }
+    }
+    @media (max-width: 870px) {
+      .app-shell { display: block; }
+      .sidebar { height: auto; position: relative; padding: 15px 16px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { padding: 4px 5px 14px; }
+      .side-label, .sidebar-spacer, .side-card, .side-foot { display: none; }
+      .nav-list { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+      .nav-list::-webkit-scrollbar { display: none; }
+      .nav-item { width: auto; white-space: nowrap; padding: 9px 11px; }
+      .nav-count { display: none; }
+      main { padding-inline: 18px; }
+      .topbar { min-height: 70px; }
+      .breadcrumbs { display: none; }
+      .search-box { width: auto; flex: 1; }
+      .hero { min-height: 0; grid-template-columns: 1fr; padding-top: 25px; }
+      .hero-visual { min-height: 276px; }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split-grid, .notes-layout { grid-template-columns: 1fr; }
+      .model-prompt-strip { grid-template-columns: 1fr; }
+      .model-prompt-controls { align-items: stretch; flex-wrap: wrap; }
+      .note-side { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 16px; }
+      .note-side h3 { grid-column: 1 / -1; }
+    }
+    @media (max-width: 560px) {
+      main { padding-inline: 13px; }
+      .topbar { gap: 7px; }
+      .search-box { padding-inline: 9px; }
+      .search-box kbd { display: none; }
+      .topbar > .outline-btn { padding-inline: 10px; }
+      .topbar > .outline-btn span { display: none; }
+      .icon-btn { width: 36px; height: 36px; }
+      .hero-visual { min-height: 238px; }
+      .scene-topline { left: 12px; right: 12px; font-size: 8px; }
+      .scene-readout { left: 12px; right: 12px; font-size: 8px; }
+      .scene-mark { top: 58px; font-size: 132px; }
+      .focus-orb { width: 98px; height: 98px; }
+      .focus-orb-inner svg { width: 38px; height: 38px; }
+      .focus-orb-inner span { font-size: 6px; }
+      .focus-tag { min-width: 75px; padding: 6px 7px; column-gap: 5px; }
+      .focus-tag .tag-index { font-size: 7px; }
+      .focus-tag strong { font-size: 8px; }
+      .focus-tag small { font-size: 7px; }
+      .focus-tag.a { top: 72px; left: 10px; }
+      .focus-tag.b { top: 59px; right: 10px; }
+      .focus-tag.c { bottom: 38px; left: 10px; }
+      .focus-tag.d { right: 10px; bottom: 35px; }
+      h1 { font-size: 38px; }
+      .hero-description { font-size: 13px; }
+      .hero-actions .primary-btn, .hero-actions .outline-btn { flex: 1; }
+      .section-head { align-items: flex-start; flex-direction: column; }
+      .section-tools { justify-content: flex-start; }
+      .directory-grid { grid-template-columns: 1fr; }
+      .result-count { margin-left: 0; }
+      .note-side { grid-template-columns: 1fr; }
+      .footer { flex-direction: column; gap: 6px; }
+      .model-prompt-controls { width: 100%; }
+      .model-prompt-select-wrap { flex: 1; min-width: 0; }
+      .model-prompt-select { width: 100%; min-width: 0; }
+      .model-prompt-load { flex: 1; }
+      .editor-foot, .note-footer { align-items: flex-start; flex-direction: column; }
+      .editor-actions, .note-actions { justify-content: flex-start; }
+    }
+    /* Design system — dark luxury tech */
+    :root {
+      --bg: #050508;
+      --bg-soft: #0b0b10;
+      --panel: rgba(255, 255, 255, .055);
+      --panel-strong: rgba(255, 255, 255, .075);
+      --panel-light: rgba(255, 255, 255, .09);
+      --line: rgba(255, 255, 255, .10);
+      --line-strong: rgba(255, 255, 255, .18);
+      --text: #f2f4f8;
+      --muted: #9ba3b4;
+      --muted-2: #737c90;
+      --cyan: #00e5ff;
+      --violet: #7c5cff;
+      --pink: #ff3d9a;
+      --green: #68e6a2;
+      --amber: #ffb020;
+      --radius: 22px;
+      --shadow: 0 24px 80px rgba(0, 0, 0, .42);
+      --ease: cubic-bezier(.2, .7, .3, 1);
+    }
+    body { position: relative; isolation: isolate; overflow-x: hidden; color: var(--text); background: #050508; font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; }
+    body::before { opacity: .09; background-image: linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px); background-size: 54px 54px; mask-image: linear-gradient(to bottom, black, transparent 88%); }
+    body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .035; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.72'/%3E%3C/svg%3E"); mix-blend-mode: screen; }
+    .ambient-orb { position: fixed; z-index: -2; width: 31vw; height: 31vw; min-width: 260px; min-height: 260px; border-radius: 50%; filter: blur(120px); opacity: .22; pointer-events: none; animation: ambientDrift 18s var(--ease) infinite alternate; }
+    .ambient-violet { top: -13vw; left: -8vw; background: #5b2bff; }
+    .ambient-cyan { top: 18vh; right: -12vw; background: #00c2ff; animation-delay: -6s; }
+    .ambient-pink { right: 22vw; bottom: -19vw; background: #ff2d8a; animation-delay: -11s; }
+    @keyframes ambientDrift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(4%, 3%, 0) scale(1.12); } }
+    .grain-overlay { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+    ::selection { color: #050508; background: var(--cyan); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: #050508; }
+    ::-webkit-scrollbar-thumb { border: 3px solid #050508; border-radius: 99px; background: linear-gradient(180deg, var(--violet), var(--cyan)); }
+    * { scrollbar-color: var(--violet) #050508; scrollbar-width: thin; }
+    h1, h2, h3, .brand-name, .tool-name h3, .model-prompt-title { font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; }
+    .brand-sub, .side-label, .stat-label, .stat-sub, .section-kicker, .eyebrow, .tool-tag, .tool-badge, .hover-kicker, .hover-cost-label, .hover-cost-value, .hover-examples-title, .hover-footnote, .prompt-type, .char-count, .save-status, .scene-topline, .scene-readout, .breadcrumbs, kbd { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .sidebar { background: rgba(5, 5, 8, .62); border-right-color: rgba(255,255,255,.08); backdrop-filter: blur(22px) saturate(1.4); }
+    .brand-mark { border-color: rgba(0,229,255,.42); background: linear-gradient(145deg, rgba(0,229,255,.14), rgba(124,92,255,.18)); box-shadow: 0 0 26px rgba(0,229,255,.16), inset 0 0 20px rgba(255,255,255,.05); }
+    .brand-sub { color: #747b8d; }
+    .nav-item { border-radius: 15px; transition: .35s var(--ease); }
+    .nav-item.active { border-color: rgba(124,92,255,.35); background: linear-gradient(100deg, rgba(124,92,255,.17), rgba(0,229,255,.07)); box-shadow: inset 3px 0 var(--violet), 0 10px 30px rgba(124,92,255,.08); }
+    .nav-item.active svg { color: var(--cyan); }
+    .side-card, .glass-panel, .stat-card, .model-prompt-strip, .note-side, .note-board { position: relative; overflow: hidden; border-color: rgba(255,255,255,.10); background: rgba(255,255,255,.055); backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 18px 55px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.06); }
+    .side-card::before, .glass-panel::before, .stat-card::before, .model-prompt-strip::before, .note-side::before, .note-board::before { content: ""; position: absolute; top: 0; left: 15%; right: 15%; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.26), transparent); opacity: .8; pointer-events: none; }
+    .topbar { background: linear-gradient(to bottom, rgba(5,5,8,.91) 56%, rgba(5,5,8,0)); backdrop-filter: blur(22px) saturate(1.4); }
+    .search-box { border-color: rgba(255,255,255,.10); border-radius: 100px; background: rgba(255,255,255,.055); backdrop-filter: blur(18px) saturate(1.3); }
+    .search-box:focus-within { border-color: rgba(124,92,255,.6); box-shadow: 0 0 0 4px rgba(124,92,255,.1), 0 0 30px rgba(124,92,255,.2); }
+    .outline-btn, .primary-btn { border-radius: 100px; transition: .35s var(--ease); }
+    .outline-btn { border-color: rgba(255,255,255,.10); background: rgba(255,255,255,.055); backdrop-filter: blur(18px); }
+    .outline-btn:hover { border-color: rgba(0,229,255,.48); background: rgba(0,229,255,.08); box-shadow: 0 10px 25px rgba(0,229,255,.08); }
+    .primary-btn { border-color: rgba(0,229,255,.56); background: linear-gradient(105deg, #7c5cff, #00d9ff); box-shadow: 0 0 24px rgba(124,92,255,.4); }
+    .primary-btn:hover { box-shadow: 0 0 32px rgba(124,92,255,.58), 0 12px 30px rgba(0,229,255,.12); }
+    h1 { font-weight: 800; letter-spacing: -.045em; }
+    .hero h1 em { background-image: linear-gradient(105deg, #00e5ff 8%, #7c5cff 52%, #ff3d9a 92%); }
+    .eyebrow { color: var(--cyan); }
+    .hero-description { color: #a3abbc; }
+    .hero-visual { border-color: rgba(255,255,255,.13); background: radial-gradient(ellipse at 50% 50%, rgba(124,92,255,.17), transparent 34%), linear-gradient(145deg, rgba(255,255,255,.06), rgba(255,255,255,.025)); box-shadow: 0 28px 85px rgba(0,0,0,.42), inset 0 1px rgba(255,255,255,.1); backdrop-filter: blur(18px) saturate(1.3); }
+    .stats-grid { gap: 16px; }
+    .stat-card { border-radius: 22px; }
+    .filter-btn { border-color: rgba(255,255,255,.10); background: rgba(255,255,255,.045); transition: .35s var(--ease); }
+    .filter-btn.active { border-color: rgba(0,229,255,.44); background: linear-gradient(105deg, rgba(124,92,255,.28), rgba(0,229,255,.1)); box-shadow: 0 0 22px rgba(124,92,255,.12); }
+    .directory-note { font-family: 'Geist Mono', ui-monospace, monospace; }
+    .directory-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+    .tool-card { min-height: 320px; padding: 18px; border-color: rgba(255,255,255,.10); border-radius: 22px; background: rgba(255,255,255,.055); backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 18px 46px rgba(0,0,0,.2), inset 0 1px rgba(255,255,255,.06); transition: transform .35s var(--ease), box-shadow .35s var(--ease), border-color .35s var(--ease); }
+    .tool-card::before { content: ""; position: absolute; inset: -1px; z-index: 2; padding: 1px; border-radius: inherit; background: conic-gradient(from 0deg, transparent 0 26%, var(--accent) 39%, transparent 53% 100%); opacity: 0; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: cardBorder 3s linear infinite; }
+    .tool-card::after { content: ""; position: absolute; inset: -12%; z-index: 0; border-radius: inherit; background: radial-gradient(circle at 88% 5%, var(--accent), transparent 37%); opacity: 0; filter: blur(70px); pointer-events: none; transition: opacity .35s var(--ease); }
+    @keyframes cardBorder { to { transform: rotate(360deg); } }
+    .tool-card:hover, .tool-card:focus-within { transform: translateY(-5px); border-color: color-mix(in srgb, var(--accent), white 18%); box-shadow: 0 20px 50px -15px color-mix(in srgb, var(--accent), transparent 30%), inset 0 1px rgba(255,255,255,.08); }
+    .tool-card:hover::before, .tool-card:focus-within::before { opacity: .96; }
+    .tool-card:hover::after, .tool-card:focus-within::after { opacity: .18; }
+    .tool-card > *:not(.tool-hover) { position: relative; z-index: 3; }
+    .tool-icon { transition: transform .35s var(--ease), box-shadow .35s var(--ease); }
+    .tool-card:hover .tool-icon, .tool-card:focus-within .tool-icon { transform: scale(1.08) rotate(-3deg); }
+    .tool-hover { inset: 0; z-index: 8; padding: 22px; border: 0; border-radius: inherit; background: rgba(12,12,20,.96); backdrop-filter: blur(24px) saturate(1.35); opacity: 0; transform: translateY(100%); transition: opacity .38s var(--ease), transform .38s var(--ease); }
+    .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; transform: translateY(0); }
+    .hover-cost-row { border-color: rgba(255,255,255,.12); }
+    .creation-chip { border-radius: 100px; border-color: rgba(124,92,255,.28); background: rgba(124,92,255,.13); font-family: 'Geist Mono', ui-monospace, monospace; }
+    .hover-model-prompt { border-radius: 100px; background: linear-gradient(105deg, #7c5cff, #00e5ff); box-shadow: 0 0 18px rgba(124,92,255,.22); }
+    .model-prompt-strip { border-color: rgba(124,92,255,.28); }
+    .model-prompt-select { border-color: rgba(255,255,255,.12); border-radius: 100px; background: rgba(12,12,20,.82); font-family: 'Geist Mono', ui-monospace, monospace; }
+    .prompt-item { border-radius: 16px; transition: .35s var(--ease); }
+    .prompt-item.active { border-color: rgba(124,92,255,.4); background: linear-gradient(105deg, rgba(124,92,255,.2), rgba(0,229,255,.06)); box-shadow: inset 2px 0 var(--violet); }
+    .editor-area, .note-title, .note-area { font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .editor-area, .note-area { border-color: rgba(255,255,255,.10); background: rgba(0,0,0,.24); }
+    .note-title { border-bottom-color: rgba(255,255,255,.10); }
+    .toast { bottom: 22px; border-color: rgba(0,229,255,.35); background: rgba(12,12,20,.94); transform: translateY(80px); transition: .4s var(--ease); }
+    .toast.show { transform: translateY(0); }
+    .footer { border-top-color: rgba(255,255,255,.10); }
+    @media (max-width: 700px) {
+      .directory-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+      .tool-card { min-height: 300px; padding: 13px; border-radius: 18px; }
+      .tool-desc { font-size: 11px; }
+      .tool-icon { width: 44px; height: 44px; }
+      .tool-hover { padding: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+    /* Mobile-first layout pass: base = mobile, then progressively enhances on larger screens. */
+    .app-shell { display: block; min-height: 100vh; }
+    .sidebar { position: relative; top: auto; height: auto; padding: 14px 13px 9px; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .brand { padding: 4px 4px 13px; }
+    .side-label, .sidebar-spacer, .side-card, .side-foot { display: none; }
+    .nav-list { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+    .nav-list::-webkit-scrollbar { display: none; }
+    .nav-item { width: auto; flex: 0 0 auto; padding: 9px 11px; white-space: nowrap; }
+    .nav-count { display: none; }
+    main { min-width: 0; padding: 0 13px 42px; }
+    .topbar { min-height: 66px; gap: 7px; }
+    .breadcrumbs { display: none; }
+    .search-box { width: auto; flex: 1; min-width: 0; padding: 9px 10px; }
+    .search-box kbd { display: none; }
+    .topbar > .outline-btn { padding-inline: 10px; }
+    .topbar > .outline-btn span { display: none; }
+    .icon-btn { width: 36px; height: 36px; }
+    .hero { min-height: 0; grid-template-columns: 1fr; gap: 16px; padding: 22px 0 18px; }
+    h1 { margin-top: 13px; font-size: clamp(35px, 11vw, 49px); }
+    .hero-description { font-size: 13px; line-height: 1.62; }
+    .hero-actions { gap: 8px; margin-top: 19px; }
+    .hero-actions .primary-btn, .hero-actions .outline-btn { flex: 1; min-width: 0; padding-inline: 11px; }
+    .hero-visual { min-height: 238px; }
+    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 0 25px; }
+    .stat-card { padding: 13px; border-radius: 18px; }
+    .stat-value { font-size: 21px; }
+    .section { scroll-margin-top: 76px; }
+    .section-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+    .section-tools { justify-content: flex-start; }
+    .filter-row { gap: 6px; margin-bottom: 13px; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 3px; scrollbar-width: none; }
+    .filter-row::-webkit-scrollbar { display: none; }
+    .filter-btn { flex: 0 0 auto; }
+    .directory-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+    .tool-card { min-height: 0; height: auto; align-self: start; padding: 13px; border-radius: 18px; }
+    .tool-hover { display: none; position: static !important; inset: auto !important; height: auto; min-height: 0; margin-top: 14px; opacity: 1; transform: none; pointer-events: auto; }
+    .tool-card.is-expanded .tool-hover { display: flex; }
+    .detail-toggle { display: inline-flex; }
+    .tool-card.is-expanded .detail-toggle { color: var(--cyan); border-color: rgba(0,229,255,.35); background: rgba(0,229,255,.08); }
+    .hover-footnote { margin-top: 10px; }
+    .tool-name h3 { font-size: 12px; }
+    .tool-name p { font-size: 9px; }
+    .tool-desc { min-height: 47px; margin-top: 14px; font-size: 11px; }
+    .tool-meta { flex-wrap: wrap; }
+    .tool-hover { padding: 16px; }
+    .detail-toggle { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; color: #8a96ac; border: 1px solid rgba(255,255,255,.10); border-radius: 10px; background: rgba(255,255,255,.035); }
+    .detail-toggle svg { width: 14px; height: 14px; }
+    .split-grid, .notes-layout { grid-template-columns: 1fr; }
+    .model-prompt-strip { grid-template-columns: 1fr; gap: 14px; padding: 14px; }
+    .model-prompt-controls { width: 100%; align-items: stretch; flex-wrap: wrap; }
+    .model-prompt-select-wrap { flex: 1; min-width: 0; }
+    .model-prompt-select { width: 100%; min-width: 0; }
+    .model-prompt-load { flex: 1; }
+    .note-side { display: grid; grid-template-columns: 1fr; gap: 0; }
+    .editor-foot, .note-footer { align-items: flex-start; flex-direction: column; }
+    .editor-actions, .note-actions { justify-content: flex-start; }
+    .footer { flex-direction: column; gap: 7px; }
+
+    @media (min-width: 561px) and (max-width: 870px) {
+      main { padding-inline: 18px; }
+      .hero { padding-top: 28px; }
+      .hero-visual { min-height: 276px; }
+      .directory-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 13px; }
+      .tool-card { min-height: 310px; padding: 16px; border-radius: 20px; }
+      .tool-name h3 { font-size: 14px; }
+      .tool-name p { font-size: 10px; }
+      .tool-desc { min-height: 40px; font-size: 12px; }
+      .note-side { grid-template-columns: repeat(2, 1fr); gap: 0 16px; }
+      .note-side h3 { grid-column: 1 / -1; }
+    }
+
+    @media (min-width: 871px) {
+      .app-shell { display: grid; grid-template-columns: 258px minmax(0, 1fr); }
+      .sidebar { position: sticky; top: 0; height: 100vh; padding: 26px 17px 18px; border-right: 1px solid rgba(255,255,255,.08); border-bottom: 0; }
+      .brand { padding: 6px 10px 25px; }
+      .side-label, .side-card, .side-foot { display: block; }
+      .sidebar-spacer { display: block; flex: 1; }
+      .nav-list { display: grid; gap: 5px; overflow: visible; }
+      .nav-item { width: 100%; flex: initial; padding: 11px 12px; white-space: normal; }
+      .nav-count { display: inline-block; }
+      main { padding: 0 38px 62px; }
+      .topbar { min-height: 84px; gap: 18px; }
+      .breadcrumbs { display: block; }
+      .search-box { width: min(340px, 34vw); flex: initial; }
+      .search-box kbd { display: block; }
+      .topbar > .outline-btn { padding: 10px 14px; }
+      .topbar > .outline-btn span { display: inline; }
+      .icon-btn { width: 40px; height: 40px; }
+      .hero { min-height: 322px; grid-template-columns: 1.15fr .85fr; gap: 20px; padding: 34px 0 25px; }
+      h1 { font-size: clamp(34px, 4vw, 59px); }
+      .hero-description { font-size: 15px; }
+      .hero-actions { margin-top: 25px; }
+      .hero-actions .primary-btn, .hero-actions .outline-btn { flex: initial; }
+      .hero-visual { min-height: 320px; }
+      .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 5px 0 31px; }
+      .stat-card { padding: 15px 16px; border-radius: 22px; }
+      .section-head { align-items: flex-end; flex-direction: row; }
+      .section-tools { justify-content: flex-end; }
+      .filter-row { overflow: visible; flex-wrap: wrap; }
+      .directory-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+      .tool-card { min-height: 320px; padding: 18px; border-radius: 22px; }
+      .tool-hover { display: flex; position: absolute !important; inset: 0 !important; margin-top: 0; opacity: 0; transform: translateY(100%); pointer-events: none; }
+      .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; transform: translateY(0); }
+      .detail-toggle { display: none; }
+      .tool-name h3 { font-size: 14px; }
+      .tool-name p { font-size: 10px; }
+      .tool-desc { min-height: 40px; margin-top: 17px; font-size: 12px; }
+      .split-grid { grid-template-columns: minmax(220px, .74fr) minmax(0, 1.26fr); }
+      .notes-layout { grid-template-columns: minmax(0, 1fr) 245px; }
+      .model-prompt-strip { grid-template-columns: minmax(0, 1fr) auto; gap: 18px; padding: 15px 16px; }
+      .model-prompt-controls { width: auto; align-items: flex-end; flex-wrap: nowrap; }
+      .model-prompt-select-wrap { flex: initial; min-width: initial; }
+      .model-prompt-select { width: auto; min-width: 190px; }
+      .model-prompt-load { flex: initial; }
+      .note-side { display: block; }
+      .note-side h3 { grid-column: auto; }
+      .editor-foot, .note-footer { align-items: center; flex-direction: row; }
+      .footer { flex-direction: row; gap: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-orb ambient-violet" aria-hidden="true"></div>
+  <div class="ambient-orb ambient-cyan" aria-hidden="true"></div>
+  <div class="ambient-orb ambient-pink" aria-hidden="true"></div>
+  <div class="grain-overlay" aria-hidden="true"></div>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navigation principale">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M16 3.7 27.2 10v12L16 28.3 4.8 22V10L16 3.7Z"/>
+            <path d="m10.2 13 5.8 3.3 5.8-3.3M16 16.3v6.1"/>
+            <circle cx="16" cy="9.4" r="1.5" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">AI ATLAS</span>
+          <span class="brand-sub">curated intelligence</span>
+        </div>
+      </div>
+
+      <div class="side-label">Espace de travail</div>
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="overview" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Vue d’ensemble</span>
+        </button>
+        <button class="nav-item" data-view="directory" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5M8.5 11h5M11 8.5v5"/></svg>
+          <span>Annuaire IA</span>
+          <span class="nav-count" id="navToolCount">60</span>
+        </button>
+        <button class="nav-item" data-view="directory" data-only-favorites="true" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
+          <span>Favoris</span>
+          <span class="nav-count" id="favCount">0</span>
+        </button>
+        <button class="nav-item" data-view="prompts" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3.5h9l3 3v14H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M14 3.5v4h4M8 12h8M8 15.5h6"/></svg>
+          <span>Prompt vault</span>
+        </button>
+        <button class="nav-item" data-view="notes" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 3.5h14a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z"/><path d="M7.5 8h9M7.5 12h9M7.5 16h5"/></svg>
+          <span>Bloc-notes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="side-card">
+        <div class="side-card-head"><span class="pulse-dot"></span> Mode local activé</div>
+        <p>Favoris, notes et préférences restent dans ce navigateur. Aucun compte requis.</p>
+      </div>
+      <div class="side-foot">AI Atlas v1.0 · une sélection indépendante pour aller plus vite.</div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div class="breadcrumbs"><strong>AI Atlas</strong><span> / </span><span>cockpit créatif & productif</span></div>
+        <label class="search-box" aria-label="Rechercher une IA">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input id="searchInput" type="search" placeholder="Rechercher une IA, un usage…" autocomplete="off">
+          <kbd>/</kbd>
+        </label>
+        <button class="outline-btn" id="shareBtn" type="button" title="Partager AI Atlas">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="2.3"/><circle cx="6" cy="12" r="2.3"/><circle cx="18" cy="19" r="2.3"/><path d="m8.1 10.9 7.8-4.6M8.1 13.1l7.8 4.6"/></svg>
+          <span>Partager</span>
+        </button>
+        <button class="icon-btn" id="copyDirectoryBtn" type="button" title="Copier l'annuaire">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/></svg>
+        </button>
+      </header>
+
+      <section class="hero" id="overview">
+        <div class="hero-copy">
+          <span class="eyebrow">L’intelligence, sans friction</span>
+          <h1>Toutes les bonnes IA.<br><em>Un seul cockpit.</em></h1>
+          <p class="hero-description">Une interface premium pour repérer, tester et garder sous la main les outils IA qui font vraiment gagner du temps — des leaders du marché aux pépites plus discrètes.</p>
+          <div class="hero-actions">
+            <button class="primary-btn" data-scroll="directory" type="button">
+              Explorer l’annuaire
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+            </button>
+            <button class="outline-btn" data-scroll="prompts" type="button">
+              Ouvrir le Prompt vault
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3.5h9l3 3v14H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M14 3.5v4h4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="hero-visual" role="img" aria-label="Composition premium représentant les univers de l’intelligence artificielle">
+          <div class="scene-grid"></div>
+          <div class="scene-topline"><span>AI ATLAS / 2026</span><span class="scene-status">Curated index</span></div>
+          <div class="scene-mark">AI</div>
+          <svg class="scene-map" viewBox="0 0 640 360" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="sceneRoute" x1="40" y1="40" x2="600" y2="320" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#7beaff" stop-opacity=".08"/>
+                <stop offset=".52" stop-color="#c6b6ff" stop-opacity=".9"/>
+                <stop offset="1" stop-color="#7beaff" stop-opacity=".08"/>
+              </linearGradient>
+              <filter id="sceneGlow" x="-200%" y="-200%" width="400%" height="400%">
+                <feGaussianBlur stdDeviation="3" result="soft"/>
+                <feMerge><feMergeNode in="soft"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <ellipse class="orbit" cx="320" cy="177" rx="184" ry="78" transform="rotate(-15 320 177)"/>
+            <ellipse class="orbit" cx="320" cy="177" rx="143" ry="57" transform="rotate(27 320 177)"/>
+            <path class="constellation" d="M320 177C268 115 190 87 75 108"/>
+            <path class="constellation" d="M320 177C384 116 465 87 568 106"/>
+            <path class="constellation" d="M320 177C259 221 181 255 94 267"/>
+            <path class="constellation" d="M320 177C384 223 465 253 553 266"/>
+            <path class="constellation-solid" d="M75 108C166 77 238 100 320 177S474 279 553 266"/>
+            <path class="constellation-solid" d="M94 267C174 285 242 240 320 177S474 75 568 106"/>
+            <circle class="dot" cx="75" cy="108" r="4"/>
+            <circle class="dot-violet dot" cx="568" cy="106" r="4"/>
+            <circle class="dot-dim dot" cx="94" cy="267" r="3.5"/>
+            <circle class="dot" cx="553" cy="266" r="3.5"/>
+            <circle class="dot-violet dot" cx="181" cy="84" r="2.2"/>
+            <circle class="dot-dim dot" cx="466" cy="284" r="2.2"/>
+            <circle cx="320" cy="177" r="3.5" fill="#f0fdff" filter="url(#sceneGlow)"/>
+          </svg>
+          <div class="focus-orb">
+            <div class="focus-orb-inner">
+              <svg viewBox="0 0 80 80" fill="none" aria-hidden="true">
+                <path d="M40 8 68 23v34L40 72 12 57V23L40 8Z" fill="rgba(156, 228, 255, .08)" stroke="#c9f7ff" stroke-width="1.1"/>
+                <path d="M25 57 40 24l15 33M30 47h20M40 24v-8" stroke="url(#focusMark)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                <defs><linearGradient id="focusMark" x1="24" y1="22" x2="56" y2="60" gradientUnits="userSpaceOnUse"><stop stop-color="#e4fdff"/><stop offset=".52" stop-color="#6ee7ff"/><stop offset="1" stop-color="#b29aff"/></linearGradient></defs>
+              </svg>
+              <span>ATLAS CORE</span>
+            </div>
+          </div>
+          <div class="focus-tag a"><span class="tag-index">01</span><strong>Language</strong><small>write / reason</small></div>
+          <div class="focus-tag b"><span class="tag-index">02</span><strong>Vision</strong><small>image / video</small></div>
+          <div class="focus-tag c"><span class="tag-index">03</span><strong>Code</strong><small>build / deploy</small></div>
+          <div class="focus-tag d"><span class="tag-index">04</span><strong>Voice</strong><small>sound / speak</small></div>
+          <div class="scene-readout"><span><strong>59</strong> indexed tools</span><span class="readout-line"></span><span><strong>07</strong> worlds / local</span></div>
+        </div>
+      </section>
+
+      <section class="stats-grid" aria-label="Statistiques">
+        <div class="stat-card"><span class="stat-label">Outils indexés</span><strong class="stat-value" id="toolStat">60</strong><span class="stat-sub">leaders & pépites</span></div>
+        <div class="stat-card"><span class="stat-label">Univers</span><strong class="stat-value" id="categoryStat">7</strong><span class="stat-sub">pour chaque workflow</span></div>
+        <div class="stat-card"><span class="stat-label">Prompts prêts</span><strong class="stat-value" id="promptStat">10</strong><span class="stat-sub">copier · adapter · lancer</span></div>
+        <div class="stat-card"><span class="stat-label">Votre espace</span><strong class="stat-value" id="favoriteStat">0</strong><span class="stat-sub">favoris sauvegardés</span></div>
+      </section>
+
+      <section class="section" id="directory">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">01 · Intelligence directory</div>
+            <h2>Le radar des outils IA</h2>
+            <p class="section-intro">Une sélection de services puissants pour écrire, chercher, coder, créer, automatiser et travailler en équipe.</p>
+          </div>
+          <div class="section-tools">
+            <button class="outline-btn" id="resetFiltersBtn" type="button">
+              Réinitialiser
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="filter-row" id="filterRow" aria-label="Filtrer l'annuaire"></div>
+        <div class="directory-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.5v5M12 7.5h.1" stroke-linecap="round"/></svg>
+          <span>Survolez une carte pour voir sa spécialité, son repère coût / token ou abonnement, et des exemples de créations. Les montants sont indicatifs et peuvent varier selon le modèle, le plan et la région.</span>
+        </div>
+        <div class="directory-grid" id="toolGrid"></div>
+      </section>
+
+      <section class="section" id="prompts">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">02 · Prompt vault</div>
+            <h2>Les prompts qui débloquent le niveau supérieur</h2>
+            <p class="section-intro">Choisissez une base, adaptez les variables entre crochets, puis copiez-la vers votre IA préférée.</p>
+          </div>
+        </div>
+        <div class="model-prompt-strip">
+          <div class="model-prompt-copy">
+            <span class="model-prompt-kicker">Model lab · prompts calibrés</span>
+            <strong class="model-prompt-title">Un prompt adapté à chaque moteur</strong>
+            <p>Choisissez un modèle pour charger sa structure idéale : sources, format, raisonnement, code, image, vidéo ou audio.</p>
+          </div>
+          <div class="model-prompt-controls">
+            <div class="model-prompt-select-wrap">
+              <label for="modelPromptSelect">Optimisé pour</label>
+              <select class="model-prompt-select" id="modelPromptSelect" aria-label="Choisir un modèle pour le prompt"></select>
+            </div>
+            <button class="primary-btn model-prompt-load" id="loadModelPromptBtn" type="button">
+              Charger le prompt
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="split-grid glass-panel">
+          <div class="prompt-list" id="promptList"></div>
+          <div class="prompt-editor">
+            <div class="editor-head">
+              <div class="editor-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+                <span id="promptEditorTitle">Prompt sélectionné</span>
+              </div>
+              <span class="editor-status">● prêt à l’emploi</span>
+            </div>
+            <textarea class="editor-area" id="promptEditor" spellcheck="true" aria-label="Éditeur de prompt"></textarea>
+            <div class="editor-foot">
+              <span class="char-count" id="promptCharCount">0 caractères</span>
+              <div class="editor-actions">
+                <button class="outline-btn" id="savePromptBtn" type="button">
+                  Enregistrer dans les notes
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h12l2 2v14H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 4v6h8V4M8 20v-6h8v6"/></svg>
+                </button>
+                <button class="primary-btn" id="copyPromptBtn" type="button">
+                  Copier le prompt
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="notes">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">03 · Private workspace</div>
+            <h2>Votre bloc-notes, toujours à portée de main</h2>
+            <p class="section-intro">Capturez une idée, un prompt ou un résultat. La sauvegarde est automatique dans votre navigateur.</p>
+          </div>
+        </div>
+        <div class="notes-layout">
+          <div class="note-board glass-panel">
+            <input class="note-title" id="noteTitle" type="text" placeholder="Titre de la note…" aria-label="Titre de la note">
+            <textarea class="note-area" id="noteArea" placeholder="Écrivez ici une idée, un prompt, un plan d’action…" aria-label="Contenu de la note"></textarea>
+            <div class="note-footer">
+              <span class="save-status"><span class="pulse-dot"></span><span id="saveStatus">Sauvegarde locale activée</span> · <span id="noteWordCount">0 mot</span></span>
+              <div class="note-actions">
+                <button class="outline-btn" id="clearNoteBtn" type="button">Effacer</button>
+                <button class="outline-btn" id="copyNoteBtn" type="button">
+                  Copier
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10h2"/></svg>
+                </button>
+                <button class="primary-btn" id="downloadNoteBtn" type="button">
+                  Exporter .txt
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <aside class="note-side glass-panel">
+            <h3>Raccourcis utiles</h3>
+            <div class="note-tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3a7 7 0 0 0-4 12.7V19h8v-3.3A7 7 0 0 0 12 3Z"/><path d="M9 22h6M9 7.5c1.5-1.3 4.5-1.3 6 0"/></svg><span>Appuyez sur <strong>/</strong> pour lancer la recherche.</span></div>
+            <div class="note-tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 6h16M4 12h10M4 18h16"/><path d="m17 10 3 2-3 2"/></svg><span>Utilisez les variables <strong>[entre crochets]</strong> dans les prompts.</span></div>
+            <div class="note-tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg><span>Ajoutez vos outils fréquents en <strong>favoris</strong>.</span></div>
+          </aside>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span><strong>AI ATLAS</strong> · votre raccourci vers l’écosystème IA.</span>
+        <span>Liens externes · sélection éditoriale · données locales</span>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg>
+    <span id="toastMessage">Copié dans le presse-papiers</span>
+  </div>
+
+  <script>
+    const tools = [
+      { id: 'chatgpt', name: 'ChatGPT', mark: 'GPT', short: 'Assistant généraliste', desc: 'Rédaction, raisonnement, analyse de fichiers, images et automatisations.', category: 'Assistants', badge: 'Incontournable', icon: 'chat', accent: '#67e8ff', url: 'https://chatgpt.com/' },
+      { id: 'claude', name: 'Claude', mark: 'CL', short: 'Réflexion & rédaction', desc: 'Un excellent partenaire pour les longs documents, la stratégie et le code.', category: 'Assistants', badge: 'Premium', icon: 'brain', accent: '#e5a87a', url: 'https://claude.ai/' },
+      { id: 'gemini', name: 'Gemini', mark: 'G', short: 'IA multimodale Google', desc: 'Recherche, synthèse, multimodal et connexion à l’écosystème Google.', category: 'Assistants', badge: 'Multimodal', icon: 'spark', accent: '#8aa4ff', url: 'https://gemini.google.com/' },
+      { id: 'copilot', name: 'Microsoft Copilot', mark: 'MS', short: 'IA dans Microsoft 365', desc: 'Un copilote intégré à Windows, Edge, Word, Excel et PowerPoint.', category: 'Assistants', badge: 'Écosystème', icon: 'spark', accent: '#72b7ff', url: 'https://copilot.microsoft.com/' },
+      { id: 'perplexity', name: 'Perplexity', mark: 'P', short: 'Recherche avec sources', desc: 'Moteur de réponse rapide pour explorer un sujet avec des références.', category: 'Assistants', badge: 'Recherche', icon: 'search', accent: '#7cdbd2', url: 'https://www.perplexity.ai/' },
+      { id: 'lechat', name: 'Le Chat', mark: 'M', short: 'Assistant Mistral', desc: 'Rapide, francophone et efficace pour écrire, coder ou résumer.', category: 'Assistants', badge: 'Made in EU', icon: 'chat', accent: '#ff9c68', url: 'https://chat.mistral.ai/' },
+      { id: 'grok', name: 'Grok', mark: 'X', short: 'Assistant conversationnel', desc: 'Réponses directes, ton conversationnel et actualité en temps réel.', category: 'Assistants', badge: 'Live', icon: 'chat', accent: '#d1d9e9', url: 'https://grok.com/' },
+      { id: 'meta-ai', name: 'Meta AI', mark: 'AI', short: 'Assistant Meta', desc: 'Assistant intégré aux produits Meta pour dialoguer et créer.', category: 'Assistants', badge: 'Social', icon: 'brain', accent: '#77a6ff', url: 'https://www.meta.ai/' },
+      { id: 'deepseek', name: 'DeepSeek', mark: 'DS', short: 'Raisonnement & code', desc: 'Une option très solide pour le raisonnement, la recherche et le développement.', category: 'Assistants', badge: 'Montant', icon: 'brain', accent: '#65b9ff', url: 'https://chat.deepseek.com/' },
+      { id: 'qwen', name: 'Qwen', mark: 'QW', short: 'Modèles Alibaba', desc: 'Assistant multilingue puissant pour la conversation et le code.', category: 'Assistants', badge: 'Puissant', icon: 'brain', accent: '#a7a0ff', url: 'https://chat.qwen.ai/' },
+      { id: 'you', name: 'You.com', mark: 'YOU', short: 'Recherche augmentée', desc: 'Recherche web, agents et réponses personnalisables en un seul endroit.', category: 'Assistants', badge: 'Agentic', icon: 'search', accent: '#79d9ff', url: 'https://you.com/' },
+      { id: 'pi', name: 'Pi', mark: 'PI', short: 'Conversation naturelle', desc: 'Une IA chaleureuse pour réfléchir, apprendre et clarifier une idée.', category: 'Assistants', badge: 'Conversational', icon: 'chat', accent: '#ff9ebd', url: 'https://pi.ai/' },
+      { id: 'poe', name: 'Poe', mark: 'POE', short: 'Plusieurs modèles', desc: 'Testez de nombreux bots et modèles depuis une interface unique.', category: 'Assistants', badge: 'Multi-modèles', icon: 'cube', accent: '#c695ff', url: 'https://poe.com/' },
+
+      { id: 'midjourney', name: 'Midjourney', mark: 'MJ', short: 'Images artistiques', desc: 'Direction artistique, concepts visuels et images à forte personnalité.', category: 'Création', badge: 'Référence', icon: 'image', accent: '#d0d8ed', url: 'https://www.midjourney.com/' },
+      { id: 'firefly', name: 'Adobe Firefly', mark: 'AD', short: 'Création responsable', desc: 'Génération et retouche d’images intégrées aux workflows Adobe.', category: 'Création', badge: 'Studio', icon: 'image', accent: '#ff955f', url: 'https://firefly.adobe.com/' },
+      { id: 'ideogram', name: 'Ideogram', mark: 'ID', short: 'Texte dans l’image', desc: 'Une référence pour générer des visuels avec une typographie lisible.', category: 'Création', badge: 'Typographie', icon: 'image', accent: '#ff82cb', url: 'https://ideogram.ai/' },
+      { id: 'leonardo', name: 'Leonardo AI', mark: 'L', short: 'Assets & concept art', desc: 'Création d’assets cohérents pour jeux, produits et univers visuels.', category: 'Création', badge: 'Production', icon: 'image', accent: '#ba9dff', url: 'https://leonardo.ai/' },
+      { id: 'recraft', name: 'Recraft', mark: 'RC', short: 'Design vectoriel', desc: 'Illustrations, icônes, logos et visuels de marque plus contrôlables.', category: 'Création', badge: 'Design', icon: 'image', accent: '#ffad7c', url: 'https://www.recraft.ai/' },
+      { id: 'playground', name: 'Playground', mark: 'PG', short: 'Création accessible', desc: 'Un atelier visuel polyvalent pour explorer rapidement des styles.', category: 'Création', badge: 'Exploration', icon: 'image', accent: '#89c7ff', url: 'https://playground.com/' },
+      { id: 'flux', name: 'FLUX', mark: 'FLX', short: 'Modèles image ouverts', desc: 'Des modèles image performants issus de Black Forest Labs.', category: 'Création', badge: 'Open model', icon: 'spark', accent: '#f0cf84', url: 'https://blackforestlabs.ai/' },
+      { id: 'runway', name: 'Runway', mark: 'RW', short: 'Vidéo générative', desc: 'Storyboard, génération vidéo et effets pour créateurs et studios.', category: 'Audio & vidéo', badge: 'Studio', icon: 'video', accent: '#d9dce7', url: 'https://runwayml.com/' },
+      { id: 'kling', name: 'Kling AI', mark: 'KL', short: 'Vidéo réaliste', desc: 'Génération vidéo et mouvements complexes avec un rendu cinématique.', category: 'Audio & vidéo', badge: 'Montant', icon: 'video', accent: '#8ed6ff', url: 'https://klingai.com/' },
+      { id: 'luma', name: 'Luma Dream Machine', mark: 'L', short: 'Image vers vidéo', desc: 'Donnez du mouvement à vos idées avec une approche très créative.', category: 'Audio & vidéo', badge: 'Motion', icon: 'video', accent: '#c3a2ff', url: 'https://lumalabs.ai/dream-machine' },
+      { id: 'pika', name: 'Pika', mark: 'PK', short: 'Vidéo créative', desc: 'Effets, transformations et clips courts pour les réseaux sociaux.', category: 'Audio & vidéo', badge: 'Créateur', icon: 'video', accent: '#ff8cb8', url: 'https://pika.art/' },
+      { id: 'hailuo', name: 'Hailuo AI', mark: 'HL', short: 'Clips génératifs', desc: 'Une alternative efficace pour explorer la vidéo générative.', category: 'Audio & vidéo', badge: 'À tester', icon: 'video', accent: '#79d8c8', url: 'https://hailuoai.video/' },
+      { id: 'elevenlabs', name: 'ElevenLabs', mark: '11', short: 'Voix & doublage', desc: 'Voix naturelles, clonage vocal, doublage et narration multilingue.', category: 'Audio & vidéo', badge: 'Référence', icon: 'audio', accent: '#f3bd82', url: 'https://elevenlabs.io/' },
+      { id: 'suno', name: 'Suno', mark: 'SU', short: 'Musique générative', desc: 'Créez des chansons et maquettes musicales à partir d’un brief.', category: 'Audio & vidéo', badge: 'Créatif', icon: 'audio', accent: '#ff89c0', url: 'https://suno.com/' },
+      { id: 'udio', name: 'Udio', mark: 'UD', short: 'Studio musical', desc: 'Générez des morceaux et explorez des idées de production.', category: 'Audio & vidéo', badge: 'Studio', icon: 'audio', accent: '#a993ff', url: 'https://www.udio.com/' },
+      { id: 'aiva', name: 'AIVA', mark: 'AV', short: 'Composition assistée', desc: 'Musique instrumentale et bandes-son pour vos projets créatifs.', category: 'Audio & vidéo', badge: 'Composition', icon: 'audio', accent: '#77d5ff', url: 'https://www.aiva.ai/' },
+
+      { id: 'copilot-code', name: 'GitHub Copilot', mark: 'GH', short: 'Copilote développeur', desc: 'Complétion de code, chat et aide au quotidien directement dans l’IDE.', category: 'Dev & No-code', badge: 'Référence', icon: 'code', accent: '#b9c6e9', url: 'https://github.com/features/copilot' },
+      { id: 'cursor', name: 'Cursor', mark: 'CU', short: 'Éditeur AI-first', desc: 'Un éditeur pensé pour comprendre, modifier et refactorer votre code.', category: 'Dev & No-code', badge: 'AI-native', icon: 'code', accent: '#82e7ff', url: 'https://www.cursor.com/' },
+      { id: 'windsurf', name: 'Windsurf', mark: 'WS', short: 'Agent de développement', desc: 'Flux de travail agentique pour construire dans un éditeur moderne.', category: 'Dev & No-code', badge: 'Agentic', icon: 'code', accent: '#83a6ff', url: 'https://windsurf.com/' },
+      { id: 'replit', name: 'Replit', mark: 'RE', short: 'Construire dans le cloud', desc: 'Prototypez et déployez des applications depuis une interface web.', category: 'Dev & No-code', badge: 'Build fast', icon: 'code', accent: '#ff9b70', url: 'https://replit.com/' },
+      { id: 'v0', name: 'v0', mark: 'V0', short: 'UI depuis un prompt', desc: 'Transformez une idée en interface web propre et itérable.', category: 'Dev & No-code', badge: 'Frontend', icon: 'code', accent: '#e0e7ff', url: 'https://v0.dev/' },
+      { id: 'bolt', name: 'Bolt.new', mark: 'BT', short: 'App builder instantané', desc: 'Créez une application full-stack en langage naturel, dans le navigateur.', category: 'Dev & No-code', badge: 'No-code', icon: 'code', accent: '#f8d16e', url: 'https://bolt.new/' },
+      { id: 'lovable', name: 'Lovable', mark: 'LO', short: 'Produit par conversation', desc: 'Passez de l’idée au prototype partageable avec une simple discussion.', category: 'Dev & No-code', badge: 'Product', icon: 'spark', accent: '#ff8fbf', url: 'https://lovable.dev/' },
+      { id: 'devin', name: 'Devin', mark: 'DV', short: 'Ingénieur logiciel IA', desc: 'Un agent pour planifier, coder, tester et livrer des tâches complexes.', category: 'Dev & No-code', badge: 'Agent', icon: 'robot', accent: '#b999ff', url: 'https://devin.ai/' },
+      { id: 'phind', name: 'Phind', mark: 'PH', short: 'Recherche pour développeurs', desc: 'Réponses techniques et exploration du web pensées pour le code.', category: 'Dev & No-code', badge: 'Tech', icon: 'search', accent: '#70d4ff', url: 'https://www.phind.com/' },
+      { id: 'dify', name: 'Dify', mark: 'DF', short: 'Apps LLM visuelles', desc: 'Créez des workflows, agents et applications IA avec peu de code.', category: 'Dev & No-code', badge: 'Open source', icon: 'flow', accent: '#8bd5b6', url: 'https://dify.ai/' },
+      { id: 'n8n', name: 'n8n', mark: 'N8', short: 'Automatisation flexible', desc: 'Orchestrez vos outils et modèles avec une approche visuelle et ouverte.', category: 'Dev & No-code', badge: 'Automation', icon: 'flow', accent: '#ff9d6d', url: 'https://n8n.io/' },
+
+      { id: 'notebooklm', name: 'NotebookLM', mark: 'NL', short: 'Carnet de recherche', desc: 'Interrogez vos sources, obtenez des synthèses et des cartes d’idées.', category: 'Recherche', badge: 'Sources', icon: 'research', accent: '#a99dff', url: 'https://notebooklm.google/' },
+      { id: 'consensus', name: 'Consensus', mark: 'CO', short: 'Littérature scientifique', desc: 'Trouvez des réponses appuyées sur les publications de recherche.', category: 'Recherche', badge: 'Scientifique', icon: 'research', accent: '#78dcbd', url: 'https://consensus.app/' },
+      { id: 'elicit', name: 'Elicit', mark: 'EL', short: 'Assistant de revue', desc: 'Explorez des articles, comparez des résultats et structurez une revue.', category: 'Recherche', badge: 'Research', icon: 'research', accent: '#9ac2ff', url: 'https://elicit.com/' },
+      { id: 'scite', name: 'scite', mark: 'SC', short: 'Citations intelligentes', desc: 'Vérifiez comment une étude est citée et si ses résultats sont soutenus.', category: 'Recherche', badge: 'Vérification', icon: 'research', accent: '#f2bb82', url: 'https://scite.ai/' },
+      { id: 'scispace', name: 'SciSpace', mark: 'SP', short: 'PDF scientifiques', desc: 'Lisez, questionnez et comprenez plus vite les papiers complexes.', category: 'Recherche', badge: 'PDF', icon: 'research', accent: '#c89bff', url: 'https://typeset.io/' },
+      { id: 'researchrabbit', name: 'ResearchRabbit', mark: 'RR', short: 'Cartographie d’idées', desc: 'Découvrez des articles connexes et construisez votre carte de recherche.', category: 'Recherche', badge: 'Découverte', icon: 'research', accent: '#7adbcf', url: 'https://www.researchrabbit.ai/' },
+
+      { id: 'gamma', name: 'Gamma', mark: 'GA', short: 'Présentations génératives', desc: 'Créez des decks, pages et documents élégants à partir d’un brief.', category: 'Business', badge: 'Decks', icon: 'layout', accent: '#ff9f7d', url: 'https://gamma.app/' },
+      { id: 'tome', name: 'Tome', mark: 'TO', short: 'Storytelling visuel', desc: 'Structurez une idée en récit visuel pour présenter avec impact.', category: 'Business', badge: 'Narratif', icon: 'layout', accent: '#b99cff', url: 'https://tome.app/' },
+      { id: 'napkin', name: 'Napkin AI', mark: 'NA', short: 'Idées en schémas', desc: 'Transformez du texte en diagrammes, cartes et visuels explicatifs.', category: 'Business', badge: 'Diagrammes', icon: 'layout', accent: '#76dcff', url: 'https://www.napkin.ai/' },
+      { id: 'canva', name: 'Canva Magic Studio', mark: 'CA', short: 'Design augmenté', desc: 'Créez posts, présentations, images et campagnes dans Canva.', category: 'Business', badge: 'Tout-en-un', icon: 'layout', accent: '#7de1b2', url: 'https://www.canva.com/magic-studio/' },
+      { id: 'zapier', name: 'Zapier AI', mark: 'ZP', short: 'Automatiser son business', desc: 'Connectez vos apps et ajoutez une couche IA à vos processus.', category: 'Business', badge: 'Automation', icon: 'flow', accent: '#ff8d75', url: 'https://zapier.com/ai' },
+
+      { id: 'huggingface', name: 'Hugging Face', mark: 'HF', short: 'Hub open source', desc: 'Modèles, datasets, démos et communauté open source au même endroit.', category: 'Open source', badge: 'Écosystème', icon: 'cube', accent: '#f4d36c', url: 'https://huggingface.co/' },
+      { id: 'openrouter', name: 'OpenRouter', mark: 'OR', short: 'Passerelle de modèles', desc: 'Comparez et utilisez de nombreux modèles derrière une API unifiée.', category: 'Open source', badge: 'Multi-modèles', icon: 'flow', accent: '#a89bff', url: 'https://openrouter.ai/' },
+      { id: 'groq', name: 'Groq', mark: 'GQ', short: 'Inférence ultra-rapide', desc: 'Servez des modèles open source avec une vitesse impressionnante.', category: 'Open source', badge: 'Fast infra', icon: 'bolt', accent: '#ff9774', url: 'https://groq.com/' },
+      { id: 'together', name: 'Together AI', mark: 'TA', short: 'IA open source en cloud', desc: 'Entraînez, fine-tunez et servez des modèles à grande échelle.', category: 'Open source', badge: 'Infra', icon: 'cube', accent: '#7ed8ff', url: 'https://www.together.ai/' },
+      { id: 'ollama', name: 'Ollama', mark: 'OL', short: 'Modèles en local', desc: 'Faites tourner des LLM directement sur votre machine.', category: 'Open source', badge: 'Local-first', icon: 'terminal', accent: '#d6dfed', url: 'https://ollama.com/' },
+      { id: 'lmstudio', name: 'LM Studio', mark: 'LM', short: 'Laboratoire local', desc: 'Téléchargez, testez et discutez avec des modèles open source en local.', category: 'Open source', badge: 'Local-first', icon: 'terminal', accent: '#b5a1ff', url: 'https://lmstudio.ai/' },
+      { id: 'flowise', name: 'Flowise', mark: 'FL', short: 'Agents visuels', desc: 'Construisez des applications LLM et agents par glisser-déposer.', category: 'Open source', badge: 'Low-code', icon: 'flow', accent: '#6fe0ba', url: 'https://flowiseai.com/' },
+      { id: 'anythingllm', name: 'AnythingLLM', mark: 'AL', short: 'Chat avec vos données', desc: 'Un espace open source pour discuter avec vos documents en privé.', category: 'Open source', badge: 'RAG local', icon: 'research', accent: '#ffae79', url: 'https://anythingllm.com/' }
+    ];
+
+    // Détails affichés au survol des cartes. Les repères de coût sont volontairement indicatifs : les offres, modèles et tarifs évoluent.
+    const toolDetails = {
+      chatgpt: { specialty: 'Assistant généraliste multimodal', costText: 'Freemium · API selon le modèle', costNote: 'Le produit est vendu par abonnement ; l’API est facturée au modèle et au token.', costLevel: 3, examples: ['brief marketing', 'analyse PDF', 'prototype de code'] },
+      claude: { specialty: 'Raisonnement, longs documents & rédaction', costText: 'Freemium · API au token', costNote: 'Excellent rapport qualité / contexte ; le coût dépend du modèle choisi.', costLevel: 3, examples: ['audit de contrat', 'note stratégique', 'refactor de code'] },
+      gemini: { specialty: 'Multimodal & écosystème Google', costText: 'Freemium · API au token', costNote: 'Les modèles rapides sont économiques ; les modèles avancés montent en gamme.', costLevel: 2, examples: ['analyse d’image', 'synthèse Drive', 'plan de voyage'] },
+      copilot: { specialty: 'Productivité dans Microsoft 365', costText: 'Abonnement · token non exposé', costNote: 'La consommation est généralement incluse dans le plan plutôt que détaillée au token.', costLevel: 3, examples: ['PowerPoint', 'Excel assisté', 'email Outlook'] },
+      perplexity: { specialty: 'Recherche web avec sources', costText: 'Freemium · crédits / abonnement', costNote: 'Le coût se raisonne en accès et modèles utilisés, pas en tokens visibles.', costLevel: 2, examples: ['veille marché', 'comparatif sourcé', 'brief actualité'] },
+      lechat: { specialty: 'Assistant rapide, francophone et européen', costText: 'Freemium · API au token', costNote: 'Bon niveau de sortie pour un coût API généralement contenu.', costLevel: 2, examples: ['email professionnel', 'résumé multilingue', 'brainstorm produit'] },
+      grok: { specialty: 'Conversation directe & actualité live', costText: 'Abonnement · API au token', costNote: 'Le prix dépend du plan et du modèle ; plutôt orienté usage premium.', costLevel: 4, examples: ['analyse tendance', 'réponse en temps réel', 'post social'] },
+      'meta-ai': { specialty: 'Assistant social et conversationnel', costText: 'Gratuit · token non exposé', costNote: 'L’accès grand public ne présente pas de compteur token séparé.', costLevel: 1, examples: ['idée de contenu', 'retouche d’image', 'question rapide'] },
+      deepseek: { specialty: 'Raisonnement et programmation à petit coût', costText: 'API au token · très économique', costNote: 'Souvent positionné comme un choix coût / performance agressif.', costLevel: 1, examples: ['algorithme', 'analyse logique', 'génération SQL'] },
+      qwen: { specialty: 'Multilingue, code & modèles ouverts', costText: 'Freemium · API au token', costNote: 'Large gamme de modèles : le niveau de coût varie selon la version.', costLevel: 2, examples: ['agent multilingue', 'script Python', 'classification texte'] },
+      you: { specialty: 'Recherche et agents personnalisables', costText: 'Freemium · agents / crédits', costNote: 'La facture dépend surtout du plan et des agents utilisés.', costLevel: 2, examples: ['rapport de marché', 'agent de recherche', 'synthèse web'] },
+      pi: { specialty: 'Conversation naturelle et réflexion personnelle', costText: 'Gratuit · token non exposé', costNote: 'Produit grand public sans facturation token visible.', costLevel: 1, examples: ['clarifier une idée', 'préparer un entretien', 'apprendre un sujet'] },
+      poe: { specialty: 'Accès multi-modèles dans une interface', costText: 'Freemium · points d’usage', costNote: 'Les points consommés dépendent du bot et de la longueur des échanges.', costLevel: 2, examples: ['comparer des réponses', 'bot spécialisé', 'roleplay créatif'] },
+      midjourney: { specialty: 'Direction artistique et concept visuel', costText: 'Abonnement · pas de token', costNote: 'Facturation en abonnement et GPU / mode de génération, pas au token.', costLevel: 4, examples: ['campagne de marque', 'concept art', 'portrait éditorial'] },
+      firefly: { specialty: 'Création et retouche intégrées à Adobe', costText: 'Crédits génératifs · abonnement', costNote: 'Les crédits et les limites varient selon le plan Creative Cloud.', costLevel: 3, examples: ['fond produit', 'variations publicitaires', 'remplissage génératif'] },
+      ideogram: { specialty: 'Images avec typographie et lettering', costText: 'Freemium · crédits image', costNote: 'Le coût est lié aux générations et au plan, pas à un token texte public.', costLevel: 2, examples: ['logo conceptuel', 'affiche typographique', 'packaging'] },
+      leonardo: { specialty: 'Assets cohérents et concept art', costText: 'Freemium · crédits image', costNote: 'Les générations et fonctions avancées consomment des tokens / crédits internes.', costLevel: 3, examples: ['personnage de jeu', 'pack d’icônes', 'univers visuel'] },
+      recraft: { specialty: 'Design vectoriel, icônes et identité', costText: 'Freemium · crédits image', costNote: 'Bonne valeur pour itérer sur des assets de marque.', costLevel: 2, examples: ['logo', 'icône SVG', 'illustration éditoriale'] },
+      playground: { specialty: 'Exploration d’images et styles', costText: 'Freemium · crédits image', costNote: 'Le niveau gratuit permet de tester ; les gros volumes passent en plan payant.', costLevel: 2, examples: ['moodboard', 'post social', 'visuel e-commerce'] },
+      flux: { specialty: 'Modèles image performants et contrôlables', costText: 'API / modèle · par génération', costNote: 'Coût variable selon le fournisseur qui héberge le modèle FLUX.', costLevel: 2, examples: ['photo produit', 'cinématique', 'fine-tune style'] },
+      runway: { specialty: 'Vidéo générative et postproduction', costText: 'Crédits vidéo · abonnement', costNote: 'La vidéo consomme beaucoup plus de crédits qu’une image fixe.', costLevel: 4, examples: ['storyboard animé', 'effet cinéma', 'image vers vidéo'] },
+      kling: { specialty: 'Vidéo réaliste et mouvements complexes', costText: 'Crédits vidéo · abonnement', costNote: 'Le coût dépend de la durée, résolution et file de génération.', costLevel: 3, examples: ['plan produit', 'chorégraphie', 'clip réaliste'] },
+      luma: { specialty: 'Mouvement cinématique à partir d’une image', costText: 'Crédits vidéo · abonnement', costNote: 'Repère variable selon la durée et la qualité demandées.', costLevel: 3, examples: ['image animée', 'travel shot', 'prototype film'] },
+      pika: { specialty: 'Effets rapides et contenus sociaux', costText: 'Freemium · crédits vidéo', costNote: 'Bon point d’entrée pour de petits clips et effets créatifs.', costLevel: 2, examples: ['transition virale', 'GIF créatif', 'clip social'] },
+      hailuo: { specialty: 'Clips vidéo génératifs accessibles', costText: 'Freemium · crédits vidéo', costNote: 'Rapport coût / expérimentation intéressant pour prototyper.', costLevel: 2, examples: ['plan cinématique', 'animation courte', 'test de concept'] },
+      elevenlabs: { specialty: 'Voix naturelles, doublage et narration', costText: 'Crédits caractères · abonnement', costNote: 'Le repère pertinent est le volume de caractères ou minutes générées.', costLevel: 3, examples: ['voice-over', 'doublage multilingue', 'voix de marque'] },
+      suno: { specialty: 'Chansons et maquettes musicales', costText: 'Crédits chansons · abonnement', costNote: 'Le coût dépend des générations et de la licence associée au plan.', costLevel: 3, examples: ['jingle', 'démo pop', 'musique de campagne'] },
+      udio: { specialty: 'Production musicale générative', costText: 'Crédits chansons · abonnement', costNote: 'Les générations audio consomment des crédits selon la durée.', costLevel: 3, examples: ['maquette studio', 'bande-son', 'variation de refrain'] },
+      aiva: { specialty: 'Composition instrumentale et bandes-son', costText: 'Freemium · abonnement', costNote: 'Le prix se raisonne surtout par plan et droits d’utilisation.', costLevel: 2, examples: ['musique de film', 'fond de podcast', 'thème de jeu'] },
+      'copilot-code': { specialty: 'Complétion de code dans l’IDE', costText: 'Abonnement · token non exposé', costNote: 'L’utilisateur paie un accès par siège, pas un coût token détaillé.', costLevel: 2, examples: ['fonction TypeScript', 'tests unitaires', 'documentation API'] },
+      cursor: { specialty: 'Éditeur AI-first et refactor de projet', costText: 'Abonnement + usage agent', costNote: 'Le coût monte avec les longues tâches agentiques et le modèle sélectionné.', costLevel: 3, examples: ['refactor complet', 'debug multi-fichiers', 'app React'] },
+      windsurf: { specialty: 'Flux agentique dans l’éditeur', costText: 'Abonnement + crédits / usage', costNote: 'Repère variable selon le volume de contexte et les modèles utilisés.', costLevel: 3, examples: ['feature end-to-end', 'migration framework', 'revue de PR'] },
+      replit: { specialty: 'Prototypage et déploiement cloud', costText: 'Abonnement + compute', costNote: 'Le coût combine accès IA, ressources cloud et déploiement.', costLevel: 3, examples: ['MVP web', 'API CRUD', 'dashboard interne'] },
+      v0: { specialty: 'Interfaces web depuis un prompt', costText: 'Freemium · crédits génération', costNote: 'Le coût est lié aux générations et itérations de design.', costLevel: 2, examples: ['landing page', 'dashboard SaaS', 'composant React'] },
+      bolt: { specialty: 'Applications full-stack en langage naturel', costText: 'Abonnement + usage IA', costNote: 'Les tâches longues et les gros projets consomment davantage de quota.', costLevel: 3, examples: ['SaaS prototype', 'base de données', 'app mobile web'] },
+      lovable: { specialty: 'Prototype produit par conversation', costText: 'Abonnement + crédits', costNote: 'Les crédits couvrent les itérations et la génération de fonctionnalités.', costLevel: 3, examples: ['portail client', 'outil métier', 'MVP marketplace'] },
+      devin: { specialty: 'Agent logiciel autonome', costText: 'Abonnement · usage agent premium', costNote: 'Le coût est plutôt celui d’un agent spécialisé que celui d’un simple token.', costLevel: 5, examples: ['ticket GitHub', 'feature complète', 'analyse de bug'] },
+      phind: { specialty: 'Recherche technique et réponses développeur', costText: 'Gratuit / freemium · usage variable', costNote: 'Bon ratio pour chercher une solution avant de basculer dans l’IDE.', costLevel: 1, examples: ['erreur build', 'choix d’architecture', 'snippet documenté'] },
+      dify: { specialty: 'Applications LLM et workflows visuels', costText: 'Open source / cloud · infra variable', costNote: 'Le logiciel peut être auto-hébergé ; le vrai coût vient du modèle et du serveur.', costLevel: 1, examples: ['RAG privé', 'agent métier', 'workflow support'] },
+      n8n: { specialty: 'Automatisation de processus et agents', costText: 'Self-host gratuit / cloud', costNote: 'En local le coût est celui de l’infrastructure et des appels modèles.', costLevel: 1, examples: ['lead vers CRM', 'veille automatique', 'agent email'] },
+      notebooklm: { specialty: 'Questions-réponses sur vos sources', costText: 'Gratuit / plan Google', costNote: 'Pas de prix token visible ; la valeur vient du travail sur vos documents.', costLevel: 1, examples: ['synthèse de PDF', 'brief de réunion', 'podcast de notes'] },
+      consensus: { specialty: 'Recherche scientifique sourcée', costText: 'Freemium · recherches / plan', costNote: 'Le coût est lié au volume de recherches et fonctions avancées.', costLevel: 2, examples: ['état de l’art', 'question clinique', 'comparatif d’études'] },
+      elicit: { specialty: 'Revue de littérature assistée', costText: 'Freemium · crédits de recherche', costNote: 'Les tâches de recherche et d’extraction avancées consomment le quota.', costLevel: 2, examples: ['revue bibliographique', 'tableau d’articles', 'hypothèses'] },
+      scite: { specialty: 'Vérification des citations', costText: 'Abonnement · recherches', costNote: 'Modèle d’accès par abonnement plutôt qu’une facturation token.', costLevel: 3, examples: ['citation fiable', 'fact-check scientifique', 'bibliographie'] },
+      scispace: { specialty: 'Compréhension de papiers PDF', costText: 'Freemium · documents / crédits', costNote: 'Le coût varie selon le nombre de documents et fonctions premium.', costLevel: 2, examples: ['expliquer une méthode', 'extraire des résultats', 'comparer des papiers'] },
+      researchrabbit: { specialty: 'Découverte de connexions bibliographiques', costText: 'Gratuit / premium', costNote: 'Pas de coût token exposé ; excellent pour cartographier un domaine.', costLevel: 1, examples: ['carte d’articles', 'auteurs connexes', 'piste de thèse'] },
+      gamma: { specialty: 'Présentations et documents design', costText: 'Freemium · crédits de génération', costNote: 'Le quota dépend des générations de pages et des exports.', costLevel: 2, examples: ['pitch deck', 'rapport client', 'one-pager'] },
+      tome: { specialty: 'Storytelling visuel et narration', costText: 'Freemium · crédits', costNote: 'Le coût se situe dans le plan et le volume de pages générées.', costLevel: 2, examples: ['présentation commerciale', 'récit de marque', 'portfolio'] },
+      napkin: { specialty: 'Texte vers schémas et visualisations', costText: 'Freemium · crédits visuels', costNote: 'Très rentable pour transformer rapidement une idée en schéma.', costLevel: 2, examples: ['processus', 'mind map', 'framework conseil'] },
+      canva: { specialty: 'Design, contenus sociaux et campagnes', costText: 'Freemium · plan Pro', costNote: 'La génération est généralement incluse dans un quota de fonctionnalités.', costLevel: 2, examples: ['carrousel social', 'affiche', 'présentation'] },
+      zapier: { specialty: 'Automatisations entre applications', costText: 'Abonnement · tâches exécutées', costNote: 'Le coût clé est le nombre de tâches, auquel s’ajoutent les appels IA.', costLevel: 3, examples: ['formulaire vers CRM', 'tri d’emails', 'brief automatique'] },
+      huggingface: { specialty: 'Modèles, datasets et démos open source', costText: 'Gratuit · compute variable', costNote: 'Le code est accessible ; le coût apparaît pour le stockage ou l’inférence.', costLevel: 1, examples: ['tester un modèle', 'dataset NLP', 'démo Gradio'] },
+      openrouter: { specialty: 'Routage et comparaison de modèles', costText: 'API au token · modèles au choix', costNote: 'Le prix suit le modèle appelé ; pratique pour arbitrer coût / qualité.', costLevel: 2, examples: ['fallback de modèle', 'comparatif API', 'agent multi-LLM'] },
+      groq: { specialty: 'Inférence ultra-rapide de modèles ouverts', costText: 'API au token · très rapide', costNote: 'Bon choix pour du temps réel ; le coût suit le modèle et le volume.', costLevel: 1, examples: ['chat temps réel', 'classification live', 'copilote vocal'] },
+      together: { specialty: 'Entraînement et serving open source', costText: 'API au token · infra cloud', costNote: 'Le coût dépend de l’inférence, du fine-tuning et du GPU.', costLevel: 2, examples: ['fine-tune métier', 'API privée', 'batch de données'] },
+      ollama: { specialty: 'LLM en local sur votre machine', costText: 'Gratuit · coût matériel / énergie', costNote: 'Pas de facturation token externe ; la limite est votre RAM et votre GPU.', costLevel: 1, examples: ['chat privé', 'RAG local', 'assistant hors-ligne'] },
+      lmstudio: { specialty: 'Laboratoire local pour modèles open source', costText: 'Gratuit · coût matériel / énergie', costNote: 'Idéal pour comparer des modèles sans envoyer les données au cloud.', costLevel: 1, examples: ['benchmark local', 'chat PDF privé', 'serveur local'] },
+      flowise: { specialty: 'Chaînes LLM et agents en drag-and-drop', costText: 'Open source / cloud · infra variable', costNote: 'Le logiciel peut être local ; payez seulement les modèles et l’hébergement.', costLevel: 1, examples: ['chatbot RAG', 'agent outils', 'pipeline de documents'] },
+      anythingllm: { specialty: 'Espace privé pour discuter avec vos documents', costText: 'Open source / cloud · infra variable', costNote: 'Le coût dépend du modèle local ou de l’API branchée derrière.', costLevel: 1, examples: ['base documentaire', 'assistant interne', 'recherche confidentielle'] }
+    };
+
+    const categoryDetails = {
+      'Assistants': { specialty: 'Assistant conversationnel', costText: 'Freemium · coût selon le plan', costNote: 'Repère général : abonnement grand public ou API au token.', costLevel: 2, examples: ['brainstorm', 'résumé', 'plan d’action'] },
+      'Création': { specialty: 'Création visuelle générative', costText: 'Freemium · crédits de création', costNote: 'Les images, vidéos et exports consomment généralement des crédits.', costLevel: 3, examples: ['visuel de marque', 'concept art', 'contenu social'] },
+      'Audio & vidéo': { specialty: 'Création audio / vidéo', costText: 'Crédits · abonnement', costNote: 'Le coût varie surtout avec la durée, la résolution et le volume.', costLevel: 3, examples: ['clip', 'voice-over', 'bande-son'] },
+      'Dev & No-code': { specialty: 'Développement augmenté', costText: 'Freemium · abonnement / usage', costNote: 'Le quota dépend du modèle, du contexte et des tâches agentiques.', costLevel: 3, examples: ['prototype web', 'script', 'automatisation'] },
+      'Recherche': { specialty: 'Recherche et synthèse sourcées', costText: 'Freemium · plan / crédits', costNote: 'Le coût est souvent lié au volume de recherches et de documents.', costLevel: 2, examples: ['veille', 'revue de littérature', 'synthèse PDF'] },
+      'Business': { specialty: 'Productivité et communication', costText: 'Freemium · abonnement / crédits', costNote: 'La facturation porte généralement sur les exports ou le volume d’usage.', costLevel: 2, examples: ['pitch deck', 'campagne', 'processus'] },
+      'Open source': { specialty: 'Écosystème open source', costText: 'Gratuit · infra / API variable', costNote: 'Le logiciel est souvent gratuit ; modèles, GPU et hébergement peuvent coûter.', costLevel: 1, examples: ['RAG privé', 'modèle local', 'agent métier'] }
+    };
+
+    tools.forEach(tool => Object.assign(tool, categoryDetails[tool.category], toolDetails[tool.id] || {}));
+
+    const prompts = [
+      { id: 'universal', title: 'Le brief universel', type: 'Productivité', text: 'Tu es un expert de [DOMAINE]. Aide-moi à atteindre [OBJECTIF]. Commence par reformuler le besoin en une phrase, puis propose une méthode en étapes. Signale les hypothèses, pose au maximum 3 questions utiles, et termine par une version directement actionnable.' },
+      { id: 'strategy', title: 'Analyse stratégique', type: 'Business', text: 'Agis comme un consultant senior. Analyse [SUJET / ENTREPRISE] selon : contexte, opportunités, risques, concurrents, quick wins et plan à 30 jours. Sois concret, chiffre ce qui peut l’être, distingue les faits des hypothèses et présente le résultat dans un tableau clair.' },
+      { id: 'summary', title: 'Résumé actionnable', type: 'Synthèse', text: 'Résume le contenu ci-dessous pour [PUBLIC]. Donne : 1) l’idée centrale en 2 phrases, 2) les 5 points clés, 3) les décisions à prendre, 4) les risques ou zones floues, 5) une checklist d’actions avec priorité et responsable. Contenu : [COLLER LE TEXTE].' },
+      { id: 'content', title: 'Plan de contenu 30 jours', type: 'Marketing', text: 'Construis un calendrier éditorial de 30 jours pour [MARQUE / SUJET], destiné à [AUDIENCE], avec l’objectif [OBJECTIF]. Pour chaque jour : angle, format, hook, idée de visuel, appel à l’action et mot-clé. Varie les niveaux de conscience et évite les idées génériques.' },
+      { id: 'debug', title: 'Débugger comme un senior', type: 'Code', text: 'Tu es un développeur senior spécialisé en [STACK]. Analyse ce code et ce message d’erreur : [CODE + ERREUR]. Identifie la cause racine, explique-la simplement, propose le correctif minimal, puis une version plus robuste. Termine par 3 tests à ajouter. Ne réécris pas ce qui n’est pas nécessaire.' },
+      { id: 'compare', title: 'Étude comparative', type: 'Décision', text: 'Compare [OPTION A], [OPTION B] et [OPTION C] pour le contexte suivant : [CONTEXTE]. Utilise les critères coût, vitesse, qualité, flexibilité, risques et facilité de déploiement. Donne une note justifiée sur 10, un tableau synthétique et une recommandation conditionnelle selon trois scénarios.' },
+      { id: 'image', title: 'Prompt image premium', type: 'Création', text: 'Crée un prompt d’image précis pour représenter [SUJET]. Direction artistique : [STYLE]. Décris le sujet, la composition, le cadrage, la lumière, la palette, les matières, l’objectif photo et l’ambiance. Ajoute un negative prompt. Retourne une version courte et une version détaillée, sans texte dans l’image sauf demande contraire.' },
+      { id: 'meeting', title: 'Réunion vers plan d’action', type: 'Organisation', text: 'Transforme ces notes de réunion en document opérationnel : [NOTES]. Structure : résumé exécutif, décisions prises, questions ouvertes, tâches avec responsable et échéance, dépendances, risques et prochain rendez-vous. Si une information manque, marque-la clairement au lieu de l’inventer.' },
+      { id: 'translate', title: 'Traduction naturelle', type: 'Langues', text: 'Traduis le texte suivant de [LANGUE SOURCE] vers [LANGUE CIBLE]. Préserve le sens, l’intention et le niveau de formalité. Adapte les idiomes pour un locuteur natif, ne traduis pas les noms propres et signale en note les passages ambigus. Texte : [COLLER LE TEXTE].' },
+      { id: 'tutor', title: 'Tuteur socratique', type: 'Apprentissage', text: 'Agis comme un tuteur patient sur [SUJET]. Évalue d’abord mon niveau avec 3 questions. Ensuite, guide-moi par questions plutôt que de donner directement la réponse. Après chaque étape, vérifie ma compréhension avec un mini-exercice et adapte la difficulté à mes réponses.' }
+    ];
+
+    const modelPrompts = [
+      { id: 'chatgpt', label: 'ChatGPT', family: 'Assistant multimodal', text: 'Tu es un copilote senior polyvalent. Pour [OBJECTIF], commence par reformuler le besoin en une phrase, liste les hypothèses utiles, puis propose une réponse structurée en Markdown. Sépare clairement les faits, les déductions et les recommandations. Si une information manque, pose au maximum 3 questions ciblées au lieu d’inventer. Termine par une version directement actionnable et une checklist de vérification.' },
+      { id: 'claude', label: 'Claude', family: 'Longs documents & raisonnement', text: 'Analyse le dossier suivant comme un consultant senior.\n\n<contexte>\n[COLLER LE CONTEXTE OU LE DOCUMENT]\n</contexte>\n\nRetourne : 1) une synthèse fidèle, 2) les arguments et preuves importantes, 3) les contradictions ou zones floues, 4) les risques, 5) une recommandation. Cite les passages utiles, n’invente aucune information et conserve les nuances du document.' },
+      { id: 'gemini', label: 'Gemini', family: 'Multimodal & sources', text: 'Analyse ces éléments multimodaux : [TEXTE / IMAGE / TABLEAU / LIEN]. Croise les informations entre les formats, décris ce qui est visible ou vérifiable, puis réponds à [QUESTION]. Présente les résultats dans un tableau avec : observation, preuve, interprétation, niveau de confiance et action recommandée.' },
+      { id: 'perplexity', label: 'Perplexity', family: 'Recherche web sourcée', text: 'Fais une recherche web approfondie sur [QUESTION]. Priorise les sources primaires, institutionnelles ou récentes. Donne d’abord une réponse courte, puis un tableau comparatif. Pour chaque affirmation importante, indique la source, sa date et son niveau de fiabilité. Sépare les faits établis, les estimations et les points encore incertains.' },
+      { id: 'lechat', label: 'Le Chat', family: 'Réponse rapide en français', text: 'Réponds en français clair et naturel à cette demande : [DEMANDE]. Commence par la réponse utile en 3 lignes, puis développe avec des étapes concrètes. Adopte un ton [TON]. Évite le jargon, les répétitions et les promesses non vérifiables. Termine par 3 idées immédiatement applicables.' },
+      { id: 'deepseek', label: 'DeepSeek', family: 'Code & raisonnement économique', text: 'Résous le problème suivant avec une approche précise et vérifiable : [PROBLÈME]. Donne les hypothèses, la méthode, la solution finale, les cas limites et la complexité si c’est un problème algorithmique. N’expose pas une longue réflexion interne : fournis seulement une justification concise, les calculs nécessaires et un test de validation.' },
+      { id: 'qwen', label: 'Qwen', family: 'Multilingue & open models', text: 'Agis comme un architecte multilingue. Transforme [BESOIN] en une solution concrète pour [PUBLIC / PAYS / LANGUE]. Réponds dans [LANGUE], conserve les termes techniques importants, propose un exemple de sortie et vérifie les ambiguïtés culturelles ou de traduction avant de conclure.' },
+      { id: 'midjourney', label: 'Midjourney', family: 'Direction artistique', text: '/imagine prompt: [SUJET PRINCIPAL], [DIRECTION ARTISTIQUE], [COMPOSITION], [CADRAGE], [LUMIÈRE], [MATIÈRES], [PALETTE], premium editorial art direction, coherent visual hierarchy, refined details, no unnecessary text --ar 16:9 --stylize 250 --no watermark, blurry details, deformed hands, duplicated objects' },
+      { id: 'ideogram', label: 'Ideogram', family: 'Affiche & typographie', text: 'Crée une affiche premium sur le thème [SUJET]. Le texte exact à afficher est : “[TEXTE EXACT]”. Utilise une composition [STYLE], une hiérarchie typographique très lisible, une palette [PALETTE], un contraste fort et une finition de campagne de marque. Respecte strictement l’orthographe du texte et ne rajoute aucun mot.' },
+      { id: 'flux', label: 'FLUX', family: 'Image réaliste & contrôlable', text: 'Professional image prompt: [SUBJECT], [ACTION OR POSE], [ENVIRONMENT], [CAMERA ANGLE], [LENS], [LIGHTING], [MATERIALS], [COLOR PALETTE], cinematic but natural, precise geometry, realistic textures, clean composition, high detail, no watermark, no accidental text. Keep the subject consistent and visually readable.' },
+      { id: 'runway', label: 'Runway', family: 'Vidéo générative', text: 'Create a [DURATION]-second video of [SUBJECT] performing [ACTION]. Camera: [SHOT TYPE] with [CAMERA MOVEMENT]. Environment: [SETTING]. Lighting: [LIGHTING]. Motion should be physically coherent, smooth and intentional. Keep the subject, wardrobe and background consistent from beginning to end. No captions, logos or unwanted objects.' },
+      { id: 'elevenlabs', label: 'ElevenLabs', family: 'Voix & narration', text: 'Direction de voix : [TYPE DE VOIX], âge perçu [ÂGE], énergie [NIVEAU], intention [INTENTION], rythme [LENT / MOYEN / RAPIDE], articulation [STYLE], émotion [ÉMOTION]. Lis le texte avec naturel, varie légèrement l’intonation, respecte les silences et évite le ton publicitaire. Texte : [SCRIPT].' },
+      { id: 'suno', label: 'Suno', family: 'Musique générative', text: 'Genre : [GENRE]. Ambiance : [AMBIANCE]. Tempo : [BPM OU LENT / MOYEN / RAPIDE]. Instruments : [INSTRUMENTS]. Structure : intro courte, couplet, pré-refrain, refrain mémorable, pont, dernier refrain plus intense. Thème des paroles : [THÈME]. Voix : [TYPE]. Production moderne, mélodie claire, refrain facile à retenir.' },
+      { id: 'copilot-code', label: 'GitHub Copilot', family: 'Complétion & tests', text: 'Dans le dépôt existant, implémente [FONCTIONNALITÉ] avec [STACK]. Commence par repérer les fichiers et conventions déjà utilisés. Modifie uniquement ce qui est nécessaire, respecte les types et la gestion des erreurs, puis ajoute ou mets à jour les tests. Retourne un résumé des fichiers changés, les hypothèses et les commandes de vérification.' },
+      { id: 'cursor', label: 'Cursor', family: 'Agent de développement', text: 'Travaille sur cette tâche dans le projet existant : [TÂCHE]. 1) Inspecte d’abord l’architecture et les fichiers concernés. 2) Propose un plan court avant de modifier. 3) Implémente le changement de façon minimale et cohérente. 4) Lance les tests ou vérifications disponibles. 5) Signale précisément les fichiers modifiés, les choix faits et ce qui reste à vérifier.' },
+      { id: 'v0', label: 'v0', family: 'UI & frontend', text: 'Crée une interface web [TYPE DE PAGE] pour [PRODUIT], destinée à [UTILISATEUR]. Direction visuelle : [STYLE], fond [COULEUR], accent [COULEUR]. Inclure : [SECTIONS]. Priorité à la hiérarchie, aux états hover/focus, au responsive mobile, à l’accessibilité et à des composants réutilisables. Utilise une interface réaliste avec des données d’exemple, pas de lorem ipsum.' },
+      { id: 'notebooklm', label: 'NotebookLM', family: 'Documents & sources', text: 'Réponds uniquement à partir des sources importées. Pour répondre à [QUESTION], commence par une synthèse de 5 lignes, puis cite les sources ou passages qui soutiennent chaque point. Si les sources ne permettent pas de répondre, dis-le explicitement. Termine par les questions ouvertes et les prochaines recherches à effectuer.' },
+      { id: 'gamma', label: 'Gamma', family: 'Decks & storytelling', text: 'Transforme ce brief en présentation de [NOMBRE] slides : [BRIEF]. Pour chaque slide, donne un titre fort, une idée principale, 3 points maximum, une suggestion de visuel et une phrase de transition. Public : [PUBLIC]. Objectif : [OBJECTIF]. Style : premium, clair, beaucoup d’espace, une seule idée par slide et un appel à l’action final.' },
+      { id: 'n8n', label: 'n8n', family: 'Automatisation & agents', text: 'Conçois un workflow n8n qui automatise [PROCESSUS]. Décris le déclencheur, les nœuds, les données entrantes et sortantes, les conditions, les erreurs et les retries. Propose les noms des champs JSON, les credentials nécessaires et un exemple de payload. Sépare la version MVP de la version robuste avec logs et monitoring.' },
+      { id: 'ollama', label: 'Ollama', family: 'Assistant local & privé', text: 'Tu es un assistant local privé. Réponds uniquement à partir du contexte fourni : [CONTEXTE]. Ne transmets aucune donnée à un service externe, n’invente pas les informations absentes et indique clairement tes limites. Format de réponse : résumé court, détails utiles, actions proposées. Ton : précis, sobre et efficace.' },
+      { id: 'dify', label: 'Dify', family: 'Workflow LLM & RAG', text: 'Tu es l’agent [NOM DE L’AGENT] spécialisé en [DOMAINE]. Utilise d’abord les documents récupérés comme source de vérité. Si la réponse n’est pas présente, indique “information non trouvée” et propose une question de clarification. Retourne toujours : réponse courte, preuves ou extraits, niveau de confiance et prochaine action.' },
+      { id: 'openrouter', label: 'OpenRouter', family: 'Routage multi-modèles', text: 'Traite la demande suivante : [DEMANDE]. Commence par produire une réponse claire et structurée. Si le modèle est incertain, indique les hypothèses et les limites. Respecte ce format de sortie strict : {"answer":"...","assumptions":["..."],"confidence":0,"next_step":"..."}. N’ajoute aucun texte hors JSON.' }
+    ];
+
+    tools.forEach(tool => {
+      if (!modelPrompts.some(prompt => prompt.id === tool.id)) {
+        modelPrompts.push({
+          id: tool.id,
+          label: tool.name,
+          family: tool.specialty,
+          text: `Tu es ${tool.name}, spécialisé en ${tool.specialty}. Aide-moi à réaliser [OBJECTIF] pour [PUBLIC / CONTEXTE]. Utilise une méthode adaptée à cet outil, explique les choix essentiels sans digression et retourne un résultat directement exploitable. Respecte ces contraintes : [CONTRAINTES]. Si une information manque, pose une question ciblée au lieu de l’inventer. Termine par une checklist de contrôle et une prochaine action.`
+        });
+      }
+    });
+
+    const iconPaths = {
+      chat: '<path d="M5 5.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7l-4.6 3v-3H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"/><path d="M7.5 10h.1M12 10h.1M16.5 10h.1" stroke-linecap="round" stroke-width="2.5"/>',
+      brain: '<path d="M9.5 5.2A3.4 3.4 0 0 1 16 6.7a3.4 3.4 0 0 1 2.4 5.9 3.4 3.4 0 0 1-2.8 5.7 3.4 3.4 0 0 1-6.1.5 3.4 3.4 0 0 1-2.1-6.2 3.4 3.4 0 0 1 2.1-7.4Z"/><path d="M12 6v12M8.5 9.5h2M13.5 14.5h2M8.5 14.5h2" stroke-linecap="round"/>',
+      spark: '<path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3ZM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" stroke-linejoin="round"/>',
+      search: '<circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 5 5M8.1 10.8h5.4" stroke-linecap="round"/>',
+      image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m5.5 17 4.5-4 3.2 2.5 2.1-2 3.2 3.5" stroke-linecap="round" stroke-linejoin="round"/>',
+      video: '<rect x="3.5" y="5.5" width="12" height="13" rx="2"/><path d="m15.5 10 5-3v10l-5-3" stroke-linejoin="round"/><path d="m9 10 3.5 2L9 14v-4Z" fill="currentColor" stroke="none"/>',
+      audio: '<path d="M5 10v4M8 7v10M11 4v16M14 8v8M17 6v12M20 10v4" stroke-linecap="round" stroke-width="1.8"/>',
+      code: '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4l-3 16" stroke-linecap="round" stroke-linejoin="round"/>',
+      robot: '<rect x="5" y="7" width="14" height="12" rx="3"/><path d="M12 3v4M8.5 12h.1M15.5 12h.1M9 16h6" stroke-linecap="round" stroke-width="2"/><path d="M3 11v4M21 11v4" stroke-linecap="round"/>',
+      research: '<path d="M6 3.5h8l4 4v13H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M14 3.5v4h4M8 12h8M8 15.5h5" stroke-linecap="round"/>',
+      layout: '<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M3.5 9h17M9 9v11M13 13h4M13 16h4" stroke-linecap="round"/>',
+      flow: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.9 7.5-3.8M8.2 13.1l7.5 3.8" stroke-linecap="round"/>',
+      cube: '<path d="m12 3.5 8 4.5v8l-8 4.5-8-4.5V8l8-4.5Z"/><path d="m4.5 8 7.5 4 7.5-4M12 12v8.2" stroke-linecap="round" stroke-linejoin="round"/>',
+      terminal: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7 10 2.5 2L7 14M12.5 14H17" stroke-linecap="round" stroke-linejoin="round"/>',
+      bolt: '<path d="m13.5 2.8-8 11h6.1l-1 7.4 8-11h-6.1l1-7.4Z" stroke-linejoin="round"/>'
+    };
+
+    const state = {
+      filter: 'all',
+      query: '',
+      onlyFavorites: false,
+      activePrompt: prompts[0].id,
+      activeModelPrompt: localStorage.getItem('ai-atlas-model-prompt') || modelPrompts[0].id,
+      favorites: new Set((() => { try { const items = JSON.parse(localStorage.getItem('ai-atlas-favorites') || '[]'); return Array.isArray(items) ? items.filter(id => typeof id === 'string') : []; } catch { return []; } })())
+    };
+
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+    const escapeHTML = (value) => String(value).replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
+    const iconSvg = (type) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[type] || iconPaths.spark}</svg>`;
+    const starSvg = (filled = false) => `<svg viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>`;
+
+    let toastTimer;
+    function showToast(message) {
+      $('#toastMessage').textContent = message;
+      $('#toast').classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2600);
+    }
+
+    async function copyText(text, message = 'Copié dans le presse-papiers') {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const area = document.createElement('textarea');
+          area.value = text;
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.focus();
+          area.select();
+          document.execCommand('copy');
+          area.remove();
+        }
+        showToast(message);
+      } catch (error) {
+        showToast('Copie impossible — sélectionnez le texte manuellement');
+      }
+    }
+
+    function renderStats() {
+      $('#toolStat').textContent = tools.length;
+      $('#navToolCount').textContent = tools.length;
+      $('#categoryStat').textContent = new Set(tools.map(tool => tool.category)).size;
+      $('#promptStat').textContent = prompts.length + modelPrompts.length;
+      $('#favoriteStat').textContent = state.favorites.size;
+      $('#favCount').textContent = state.favorites.size;
+    }
+
+    function renderFilters() {
+      const categories = ['all', ...new Set(tools.map(tool => tool.category))];
+      const labels = { all: 'Tous les outils' };
+      $('#filterRow').innerHTML = categories.map(category => {
+        const label = labels[category] || category;
+        const active = state.filter === category && !state.onlyFavorites;
+        return `<button class="filter-btn ${active ? 'active' : ''}" data-filter="${escapeHTML(category)}" type="button">${escapeHTML(label)}</button>`;
+      }).join('') + `<button class="filter-btn ${state.onlyFavorites ? 'active' : ''}" data-filter="favorites" type="button">★ Mes favoris</button>`;
+    }
+
+    function renderTools() {
+      const query = state.query.trim().toLowerCase();
+      const visible = tools.filter(tool => {
+        const matchesFilter = state.onlyFavorites ? state.favorites.has(tool.id) : state.filter === 'all' || tool.category === state.filter;
+        const haystack = `${tool.name} ${tool.short} ${tool.desc} ${tool.category} ${tool.badge} ${tool.specialty} ${tool.costText} ${(tool.examples || []).join(' ')}`.toLowerCase();
+        return matchesFilter && (!query || haystack.includes(query));
+      });
+
+      if (!visible.length) {
+        $('#toolGrid').innerHTML = `<div class="empty-state"><strong>Aucun outil ne correspond à votre recherche.</strong>Essayez un autre mot-clé ou réinitialisez les filtres.</div>`;
+        return;
+      }
+      $('#toolGrid').innerHTML = visible.map(tool => {
+        const isFavorite = state.favorites.has(tool.id);
+        const costPips = Array.from({ length: 5 }, (_, index) => `<i class="cost-pip ${index < tool.costLevel ? 'active' : ''}"></i>`).join('');
+        const costLabel = ['Très éco', 'Accessible', 'Standard', 'Premium', 'Intensif'][tool.costLevel - 1] || 'Variable';
+        const examples = (tool.examples || []).map(example => `<span class="creation-chip">${escapeHTML(example)}</span>`).join('');
+        const modelPrompt = modelPrompts.find(prompt => prompt.id === tool.id);
+        const modelPromptButton = modelPrompt ? `<button class="hover-model-prompt" data-model-prompt="${escapeHTML(modelPrompt.id)}" type="button">Prompt pour ${escapeHTML(modelPrompt.label)} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>` : '';
+        return `<article class="tool-card" style="--accent: ${tool.accent}">
+          <div class="card-top">
+            <div class="tool-ident">
+              <div class="tool-icon">${iconSvg(tool.icon)}<span class="tool-mark">${escapeHTML(tool.mark)}</span></div>
+              <div class="tool-name"><h3>${escapeHTML(tool.name)}</h3><p>${escapeHTML(tool.short)}</p></div>
+            </div>
+            <button class="fav-btn ${isFavorite ? 'is-fav' : ''}" data-favorite="${escapeHTML(tool.id)}" type="button" aria-label="${isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}" title="${isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${starSvg(isFavorite)}</button>
+          </div>
+          <p class="tool-desc">${escapeHTML(tool.desc)}</p>
+          <div class="tool-meta"><span class="tool-tag">${escapeHTML(tool.category)}</span><span class="tool-badge">${escapeHTML(tool.badge)}</span></div>
+          <div class="card-actions">
+            <a class="launch-btn" href="${escapeHTML(tool.url)}" target="_blank" rel="noopener noreferrer">Ouvrir <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h13M13 6l6 6-6 6"/></svg></a>
+            <button class="detail-toggle" data-toggle-details="${escapeHTML(tool.id)}" type="button" aria-expanded="false" title="Afficher les détails de ${escapeHTML(tool.name)}" aria-label="Afficher les détails de ${escapeHTML(tool.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.5v5M12 7.5h.1" stroke-linecap="round"/></svg></button>
+            <button class="copy-link" data-copy-link="${escapeHTML(tool.id)}" type="button" title="Copier le lien de ${escapeHTML(tool.name)}" aria-label="Copier le lien de ${escapeHTML(tool.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10h2"/></svg></button>
+          </div>
+          <div class="tool-hover" aria-label="Détails de ${escapeHTML(tool.name)}">
+            <span class="hover-kicker">Survol rapide · ${escapeHTML(tool.name)}</span>
+            <strong class="hover-specialty">${escapeHTML(tool.specialty)}</strong>
+            <div class="hover-cost-row"><span class="hover-cost-label">Repère coût / token</span><span class="hover-cost-value">${escapeHTML(costLabel)}</span></div>
+            <div class="cost-meter" aria-label="Niveau de coût ${tool.costLevel} sur 5">${costPips}</div>
+            <p class="hover-cost-note"><strong>${escapeHTML(tool.costText)}</strong><br>${escapeHTML(tool.costNote)}</p>
+            <span class="hover-examples-title">Exemples de créations</span>
+            <div class="creation-chips">${examples}</div>
+            ${modelPromptButton}
+            <span class="hover-footnote">Les tarifs réels varient selon le plan, le volume et le modèle.</span>
+          </div>
+        </article>`;
+      }).join('');
+    }
+
+    function renderPrompts() {
+      $('#promptList').innerHTML = prompts.map(prompt => `<button class="prompt-item ${state.activePrompt === prompt.id ? 'active' : ''}" data-prompt-id="${escapeHTML(prompt.id)}" type="button">
+        <div class="prompt-item-top"><strong>${escapeHTML(prompt.title)}</strong><span class="prompt-type">${escapeHTML(prompt.type)}</span></div>
+        <p>${escapeHTML(prompt.text)}</p>
+      </button>`).join('');
+      const active = prompts.find(prompt => prompt.id === state.activePrompt) || prompts[0];
+      $('#promptEditor').value = active.text;
+      $('#promptEditorTitle').textContent = active.title;
+      updatePromptCount();
+    }
+
+    function renderModelPromptSelect() {
+      $('#modelPromptSelect').innerHTML = modelPrompts.map(model => `<option value="${escapeHTML(model.id)}">${escapeHTML(model.label)} · ${escapeHTML(model.family)}</option>`).join('');
+      $('#modelPromptSelect').value = modelPrompts.some(model => model.id === state.activeModelPrompt) ? state.activeModelPrompt : modelPrompts[0].id;
+    }
+
+    function loadModelPromptIntoEditor(showMessage = false) {
+      const selectedId = $('#modelPromptSelect').value || modelPrompts[0].id;
+      const selected = modelPrompts.find(model => model.id === selectedId) || modelPrompts[0];
+      state.activeModelPrompt = selected.id;
+      state.activePrompt = null;
+      localStorage.setItem('ai-atlas-model-prompt', selected.id);
+      $('#promptEditor').value = selected.text;
+      $('#promptEditorTitle').textContent = `${selected.label} · ${selected.family}`;
+      $$('.prompt-item').forEach(item => item.classList.remove('active'));
+      updatePromptCount();
+      if (showMessage) showToast(`Prompt ${selected.label} chargé dans l’éditeur`);
+    }
+
+    function updatePromptCount() {
+      const count = $('#promptEditor').value.length;
+      $('#promptCharCount').textContent = `${count.toLocaleString('fr-FR')} caractère${count > 1 ? 's' : ''}`;
+    }
+
+    function saveFavorites() {
+      localStorage.setItem('ai-atlas-favorites', JSON.stringify([...state.favorites]));
+      renderStats();
+    }
+
+    function updateNoteCount() {
+      const value = $('#noteArea').value.trim();
+      const count = value ? value.split(/\s+/).length : 0;
+      $('#noteWordCount').textContent = `${count} mot${count > 1 ? 's' : ''}`;
+    }
+
+    function saveNotes(showMessage = false) {
+      localStorage.setItem('ai-atlas-note-title', $('#noteTitle').value);
+      localStorage.setItem('ai-atlas-note-body', $('#noteArea').value);
+      $('#saveStatus').textContent = 'Sauvegardé à l’instant';
+      updateNoteCount();
+      if (showMessage) showToast('Note enregistrée dans votre navigateur');
+      clearTimeout(window.noteSaveTimer);
+      window.noteSaveTimer = setTimeout(() => $('#saveStatus').textContent = 'Sauvegarde locale activée', 1800);
+    }
+
+    function loadNotes() {
+      $('#noteTitle').value = localStorage.getItem('ai-atlas-note-title') || '';
+      $('#noteArea').value = localStorage.getItem('ai-atlas-note-body') || '';
+      updateNoteCount();
+    }
+
+    function downloadNote() {
+      const title = $('#noteTitle').value.trim() || 'note-ai-atlas';
+      const content = `${title}\n${'='.repeat(Math.max(12, title.length))}\n\n${$('#noteArea').value}`;
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${title.toLowerCase().replace(/[^a-z0-9àâäéèêëîïôöùûüÿç]+/gi, '-').replace(/^-|-$/g, '') || 'note-ai-atlas'}.txt`;
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast('Note exportée en fichier .txt');
+    }
+
+    async function shareAtlas() {
+      const shareData = { title: 'AI Atlas', text: 'Mon cockpit premium pour explorer les meilleurs outils IA.', url: window.location.href };
+      try {
+        if (navigator.share) {
+          await navigator.share(shareData);
+          showToast('AI Atlas est prêt à être partagé');
+        } else {
+          await copyText(window.location.href, 'Lien AI Atlas copié');
+        }
+      } catch (error) {
+        if (error && error.name !== 'AbortError') showToast('Partage annulé');
+      }
+    }
+
+    function setActiveNav(view, onlyFavorites = false) {
+      $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === view && (onlyFavorites ? item.dataset.onlyFavorites === 'true' : item.dataset.onlyFavorites !== 'true')));
+    }
+
+    function goTo(view, onlyFavorites = false) {
+      if (view === 'directory') {
+        state.onlyFavorites = onlyFavorites;
+        if (!onlyFavorites && state.filter === 'favorites') state.filter = 'all';
+        renderFilters();
+        renderTools();
+      }
+      setActiveNav(view, onlyFavorites);
+      document.getElementById(view).scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    // Navigation, filtres et recherche.
+    $$('.nav-item').forEach(item => item.addEventListener('click', () => goTo(item.dataset.view, item.dataset.onlyFavorites === 'true')));
+    $$('[data-scroll]').forEach(button => button.addEventListener('click', () => goTo(button.dataset.scroll)));
+    $('#searchInput').addEventListener('input', event => { state.query = event.target.value; renderTools(); });
+    $('#searchInput').addEventListener('keydown', event => { if (event.key === 'Enter') goTo('directory'); });
+    $('#filterRow').addEventListener('click', event => {
+      const button = event.target.closest('[data-filter]');
+      if (!button) return;
+      const filter = button.dataset.filter;
+      state.onlyFavorites = filter === 'favorites';
+      state.filter = state.onlyFavorites ? 'all' : filter;
+      renderFilters();
+      renderTools();
+    });
+    $('#resetFiltersBtn').addEventListener('click', () => {
+      state.filter = 'all';
+      state.onlyFavorites = false;
+      state.query = '';
+      $('#searchInput').value = '';
+      renderFilters();
+      renderTools();
+      showToast('Filtres réinitialisés');
+    });
+
+    // Actions des cartes de l'annuaire.
+    $('#toolGrid').addEventListener('click', event => {
+      const detailToggle = event.target.closest('[data-toggle-details]');
+      if (detailToggle) {
+        const card = detailToggle.closest('.tool-card');
+        const expanded = card.classList.toggle('is-expanded');
+        detailToggle.setAttribute('aria-expanded', String(expanded));
+        detailToggle.setAttribute('title', expanded ? 'Masquer les détails' : 'Afficher les détails');
+        return;
+      }
+      const favorite = event.target.closest('[data-favorite]');
+      if (favorite) {
+        const id = favorite.dataset.favorite;
+        state.favorites.has(id) ? state.favorites.delete(id) : state.favorites.add(id);
+        saveFavorites();
+        renderTools();
+        showToast(state.favorites.has(id) ? 'Ajouté à vos favoris' : 'Retiré des favoris');
+        return;
+      }
+      const copyLink = event.target.closest('[data-copy-link]');
+      if (copyLink) {
+        const tool = tools.find(item => item.id === copyLink.dataset.copyLink);
+        if (tool) copyText(tool.url, `Lien ${tool.name} copié`);
+        return;
+      }
+      const modelPromptButton = event.target.closest('[data-model-prompt]');
+      if (modelPromptButton) {
+        $('#modelPromptSelect').value = modelPromptButton.dataset.modelPrompt;
+        loadModelPromptIntoEditor(true);
+        goTo('prompts');
+      }
+    });
+
+    // Prompt vault.
+    $('#promptList').addEventListener('click', event => {
+      const item = event.target.closest('[data-prompt-id]');
+      if (!item) return;
+      state.activePrompt = item.dataset.promptId;
+      renderPrompts();
+    });
+    $('#modelPromptSelect').addEventListener('change', event => {
+      state.activeModelPrompt = event.target.value;
+      localStorage.setItem('ai-atlas-model-prompt', state.activeModelPrompt);
+    });
+    $('#loadModelPromptBtn').addEventListener('click', () => loadModelPromptIntoEditor(true));
+    $('#promptEditor').addEventListener('input', updatePromptCount);
+    $('#copyPromptBtn').addEventListener('click', () => copyText($('#promptEditor').value, 'Prompt copié dans le presse-papiers'));
+    $('#savePromptBtn').addEventListener('click', () => {
+      const current = $('#promptEditor').value.trim();
+      if (!current) return showToast('Le prompt est vide');
+      const existing = $('#noteArea').value.trim();
+      const separator = existing ? '\n\n──────── PROMPT ────────\n\n' : '';
+      $('#noteArea').value = `${existing}${separator}${current}`;
+      if (!$('#noteTitle').value.trim()) $('#noteTitle').value = 'Prompts sauvegardés';
+      saveNotes(true);
+      goTo('notes');
+    });
+
+    // Bloc-notes.
+    $('#noteTitle').addEventListener('input', () => saveNotes());
+    $('#noteArea').addEventListener('input', () => saveNotes());
+    $('#clearNoteBtn').addEventListener('click', () => {
+      if (!$('#noteTitle').value && !$('#noteArea').value) return showToast('Le bloc-notes est déjà vide');
+      $('#noteTitle').value = '';
+      $('#noteArea').value = '';
+      saveNotes(true);
+      showToast('Bloc-notes vidé');
+    });
+    $('#copyNoteBtn').addEventListener('click', () => {
+      const note = `${$('#noteTitle').value.trim()}\n\n${$('#noteArea').value.trim()}`.trim();
+      if (!note) return showToast('Votre note est vide');
+      copyText(note, 'Note copiée dans le presse-papiers');
+    });
+    $('#downloadNoteBtn').addEventListener('click', downloadNote);
+
+    // Actions globales.
+    $('#shareBtn').addEventListener('click', shareAtlas);
+    $('#copyDirectoryBtn').addEventListener('click', () => {
+      const text = tools.map(tool => `${tool.name} — ${tool.category}\n${tool.url}`).join('\n\n');
+      copyText(text, 'Annuaire complet copié');
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        event.preventDefault();
+        $('#searchInput').focus();
+      }
+      if (event.key === 'Escape' && document.activeElement === $('#searchInput')) {
+        $('#searchInput').value = '';
+        state.query = '';
+        renderTools();
+        $('#searchInput').blur();
+      }
+    });
+
+    // Initialisation.
+    renderStats();
+    renderFilters();
+    renderModelPromptSelect();
+    renderTools();
+    renderPrompts();
+    loadNotes();
+    // Narrow, same-origin API for Nexus. No eval, arbitrary clicks, URLs or external requests.
+    window.nexusAtlas = Object.freeze({ execute(command) {
+      const value = typeof command.value === 'string' ? command.value : '';
+      if (value.length > 50000) throw new Error('Texte trop long (50 000 caractères maximum).');
+      const normalize = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const findTool = () => {
+        const tool = tools.find(t => normalize(t.name) === normalize(value) || normalize(t.id) === normalize(value));
+        if (!tool) throw new Error('Outil introuvable. Utilisez /atlas rechercher ' + value);
+        return tool;
+      };
+      switch (command.action) {
+        case 'open': return 'AI Atlas est prêt. Utilisez /atlas aide pour voir les commandes.';
+        case 'categories': return [...new Set(tools.map(t => t.category))].join(' · ');
+        case 'category': {
+          const category = [...new Set(tools.map(t => t.category))].find(c => normalize(c) === normalize(value));
+          if (!category) throw new Error('Catégorie inconnue. Utilisez /atlas catégories.');
+          state.filter = category; state.query = ''; state.onlyFavorites = false; $('#searchInput').value = '';
+          renderFilters(); renderTools(); goTo('directory');
+          return tools.filter(t => t.category === category).map(t => `- **${t.name}** : ${t.desc}`).join('\n');
+        }
+        case 'search': {
+          state.query = value; state.filter = 'all'; state.onlyFavorites = false; $('#searchInput').value = value;
+          renderFilters(); renderTools(); goTo('directory');
+          const results = tools.filter(t => normalize([t.name, t.short, t.desc, t.category, t.badge, t.specialty, t.costText, ...(t.examples || [])].join(' ')).includes(normalize(value)));
+          return results.length ? results.map(t => `- **${t.name}** (${t.category}) : ${t.desc}`).join('\n') : 'Aucun outil trouvé dans cet annuaire.';
+        }
+        case 'info': {
+          const t = findTool();
+          return `**${t.name}** · ${t.category}\n\n${t.desc}\n\n${t.specialty || t.short}\n\nCoût indiqué dans l’annuaire : ${t.costText || 'non précisé'}\n\n${t.url}\n\nInformations issues de la page fournie, non vérifiées en temps réel.`;
+        }
+        case 'favorites': {
+          goTo('directory', true);
+          return tools.filter(t => state.favorites.has(t.id)).map(t => `- ${t.name}`).join('\n') || 'Aucun favori enregistré.';
+        }
+        case 'favorite': case 'unfavorite': {
+          const t = findTool();
+          if (command.action === 'favorite') state.favorites.add(t.id); else state.favorites.delete(t.id);
+          saveFavorites(); renderTools();
+          return `${t.name} ${command.action === 'favorite' ? 'ajouté aux' : 'retiré des'} favoris.`;
+        }
+        case 'noteTitle': case 'note': {
+          $(command.action === 'note' ? '#noteArea' : '#noteTitle').value = value;
+          saveNotes(); goTo('notes'); return 'Note mise à jour et sauvegardée localement.';
+        }
+        case 'readNote': return `**${$('#noteTitle').value || 'Sans titre'}**\n\n${$('#noteArea').value || '(Note vide)'}`;
+        case 'prompt':
+          $('#promptEditor').value = value; updatePromptCount(); goTo('prompts');
+          return 'Éditeur de prompt rempli. Le texte reste dans l’éditeur pendant cette session ; utilisez « Sauver en note » pour le conserver.';
+        case 'readPrompt': return $('#promptEditor').value || '(Prompt vide)';
+        case 'models': return modelPrompts.map(m => `${m.id} — ${m.label}`).join('\n');
+        case 'model': {
+          const model = modelPrompts.find(m => normalize(m.id) === normalize(value) || normalize(m.label) === normalize(value));
+          if (!model) throw new Error('Modèle inconnu. Utilisez /atlas modèles.');
+          $('#modelPromptSelect').value = model.id; loadModelPromptIntoEditor(); goTo('prompts');
+          return `Prompt ${model.label} chargé dans l’éditeur.\n\n${model.text}`;
+        }
+        default: throw new Error('Commande Atlas non autorisée.');
+      }
+    } });
+
+  </script>
+</body>
+</html>

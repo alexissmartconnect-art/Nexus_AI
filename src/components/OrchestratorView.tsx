@@ -1,3 +1,4 @@
+import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { appendSkillsToSystemPrompt, getChatSkillsPrompt } from '../lib/skillsStorage';
 import { motion, AnimatePresence } from 'motion/react';
@@ -1367,6 +1368,19 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
     try {
       abortControllerRef.current = new AbortController();
+
+      const atlasCommand = currentAttachments.length === 0 ? parseAtlasCommand(userText) : null;
+      if (atlasCommand) {
+        const content = await executeAtlasCommand(atlasCommand);
+        onUpdateConversation({ ...updatedConv, messages: [...updatedMessages, {
+          id: `msg_${Date.now()}_atlas`, role: 'assistant', content,
+          model: 'AI Atlas · local', modelEmoji: '🧭',
+          time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        }] });
+        if (atlasCommand.action === 'open') window.dispatchEvent(new CustomEvent('cockpit_navigate_tab', { detail: { tab: 'ai_atlas' } }));
+        setIsGenerating(false);
+        return;
+      }
 
       // Check for Quick Media Generation Commands or Inquiries in Chat
       const lowerText = userText.toLowerCase().trim();

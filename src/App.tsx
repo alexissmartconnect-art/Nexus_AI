@@ -1,3 +1,4 @@
+import { AiAtlasView } from './components/AiAtlasView';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { migrateLegacySkillsStorage } from './lib/skillsStorage';
 import { motion, AnimatePresence } from 'motion/react';
@@ -309,6 +310,8 @@ export default function App() {
       voice: 'home',
 
       // Chat Studio & Orchestrator
+      ai_atlas: 'ai_atlas',
+      atlas: 'ai_atlas',
       chat: 'orchestrator',
       orchestrator: 'orchestrator',
 
@@ -1557,6 +1560,7 @@ export default function App() {
             : 'pb-20 lg:pb-6'
         }`}
       >
+        <AiAtlasView visible={activeTab === 'ai_atlas'} onOpenChat={() => handleInjectToOrchestrator('/atlas aide')} />
         <AnimatePresence initial={false} mode="wait">
           <motion.div
             key={activeTab}
@@ -1805,6 +1809,7 @@ export default function App() {
               'api_vault',
               'budget',
               'prompts_notes',
+              'ai_atlas',
             ].includes(activeTab) && (
               <div className="flex flex-col items-center justify-center h-full min-h-[350px] text-zinc-400 gap-3 p-6 text-center">
                 <p className="text-sm text-zinc-300 font-medium">Espace non trouvé ou en cours de chargement</p>
