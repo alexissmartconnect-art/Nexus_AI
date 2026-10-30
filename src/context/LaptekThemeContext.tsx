@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 
-export type StudioTheme = 'dark' | 'light';
+import { initialStudioTheme, localThemeChoice, saveLocalThemeChoice, isStudioTheme, type StudioTheme } from '../lib/studioTheme';
+export type { StudioTheme } from '../lib/studioTheme';
 
 interface LaptekThemeContextType {
   theme: StudioTheme;
@@ -17,15 +18,9 @@ const LaptekThemeContext = createContext<LaptekThemeContextType>({
 });
 
 export const LaptekThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<StudioTheme>(() => {
-    try {
-      const saved = localStorage.getItem('laptek_studio_theme');
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch {
-      // ignore
-    }
-    return 'dark';
-  });
+  const [theme, setThemeState] = useState<StudioTheme>(initialStudioTheme);
+  const currentTheme = useRef(theme);
+  const manualChoice = useRef<StudioTheme | null>(localThemeChoice());
 
   useEffect(() => {
     try {
@@ -59,28 +54,28 @@ export const LaptekThemeProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     const onRestored = (e: Event) => {
       const t = (e as CustomEvent<{ theme?: StudioTheme }>).detail?.theme;
-      if (t === 'dark' || t === 'light') setThemeState(t);
+      const next = manualChoice.current ?? localThemeChoice() ?? t;
+      if (isStudioTheme(next)) { currentTheme.current = next; setThemeState(next); }
     };
     window.addEventListener('nexus_theme_restored', onRestored);
     return () => window.removeEventListener('nexus_theme_restored', onRestored);
   }, []);
 
-  const toggleTheme = () => {
-    setThemeState((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: { theme: next } }));
-      } catch {}
-      return next;
-    });
-  };
-
-  const setTheme = (t: StudioTheme) => {
+  const setTheme = useCallback((t: StudioTheme) => {
+    if (!isStudioTheme(t)) return;
+    // Persist before dispatch: synchronous/late account restores cannot undo this choice.
+    manualChoice.current = t;
+    currentTheme.current = t;
+    saveLocalThemeChoice(t);
     setThemeState(t);
     try {
       window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: { theme: t } }));
     } catch {}
-  };
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme(currentTheme.current === 'dark' ? 'light' : 'dark');
+  }, [setTheme]);
 
   return (
     <LaptekThemeContext.Provider value={{ theme, toggleTheme, setTheme, isDark: theme === 'dark' }}>

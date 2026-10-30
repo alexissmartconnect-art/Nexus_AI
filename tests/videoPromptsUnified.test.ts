@@ -18,11 +18,11 @@ describe('Prompts vidéo unifiés', () => {
       assert.ok(g.structure && g.imageToVideo && g.dialogue && g.multiShot && g.maxChars > 0, g.id);
     }
   });
-  it('une seule carte vidéo dans la bibliothèque, Suno intact, anciennes cartes retirées', () => {
+  it('carte vidéo unifiée et spécialiste LTX TikTok, Suno intact, anciennes cartes retirées', () => {
     const video = DEFAULT_PROMPTS.filter((p) => p.cat === 'video' || p.cat === 'wangp');
-    assert.deepEqual(video.map((p) => p.id), ['p_video_unified']);
+    assert.deepEqual(video.map((p) => p.id), ['p_video_unified', 'p_ltx_tiktok_15s']);
     for (const id of LEGACY_VIDEO_PROMPT_IDS) assert.ok(!DEFAULT_PROMPTS.some((p) => p.id === id), id);
-    for (const m of VIDEO_MODEL_LIMITS) assert.ok(video[0].text.includes(m.label), m.label);
+    for (const m of VIDEO_MODEL_LIMITS) assert.ok(video.find(p => p.id === 'p_video_unified')!.text.includes(m.label), m.label);
     assert.deepEqual(MEDIA_MUSIC_CARDS.map((c) => c.id), ['p_suno_master', 'p_suno_style', 'p_suno_persona_v6']);
   });
   it('migration : copies persistées des anciennes cartes supprimées, doublons vidéo par titre réduits au plus récent', () => {
