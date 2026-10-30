@@ -31,7 +31,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck & Code Validation
         run: npm run lint
@@ -55,13 +55,36 @@ jobs:
             server.cjs
             ecosystem.config.cjs
             package.json
+            package-lock.json
             .env.example
             public/.htaccess
           retention-days: 7
 
+  verify-video-runtime:
+    name: Verify real Python video runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install video prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r scripts/video-runtime-requirements.txt
+      - run: npm ci
+      - run: npm run build
+      - name: Verify authenticated video status with a real server (no skips)
+        run: node scripts/verify-video-runtime.mjs
+
   deploy-to-hostinger:
     name: Deploy to Hostinger Server
-    needs: build-and-test
+    needs: [build-and-test, verify-video-runtime]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
 
@@ -93,7 +116,7 @@ jobs:
           rsync -avz -e "ssh -p $HOSTINGER_SSH_PORT" --exclude '.git' --exclude 'node_modules' ./ $HOSTINGER_SSH_USER@$HOSTINGER_SSH_HOST:$HOSTINGER_TARGET_DIR/
 
           echo "🔄 Restarting Node.js application / PM2 on Hostinger..."
-          ssh -p $HOSTINGER_SSH_PORT $HOSTINGER_SSH_USER@$HOSTINGER_SSH_HOST "cd $HOSTINGER_TARGET_DIR && (npm install --omit=dev || npm install --production) && (pm2 reload ecosystem.config.cjs || pm2 start ecosystem.config.cjs || node build/server.cjs &)"
+          ssh -p $HOSTINGER_SSH_PORT $HOSTINGER_SSH_USER@$HOSTINGER_SSH_HOST "cd $HOSTINGER_TARGET_DIR && npm ci --omit=dev && (pm2 reload ecosystem.config.cjs || pm2 start ecosystem.config.cjs || node build/server.cjs &)"
 
       # Webhook Deployment Trigger (Hostinger Git Auto-Deployment Webhook fallback)
       - name: Trigger Hostinger Git Webhook (Optional)

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { trustProxySetting } from './server/runtime/trustProxy';
 import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
 import express from 'express';
 import http from 'http';
@@ -137,7 +138,7 @@ import { createPageReaderHandler, loadInspectUrl, fetchStylesheets, capSnippet }
 const app = express();
 const IMAGE_PROXY_KEY = deriveImageProxyKey(getVaultSecret);
 setImageProxyKey(IMAGE_PROXY_KEY);
-app.set('trust proxy', 1);
+app.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
 
 // Contrôles de sécurité au démarrage (alerte si APP_API_KEY est absente, bypass dev neutralisé en production).
 enforceProductionSafety();

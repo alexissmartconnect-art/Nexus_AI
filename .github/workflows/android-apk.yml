@@ -1,0 +1,55 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [arena/6e052701-nexus-iii]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+permissions:
+  contents: read
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Preserve test signing identity across builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexus-android-test-signing-v1
+      - name: Compile installable test APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Prepare APK and website verification file
+        shell: bash
+        run: |
+          mkdir -p apk-download
+          cp android/app/build/outputs/apk/debug/app-debug.apk apk-download/Nexus-Android.apk
+          keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -J-Duser.language=en > "$RUNNER_TEMP/nexus-certificate.txt"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          text = pathlib.Path(os.environ['RUNNER_TEMP'], 'nexus-certificate.txt').read_text()
+          fingerprint = re.search(r'SHA256:\s*([A-Fa-f0-9:]+)', text).group(1).upper()
+          statement = [{'relation':['delegate_permission/common.handle_all_urls'], 'target': {'namespace':'android_app', 'package_name':'com.smartconnect.nexus', 'sha256_cert_fingerprints':[fingerprint]}}]
+          pathlib.Path('apk-download/assetlinks.json').write_text(json.dumps(statement, indent=2))
+          PY
+          cp docs/ANDROID_APK.md apk-download/INSTALLATION.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Android-APK
+          path: apk-download/
+          retention-days: 30
+          if-no-files-found: error

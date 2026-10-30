@@ -1,0 +1,5 @@
+# Runtime probes and Nova Motion rendering. Update intentionally with the video integration check.
+numpy==2.2.6
+Pillow==11.3.0
+requests==2.32.5
+psutil==7.1.3

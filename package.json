@@ -15,10 +15,11 @@
     "test": "node scripts/run-tests.mjs",
     "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap=external --outfile=build/server.cjs && node scripts/prune-server-artifacts.cjs",
     "models:verify": "tsx scripts/verify-model-catalogs.ts --strict",
-    "models:snapshot": "tsx scripts/verify-model-catalogs.ts --write-snapshot"
+    "models:snapshot": "tsx scripts/verify-model-catalogs.ts --write-snapshot",
+    "check:runtime": "node scripts/check-runtime.mjs"
   },
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=22.14.0",
     "npm": ">=10.0.0"
   },
   "dependencies": {
