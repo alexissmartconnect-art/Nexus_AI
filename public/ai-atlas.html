@@ -787,8 +787,11 @@
       .filter-row { overflow: visible; flex-wrap: wrap; }
       .directory-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
       .tool-card { min-height: 320px; padding: 18px; border-radius: 22px; }
-      .tool-hover { display: flex; position: absolute !important; inset: 0 !important; margin-top: 0; opacity: 0; transform: translateY(100%); pointer-events: none; }
-      .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; transform: translateY(0); }
+      /* Keep the 32px actions + 18px card padding + 18px clearance outside the hover panel. */
+      .tool-hover { display: flex; position: absolute !important; inset: 0 0 68px !important; margin-top: 0; opacity: 0; visibility: hidden; transform: translateY(100%); pointer-events: none; overflow-y: auto; overscroll-behavior: contain; border-radius: 22px 22px 0 0; }
+      .tool-hover > * { flex-shrink: 0; }
+      .tool-card > .card-actions { z-index: 9; flex-shrink: 0; }
+      .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; visibility: visible; transform: translateY(0); pointer-events: auto; }
       .detail-toggle { display: none; }
       .tool-name h3 { font-size: 14px; }
       .tool-name p { font-size: 10px; }
