@@ -13,6 +13,7 @@ import {
   Columns2,
   PieChart,
   KeyRound,
+  Plug,
   Activity,
   HelpCircle,
   Sun,
@@ -145,6 +146,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
 
   const settingsItems: NavItem[] = [
     { id: 'api_vault', label: 'Coffre des Clés API', icon: KeyRound, badge: 'Multi-API' },
+    { id: 'connecteurs', label: 'Connecteurs', icon: Plug, badge: 'MCP' },
     {
       id: 'technical_audit',
       label: 'Audit Technique & Santé',

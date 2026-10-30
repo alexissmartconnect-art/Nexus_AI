@@ -96,7 +96,9 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
     const goal = str(body.goal, MAX_GOAL_CHARS + 1);
     if (goal.length < 3) return void reject(res, 400, 'BAD_REQUEST', 'Décrivez ce que l’agent doit faire (au moins quelques mots).');
     if (goal.length > MAX_GOAL_CHARS) return void reject(res, 400, 'BAD_REQUEST', `La demande dépasse ${MAX_GOAL_CHARS} caractères.`);
-    const enabled = selectEnabled(registry, body.tools);
+    const githubToken = typeof ctx.settings?.githubToken === 'string' ? ctx.settings.githubToken.trim() : '';
+    // Sans connecteur GitHub, ses outils ne sont même pas proposés au modèle.
+    const enabled = selectEnabled(registry, body.tools).filter((n) => githubToken || !n.startsWith('github_'));
     if (enabled.length === 0) return void reject(res, 400, 'BAD_REQUEST', 'Aucun outil valide demandé.');
     let maxSteps: number | undefined;
     if (body.maxSteps !== undefined) {
@@ -130,8 +132,9 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
     const keys: ToolKeys = {
       agnesKey: img.agnesKey, geminiKey: img.geminiKey, cloudflareToken: img.cloudflareToken,
       cloudflareAccountId: img.cloudflareAccountId, openrouterKey: img.openrouterKey,
+      githubToken: githubToken || undefined,
     };
-    const knownSecrets = [...Object.values(ctx.apiKeys), keys.cloudflareToken].filter((v): v is string => typeof v === 'string' && v.length >= 8);
+    const knownSecrets = [...Object.values(ctx.apiKeys), keys.cloudflareToken, keys.githubToken].filter((v): v is string => typeof v === 'string' && v.length >= 8);
     const llm = opts.llmFactory
       ? opts.llmFactory({ uid, apiKeys: ctx.apiKeys, settings: ctx.settings })
       : createOrchestratorLlm({

@@ -69,7 +69,7 @@ export const MCP_PRESETS_CATALOG: McpPreset[] = [
     description: 'Dépôts, issues, pull requests, actions et code GitHub en langage naturel.',
     emoji: '🐙',
     category: 'Développement',
-    defaultUrl: 'https://mcp.github.com/mcp',
+    defaultUrl: 'https://api.githubcopilot.com/mcp/',
     authHint: 'Jeton d’accès personnel GitHub (PAT, scope repo).',
   },
   {
