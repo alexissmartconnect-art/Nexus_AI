@@ -4,7 +4,7 @@
     <script>
       // Applique le thème mémorisé avant le premier rendu (pas de flash sombre en mode clair).
       try {
-        var t = localStorage.getItem('laptek_studio_theme') || localStorage.getItem('nexus_theme_mode');
+        var t = [localStorage.getItem('nexus_theme_local_choice'), localStorage.getItem('laptek_studio_theme'), localStorage.getItem('nexus_theme_mode')].find(function (v) { return v === 'dark' || v === 'light'; });
         if (t === 'light') { document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light'); document.documentElement.style.colorScheme = 'light'; }
       } catch (e) {}
     </script>

@@ -1,3 +1,4 @@
+import { localThemeChoice } from './studioTheme';
 import type { AIProviderId, ApiKeyRecord } from '../types';
 import { getSubscriptionPrefsStorageKey, mergePrefs, sanitizePrefs, type SubscriptionPrefs } from './subscriptionArbitrage';
 import {
@@ -539,10 +540,11 @@ export function applyAccountSettingsToRuntime(
       localStorage.setItem('cockpit_budget_hard_limit', String(settings.budgetHardLimitEur));
     }
     if (settings.theme === 'dark' || settings.theme === 'light') {
-      localStorage.setItem('nexus_theme_mode', settings.theme);
-      localStorage.setItem('laptek_studio_theme', settings.theme);
+      const restoredTheme = localThemeChoice() ?? settings.theme;
+      localStorage.setItem('nexus_theme_mode', restoredTheme);
+      localStorage.setItem('laptek_studio_theme', restoredTheme);
       try {
-        window.dispatchEvent(new CustomEvent('nexus_theme_restored', { detail: { theme: settings.theme } }));
+        window.dispatchEvent(new CustomEvent('nexus_theme_restored', { detail: { theme: restoredTheme } }));
       } catch {}
     }
     if (uid && typeof settings.mainInternModel === 'string' && settings.mainInternModel) {

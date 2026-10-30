@@ -1,3 +1,4 @@
+import { LTX_TIKTOK_RULES } from '../lib/ltxTikTokPrompt';
 import type { PromptItem } from '../types';
 import { STORY_METHOD_RULES } from '../lib/storyToWindowsPrompt';
 import {
@@ -14,7 +15,7 @@ import { VIDEO_MODEL_LIMITS } from '../lib/videoModelLimits';
 import { getVideoModelGuide } from '../lib/videoModelGuides';
 
 /**
- * Les 4 cartes de la Bibliothèque de prompts « Vidéo IA » (1, tous modèles) et « Musique IA » (3).
+ * Les cartes de la Bibliothèque de prompts « Vidéo IA » (1, tous modèles) et « Musique IA » (3).
  * Chaque règle de format est importée de src/lib/promptStructures.ts : la même source sert aux validateurs
  * (tests/promptStructures.test.ts), au générateur vidéo et au studio Suno/LTX.
  * Les variables [EN MAJUSCULES] sont remplies par la fenêtre « Compléter les variables ».
@@ -46,7 +47,7 @@ const guideTable = VIDEO_MODEL_LIMITS.map((m) => {
 }).join('\n\n');
 
 /**
- * UNE seule carte « Vidéo IA » : tous les modèles du générateur, chacun avec son guide officiel,
+ * Une carte généraliste « Vidéo IA » et un spécialiste LTX TikTok : tous les modèles du générateur, chacun avec son guide officiel,
  * plus les annexes détaillées (format cinématique 3 sections, LTX, MiniMax H3 FL2VA + histoire, Kling, Krea, WanGP).
  * Le générateur du Studio vidéo (liste déroulante + image) applique les mêmes fiches automatiquement.
  */
@@ -114,6 +115,17 @@ ${KREA_FORMAT_RULES}
 ## ANNEXE F — Wan 2.2 en local (WanGP)
 
 En plus du prompt anglais et du prompt négatif ciblé, fournis le bloc JSON des paramètres d'inférence WanGP (résolution, steps, solver, flow_shift, guidance) adapté au GPU disponible (T2V, I2V, Lightning ou ShotPlan).`,
+  },
+  {
+    id: 'p_ltx_tiktok_15s', cat: 'video', color: 'cyan',
+    title: 'LTX · TikTok 15 s — image, histoire surprise et voix cartoon française',
+    model: 'LTX / WanGP · modèle vision pour analyser la référence',
+    text: `${LTX_TIKTOK_RULES}
+
+Idée facultative (écris surprise pour inventer) : [IDÉE OU SURPRISE]
+Mode WanGP (single par défaut, ou mode lignes/paragraphes Sliding Windows/file) : [MODE WANGP]
+
+Génère maintenant une proposition originale à partir de mon image jointe. Si aucune idée n'est donnée, choisis une histoire, un monologue ou une scène aléatoire. Par défaut : un seul prompt, une vidéo complète de 15 s. Si je choisis Sliding Windows ou file de requêtes, demande le mode lignes/paragraphes et le nombre d'unités, puis adapte les séparateurs exactement ; ne mets aucun titre ni commentaire dans le bloc à coller. Fournis séparément la bible de cohérence et le budget des unités (total 15 s).`,
   },
 ];
 

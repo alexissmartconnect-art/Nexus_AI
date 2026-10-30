@@ -211,13 +211,13 @@ describe('Générateur vidéo (widget) : sorties valides pour chaque moteur', ()
   });
 });
 
-describe('Bibliothèque de prompts : les 8 cartes média', () => {
+describe('Bibliothèque de prompts média', () => {
   const ids = ['p_video_unified'];
-  it('1 carte vidéo unifiée + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
-    assert.equal(MEDIA_VIDEO_CARDS.length, 1);
+  it('2 cartes vidéo + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
+    assert.equal(MEDIA_VIDEO_CARDS.length, 2);
     assert.equal(MEDIA_MUSIC_CARDS.length, 3);
     const all = new Set(MEDIA_PROMPT_CARDS.map((c) => c.id));
-    assert.equal(all.size, 4);
+    assert.equal(all.size, 5);
     for (const c of MEDIA_PROMPT_CARDS) {
       const inDefaults = DEFAULT_PROMPTS.filter((p) => p.id === c.id);
       assert.equal(inDefaults.length, 1, `${c.id} doit apparaître une seule fois`);
@@ -262,7 +262,7 @@ describe('Bibliothèque de prompts : les 8 cartes média', () => {
       assert.match(c.text, /200 mots/);
     }
     const ltxCards = MEDIA_VIDEO_CARDS.filter((c) => /LTX/.test(c.model || ''));
-    assert.equal(ltxCards.length, 1);
+    assert.equal(ltxCards.length, 2);
     for (const c of ltxCards) assert.match(c.text, /8n\+1|multiples? de 32|UN SEUL paragraphe/);
   });
 

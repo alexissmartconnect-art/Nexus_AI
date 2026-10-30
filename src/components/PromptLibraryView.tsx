@@ -1,3 +1,4 @@
+import { LtxTikTokPromptWidget } from './videoStudio/LtxTikTokPromptWidget';
 import React, { useState, useMemo } from 'react';
 import {
   Sparkles,
@@ -62,6 +63,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showSunoGuide, setShowSunoGuide] = useState(true);
+  const [showLtxTikTok, setShowLtxTikTok] = useState(false);
   const [showVideoGenerator, setShowVideoGenerator] = useState(false);
   const [isWangpModalOpen, setIsWangpModalOpen] = useState(false);
 
@@ -346,6 +348,8 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setShowLtxTikTok(v => !v)} aria-expanded={showLtxTikTok}
+            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-bold text-cyan-300">LTX · TikTok 15 s · Image → histoire</button>
           <button
             onClick={() => setShowVideoGenerator((prev) => !prev)}
             className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
@@ -374,6 +378,8 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
           </button>
         </div>
       </div>
+
+      {(showLtxTikTok || activeCategory === 'video') && <LtxTikTokPromptWidget apiKeys={apiKeys} />}
 
       {/* Interactive Video Prompt Generator Widget (When toggled or when category is video) */}
       {(showVideoGenerator || activeCategory === 'video') && (

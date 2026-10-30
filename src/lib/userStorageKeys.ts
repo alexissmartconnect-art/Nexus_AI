@@ -36,6 +36,7 @@ export function isProtectedAccountStorageKey(key: string): boolean {
     key.startsWith('cockpit_mcp_servers') ||
     key.startsWith('firebase:auth') ||
     key.includes('firebase:authUser') ||
+    ['nexus_theme_local_choice', 'laptek_studio_theme', 'nexus_theme_mode'].includes(key) ||
     key === ACTIVE_USER_UID_STORAGE_KEY ||
     key === LAST_ACTIVE_UID_STORAGE_KEY
   );
