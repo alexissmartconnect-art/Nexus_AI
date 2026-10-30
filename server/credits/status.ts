@@ -50,6 +50,7 @@ const DEFS: Def[] = [
   { id: 'krea-studio', name: 'Krea.ai', type: 'image', envKeys: ['KREA_API_KEY'], isFree: false, badge: 'Token API', link: 'https://www.krea.ai/settings/api-tokens', desc: 'Images via l’API Krea.' },
   { id: 'groq-cloud', name: 'Groq Cloud', type: 'text_llm', envKeys: ['GROQ_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.groq.com', desc: 'Texte via Groq ; limites selon votre palier.' },
   { id: 'mistral', name: 'Mistral', type: 'text_llm', envKeys: ['MISTRAL_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://console.mistral.ai', desc: 'Texte via Mistral.' },
+  { id: 'huggingface', name: 'Hugging Face', type: 'text_llm', envKeys: ['HF_TOKEN'], isFree: false, badge: 'Jeton HF', link: 'https://huggingface.co/settings/tokens', desc: 'Modèles ouverts via le routeur HF ; 0 crédit inclus en compte gratuit, 2 $/mois en PRO.' },
   { id: 'openrouter', name: 'OpenRouter', type: 'text_llm', envKeys: ['OPENROUTER_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://openrouter.ai', desc: 'Passerelle multi-modèles ; les modèles :free ont des limites propres.' },
   { id: 'anthropic', name: 'Anthropic Claude', type: 'text_llm', envKeys: ['ANTHROPIC_API_KEY'], isFree: false, badge: 'Clé API', link: 'https://platform.claude.com/settings/keys', desc: 'Texte via Claude.' },
 ];

@@ -77,6 +77,16 @@ export const PROVIDER_URLS = {
     docsUrl: 'https://docs.mistral.ai/',
     pricingUrl: 'https://mistral.ai/pricing',
   },
+  /**
+   * Hugging Face Inference Providers : routeur compatible OpenAI (docs vérifiées le 30/10/2026).
+   * Jeton « fine-grained » avec la permission « Make calls to Inference Providers ».
+   */
+  huggingface: {
+    apiBase: 'https://router.huggingface.co/v1',
+    keyUrl: 'https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained',
+    docsUrl: 'https://huggingface.co/docs/inference-providers/index',
+    pricingUrl: 'https://huggingface.co/docs/inference-providers/pricing',
+  },
   groq: {
     apiBase: 'https://api.groq.com/openai/v1',
     keyUrl: 'https://console.groq.com/keys',

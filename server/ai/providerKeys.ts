@@ -23,6 +23,7 @@ export const PROVIDER_KEY_HEADERS: Record<string, string> = {
   deepseek: 'x-deepseek-api-key',
   qwen: 'x-qwen-api-key',
   agnes: 'x-agnes-api-key',
+  huggingface: 'x-huggingface-api-key',
 };
 
 const PROVIDER_ENV_VARS: Record<string, string> = {
@@ -35,6 +36,7 @@ const PROVIDER_ENV_VARS: Record<string, string> = {
   deepseek: 'DEEPSEEK_API_KEY',
   qwen: 'QWEN_API_KEY',
   agnes: 'AGNES_API_KEY',
+  huggingface: 'HF_TOKEN',
 };
 
 export interface ProviderKeyCollectorDeps {
@@ -75,6 +77,7 @@ export function createProviderKeyCollector(deps: ProviderKeyCollectorDeps) {
       put('gemini', (bodyApiKeys as Record<string, unknown>).google);
       put('anthropic', (bodyApiKeys as Record<string, unknown>).claude);
       put('qwen', (bodyApiKeys as Record<string, unknown>).dashscope);
+      put('huggingface', (bodyApiKeys as Record<string, unknown>).hf);
     }
     if (req) {
       for (const [provider, header] of Object.entries(PROVIDER_KEY_HEADERS)) {

@@ -251,6 +251,16 @@ export const PROVIDER_METADATA: Partial<
     keyUrl: providerKeyUrl('pollinations'),
     description: "Gratuit ; la clé est facultative.",
   },
+  huggingface: {
+    label: 'Hugging Face (Inference Providers)',
+    emoji: '🤗',
+    region: 'Global',
+    hint: 'Routeur compatible OpenAI vers des modèles open-weight ; jeton fine-grained « Make calls to Inference Providers ».',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: providerKeyUrl('huggingface'),
+    description: "Payant à l'usage (compte gratuit : 0 crédit ; PRO : 2 $/mois inclus).",
+  },
   krea: {
     label: 'Krea AI (Génération & Retouche Visuelle)',
     emoji: '🎨',

@@ -25,6 +25,8 @@ import * as gemini from './adapters/gemini';
 import * as openrouter from './adapters/openrouter';
 import * as groq from './adapters/groq';
 import * as mistral from './adapters/mistral';
+import * as huggingface from './adapters/huggingface';
+import { HF_DEFAULT_MODEL, sharedHfCatalog } from './huggingfaceCatalog';
 import * as openai from './adapters/openai';
 import * as anthropic from './adapters/anthropic';
 import * as deepseek from './adapters/deepseek';
@@ -58,6 +60,7 @@ export const TEXT_PROVIDERS: ProviderId[] = [
   'qwen',
   'agnes',
   'cloudflare',
+  'huggingface',
 ];
 
 export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
@@ -72,6 +75,7 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
+    case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
     default: return 'openrouter/free';
   }
 }
@@ -142,6 +146,12 @@ export interface PriceInfo {
 export function priceEur(provider: ProviderId, model: string, usage: AiUsage): PriceInfo {
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
+  if (provider === 'huggingface' && !entry) {
+    const hf = sharedHfCatalog.price(model);
+    if (!hf || !usage.measured) return { costEur: null, known: false };
+    const usd = (usage.promptTokens / 1_000_000) * hf.inputPerM + (usage.completionTokens / 1_000_000) * hf.outputPerM;
+    return { costEur: Number((usd * getUsdToEur()).toFixed(5)), known: true };
+  }
   if (!entry || !entry.pricing) return { costEur: null, known: false };
   if (entry.cost === 'free') return { costEur: 0, known: true };
   if (!usage.measured) return { costEur: null, known: false };
@@ -260,6 +270,7 @@ export async function dispatchText(req: AiRunRequest, ctx: AiAdapterContext): Pr
     case 'qwen': return qwen.run(req, ctx);
     case 'agnes': return agnes.run(req, ctx);
     case 'cloudflare': return cloudflare.run(req, ctx);
+    case 'huggingface': return huggingface.run(req, ctx);
     default:
       throw new AiProviderError(req.provider, 'unsupported', `${req.provider} ne sert pas de texte.`);
   }
@@ -323,6 +334,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     if (TEXT_PROVIDERS.includes(p) && CAPABILITIES[p]?.freeTier && !candidates.some((c) => c.provider === p)) {
       candidates.push({ provider: p, model: defaultModelFor(p, env) });
     }
+  }
+  // Hugging Face : clé personnelle ⇒ candidat ajouté à la cascade ; orderFreeFirst le place après les gratuits
+  // (palier PAYANT par défaut ⇒ estimation + confirmation exigées avant tout appel facturable).
+  if (personalProviders.includes('huggingface') && !candidates.some((c) => c.provider === 'huggingface')) {
+    candidates.push({ provider: 'huggingface', model: defaultModelFor('huggingface', env) });
   }
   // Agnes AI : SECOURS texte uniquement — ajouté en toute fin de cascade quand
   // une clé est disponible (personnelle ou serveur), jamais en position ordinaire.

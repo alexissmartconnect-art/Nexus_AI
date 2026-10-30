@@ -69,6 +69,12 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     id: 'cloudflare', label: 'Cloudflare Workers AI', freeTier: true, retention: PROVIDER_RETENTION.cloudflare,
     modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: null, keyEnv: 'CLOUDFLARE_API_TOKEN',
   },
+  huggingface: {
+    // Pas de palier gratuit pour un compte HF gratuit (0 crédit/mois) ; 2 $/mois de crédits pour PRO.
+    // Le palier réel est décidé par tierOf (AI_HF_TIER) — jamais supposé gratuit.
+    id: 'huggingface', label: 'Hugging Face (Inference Providers)', freeTier: false, retention: PROVIDER_RETENTION.huggingface,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: null, keyEnv: 'HF_TOKEN',
+  },
   fal: {
     id: 'fal', label: 'fal.ai', freeTier: false, retention: PROVIDER_RETENTION.fal,
     modalities: ['video'], streaming: false, tools: false, contextTokens: null, keyEnv: 'FAL_KEY',

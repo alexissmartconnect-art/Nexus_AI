@@ -11,9 +11,9 @@
 import { createHash } from 'node:crypto';
 import { providerApiBase, resolveProviderApiBase } from '../config/providerUrls';
 
-export type CatalogProvider = 'openrouter' | 'openai' | 'groq' | 'mistral' | 'deepseek' | 'qwen' | 'agnes' | 'gemini' | 'anthropic';
+export type CatalogProvider = 'openrouter' | 'openai' | 'groq' | 'mistral' | 'deepseek' | 'qwen' | 'agnes' | 'gemini' | 'anthropic' | 'huggingface';
 
-export const CATALOG_PROVIDERS: readonly CatalogProvider[] = ['openrouter', 'openai', 'groq', 'mistral', 'deepseek', 'qwen', 'agnes', 'gemini', 'anthropic'];
+export const CATALOG_PROVIDERS: readonly CatalogProvider[] = ['openrouter', 'openai', 'groq', 'mistral', 'deepseek', 'qwen', 'agnes', 'gemini', 'anthropic', 'huggingface'];
 
 const MAX_ENTRIES = 200;
 const MAX_STALE_MS = 24 * 3_600_000;
