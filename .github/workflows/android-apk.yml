@@ -37,6 +37,13 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: nexus-android-test-signing-v1
+      - name: Initialize test signing key if absent
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname 'CN=Nexus Android Test,O=Nexus,C=FR' -keyalg RSA -keysize 2048 -validity 10000
+          fi
       - name: Compile installable test APK
         working-directory: android
         run: |
@@ -55,11 +62,12 @@ jobs:
         run: |
           mkdir -p apk-download
           cp android/app/build/outputs/apk/debug/app-debug.apk apk-download/Nexus-Android.apk
-          keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -J-Duser.language=en > "$RUNNER_TEMP/nexus-certificate.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs apk-download/Nexus-Android.apk > "$RUNNER_TEMP/nexus-certificate.txt"
           python3 - <<'PY'
           import json, os, pathlib, re
           text = pathlib.Path(os.environ['RUNNER_TEMP'], 'nexus-certificate.txt').read_text()
-          fingerprint = re.search(r'SHA256:\s*([A-Fa-f0-9:]+)', text).group(1).upper()
+          digest = re.search(r'certificate SHA-256 digest:\s*([A-Fa-f0-9]+)', text).group(1).upper()
+          fingerprint = ':'.join(digest[i:i+2] for i in range(0, len(digest), 2))
           statement = [{'relation':['delegate_permission/common.handle_all_urls'], 'target': {'namespace':'android_app', 'package_name':'com.smartconnect.nexus', 'sha256_cert_fingerprints':[fingerprint]}}]
           pathlib.Path('apk-download/assetlinks.json').write_text(json.dumps(statement, indent=2))
           PY
