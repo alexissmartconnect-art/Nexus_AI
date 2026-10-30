@@ -31,7 +31,7 @@ function available(cmd: string, args: string[] = []): Promise<boolean> {
 
 function skipUnless(t: { skip: (msg: string) => void }, ok: boolean, missing: string): boolean {
   if (ok) return true;
-  if (STRICT) return false; // laisser l'assertion échouer (mode CI strict)
+  if (STRICT) throw new Error(`Prérequis vidéo manquant : ${missing}`);
   t.skip(
     `Prérequis absent(s) de cet environnement : ${missing}. ` +
     `Installez-les (ou posez STRICT_VIDEO_DEPS=1 en CI) pour activer le moteur Nova Motion.`
@@ -71,7 +71,7 @@ describe('Python 3 & Nova Motion Video Engine Architecture Tests', () => {
   test('4. Server status endpoint /api/python/status reports ready: true', async (t) => {
     const url = `${TEST_SERVER_URL}/api/python/status`;
     const response = await new Promise<{ success: boolean; ready: boolean; packages: any } | null>((resolve) => {
-      const req = http.get(url, { timeout: 3000 }, (res) => {
+      const req = http.get(url, { timeout: 3000, headers: process.env.TEST_APP_API_KEY ? { 'x-app-key': process.env.TEST_APP_API_KEY } : {} }, (res) => {
         let data = '';
         res.on('data', (chunk) => { data += chunk; });
         res.on('end', () => {
@@ -87,8 +87,8 @@ describe('Python 3 & Nova Motion Video Engine Architecture Tests', () => {
     });
 
     if (!response) {
-      skipUnless(t, false, `serveur injoignable sur ${url} (lancez le serveur ou définissez TEST_SERVER_URL)`);
-      return;
+      if (!skipUnless(t, false, `serveur injoignable sur ${url} (lancez le serveur ou définissez TEST_SERVER_URL)`)) return;
+      assert.fail(`Serveur vidéo indisponible : ${url}`);
     }
 
     assert.strictEqual(response.success, true);

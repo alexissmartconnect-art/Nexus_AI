@@ -1,4 +1,3 @@
-import { LtxTikTokPromptWidget } from './videoStudio/LtxTikTokPromptWidget';
 import React, { useState, useMemo } from 'react';
 import {
   Sparkles,
@@ -30,8 +29,9 @@ import {
   List,
 } from 'lucide-react';
 import { ApiKeyRecord, PromptItem } from '../types';
-import { WanGpDatabaseModal } from './WanGpDatabaseModal';
-import { VideoPromptGeneratorWidget } from './videoStudio/VideoPromptGeneratorWidget';
+const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
+const LtxTikTokPromptWidget = React.lazy(() => import('./videoStudio/LtxTikTokPromptWidget').then(m => ({ default: m.LtxTikTokPromptWidget })));
+const VideoPromptGeneratorWidget = React.lazy(() => import('./videoStudio/VideoPromptGeneratorWidget').then(m => ({ default: m.VideoPromptGeneratorWidget })));
 
 interface PromptLibraryViewProps {
   prompts: PromptItem[];
@@ -379,6 +379,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
         </div>
       </div>
 
+      <React.Suspense fallback={<p role="status" className="p-4 text-sm text-zinc-400">Chargement du générateur vidéo…</p>}>
       {(showLtxTikTok || activeCategory === 'video') && <LtxTikTokPromptWidget apiKeys={apiKeys} />}
 
       {/* Interactive Video Prompt Generator Widget (When toggled or when category is video) */}
@@ -392,6 +393,8 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
           />
         </div>
       )}
+
+      </React.Suspense>
 
       {/* Suno AI Music Special Feature Banner (Visible if All or Musique selected) */}
       {(activeCategory === 'all' || activeCategory === 'musique') && showSunoGuide && (
@@ -1177,11 +1180,13 @@ Règles :
       )}
 
       {/* Wangp v12 Database Modal */}
-      <WanGpDatabaseModal
+      <React.Suspense fallback={<p role="status">Chargement de WanGP…</p>}>
+      {isWangpModalOpen && <WanGpDatabaseModal
         isOpen={isWangpModalOpen}
         onClose={() => setIsWangpModalOpen(false)}
         onInjectPrompt={onSendToOrchestrator}
-      />
+      />}
+      </React.Suspense>
     </div>
   );
 };

@@ -7,7 +7,7 @@ WORKDIR /app
 COPY package.json package-lock.json* bun.lock* ./
 
 # Installation propre des dépendances
-RUN npm install
+RUN npm ci
 
 # Copie du code source complet
 COPY . .

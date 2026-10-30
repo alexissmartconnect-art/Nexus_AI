@@ -29,3 +29,10 @@ server.cjs.map
 *.webm
 
 
+# Android local tools, signing keys and generated packages
+android/.gradle/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
