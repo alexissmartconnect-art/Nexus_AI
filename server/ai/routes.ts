@@ -15,6 +15,7 @@ import { isProductionMode } from '../runtime/mode';
 import { probeAllProviders } from './providerProbe';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { registerMcpRoutes } from '../mcp/routes';
+import { registerConnectorRoutes } from '../connectors/routes';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
 import { AiQuota, createAiQuotaFromEnv } from './quota';
 import { OpenRouterCatalog } from './openrouterCatalog';
@@ -471,6 +472,7 @@ export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDep
   registerAccountRoutes(app);
   // Connecteurs MCP par compte (découverte / exécution d'outils, coffre chiffré).
   registerMcpRoutes(app);
+  registerConnectorRoutes(app);
 
   app.post('/api/ai/run', async (req: Request, res: Response) => {
     let input: OrchestratorInput & { stream: boolean };

@@ -485,6 +485,21 @@ export function saveAccountState(
         delete incoming[k];
       }
     }
+    if (Array.isArray(incoming.mcpServers)) {
+      // Une copie masquée (sans authToken) ne doit pas effacer le jeton déjà enregistré.
+      const prev = new Map<string, unknown>();
+      for (const m of (Array.isArray(current.settings?.mcpServers) ? current.settings.mcpServers : []) as any[]) {
+        if (m && typeof m.id === 'string' && typeof m.authToken === 'string') prev.set(m.id, m.authToken);
+      }
+      incoming.mcpServers = (incoming.mcpServers as unknown[]).map((m) => {
+        if (!m || typeof m !== 'object') return m;
+        const r = { ...(m as Record<string, unknown>) };
+        delete r.hasAuthToken;
+        const t = r.authToken;
+        if ((typeof t !== 'string' || !t.trim() || looksMaskedKey(t)) && typeof r.id === 'string' && prev.has(r.id)) r.authToken = prev.get(r.id);
+        return r;
+      });
+    }
     nextSettings = { ...current.settings, ...incoming, updatedAt: Date.now() };
   } else if (input.clearSecretSettings?.length) {
     nextSettings = { ...current.settings };
@@ -582,7 +597,7 @@ export function sendVaultError(res: Response, err: unknown): void {
 }
 
 /** Réglages qui contiennent un secret (jamais renvoyés en clair par défaut). */
-export const SECRET_SETTING_KEYS = ['cloudflareApiToken', 'falApiKey'] as const;
+export const SECRET_SETTING_KEYS = ['cloudflareApiToken', 'falApiKey', 'githubToken'] as const;
 
 /** Indice d'affichage d'un secret : 4 derniers caractères seulement si la clé est assez longue pour que ce soit anodin. */
 export function secretHint(secret: string): string {
@@ -606,6 +621,14 @@ export function maskAccountSettings(settings: Record<string, unknown>): Record<s
     const v = out[k];
     if (typeof v === 'string' && v.trim()) hints[k] = secretHint(v);
     delete out[k];
+  }
+  if (Array.isArray(out.mcpServers)) {
+    // Jetons des serveurs MCP : jamais renvoyés au navigateur.
+    out.mcpServers = (out.mcpServers as unknown[]).map((m) => {
+      if (!m || typeof m !== 'object') return m;
+      const { authToken, ...rest } = m as Record<string, unknown>;
+      return { ...rest, hasAuthToken: typeof authToken === 'string' && authToken.trim().length > 0 };
+    });
   }
   if (Object.keys(hints).length) out.secretHints = hints;
   else delete out.secretHints;

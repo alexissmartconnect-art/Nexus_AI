@@ -306,6 +306,7 @@ describe('MCP — Routes /api/mcp/* & coffre serveur chiffré du compte', () => 
     registerMcpRoutes(app);
     const { fetchImpl } = makeMcpFetch({ mode: 'json', serverName: 'Slack MCP' });
     (app.locals as any).mcpFetchImpl = fetchImpl;
+    (app.locals as any).mcpLookup = async () => ['93.184.216.34'];
 
     await withServer(app, async (base) => {
       const discoverRes = await fetch(`${base}/api/mcp/discover`, {
@@ -384,6 +385,7 @@ describe('MCP — Routes /api/mcp/* & coffre serveur chiffré du compte', () => 
       onCall: (r) => seen.push(r),
     });
     (app.locals as any).mcpFetchImpl = fetchImpl;
+    (app.locals as any).mcpLookup = async () => ['93.184.216.34'];
 
     await withServer(app, async (base) => {
       const discoverRes = await fetch(`${base}/api/mcp/discover`, {
@@ -420,6 +422,7 @@ describe('MCP — Routes /api/mcp/* & coffre serveur chiffré du compte', () => 
     registerMcpRoutes(app);
     const { fetchImpl } = makeMcpFetch({ mode: 'json' });
     (app.locals as any).mcpFetchImpl = fetchImpl;
+    (app.locals as any).mcpLookup = async () => ['93.184.216.34'];
 
     await withServer(app, async (base) => {
       for (const url of [

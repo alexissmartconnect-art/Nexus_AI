@@ -25,6 +25,8 @@ export interface ToolKeys {
   cloudflareToken?: string;
   cloudflareAccountId?: string;
   openrouterKey?: string;
+  /** Jeton GitHub du compte (connecteur), jamais exposé au modèle. */
+  githubToken?: string;
 }
 
 export interface ConfirmRequest {

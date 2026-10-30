@@ -25,6 +25,7 @@ import {
   McpSsrfError,
   type McpToolDefinition,
 } from './client';
+import { assertHostResolvesPublic, type HostLookup } from '../security/ssrf';
 
 export interface McpServerRecord {
   id: string;
@@ -35,6 +36,8 @@ export interface McpServerRecord {
   /** Jeton d'accès personnel — stocké chiffré côté serveur, jamais renvoyé en clair. */
   authToken?: string;
   tools?: McpToolDefinition[];
+  /** Liste blanche d'outils autorisés (absent = tous les outils découverts). */
+  allowedTools?: string[];
   discoveredAt?: number;
   createdAt?: number;
   updatedAt?: number;
@@ -65,6 +68,7 @@ function sanitizeServerRecord(raw: unknown): McpServerRecord | null {
     presetId: typeof r.presetId === 'string' ? r.presetId : undefined,
     authToken: typeof r.authToken === 'string' && r.authToken.trim() ? r.authToken.trim() : undefined,
     tools: Array.isArray(r.tools) ? (r.tools as McpToolDefinition[]) : [],
+    allowedTools: Array.isArray(r.allowedTools) ? (r.allowedTools as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 200) : undefined,
     discoveredAt: typeof r.discoveredAt === 'number' ? r.discoveredAt : undefined,
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : undefined,
     updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : undefined,
@@ -92,6 +96,23 @@ function resolveMcpFetch(req: Request): typeof fetch {
     | typeof fetch
     | undefined;
   return typeof injected === 'function' ? injected : fetch;
+}
+
+/** Anti-SSRF côté DNS : le nom d'hôte ne doit résoudre que vers des IP publiques. */
+async function assertPublicDns(req: Request, url: string): Promise<void> {
+  const lookup = req.app.locals.mcpLookup as HostLookup | undefined;
+  try {
+    await assertHostResolvesPublic(new URL(url).hostname, lookup);
+  } catch (err) {
+    throw new McpSsrfError(`Le serveur MCP résout vers une adresse privée ou introuvable (${(err as Error)?.message || 'DNS'}).`);
+  }
+}
+
+/** Un outil n'est appelable que s'il a été découvert ET figure dans la liste blanche. */
+export function isToolAllowed(record: McpServerRecord, tool: string): boolean {
+  const known = (record.tools || []).some((t) => t.name === tool);
+  if (!known) return false;
+  return !record.allowedTools || record.allowedTools.includes(tool);
 }
 
 function sendMcpError(res: Response, err: unknown): void {
@@ -135,6 +156,12 @@ export function registerMcpRoutes(app: Express): void {
     }
     const authToken = typeof body.authToken === 'string' ? body.authToken.trim() : '';
     const fetchImpl = resolveMcpFetch(req);
+    try {
+      await assertPublicDns(req, url);
+    } catch (err) {
+      sendMcpError(res, err);
+      return;
+    }
 
     let discovered: Awaited<ReturnType<typeof discoverMcpServer>>;
     try {
@@ -163,6 +190,9 @@ export function registerMcpRoutes(app: Express): void {
       // Le jeton n'est remplacé que s'il est fourni (sinon on conserve l'existant du coffre).
       authToken: authToken || previous?.authToken,
       tools: discovered.tools,
+      allowedTools: Array.isArray(body.allowedTools)
+        ? (body.allowedTools as unknown[]).filter((x): x is string => typeof x === 'string' && discovered.tools.some((t) => t.name === x))
+        : previous?.allowedTools?.filter((x) => discovered.tools.some((t) => t.name === x)),
       discoveredAt: now,
       createdAt: previous?.createdAt || now,
       updatedAt: now,
@@ -216,6 +246,10 @@ export function registerMcpRoutes(app: Express): void {
     let url: string;
     let authToken: string;
     if (resolved) {
+      if (!isToolAllowed(resolved, tool)) {
+        res.status(403).json({ ok: false, code: 'MCP_TOOL_NOT_ALLOWED', error: `Outil « ${tool} » non autorisé pour ce serveur (liste blanche).` });
+        return;
+      }
       url = resolved.url;
       authToken = resolved.authToken || '';
     } else {
@@ -231,6 +265,7 @@ export function registerMcpRoutes(app: Express): void {
 
     const fetchImpl = resolveMcpFetch(req);
     try {
+      await assertPublicDns(req, url);
       const result = await callMcpTool({ url, authToken, tool, args, fetchImpl });
       res.json({
         ok: !result.isError,
