@@ -55,3 +55,34 @@ test('Chat fills real fields, saves notes locally and maintains favorites', () =
     assert.equal(api.execute({ action: 'favorites' }), 'Aucun favori enregistré.');
   } finally { dom.window.close(); }
 });
+
+test('desktop hover reserves the launch footer and keeps long details scrollable', () => {
+  const html = readFileSync(new URL('../public/ai-atlas.html', import.meta.url), 'utf8');
+  // jsdom does not lay out media queries: guard the desktop CSS contract explicitly.
+  assert.match(html, /inset: 0 0 68px !important;[^}]*visibility: hidden;[^}]*overflow-y: auto;/);
+  assert.match(html, /\.tool-hover > \* \{ flex-shrink: 0; \}/);
+  assert.match(html, /\.tool-card > \.card-actions \{ z-index: 9; flex-shrink: 0; \}/);
+  assert.match(html, /\.tool-card:hover \.tool-hover, \.tool-card:focus-within \.tool-hover \{ opacity: 1; visibility: visible; transform: translateY\(0\); pointer-events: auto; \}/);
+});
+
+test('cards retain real launch links and mobile detail toggles do not remove actions', () => {
+  const { dom } = page();
+  try {
+    const cards = [...dom.window.document.querySelectorAll('.tool-card')];
+    assert.ok(cards.length > 0);
+    for (const card of cards) {
+      const link = card.querySelector<HTMLAnchorElement>('.card-actions .launch-btn')!;
+      assert.match(link.href, /^https:\/\//);
+      assert.equal(link.target, '_blank');
+      assert.match(link.rel, /noopener/);
+      const toggle = card.querySelector<HTMLButtonElement>('.detail-toggle')!;
+      toggle.click();
+      assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+      assert.ok(card.classList.contains('is-expanded'));
+      assert.ok(card.contains(link));
+      toggle.click();
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+      assert.ok(!card.classList.contains('is-expanded'));
+    }
+  } finally { dom.window.close(); }
+});
