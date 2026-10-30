@@ -30,6 +30,7 @@ export const LaptekThemeProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     try {
       localStorage.setItem('laptek_studio_theme', theme);
+      localStorage.setItem('nexus_theme_mode', theme);
     } catch {}
 
     const root = document.documentElement;
@@ -53,6 +54,16 @@ export const LaptekThemeProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (meta) meta.setAttribute('content', '#f8fafc');
     }
   }, [theme]);
+
+  // Thème restauré depuis les réglages du compte (autre appareil) : on l'applique sans le renvoyer.
+  useEffect(() => {
+    const onRestored = (e: Event) => {
+      const t = (e as CustomEvent<{ theme?: StudioTheme }>).detail?.theme;
+      if (t === 'dark' || t === 'light') setThemeState(t);
+    };
+    window.addEventListener('nexus_theme_restored', onRestored);
+    return () => window.removeEventListener('nexus_theme_restored', onRestored);
+  }, []);
 
   const toggleTheme = () => {
     setThemeState((prev) => {

@@ -1,0 +1,15 @@
+/* Thème clair : réglages globaux non couverts par les classes (champs, menus natifs, code, barres). */
+html.light { color-scheme: light; }
+html.light body { background-color: #f8fafc; color: #0f172a; }
+html.light ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.35); }
+html.light ::-webkit-scrollbar-thumb:hover { background: rgba(217, 119, 6, 0.6); }
+html.light input::placeholder, html.light textarea::placeholder { color: #64748b; }
+html.light select option, html.light select optgroup { background-color: #ffffff; color: #0f172a; }
+html.light input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html.light textarea, html.light select { caret-color: #0f172a; }
+html.light pre, html.light code { color: #0f172a; }
+html.light pre { background-color: #f1f5f9; }
+html.light kbd { background-color: #e2e8f0; color: #0f172a; border-color: #cbd5e1; }
+html.light ::selection { background: rgba(217, 119, 6, 0.25); color: inherit; }
+/* Texte clair conservé sur les boutons colorés (bg-amber-500…) : héritage sans remap. */
+/* Les aperçus (iframe) gardent le rendu réel du site : seul leur cadre est remappé. */

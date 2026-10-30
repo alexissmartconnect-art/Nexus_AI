@@ -1,6 +1,13 @@
 <!doctype html>
 <html lang="fr" class="dark">
   <head>
+    <script>
+      // Applique le thème mémorisé avant le premier rendu (pas de flash sombre en mode clair).
+      try {
+        var t = localStorage.getItem('laptek_studio_theme') || localStorage.getItem('nexus_theme_mode');
+        if (t === 'light') { document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light'); document.documentElement.style.colorScheme = 'light'; }
+      } catch (e) {}
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <title>OrbFlux Universal Coder</title>
