@@ -541,6 +541,9 @@ export function applyAccountSettingsToRuntime(
     if (settings.theme === 'dark' || settings.theme === 'light') {
       localStorage.setItem('nexus_theme_mode', settings.theme);
       localStorage.setItem('laptek_studio_theme', settings.theme);
+      try {
+        window.dispatchEvent(new CustomEvent('nexus_theme_restored', { detail: { theme: settings.theme } }));
+      } catch {}
     }
     if (uid && typeof settings.mainInternModel === 'string' && settings.mainInternModel) {
       writeInternModel(uid, settings.mainInternModel, undefined, true);
