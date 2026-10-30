@@ -540,6 +540,18 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     tags: ['budget', 'couts', 'devis', 'factures', 'finance', 'tokens', 'pdf'],
     shortcut: 'P',
   },
+  {
+    id: 'ai_atlas', name: 'AI Atlas', theme: 'prompts_academy',
+    themeLabel: TOOL_THEMES.prompts_academy.label,
+    function: 'structure', functionLabel: TOOL_FUNCTIONS.structure.label,
+    shortDescription: 'Annuaire des IA, favoris, prompts et notes pilotables depuis le chat.',
+    fullDescription: 'Explorez la page AI Atlas et utilisez /atlas aide dans le Chat Studio pour rechercher, lire et remplir ses champs localement.',
+    details: ['Annuaire filtrable', 'Favoris locaux', 'Éditeur de prompts', 'Notes sauvegardées dans le navigateur'],
+    capabilities: ['Recherche depuis le chat', 'Lecture des fiches', 'Remplissage de notes et prompts'],
+    icon: Globe, accentColor: 'text-cyan-400 border-cyan-500/40 bg-cyan-500/10',
+    bgGradient: 'from-cyan-500/15 via-violet-500/5 to-transparent', badge: 'Annuaire IA',
+    actionType: 'tab', target: 'ai_atlas', shortcut: 'L', tags: ['atlas', 'annuaire', 'ia', 'favoris', 'notes', 'prompts'],
+  },
 ];
 
 /**
