@@ -4,6 +4,7 @@
  * Les jetons partent au coffre chiffré du compte et ne reviennent jamais en clair.
  */
 import React, { useCallback, useEffect, useState } from 'react';
+import { OllamaLocalCard } from './OllamaLocalCard';
 import { Github, Plug, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 interface GithubStatus { connected: boolean; hint: string; login: string; tools: { name: string; description: string; write: boolean }[] }
@@ -84,6 +85,8 @@ export function ConnectorsView() {
           <span style={{ fontSize: 14 }}>{msg.text}</span>
         </div>
       )}
+
+      <OllamaLocalCard />
 
       <section style={card} aria-label="GitHub">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
