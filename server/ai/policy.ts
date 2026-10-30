@@ -233,6 +233,8 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   groq: 'paid-only',
   qwen: 'paid-only',
   agnes: 'paid-only',
+  // HF ne stocke ni requête ni réponse (docs/inference-providers/security, 30/10/2026) ; fournisseurs aval variables.
+  huggingface: 'paid-only',
   pollinations: 'collects',
   cloudflare: 'collects',
   fal: 'collects',

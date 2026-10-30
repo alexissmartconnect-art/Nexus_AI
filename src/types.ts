@@ -13,6 +13,7 @@ export type AIProviderId =
   | 'deepseek'
   | 'qwen'
   | 'venice'
+  | 'huggingface'
   | 'other';
 
 export type ModelCapability =

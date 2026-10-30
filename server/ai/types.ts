@@ -17,7 +17,8 @@ export type ProviderId =
   | 'agnes'
   | 'cloudflare'
   | 'pollinations'
-  | 'fal';
+  | 'fal'
+  | 'huggingface';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
 export interface ChatMessage {

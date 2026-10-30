@@ -34,6 +34,7 @@ const PROVIDERS: ProviderId[] = [
   'agnes',
   'cloudflare',
   'fal',
+  'huggingface',
 ];
 const STRATEGIES = ['FREE', 'ECO', 'BALANCED', 'MAX_QUALITY'] as const;
 const ROLES: ChatRole[] = ['system', 'user', 'assistant'];
@@ -79,6 +80,7 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
       cloudflare: env.CLOUDFLARE_API_TOKEN,
       pollinations: undefined,
       fal: env.FAL_KEY,
+      huggingface: env.HF_TOKEN,
     };
     for (const p of PROVIDERS) {
       const v = (map[p] || '').trim();
@@ -356,6 +358,7 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
 export function inferProviderFromModel(model: string | undefined): ProviderId {
   const m = String(model || '').toLowerCase();
   if (m.startsWith('@cf/')) return 'cloudflare';
+  if (m.startsWith('huggingface/')) return 'huggingface';
   if (m.startsWith('gemini')) return 'gemini';
   if (m.startsWith('claude')) return 'anthropic';
   if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai';

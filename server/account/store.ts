@@ -34,6 +34,7 @@ const OFFICIAL_PROVIDERS = new Set([
   'groq',
   'qwen',
   'agnes',
+  'huggingface',
 ]);
 
 function normalizeProvider(rawProvider?: string, rawId?: string): string {
@@ -48,6 +49,7 @@ function normalizeProvider(rawProvider?: string, rawId?: string): string {
   if (p === 'dashscope' || p === 'alibaba' || p === 'qwen' || id === 'k_qwen') {
     return 'qwen';
   }
+  if (p === 'hf' || p === 'hugging face' || p === 'hugging-face' || id === 'k_hf') return 'huggingface';
   if (OFFICIAL_PROVIDERS.has(p)) return p;
   for (const official of OFFICIAL_PROVIDERS) {
     if (id === `k_${official}`) return official;

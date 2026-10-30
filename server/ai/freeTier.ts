@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { MASTER_MODELS_CATALOG, getUsdToEur } from '../../src/lib/pricing';
 import type { AiProviderError, ProviderId } from './types';
+import { sharedHfCatalog } from './huggingfaceCatalog';
 
 export type Tier = 'free' | 'paid';
 
@@ -44,6 +45,13 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
       if (FREE_AGNES.test(m)) return 'free';
       const entry = MASTER_MODELS_CATALOG.find((e: any) => e.id === `agnes/${m}` || e.id === m) as any;
       return entry?.freeTier === true || entry?.cost === 'free' ? 'free' : 'paid';
+    }
+    case 'huggingface': {
+      // Compte HF gratuit : 0 crédit inclus (docs pricing, 30/10/2026) ⇒ PAYANT par défaut (alerte de coût).
+      // AI_HF_TIER=free : à activer seulement si le compte est PRO et que ses 2 $/mois de crédits couvrent l'usage.
+      const forced = (env.AI_HF_TIER || '').toLowerCase();
+      if (forced === 'free' || forced === 'paid') return forced;
+      return sharedHfCatalog.isFree(m) ? 'free' : 'paid';
     }
     default:
       return 'paid';
@@ -224,8 +232,9 @@ export const sharedPaidBudget = new PaidBudgetGuard();
 /** Estimation prudente (haute) du coût d'un appel avant de l'engager. */
 export function estimateCallEur(model: string, promptChars: number, maxOutputTokens: number | undefined): number {
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || m.id.endsWith(`/${model}`)) as any;
-  const promptPerM = entry?.pricing?.promptPerM ?? 2;
-  const completionPerM = entry?.pricing?.completionPerM ?? 8;
+  const hf = entry ? null : sharedHfCatalog.price(model);
+  const promptPerM = entry?.pricing?.promptPerM ?? hf?.inputPerM ?? 2;
+  const completionPerM = entry?.pricing?.completionPerM ?? hf?.outputPerM ?? 8;
   const promptTokens = Math.ceil(promptChars / 3);
   const outTokens = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : 2048;
   return ((promptTokens / 1_000_000) * promptPerM + (outTokens / 1_000_000) * completionPerM) * getUsdToEur();
