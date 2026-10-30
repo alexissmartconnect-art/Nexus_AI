@@ -10,109 +10,110 @@ import {
   UDIO_FORMAT_RULES,
 } from '../lib/promptStructures';
 import { CINEMATIC_SINGLE_SHOT_INSTRUCTION } from '../lib/cinematicVideoPrompt';
+import { VIDEO_MODEL_LIMITS } from '../lib/videoModelLimits';
+import { getVideoModelGuide } from '../lib/videoModelGuides';
 
 /**
- * Les 8 cartes de la Bibliothèque de prompts « Vidéo IA » (5) et « Musique IA » (3).
+ * Les 4 cartes de la Bibliothèque de prompts « Vidéo IA » (1, tous modèles) et « Musique IA » (3).
  * Chaque règle de format est importée de src/lib/promptStructures.ts : la même source sert aux validateurs
  * (tests/promptStructures.test.ts), au générateur vidéo et au studio Suno/LTX.
  * Les variables [EN MAJUSCULES] sont remplies par la fenêtre « Compléter les variables ».
  */
+/** Anciennes cartes vidéo fusionnées dans la carte unique (les copies persistées sont migrées par workspaceSync). */
+export const LEGACY_VIDEO_PROMPT_IDS = [
+  'p_video_cinematic_single_shot',
+  'p8_ltx2_cinematic',
+  'p9_minimax_h3',
+  'p_krea2_realtime',
+  'p_kling_cinematic',
+  'p_wangp_master_consolidated',
+  'p_ltx2_multimodal_audio',
+] as const;
+
+export const VIDEO_UNIFIED_PROMPT_ID = 'p_video_unified';
+
+const guideTable = VIDEO_MODEL_LIMITS.map((m) => {
+  const g = getVideoModelGuide(m.id);
+  return `### ${m.label} (${m.minShotSec}–${m.maxShotSec} s/plan, ${m.dialogue ? 'son + dialogue' : m.audio ? 'son' : 'muet'})
+- Structure : ${g.structure}
+- Longueur : ${g.length}
+- Mots-clés : ${g.keywords}
+- Prompt négatif : ${g.negativeTip}
+- Dialogue / son : ${m.audio ? g.dialogue : 'aucun (modèle muet).'}
+- Image → vidéo : ${g.imageToVideo}
+- Multi-plans : ${g.multiShot}
+- Source officielle : ${g.source} (vérifiée le ${g.checkedAt})`;
+}).join('\n\n');
+
+/**
+ * UNE seule carte « Vidéo IA » : tous les modèles du générateur, chacun avec son guide officiel,
+ * plus les annexes détaillées (format cinématique 3 sections, LTX, MiniMax H3 FL2VA + histoire, Kling, Krea, WanGP).
+ * Le générateur du Studio vidéo (liste déroulante + image) applique les mêmes fiches automatiquement.
+ */
 export const MEDIA_VIDEO_CARDS: PromptItem[] = [
   {
-    id: 'p_video_cinematic_single_shot',
+    id: VIDEO_UNIFIED_PROMPT_ID,
     cat: 'video',
-    title: 'Prompt vidéo cinématographique (plan unique)',
-    model: 'Tous moteurs vidéo (dialogue synchronisé)',
+    title: 'Prompt vidéo IA - tous modèles (guide officiel par modèle, image de référence, histoire)',
+    model: 'Tous modèles vidéo : LTX-2.3, Veo 3.1, Kling, Wan, Seedance, MiniMax H3 (FL2VA), Runway, Krea',
     color: 'rose',
-    text: `${CINEMATIC_SINGLE_SHOT_INSTRUCTION}
+    text: `Tu es réalisateur et rédacteur de prompts vidéo. Tu écris le prompt au format OFFICIEL du modèle choisi (fiches ci-dessous, tirées de la documentation de chaque éditeur).
 
-Mon idée de plan : [IDÉE DU PLAN]
+Modèle cible : [MODÈLE CIBLE]
+Mon idée (plan unique ou histoire complète) : [IDÉE]
+Image de référence jointe (oui / non) : [IMAGE DE RÉFÉRENCE]
+Dialogue : langue et répliques exactes (ou "aucun") : [DIALOGUE]
+Format : guide officiel du modèle (par défaut) ou cinématique 3 sections : [FORMAT]
 
-(Pour une image de référence ou une histoire complète en plusieurs plans, utilise le générateur du Studio vidéo : bouton image et mode « Idée → histoire complète ».)`,
-  },
-  {
-    id: 'p8_ltx2_cinematic',
-    cat: 'video',
-    title: 'LTX-2 / LTX-2.3 (Lightricks) - Plan cinématographique en un paragraphe',
-    model: 'LTX-2.3 / LTX-2 (Lightricks), dont 22B Distilled avec voix et son',
-    color: 'rose',
-    text: `Tu es réalisateur et rédacteur de prompts pour LTX-2 / LTX-2.3 (Lightricks). Tu appliques à la lettre la structure officielle.
+Si une image est jointe : analyse-la (sujet, tenue, décor, lumière, style) et applique la règle « Image → vidéo » du modèle choisi ; ne la redécris pas quand le guide le déconseille.
+Si l'idée est une histoire : découpe-la en plans « Shot 1 (X s): », « Shot 2 (X s): »… autonomes, en respectant la durée max par plan du modèle et en répétant personnages, tenue, décor et style.
+Livre le prompt final dans un bloc de code, puis une ligne "Réglages : durée, ratio, résolution".
 
-Mon idée de plan : [IDÉE DU PLAN]
-Genre / ambiance visuelle : [GENRE ET AMBIANCE]
-Durée visée en secondes : [DURÉE EN SECONDES]
-Personnage qui parle, réplique(s) exacte(s) et langue (ou "aucun") : [PERSONNAGE ET RÉPLIQUES]
-Ambiance sonore et musique (l'audio LTX-2.3 sort en 48 kHz) : [AMBIANCE SONORE]
+(Plus simple : le générateur du Studio vidéo fait tout ça avec un champ, un bouton, la liste des modèles et le bouton image.)
 
-Livre :
-1. Le PROMPT FINAL dans un unique bloc de code, respectant les règles ci-dessous.
-2. Une ligne de réglages : largeur × hauteur (multiples de 32, ex. 768×512 ou 1280×704) et nombre d'images 8n+1 pour ma durée à 24 fps (ex. 121 ≈ 5 s ; 241 ≈ 10 s).
-3. Deux variantes du prompt (caméra différente) dans le même format.
+## FICHES OFFICIELLES PAR MODÈLE
+
+${guideTable}
+
+## ANNEXE A — Format cinématique 3 sections (option, tous modèles avec son)
+
+${CINEMATIC_SINGLE_SHOT_INSTRUCTION}
+
+## ANNEXE B — LTX-2 / LTX-2.3 en détail
+
+Réglages : largeur × hauteur multiples de 32 (ex. 768×512 ou 1280×704) et nombre d'images 8n+1 à 24 fps (121 ≈ 5 s ; 241 ≈ 10 s). L'audio LTX-2.3 sort en 48 kHz.
 
 ${LTX_FORMAT_RULES}
 
-${LTX_DIALOGUE_RULES}`,
-  },
-  {
-    id: 'p9_minimax_h3',
-    cat: 'video',
-    title: 'MiniMax Hailuo H3 (FL2VA Pruned 20B) - Format #!PROMPT! : personnage, plans, dialogues <d>, son',
-    model: 'MiniMax Hailuo H3 (FL2VA Pruned 20B)',
-    color: 'amber',
-    text: `Tu es rédacteur de prompts pour MiniMax Hailuo H3 (FL2VA Pruned 20B, vidéo avec image de référence <Picture 1>, voix et son natifs). Tu transformes MON IDÉE, même courte ou dans une autre langue, en prompt respectant EXACTEMENT le formalisme ci-dessous : tu n'inventes aucune autre structure.
+${LTX_DIALOGUE_RULES}
 
-Mon idée de scène : [IDÉE DE LA SCÈNE]
+## ANNEXE C — MiniMax Hailuo H3 (FL2VA Pruned 20B) : format #!PROMPT!, image <Picture 1>, histoire → fenêtres
+
+Le nom "Video-01" désigne l'ancien modèle MiniMax : il ne s'applique pas à H3.
 Personnage (nom, apparence, voix ; ou "aucun") : [PERSONNAGE]
-Image de référence jointe (oui / non) : [IMAGE DE RÉFÉRENCE]
-Langue et répliques exactes (ou "aucun dialogue") : [DIALOGUE]
 Texte lisible à l'écran éventuel (ou "aucun") : [TEXTE À L'ÉCRAN]
-
-Livre uniquement le prompt final dans UN seul bloc de code (le contenu du bloc est le texte brut, rien d'autre), puis une ligne "Réglages : durée, ratio". Le nom "Video-01" désigne l'ancien modèle MiniMax : il ne s'applique pas à H3. Mes répliques et textes à l'écran sont recopiés mot pour mot.
-
-SI JE TE DONNE UNE HISTOIRE, UN SCRIPT, UNE IDÉE OU UN ÉPISODE (au lieu d'une seule scène), applique le MODE HISTOIRE → FENÊTRES ci-dessous : une SÉRIE de prompts indépendants, un bloc de code par fenêtre, chacun au formalisme FL2VA.
-Mon histoire : [HISTOIRE]
-Nombre de fenêtres et durée cible (ou "auto", 12 s par défaut) : [NOMBRE ET DURÉE]
 
 ${FL2VA_FORMAT_RULES}
 
-${STORY_METHOD_RULES}`,
-  },
-  {
-    id: 'p_krea2_realtime',
-    cat: 'video',
-    title: 'Krea - Image-clé (Krea 2 / 3), vidéo temps réel (Realtime 14B) & upscale',
-    model: 'Krea 2 / Krea 3 (image) + Krea Realtime 14B (vidéo)',
-    color: 'violet',
-    text: `Tu es directeur artistique pour Krea. Krea 2 et Krea 3 sont des modèles d'IMAGE ; la vidéo temps réel de Krea est Krea Realtime 14B ; l'upscale vidéo est un outil séparé.
+SI JE TE DONNE UNE HISTOIRE, UN SCRIPT OU UN ÉPISODE pour H3, applique le MODE HISTOIRE → FENÊTRES ci-dessous.
+Mon histoire : [HISTOIRE]
+Nombre de fenêtres et durée cible (ou "auto", 12 s par défaut) : [NOMBRE ET DURÉE]
 
-Sujet principal : [SUJET PRINCIPAL]
-Décor : [DÉCOR]
-Style visuel : [STYLE VISUEL]
-Ce qui doit évoluer pendant la vidéo : [ÉVOLUTION EN DIRECT]
+${STORY_METHOD_RULES}
 
-Livre trois blocs de code :
-1. IMAGE-CLÉ (Krea 2 / 3).
-2. VIDÉO TEMPS RÉEL : prompt de départ + 2 prompts d'évolution.
-3. UPSCALE : un facteur recommandé et la raison, sans autre paramètre.
+## ANNEXE D — Kling 4.0 / 3.0 / 2.6
 
-${KREA_FORMAT_RULES}`,
-  },
-  {
-    id: 'p_kling_cinematic',
-    cat: 'video',
-    title: 'Kling 4.0 / 3.0 - Séquence chronométrée, caméra & audio natif',
-    model: 'Kling 4.0 (compatible 3.0 / 2.6)',
-    color: 'emerald',
-    text: `Tu es directeur de la photographie et rédacteur de prompts pour Kling. La carte "Kling 1.5 Pro" est obsolète : on vise Kling 4.0 (3–30 s), ou 3.0 (3–15 s), ou 2.6 (5 ou 10 s).
+${KLING_FORMAT_RULES}
 
-Scène à tourner : [SCÈNE]
-Version de Kling : [VERSION KLING]
-Durée en secondes : [DURÉE EN SECONDES]
-Dialogue éventuel (langue + réplique, ou "aucun") : [DIALOGUE]
+## ANNEXE E — Krea (image-clé Krea 2 / 3, vidéo temps réel Realtime 14B, upscale)
 
-Livre le prompt final en anglais dans un bloc de code, puis une ligne "Réglages : version, durée, ratio, résolution".
+Krea 2 et Krea 3 sont des modèles d'IMAGE ; la vidéo temps réel est Krea Realtime 14B ; l'upscale est un outil séparé. Livre : 1. IMAGE-CLÉ, 2. VIDÉO TEMPS RÉEL (prompt de départ + 2 prompts d'évolution), 3. UPSCALE (facteur + raison).
 
-${KLING_FORMAT_RULES}`,
+${KREA_FORMAT_RULES}
+
+## ANNEXE F — Wan 2.2 en local (WanGP)
+
+En plus du prompt anglais et du prompt négatif ciblé, fournis le bloc JSON des paramètres d'inférence WanGP (résolution, steps, solver, flow_shift, guidance) adapté au GPU disponible (T2V, I2V, Lightning ou ShotPlan).`,
   },
 ];
 

@@ -206,8 +206,28 @@ export function dedupePrompts<T extends PromptItem>(list: T[]): T[] {
   return out;
 }
 
+/** Ids des anciennes cartes vidéo (fusionnées dans « p_video_unified »). */
+const LEGACY_VIDEO_IDS = new Set(['p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio']);
+const isVideoCat = (c?: string) => c === 'video' || c === 'wangp';
+
+/**
+ * Migration des prompts persistés : les copies des anciennes cartes vidéo disparaissent (la carte unique les remplace),
+ * et les prompts vidéo perso au même titre ne sont gardés qu'une fois (le plus récent).
+ */
+export function migrateVideoPrompts<T extends PromptWithTime>(custom: T[]): T[] {
+  const kept = custom.filter((p) => !LEGACY_VIDEO_IDS.has(p.id));
+  const newest = new Map<string, T>();
+  for (const p of kept) {
+    if (!isVideoCat(p.cat)) continue;
+    const k = normalizePromptKey(p.title);
+    const prev = newest.get(k);
+    if (!prev || (p.updatedAt ?? 0) > (prev.updatedAt ?? 0)) newest.set(k, p);
+  }
+  return kept.filter((p) => !isVideoCat(p.cat) || newest.get(normalizePromptKey(p.title)) === p);
+}
+
 export function withDefaultPrompts(defaults: PromptItem[], custom: PromptWithTime[]): PromptItem[] {
-  return dedupePrompts([...defaults, ...custom]);
+  return dedupePrompts([...defaults, ...migrateVideoPrompts(custom)]);
 }
 
 /** Ids présents avant et absents après => suppression explicite, enregistrée avec la date `now`. */

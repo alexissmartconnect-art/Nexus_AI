@@ -339,7 +339,7 @@ describe('Histoire → fenêtres : consignes et carte de la bibliothèque', () =
     assert.ok(s.includes(STORY_METHOD_RULES));
   });
   it('la carte p9_minimax_h3 intègre le mode Histoire → fenêtres', () => {
-    const h3 = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p9_minimax_h3')!;
+    const h3 = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p_video_unified')!;
     assert.match(h3.text, /MODE HISTOIRE → FENÊTRES VIDÉO/);
     assert.match(h3.text, /FENÊTRE N — \[Titre court\]/);
     assert.match(h3.text, /\[HISTOIRE\]/);

@@ -1,7 +1,7 @@
 /**
  * Méthode « Histoire → fenêtres vidéo » pour MiniMax Hailuo H3 / Maestro : consignes du modèle de langage.
  * Le modèle ne renvoie qu'un PLAN JSON (une entrée par fenêtre) ; le code assemble chaque bloc FL2VA et le vérifie
- * (`storyToWindows.ts`). Les mêmes règles alimentent la carte `p9_minimax_h3` de la bibliothèque.
+ * (`storyToWindows.ts`). Les mêmes règles alimentent la carte `p_video_unified` (annexe C) de la bibliothèque.
  */
 import { FL2VA_GOLDEN_PROMPT } from './promptStructures';
 
