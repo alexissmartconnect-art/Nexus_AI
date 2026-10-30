@@ -22,6 +22,6 @@ Il doit être public, en JSON, sans redirection ni connexion. Si une déclaratio
 
 GitHub Actions : lancer **Android APK** sur la branche désirée après intégration du workflow à la branche principale. Le premier build est également déclenché par un push des fichiers Android sur la branche de travail de cette session.
 
-En local : JDK 17, Android SDK 35 et Gradle 8.11.1, puis `cd android && gradle assembleDebug`. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk`.
+En local : JDK 17, Android SDK 36 et Gradle 8.11.1, puis `cd android && gradle assembleDebug`. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 L'APK est un accès Android au **site déjà hébergé** : le serveur Node, Python, les GPU et les nouvelles modifications web non encore déployées ne sont pas intégrés au fichier Android. Il faut déployer les changements web séparément.
