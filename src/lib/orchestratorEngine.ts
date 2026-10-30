@@ -13,6 +13,7 @@ import {
 } from './pricing';
 import { DEEPSEEK_DIRECT_FLASH, GROQ_GPT_OSS_120B, normalizeDeepseekDirectModel, redirectDeadModel, stripRoutingPrefix } from './modelDefaults';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
+import { isAutoModelChoice, isOllamaModel, markOllamaUnavailable, preferredLocalOllamaModel, streamOllamaChat, stripOllamaPrefix } from './ollamaLocal';
 import { applyFreeFirstPolicy, FREE_OPENROUTER_MODEL, isFreeOpenRouterModel } from './freeModelPolicy';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
@@ -1110,6 +1111,22 @@ export interface StreamChatOptions {
   firstByteTimeoutMs?: number;
 }
 
+/** Ollama local (navigateur → 127.0.0.1) : modèle explicite, ou gratuit-d'abord en mode auto. */
+function localOllamaTarget(model: string | undefined, provider?: string, hasAttachments = false): { model: string; explicit: boolean } | null {
+  if (isOllamaModel(model, provider)) return { model: stripOllamaPrefix(String(model || '')), explicit: true };
+  if (hasAttachments || !isAutoModelChoice(model)) return null;
+  const preferred = preferredLocalOllamaModel();
+  return preferred ? { model: preferred, explicit: false } : null;
+}
+
+function toOllamaMessages(messages: Message[]) {
+  return messages
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant' || m.role === 'system'))
+    .map((m) => ({ role: m.role, content: String(m.content || '') }));
+}
+
+const OLLAMA_DOWN_HINT = 'Ollama local injoignable. Lancez Ollama et vérifiez OLLAMA_ORIGINS (page Connecteurs).';
+
 // STREAMING SSE DISPATCHER
 export async function streamOrchestratedChat(
   provider: string,
@@ -1126,6 +1143,32 @@ export async function streamOrchestratedChat(
 ): Promise<void> {
   // Connecteurs MCP : expose les outils MCP actifs du compte au modèle IA (une seule fois).
   systemInstruction = withMcpToolsPromptOnce(systemInstruction);
+
+  const ollama = localOllamaTarget(model, provider);
+  if (ollama) {
+    let emitted = false;
+    try {
+      await streamOllamaChat({
+        model: ollama.model,
+        messages: toOllamaMessages(messages),
+        system: systemInstruction,
+        signal,
+        onChunk: (t) => {
+          emitted = true;
+          onChunk?.(t);
+        },
+      });
+      return;
+    } catch (err) {
+      if (signal?.aborted) throw createUserAbortError();
+      if (ollama.explicit || emitted) {
+        onError?.(emitted ? `${(err as Error)?.message || 'Ollama local interrompu.'}` : OLLAMA_DOWN_HINT);
+        return;
+      }
+      markOllamaUnavailable();
+      // Auto : repli silencieux sur le routage gratuit-d'abord habituel (cloud).
+    }
+  }
 
   let normModel = (model || '').trim();
   if (normModel.startsWith('https://openrouter.ai/')) {
@@ -1410,6 +1453,27 @@ export async function executeOrchestratedChat(
       else targetModel = raw;
     } else if (raw === 'free') {
       targetModel = 'openrouter/free';
+    }
+  }
+
+  const ollama = localOllamaTarget(targetModel, undefined, Array.isArray(attachments) && attachments.length > 0);
+  if (ollama) {
+    try {
+      const out = await streamOllamaChat({ model: ollama.model, messages: toOllamaMessages(messages), system: systemInstruction, signal: externalSignal });
+      if (out.text.trim()) {
+        return {
+          text: out.text,
+          model: `ollama/${ollama.model}`,
+          provider: 'ollama',
+          usage: { promptTokens: out.promptTokens, candidatesTokens: out.completionTokens, totalTokens: out.promptTokens + out.completionTokens },
+        };
+      }
+      if (ollama.explicit) throw new Error('Ollama local : réponse vide.');
+    } catch (err) {
+      if (externalSignal?.aborted) throw createUserAbortError();
+      if (ollama.explicit) throw new Error((err as Error)?.message?.startsWith('Ollama local') ? (err as Error).message : OLLAMA_DOWN_HINT);
+      markOllamaUnavailable();
+      // Auto : repli sur le routage cloud gratuit-d'abord.
     }
   }
 
