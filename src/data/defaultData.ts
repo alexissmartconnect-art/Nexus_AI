@@ -193,22 +193,6 @@ Attaque sans filtre :
     text: `Transforme mon idée brute "[IDÉE D'IMAGE]" en un prompt ultra-détaillé en anglais pour un générateur d'images haute résolution.
 Inclus : sujet principal, éclairage (volumetric lighting, cinematic glow), style de rendu (octane render, 8k, photorealistic), angle de caméra, palette de couleurs et ambiance émotionnelle.`,
   },
-  {
-    id: 'p_wangp_master_consolidated',
-    cat: 'wangp',
-    title: 'Wan 2.2 / WanGP v12.72 - Optimiseur Maître Vidéo & JSON Universel',
-    model: 'Wan 2.2 (T2V / I2V / Lightning / ShotPlan)',
-    color: 'purple',
-    text: `Tu es l'ingénieur de prompt en chef pour Wan 2.2 (WanGP v12.72).
-Transforme mon idée en un prompt vidéo ultra-optimisé en anglais ET produis la configuration JSON exacte des paramètres d'inférence (résolution, steps, solver, flow_shift, guidance) adaptée au matériel GPU disponible.
-
-Mon projet vidéo : [DÉCRIS LA SCÈNE ET L'OBJECTIF : T2V, I2V, LIGHTNING V2 OU SHOTPLAN]
-
-Fournis :
-1. Le prompt anglais optimisé.
-2. Le prompt négatif ciblé.
-3. Le bloc JSON des paramètres d'inférence pour WanGP.`,
-  },
   ...MEDIA_PROMPT_CARDS,
 ];
 

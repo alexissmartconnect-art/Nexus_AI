@@ -4,7 +4,11 @@
  * Module pur : le LLM est injecté (testable sans réseau). Le garde-fou de coût reste celui de la cascade serveur.
  */
 
-import { clampShotCount, videoModelConstraintText, type VideoModelLimits } from './videoModelLimits';
+import { clampShotCount, getVideoModelLimits, videoModelConstraintText, type VideoModelLimits } from './videoModelLimits';
+import { buildNativeSystemInstruction, getVideoModelGuide, validateNativePrompt } from './videoModelGuides';
+
+/** Format de sortie : « native » = guide officiel du modèle choisi, « cinematic » = format 3 sections. */
+export type VideoPromptFormat = 'native' | 'cinematic';
 
 /** Texte de l'instruction, intégré tel quel. */
 export const CINEMATIC_SINGLE_SHOT_INSTRUCTION = `Tu dois générer un prompt multimédia cinématographique structuré exactement selon ce formalisme :
@@ -166,7 +170,7 @@ export interface CinematicResult { text: string; check: CinematicCheck; model?: 
  * Essaie les modèles dans l'ordre (gratuits d'abord). Sur le premier modèle qui répond, une seule relance
  * (même modèle, erreurs jointes) si le format est faux. Pas d'autre essai payant : on rend le dernier texte, marqué non conforme.
  */
-export async function generateCinematicPrompt(request: string, opt: { llm: CinematicLlm; models: string[]; language?: string; dialogue?: string; image?: string | null; mode?: 'shot' | 'story'; shots?: number; target?: VideoModelLimits; signal?: AbortSignal }): Promise<CinematicResult> {
+export async function generateCinematicPrompt(request: string, opt: { llm: CinematicLlm; models: string[]; language?: string; dialogue?: string; image?: string | null; mode?: 'shot' | 'story'; shots?: number; target?: VideoModelLimits; format?: VideoPromptFormat; signal?: AbortSignal }): Promise<CinematicResult> {
   const req = (request || '').trim();
   if (!req) throw new Error(opt.mode === 'story' ? 'Décris ton idée de vidéo en quelques mots.' : 'Décris ton plan en quelques mots.');
   const story = opt.mode === 'story';
@@ -174,11 +178,24 @@ export async function generateCinematicPrompt(request: string, opt: { llm: Cinem
   const shots = story && opt.shots ? (m ? clampShotCount(m, opt.shots) : opt.shots) : undefined;
   const target = m ? { maxShotSec: m.maxShotSec, maxStorySec: m.maxStorySec, maxShots: m.maxShots, audio: m.audio, constraints: videoModelConstraintText(m, story, shots) } : undefined;
   const images = opt.image ? [opt.image] : undefined;
-  const system = story ? buildCinematicStorySystemInstruction(shots, target) : buildCinematicSystemInstruction(target);
+  const native = opt.format === 'native';
+  const nm = m ?? getVideoModelLimits(null);
+  const system = native
+    ? buildNativeSystemInstruction(nm, { story, shots, hasImage: !!images && nm.imageToVideo })
+    : story ? buildCinematicStorySystemInstruction(shots, target) : buildCinematicSystemInstruction(target);
   const dialogue = m && !m.dialogue ? undefined : opt.dialogue;
-  const user = buildCinematicUserPrompt(req, { ...opt, dialogue, hasImage: !!images, story })
+  const user = (native
+    ? [
+        `${story ? 'Idée de la vidéo' : 'Idée du plan'} : ${req}`,
+        images ? `Une image de référence est jointe (image → vidéo, ${nm.label}). Analyse-la : ${getVideoModelGuide(nm.id).imageToVideo}` : '',
+        dialogue?.trim() ? `Réplique à conserver mot pour mot : « ${dialogue.trim()} »` : '',
+        nm.dialogue ? `Langue du dialogue éventuel : ${opt.language || 'Français'}.` : '',
+      ].filter(Boolean).join('\n')
+    : buildCinematicUserPrompt(req, { ...opt, dialogue, hasImage: !!images, story }))
     + (images && m && !m.imageToVideo ? `\nLe modèle ${m.label} ne prend pas d'image en entrée : décris tout dans le texte.` : '');
-  const validate = (x: string) => (story ? validateCinematicStory(x, 2, target) : validateCinematicPrompt(x, 1, target));
+  const validate = (x: string): CinematicCheck => native
+    ? validateNativePrompt(x, nm, { story, maxShots: nm.maxShots })
+    : (story ? validateCinematicStory(x, 2, target) : validateCinematicPrompt(x, 1, target));
   const llm: CinematicLlm = (a) => opt.llm(images ? { ...a, images } : a);
   const log: string[] = [];
   for (const model of cinematicModelOrder(opt.models, !!images)) {
@@ -194,7 +211,7 @@ export async function generateCinematicPrompt(request: string, opt: { llm: Cinem
     if (check.ok) return { text: raw, check, model, retried: false, log };
     log.push(`${model} : format non respecté, une relance`);
     try {
-      const fix = `${user}\n\nTa réponse précédente ne respectait pas le format :\n${check.errors.map((e) => `- ${e}`).join('\n')}\n\nRéponse précédente :\n${raw}\n\nRéécris-la en respectant exactement le formalisme.`;
+      const fix = `${user}\n\nTa réponse précédente ne respectait pas le format :\n${check.errors.map((e) => `- ${e}`).join('\n')}\n\nRéponse précédente :\n${raw}\n\nRéécris-la en respectant exactement le format demandé.`;
       const raw2 = cleanCinematicText(await llm({ model, system, user: fix, signal: opt.signal }));
       const c2 = validate(raw2);
       if (c2.ok || c2.errors.length <= check.errors.length) { raw = raw2; check = c2; }

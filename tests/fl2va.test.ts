@@ -276,7 +276,7 @@ describe('FL2VA : intégration constructeur et bibliothèque', () => {
     assert.doesNotMatch(r.text, /<d>/);
   });
   it('la carte MiniMax Hailuo H3 impose le formalisme FL2VA et l\'exemple Kwark', () => {
-    const c = MEDIA_VIDEO_CARDS.find((x) => x.id === 'p9_minimax_h3')!;
+    const c = MEDIA_VIDEO_CARDS.find((x) => x.id === 'p_video_unified')!;
     assert.match(c.model || '', /H3/);
     assert.match(c.model || '', /FL2VA/);
     assert.match(c.text, /#!PROMPT!: subject_definitions:/);

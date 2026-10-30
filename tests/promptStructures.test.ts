@@ -212,12 +212,12 @@ describe('Générateur vidéo (widget) : sorties valides pour chaque moteur', ()
 });
 
 describe('Bibliothèque de prompts : les 8 cartes média', () => {
-  const ids = ['p8_ltx2_cinematic', 'p9_minimax_h3'];
-  it('5 cartes vidéo + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
-    assert.equal(MEDIA_VIDEO_CARDS.length, 5);
+  const ids = ['p_video_unified'];
+  it('1 carte vidéo unifiée + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
+    assert.equal(MEDIA_VIDEO_CARDS.length, 1);
     assert.equal(MEDIA_MUSIC_CARDS.length, 3);
     const all = new Set(MEDIA_PROMPT_CARDS.map((c) => c.id));
-    assert.equal(all.size, 8);
+    assert.equal(all.size, 4);
     for (const c of MEDIA_PROMPT_CARDS) {
       const inDefaults = DEFAULT_PROMPTS.filter((p) => p.id === c.id);
       assert.equal(inDefaults.length, 1, `${c.id} doit apparaître une seule fois`);
@@ -243,11 +243,11 @@ describe('Bibliothèque de prompts : les 8 cartes média', () => {
       assert.doesNotMatch(c.model || '', /Gemini 3\.7|Claude 3\.7|Video-01/, `${c.id} modèle`);
     }
     for (const c of MEDIA_MUSIC_CARDS) assert.doesNotMatch(c.text, /48 ?kHz/i, `${c.id}: 48 kHz n'a rien à faire dans Suno/Udio`);
-    for (const c of MEDIA_VIDEO_CARDS.filter((x) => x.id !== 'p9_minimax_h3')) assert.doesNotMatch(c.text, /Video-01/, c.id);
+    
   });
 
   it('la carte H3 corrige "Video-01" et n\'est plus étiquetée Video-01', () => {
-    const h3 = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p9_minimax_h3')!;
+    const h3 = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p_video_unified')!;
     assert.match(h3.model || '', /H3/);
     assert.match(h3.text, /Video-01.*ancien/);
     assert.match(h3.text, /\[Shot 1\]/);
@@ -255,7 +255,7 @@ describe('Bibliothèque de prompts : les 8 cartes média', () => {
   });
 
   it('les cartes LTX imposent un paragraphe unique, en anglais, ≤200 mots', () => {
-    for (const id of ['p8_ltx2_cinematic']) {
+    for (const id of ['p_video_unified']) {
       const c = MEDIA_VIDEO_CARDS.find((x) => x.id === id);
       if (!c) continue;
       assert.match(c.text, /UN SEUL paragraphe/);

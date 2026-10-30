@@ -20,7 +20,7 @@ describe('Prompt vidéo cinématographique (plan unique)', () => {
     assert.ok(CINEMATIC_SINGLE_SHOT_INSTRUCTION.includes('(S1) <d>[Langue] Texte du dialogue.</d>'));
     assert.ok(CINEMATIC_SINGLE_SHOT_INSTRUCTION.endsWith('- Rester dans le format exact ci-dessus, sans ajouter d’autres sections.'));
     assert.ok(buildCinematicSystemInstruction().startsWith(CINEMATIC_SINGLE_SHOT_INSTRUCTION));
-    const card = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p_video_cinematic_single_shot')!;
+    const card = MEDIA_VIDEO_CARDS.find((c) => c.id === 'p_video_unified')!;
     assert.ok(card.text.includes(CINEMATIC_SINGLE_SHOT_INSTRUCTION));
   });
   it('branché dans le générateur vidéo', () => {
