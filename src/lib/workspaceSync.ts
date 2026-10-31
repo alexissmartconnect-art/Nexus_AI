@@ -207,7 +207,7 @@ export function dedupePrompts<T extends PromptItem>(list: T[]): T[] {
 }
 
 /** Ids des anciennes cartes vidéo (fusionnées dans « p_video_unified »). */
-const LEGACY_VIDEO_IDS = new Set(['p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio']);
+const LEGACY_VIDEO_IDS = new Set(['p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio', 'p_ltx_tiktok_15s']);
 const isVideoCat = (c?: string) => c === 'video' || c === 'wangp';
 
 /**
@@ -226,8 +226,59 @@ export function migrateVideoPrompts<T extends PromptWithTime>(custom: T[]): T[] 
   return kept.filter((p) => !isVideoCat(p.cat) || newest.get(normalizePromptKey(p.title)) === p);
 }
 
+/** Titre réduit à sa fonction : sans emoji, accents, ponctuation ni suffixe « (copie) / copy / v2 / 2 ». */
+export function promptFunctionKey(title: string | undefined): string {
+  return normalizePromptKey(title)
+    .replace(/\b(copie|copy|duplicate|dup)\b( \d+)?/g, ' ')
+    .replace(/( v?\d+)+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Similarité (Jaccard) des mots de ≥ 3 lettres de deux textes de prompt : 1 = mêmes mots. */
+export function promptTextSimilarity(a: string | undefined, b: string | undefined): number {
+  const words = (s: string | undefined) => new Set(normalizePromptKey(s).split(' ').filter((w) => w.length >= 3));
+  const A = words(a);
+  const B = words(b);
+  if (A.size === 0 || B.size === 0) return 0;
+  let inter = 0;
+  for (const w of A) if (B.has(w)) inter += 1;
+  return inter / (A.size + B.size - inter);
+}
+
+/** Au-delà : deux textes sont la même fonction (copie légèrement retouchée). */
+export const DUPLICATE_TEXT_SIMILARITY = 0.85;
+
+/**
+ * Doublons de FONCTION dans les prompts perso persistés :
+ * - copie d'une carte par défaut (même titre-fonction, ou texte quasi identique) → la carte par défaut suffit ;
+ * - plusieurs copies perso de la même fonction (même titre-fonction ET textes proches, ou textes quasi identiques)
+ *   → seule la plus récente est gardée. Deux prompts perso au même titre mais au contenu différent restent tous les deux.
+ */
+export function migrateDuplicatePrompts<T extends PromptWithTime>(defaults: PromptItem[], custom: T[]): T[] {
+  const defaultKeys = new Set(defaults.map((d) => promptFunctionKey(d.title)).filter(Boolean));
+  const notDefaultCopy = custom.filter((p) => {
+    if (defaults.some((d) => d.id === p.id)) return false;
+    const k = promptFunctionKey(p.title);
+    if (k && defaultKeys.has(k)) return false;
+    return !defaults.some((d) => promptTextSimilarity(d.text, p.text) >= DUPLICATE_TEXT_SIMILARITY);
+  });
+  const byNewest = [...notDefaultCopy].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const kept: T[] = [];
+  for (const p of byNewest) {
+    const k = promptFunctionKey(p.title);
+    const dup = kept.some((q) => {
+      const sim = promptTextSimilarity(q.text, p.text);
+      return sim >= DUPLICATE_TEXT_SIMILARITY || (k !== '' && promptFunctionKey(q.title) === k && sim >= 0.6);
+    });
+    if (!dup) kept.push(p);
+  }
+  const keep = new Set(kept);
+  return notDefaultCopy.filter((p) => keep.has(p)); // ordre d'origine conservé
+}
+
 export function withDefaultPrompts(defaults: PromptItem[], custom: PromptWithTime[]): PromptItem[] {
-  return dedupePrompts([...defaults, ...migrateVideoPrompts(custom)]);
+  return dedupePrompts([...defaults, ...migrateDuplicatePrompts(defaults, migrateVideoPrompts(custom))]);
 }
 
 /** Ids présents avant et absents après => suppression explicite, enregistrée avec la date `now`. */

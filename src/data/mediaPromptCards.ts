@@ -29,6 +29,7 @@ export const LEGACY_VIDEO_PROMPT_IDS = [
   'p_kling_cinematic',
   'p_wangp_master_consolidated',
   'p_ltx2_multimodal_audio',
+  'p_ltx_tiktok_15s',
 ] as const;
 
 export const VIDEO_UNIFIED_PROMPT_ID = 'p_video_unified';
@@ -47,7 +48,7 @@ const guideTable = VIDEO_MODEL_LIMITS.map((m) => {
 }).join('\n\n');
 
 /**
- * Une carte généraliste « Vidéo IA » et un spécialiste LTX TikTok : tous les modèles du générateur, chacun avec son guide officiel,
+ * Une seule carte « Vidéo IA » (le format TikTok 15 s est l'annexe G) : tous les modèles du générateur, chacun avec son guide officiel,
  * plus les annexes détaillées (format cinématique 3 sections, LTX, MiniMax H3 FL2VA + histoire, Kling, Krea, WanGP).
  * Le générateur du Studio vidéo (liste déroulante + image) applique les mêmes fiches automatiquement.
  */
@@ -114,18 +115,15 @@ ${KREA_FORMAT_RULES}
 
 ## ANNEXE F — Wan 2.2 en local (WanGP)
 
-En plus du prompt anglais et du prompt négatif ciblé, fournis le bloc JSON des paramètres d'inférence WanGP (résolution, steps, solver, flow_shift, guidance) adapté au GPU disponible (T2V, I2V, Lightning ou ShotPlan).`,
-  },
-  {
-    id: 'p_ltx_tiktok_15s', cat: 'video', color: 'cyan',
-    title: 'LTX · TikTok 15 s — image, histoire surprise et voix cartoon française',
-    model: 'LTX / WanGP · modèle vision pour analyser la référence',
-    text: `${LTX_TIKTOK_RULES}
+En plus du prompt anglais et du prompt négatif ciblé, fournis le bloc JSON des paramètres d'inférence WanGP (résolution, steps, solver, flow_shift, guidance) adapté au GPU disponible (T2V, I2V, Lightning ou ShotPlan).
 
-Idée facultative (écris surprise pour inventer) : [IDÉE OU SURPRISE]
-Mode WanGP (single par défaut, ou mode lignes/paragraphes Sliding Windows/file) : [MODE WANGP]
+## ANNEXE G — Format court TikTok 15 s (LTX / WanGP, voix cartoon française)
 
-Génère maintenant une proposition originale à partir de mon image jointe. Si aucune idée n'est donnée, choisis une histoire, un monologue ou une scène aléatoire. Par défaut : un seul prompt, une vidéo complète de 15 s. Si je choisis Sliding Windows ou file de requêtes, demande le mode lignes/paragraphes et le nombre d'unités, puis adapte les séparateurs exactement ; ne mets aucun titre ni commentaire dans le bloc à coller. Fournis séparément la bible de cohérence et le budget des unités (total 15 s).`,
+À utiliser quand je demande un TikTok / une vidéo courte de 15 s à partir de mon image (ex-carte « LTX · TikTok 15 s », fusionnée ici) :
+
+${LTX_TIKTOK_RULES}
+
+Par défaut : un seul prompt pour une vidéo complète de 15 s. Si je choisis Sliding Windows ou file de requêtes, demande le mode lignes/paragraphes et le nombre d'unités, puis adapte les séparateurs exactement ; aucun titre ni commentaire dans le bloc à coller. Fournis séparément la bible de cohérence et le budget des unités (total 15 s).`,
   },
 ];
 
