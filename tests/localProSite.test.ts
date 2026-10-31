@@ -89,3 +89,49 @@ describe('Service local pro : pipeline IA plan → construction', () => {
     assert.ok(site.files.some((x) => x.path === 'index.html'));
   });
 });
+
+import { DESIGN_OPTIONS, designSignature, resolveDesign } from '../src/components/webStudio/localProSite';
+
+describe('Service local pro : identité visuelle unique', () => {
+  const sig = (plan: any) => designSignature(normalizeLocalPlan(plan).design as any);
+  it('deux entreprises différentes obtiennent des designs différents (CSS et classes)', () => {
+    const a = byPath(buildLocalProSite({ businessName: 'Plomberie Durand', activity: 'plombier', city: 'Nantes' }));
+    const b = byPath(buildLocalProSite({ businessName: 'Fleurs de Lise', activity: 'fleuriste', city: 'Lille' }));
+    assert.notEqual(a.get('style.css'), b.get('style.css'));
+    assert.notEqual(a.get('index.html')!.match(/<body class="[^"]+"/)![0], b.get('index.html')!.match(/<body class="[^"]+"/)![0]);
+  });
+  it('les designs sont variés sur un échantillon de métiers', () => {
+    const trades = ['plombier', 'avocat', 'fleuriste', 'garage', 'coiffeur', 'dentiste', 'serrurier', 'boulanger', 'coach', 'photographe'];
+    const sigs = new Set(trades.map((t) => sig({ businessName: `Maison ${t}`, activity: t, city: 'Lyon' })));
+    assert.equal(sigs.size, trades.length);
+    for (const axis of ['hero', 'fonts', 'palette'] as const) {
+      const vals = new Set(trades.map((t) => (normalizeLocalPlan({ businessName: `Maison ${t}`, activity: t }).design as any)[axis]));
+      assert.ok(vals.size >= 2, axis);
+    }
+  });
+  it('déterministe : même plan → mêmes fichiers (aperçu = export)', () => {
+    const plan = { businessName: 'Garage Martin', activity: 'garage', city: 'Tours' };
+    assert.deepEqual(buildLocalProSite(plan).map((f) => f.content), buildLocalProSite(plan).map((f) => f.content));
+  });
+  it('respecte le choix du modèle et ignore les valeurs invalides', () => {
+    const d = resolveDesign({ hero: 'banner', fonts: 'outfit-caveat', shape: 'hack', palette: 42 }, 'x');
+    assert.equal(d.hero, 'banner'); assert.equal(d.fonts, 'outfit-caveat');
+    assert.ok((DESIGN_OPTIONS.shape as readonly string[]).includes(d.shape));
+  });
+  it('chaque variante de mise en page reste complète, accessible et sans lien cassé', () => {
+    for (const hero of DESIGN_OPTIONS.hero) for (const services of DESIGN_OPTIONS.services) for (const order of DESIGN_OPTIONS.order) {
+      const f = byPath(buildLocalProSite({ design: { hero, services, order } }));
+      const doc = new JSDOM(f.get('index.html')!).window.document;
+      assert.equal(doc.querySelectorAll('h1').length, 1, `${hero}/${services}/${order}`);
+      for (const id of ['services', 'methode', 'tarifs', 'avis', 'faq', 'contact']) assert.ok(doc.getElementById(id), `${id} ${hero}/${services}/${order}`);
+      assert.equal(doc.querySelectorAll('section.alt').length, 3);
+      for (const a of doc.querySelectorAll('a[href^="#"]')) { const h = a.getAttribute('href')!.slice(1); if (h !== 'top' && h !== 'main') assert.ok(doc.getElementById(h), h); }
+      assert.ok(doc.querySelector('link[rel=manifest]'));
+    }
+  });
+  it('ajoute site.webmanifest et llms.txt valides', () => {
+    const f = byPath(buildLocalProSite({}));
+    assert.equal(JSON.parse(f.get('site.webmanifest')!).lang, 'fr');
+    assert.match(f.get('llms.txt')!, /^# .+\n\n> /);
+  });
+});
