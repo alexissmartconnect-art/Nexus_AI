@@ -44,6 +44,8 @@ export interface LocalProPlan {
   legalForm: string;
   siret: string;
   host: string;
+  /** Direction artistique (choisie par le modèle, complétée de façon déterministe). */
+  design?: Partial<LocalProDesign>;
 }
 
 const ICONS: Record<string, string> = {
@@ -129,6 +131,62 @@ export const DEFAULT_LOCAL_PLAN: LocalProPlan = {
   host: 'Hostinger International Ltd., 61 Lordou Vironos, 6023 Larnaca, Chypre',
 };
 
+// ---------------------------------------------------------------------------
+// Identité visuelle : direction artistique déterministe (même plan → même design, aperçu = export)
+// ---------------------------------------------------------------------------
+export const DESIGN_OPTIONS = {
+  hero: ['split', 'centered', 'editorial', 'banner'],
+  services: ['grid', 'list', 'bento'],
+  fonts: ['inter-instrument', 'grotesk-fraunces', 'manrope-playfair', 'dmsans-dmserif', 'sora-lora', 'outfit-caveat'],
+  shape: ['soft', 'sharp', 'pill', 'brutal'],
+  palette: ['ink', 'warm', 'forest', 'navy', 'paper'],
+  motif: ['grid', 'dots', 'blobs', 'lines', 'rings'],
+  order: ['classic', 'trust-first', 'pricing-first'],
+  reveal: ['rise', 'fade', 'scale', 'slide'],
+  theme: ['dark', 'light'],
+} as const;
+export type LocalProDesign = { -readonly [K in keyof typeof DESIGN_OPTIONS]: (typeof DESIGN_OPTIONS)[K][number] };
+
+export const FONT_PAIRS: Record<LocalProDesign['fonts'], { display: string; body: string; accent: string; href: string; accentItalic: boolean }> = {
+  'inter-instrument': { display: '"Inter"', body: '"Inter"', accent: '"Instrument Serif"', accentItalic: true, href: 'family=Inter:wght@400;500;600;700;800&family=Instrument+Serif:ital@1' },
+  'grotesk-fraunces': { display: '"Space Grotesk"', body: '"Inter"', accent: '"Fraunces"', accentItalic: true, href: 'family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=Fraunces:ital,wght@1,400;1,600' },
+  'manrope-playfair': { display: '"Playfair Display"', body: '"Manrope"', accent: '"Playfair Display"', accentItalic: true, href: 'family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Manrope:wght@400;500;600;700' },
+  'dmsans-dmserif': { display: '"DM Serif Display"', body: '"DM Sans"', accent: '"DM Serif Display"', accentItalic: true, href: 'family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@400;500;600;700' },
+  'sora-lora': { display: '"Sora"', body: '"Sora"', accent: '"Lora"', accentItalic: true, href: 'family=Sora:wght@400;500;600;700;800&family=Lora:ital,wght@1,500' },
+  'outfit-caveat': { display: '"Outfit"', body: '"Outfit"', accent: '"Caveat"', accentItalic: false, href: 'family=Outfit:wght@400;500;600;700;800&family=Caveat:wght@600' },
+};
+
+/** Hachage FNV-1a 32 bits : stable entre navigateur et Node. */
+export function hashString(v: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < v.length; i++) { h ^= v.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h >>> 0;
+}
+
+/** Valide le choix du modèle ; chaque axe manquant ou invalide est tiré du hachage de l'identité de l'entreprise. */
+export function resolveDesign(raw: any, seedKey: string): LocalProDesign {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const out: Record<string, string> = {};
+  (Object.keys(DESIGN_OPTIONS) as (keyof LocalProDesign)[]).forEach((k) => {
+    const opts = DESIGN_OPTIONS[k] as readonly string[];
+    out[k] = opts.includes(r[k]) ? r[k] : opts[hashString(`${seedKey}#${k}`) % opts.length];
+  });
+  return out as unknown as LocalProDesign;
+}
+export const designSignature = (d: LocalProDesign) => (Object.keys(DESIGN_OPTIONS) as (keyof LocalProDesign)[]).map((k) => d[k]).join('/');
+const D = (p: LocalProPlan) => p.design as LocalProDesign;
+
+function bodyOpen(p: LocalProPlan): string {
+  const d = D(p);
+  return `<body class="hero-${d.hero} services-${d.services} shape-${d.shape} palette-${d.palette} motif-${d.motif} reveal-${d.reveal} fonts-${d.fonts}">`;
+}
+
+const SECTION_ORDERS: Record<LocalProDesign['order'], string[]> = {
+  classic: ['services', 'methode', 'apropos', 'tarifs', 'avis', 'faq'],
+  'trust-first': ['avis', 'services', 'apropos', 'methode', 'tarifs', 'faq'],
+  'pricing-first': ['services', 'tarifs', 'methode', 'avis', 'apropos', 'faq'],
+};
+
 /** Normalise un plan venu d'un modèle : champs manquants → valeurs par défaut, longueurs bornées, couleur valide. */
 export function normalizeLocalPlan(raw: any): LocalProPlan {
   const d = DEFAULT_LOCAL_PLAN;
@@ -164,6 +222,7 @@ export function normalizeLocalPlan(raw: any): LocalProPlan {
     legalForm: str(r.legalForm, d.legalForm, 60),
     siret: str(r.siret, d.siret, 20),
     host: d.host,
+    design: resolveDesign(r.design, `${str(r.businessName, d.businessName, 60)}|${str(r.activity, d.activity, 80)}|${city}`),
   };
 }
 
@@ -172,14 +231,14 @@ const telHref = (p: string) => 'tel:' + p.replace(/[^\d+]/g, '').replace(/^0/, '
 function head(p: LocalProPlan, title: string, description: string, path: string, extra = ''): string {
   const url = p.siteUrl + '/' + (path === 'index.html' ? '' : path);
   return `<!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="${D(p).theme}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="robots" content="index, follow">
-<meta name="theme-color" content="#0b0b0f">
+<meta name="theme-color" content="${p.accent}">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="${esc(url)}">
 <meta property="og:type" content="website">
@@ -193,9 +252,10 @@ function head(p: LocalProPlan, title: string, description: string, path: string,
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?${FONT_PAIRS[D(p).fonts].href}&display=swap" rel="stylesheet">
+<link rel="manifest" href="site.webmanifest">
 <link rel="stylesheet" href="style.css">
-<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;else if(matchMedia('(prefers-color-scheme: light)').matches)document.documentElement.dataset.theme='light'}catch(e){}</script>
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 ${extra}</head>`;
 }
 
@@ -257,14 +317,10 @@ export function buildJsonLd(p: LocalProPlan): string {
   return JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c');
 }
 
-function indexHtml(p: LocalProPlan): string {
-  const title = `${p.businessName} — ${p.tagline} à ${p.city}`;
-  const desc = p.heroSubtitle.slice(0, 158);
-  return `${head(p, title, desc, 'index.html', `<script type="application/ld+json">${buildJsonLd(p)}</script>\n`)}
-<body>
-${header(p, true)}
-<main id="main">
-  <section class="hero" aria-labelledby="hero-title">
+
+function sectionHtml(p: LocalProPlan): Record<string, string> {
+  return {
+    hero: `  <section class="hero" aria-labelledby="hero-title">
     <div class="hero-glow" aria-hidden="true"></div><div class="grid-bg" aria-hidden="true"></div>
     <div class="container hero-inner">
       <div class="hero-copy reveal">
@@ -280,49 +336,109 @@ ${header(p, true)}
       </aside>
     </div>
     <div class="container stats reveal">${p.stats.map((s) => `<div class="stat"><strong>${esc(s.value)}</strong><span class="mono">${esc(s.label)}</span></div>`).join('')}</div>
-  </section>
-
-  <section id="services" class="section" aria-labelledby="services-title">
+  </section>`,
+    services: `  <section id="services" class="section" aria-labelledby="services-title">
     <div class="container">
       <div class="section-head reveal"><p class="kicker mono">Services</p><h2 id="services-title">Tout ce dont vous avez besoin, <em>au même endroit.</em></h2></div>
       <div class="cards">${p.services.map((s, i) => `<article class="card reveal"><div class="card-icon">${icon(s.icon, i)}</div><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p>${s.price ? `<p class="price-tag mono">${esc(s.price)}</p>` : ''}</article>`).join('')}</div>
     </div>
-  </section>
-
-  <section id="methode" class="section alt" aria-labelledby="methode-title">
+  </section>`,
+    methode: `  <section id="methode" class="section" aria-labelledby="methode-title">
     <div class="container">
       <div class="section-head reveal"><p class="kicker mono">Méthode</p><h2 id="methode-title">Simple, rapide, <em>transparent.</em></h2></div>
       <ol class="steps">${p.steps.map((s, i) => `<li class="reveal"><span class="step-num">${i + 1}</span><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p></li>`).join('')}</ol>
     </div>
-  </section>
-
-  <section id="a-propos" class="section" aria-labelledby="about-title">
+  </section>`,
+    apropos: `  <section id="a-propos" class="section" aria-labelledby="about-title">
     <div class="container about reveal">
       <div><p class="kicker mono">À propos</p><h2 id="about-title">Un artisan de proximité, <em>engagé.</em></h2></div>
       <div><p class="lead">${esc(p.about)}</p><ul class="zone" aria-label="Zone d’intervention">${p.areaServed.map((z) => `<li>${esc(z)}</li>`).join('')}</ul></div>
     </div>
-  </section>
-
-  <section id="tarifs" class="section alt" aria-labelledby="tarifs-title">
+  </section>`,
+    tarifs: `  <section id="tarifs" class="section" aria-labelledby="tarifs-title">
     <div class="container">
       <div class="section-head reveal"><p class="kicker mono">Tarifs</p><h2 id="tarifs-title">Des prix clairs, <em>annoncés à l’avance.</em></h2></div>
       <div class="pricing">${p.pricing.map((o) => `<article class="plan reveal${o.featured ? ' featured' : ''}">${o.featured ? '<span class="badge">Le plus choisi</span>' : ''}<h3>${esc(o.name)}</h3><p class="amount">${esc(o.price)} <small>${esc(o.period || '')}</small></p><ul>${o.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul><a class="btn ${o.featured ? 'btn-primary' : 'btn-ghost'}" href="#contact">Choisir</a></article>`).join('')}</div>
     </div>
-  </section>
-
-  <section id="avis" class="section" aria-labelledby="avis-title">
+  </section>`,
+    avis: `  <section id="avis" class="section" aria-labelledby="avis-title">
     <div class="container">
       <div class="section-head reveal"><p class="kicker mono">Avis clients</p><h2 id="avis-title">Ils nous font <em>confiance.</em></h2></div>
       <div class="testimonials">${p.testimonials.map((t) => `<figure class="quote reveal"><div class="stars" aria-label="${t.rating || 5} sur 5">${'★'.repeat(t.rating || 5)}</div><blockquote>« ${esc(t.quote)} »</blockquote><figcaption><strong>${esc(t.name)}</strong><span>${esc(t.role)}</span></figcaption></figure>`).join('')}</div>
     </div>
-  </section>
-
-  <section id="faq" class="section alt" aria-labelledby="faq-title">
+  </section>`,
+    faq: `  <section id="faq" class="section" aria-labelledby="faq-title">
     <div class="container narrow">
       <div class="section-head reveal"><p class="kicker mono">FAQ</p><h2 id="faq-title">Questions <em>fréquentes.</em></h2></div>
       <div class="faq">${p.faq.map((f) => `<details class="reveal"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</div>
     </div>
-  </section>
+  </section>`,
+  };
+}
+
+function heroCopy(p: LocalProPlan, extraClass = ''): string {
+  return `<div class="hero-copy reveal ${extraClass}">
+        <p class="eyebrow"><span class="chip">${esc(p.city)}</span>${esc(p.tagline)}</p>
+        <h1 id="hero-title">${esc(p.heroTitle)} <em>${esc(p.heroAccent)}</em></h1>
+        <p class="lead">${esc(p.heroSubtitle)}</p>
+        <div class="cta-row"><a class="btn btn-primary" href="#contact">Demander un devis gratuit <span aria-hidden="true">→</span></a><a class="btn btn-ghost" href="${telHref(p.phone)}">${icon('phone', 0)} ${esc(p.phone)}</a></div>
+      </div>`;
+}
+const statsHtml = (p: LocalProPlan) => `<div class="container stats reveal">${p.stats.map((s) => `<div class="stat"><strong>${esc(s.value)}</strong><span class="mono">${esc(s.label)}</span></div>`).join('')}</div>`;
+const motifHtml = '<div class="hero-glow" aria-hidden="true"></div><div class="motif" aria-hidden="true"></div>';
+
+function heroHtml(p: LocalProPlan, fallback: string): string {
+  const d = D(p);
+  const avg = p.testimonials.length ? (p.testimonials.reduce((s, t) => s + (t.rating || 5), 0) / p.testimonials.length).toFixed(1).replace('.', ',') : '5,0';
+  if (d.hero === 'centered') return `<section class="hero" aria-labelledby="hero-title">
+    ${motifHtml}
+    <div class="container hero-inner">${heroCopy(p)}</div>
+    <ul class="container hero-chips reveal" aria-label="Étapes">${p.steps.map((s, i) => `<li><span class="mono">0${i + 1}</span>${esc(s.title)}</li>`).join('')}</ul>
+    ${statsHtml(p)}
+  </section>`;
+  if (d.hero === 'editorial') return `<section class="hero" aria-labelledby="hero-title">
+    ${motifHtml}
+    <div class="container hero-inner">${heroCopy(p)}
+      <aside class="hero-visual reveal" aria-label="En bref">
+        <span class="visual-letter" aria-hidden="true">${esc(p.businessName.charAt(0))}</span>
+        <div class="visual-badge"><strong>${esc(avg)}/5</strong><span>${p.testimonials.length} avis clients</span></div>
+        <div class="visual-foot"><span class="pulse" aria-hidden="true"></span>${esc(p.areaServed.slice(0, 3).join(' · '))}</div>
+      </aside>
+    </div>
+    ${statsHtml(p)}
+  </section>`;
+  if (d.hero === 'banner') return `<section class="hero" aria-labelledby="hero-title">
+    <div class="banner">${motifHtml}<div class="container hero-inner">${heroCopy(p)}</div></div>
+    <div class="container"><div class="stats stats-card reveal">${p.stats.map((s) => `<div class="stat"><strong>${esc(s.value)}</strong><span class="mono">${esc(s.label)}</span></div>`).join('')}</div></div>
+  </section>`;
+  return fallback.replace('<div class="grid-bg" aria-hidden="true"></div>', '<div class="motif" aria-hidden="true"></div>');
+}
+
+function servicesHtml(p: LocalProPlan, fallback: string): string {
+  const d = D(p);
+  if (d.services === 'grid') return fallback;
+  const inner = d.services === 'list'
+    ? `<ol class="svc-list">${p.services.map((s, i) => `<li class="reveal"><span class="svc-n">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p></div>${s.price ? `<span class="price-tag mono">${esc(s.price)}</span>` : ''}</li>`).join('')}</ol>`
+    : `<div class="bento">${p.services.map((s, i) => `<article class="card reveal${i === 0 ? ' bento-main' : ''}"><div class="card-icon">${icon(s.icon, i)}</div><h3>${esc(s.title)}</h3><p>${esc(s.description)}</p>${s.price ? `<p class="price-tag mono">${esc(s.price)}</p>` : ''}</article>`).join('')}</div>`;
+  return fallback.replace(/<div class="cards">[\s\S]*<\/div>\n    <\/div>\n  <\/section>$/, `${inner}\n    </div>\n  </section>`);
+}
+
+function orderedSections(p: LocalProPlan): string {
+  const all = sectionHtml(p);
+  all.hero = heroHtml(p, all.hero);
+  all.services = servicesHtml(p, all.services);
+  const order = SECTION_ORDERS[D(p).order];
+  return [all.hero, ...order.map((k, i) => (i % 2 === 1 ? all[k].replace('class="section"', 'class="section alt"') : all[k]))].join('\n\n');
+}
+
+function indexHtml(p: LocalProPlan): string {
+  const title = `${p.businessName} — ${p.tagline} à ${p.city}`;
+  const desc = p.heroSubtitle.slice(0, 158);
+  return `${head(p, title, desc, 'index.html', `<script type="application/ld+json">${buildJsonLd(p)}</script>\n`)}
+${bodyOpen(p)}
+${header(p, true)}
+<main id="main">
+${orderedSections(p)}
 
   <section id="contact" class="section" aria-labelledby="contact-title">
     <div class="container contact reveal">
@@ -349,7 +465,7 @@ ${footer(p)}`;
 
 function legalPage(p: LocalProPlan, path: string, title: string, sections: [string, string][]): string {
   return `${head(p, `${title} — ${p.businessName}`, `${title} du site ${p.businessName}.`, path)}
-<body>
+${bodyOpen(p)}
 ${header(p, false)}
 <main id="main" class="section legal"><div class="container narrow">
   <p class="kicker mono"><a href="index.html">Accueil</a> / ${esc(title)}</p>
@@ -397,7 +513,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 1rem/1.65 var(--fo
 img,svg{display:block;max-width:100%}
 a{color:inherit}
 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--accent)}
-h1,h2,h3{line-height:1.08;letter-spacing:-.025em;margin:0 0 .6em}
+h1,h2,h3{font-family:var(--display);line-height:1.08;letter-spacing:-.025em;margin:0 0 .6em}
 h1{font-size:clamp(2.6rem,6.5vw,5.4rem);font-weight:700}
 h2{font-size:clamp(2rem,4.2vw,3.4rem);font-weight:700}
 h3{font-size:1.15rem;font-weight:600}
@@ -602,7 +718,9 @@ export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPla
   const files: Record<string, string> = {
     'index.html': indexHtml(p),
     ...legalPages(p),
-    'style.css': CSS(p.accent),
+    'style.css': CSS(p.accent) + identityCss(p),
+    'site.webmanifest': JSON.stringify({ name: p.businessName, short_name: p.businessName.slice(0, 12), description: p.heroSubtitle, lang: 'fr', start_url: './', display: 'standalone', background_color: D(p).theme === 'dark' ? '#0b0b0f' : '#fbfaf7', theme_color: p.accent, icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' }] }, null, 2),
+    'llms.txt': llmsTxt(p),
     'script.js': JS,
     'contact.php': PHP(p.email),
     'favicon.svg': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${p.accent}"/><text x="50%" y="56%" text-anchor="middle" dominant-baseline="middle" font-family="Arial,sans-serif" font-weight="800" font-size="36" fill="#fff">${esc(p.businessName.charAt(0))}</text></svg>`,
@@ -624,7 +742,8 @@ export function isLocalBusinessRequest(prompt: string): boolean {
 export const LOCAL_PLAN_SYSTEM_PROMPT = `Tu es directeur artistique et rédacteur web senior pour des entreprises locales françaises.
 Tu rédiges le CONTENU d'un site vitrine professionnel (le code est produit ailleurs).
 Réponds UNIQUEMENT avec un objet JSON valide (pas de markdown, pas de texte autour) respectant exactement ce schéma :
-{"businessName":"nom court et crédible","tagline":"activité en 4-6 mots","heroTitle":"promesse forte, 3-6 mots, finit par une virgule","heroAccent":"chute courte 2-3 mots","heroSubtitle":"1-2 phrases concrètes (bénéfice, délai, zone)","activity":"activité","schemaType":"type schema.org précis (ex. ComputerStore, Plumber, Electrician, Locksmith, HairSalon, AutoRepair, Dentist, Attorney, HomeAndConstructionBusiness, LocalBusiness)","city":"","postalCode":"","street":"adresse fictive plausible","region":"","phone":"format français fictif 0X 00 00 00 00","email":"contact@nomdomaine.fr","siteUrl":"https://www.nomdomaine.fr","hours":[{"days":"","hours":""}],"areaServed":["5 à 8 communes proches réelles"],"stats":[{"value":"","label":""}] (exactement 4),"steps":[{"title":"1 mot","description":"1 phrase"}] (exactement 4),"services":[{"title":"","description":"1-2 phrases concrètes","icon":"un parmi wrench|laptop|shield|wifi|data|home|clock|star|phone|spark|leaf|heart","price":"dès XX €"}] (6),"pricing":[{"name":"","price":"","period":"","features":["3-4 points"],"featured":false}] (3, celle du milieu featured:true),"testimonials":[{"name":"Prénom N.","role":"profil, quartier","quote":"avis précis et naturel","rating":5}] (3),"faq":[{"q":"","a":""}] (5 questions réelles de clients),"about":"2-3 phrases","accent":"#rrggbb couleur d'accent adaptée au métier, contrastée sur fond sombre et clair","owner":"Prénom Nom","legalForm":"","siret":"000 000 000 00000"}
+{"businessName":"nom court et crédible","tagline":"activité en 4-6 mots","heroTitle":"promesse forte, 3-6 mots, finit par une virgule","heroAccent":"chute courte 2-3 mots","heroSubtitle":"1-2 phrases concrètes (bénéfice, délai, zone)","activity":"activité","schemaType":"type schema.org précis (ex. ComputerStore, Plumber, Electrician, Locksmith, HairSalon, AutoRepair, Dentist, Attorney, HomeAndConstructionBusiness, LocalBusiness)","city":"","postalCode":"","street":"adresse fictive plausible","region":"","phone":"format français fictif 0X 00 00 00 00","email":"contact@nomdomaine.fr","siteUrl":"https://www.nomdomaine.fr","hours":[{"days":"","hours":""}],"areaServed":["5 à 8 communes proches réelles"],"stats":[{"value":"","label":""}] (exactement 4),"steps":[{"title":"1 mot","description":"1 phrase"}] (exactement 4),"services":[{"title":"","description":"1-2 phrases concrètes","icon":"un parmi wrench|laptop|shield|wifi|data|home|clock|star|phone|spark|leaf|heart","price":"dès XX €"}] (6),"pricing":[{"name":"","price":"","period":"","features":["3-4 points"],"featured":false}] (3, celle du milieu featured:true),"testimonials":[{"name":"Prénom N.","role":"profil, quartier","quote":"avis précis et naturel","rating":5}] (3),"faq":[{"q":"","a":""}] (5 questions réelles de clients),"about":"2-3 phrases","accent":"#rrggbb couleur d'accent adaptée au métier, contrastée sur fond sombre et clair","owner":"Prénom Nom","legalForm":"","siret":"000 000 000 00000","design":{"fonts":"inter-instrument|grotesk-fraunces|manrope-playfair|dmsans-dmserif|sora-lora|outfit-caveat","shape":"soft|sharp|pill|brutal","palette":"ink|warm|forest|navy|paper","theme":"dark|light"}}
+Pour "design", choisis UNE valeur par axe qui exprime la personnalité du métier (ex. avocat : manrope-playfair, sharp, navy ; fleuriste : outfit-caveat, pill, paper ; garage : grotesk-fraunces, brutal, ink, dark ; dépanneur tech : sora-lora, soft, ink, dark). La mise en page (hero, sections, motif, animations) est choisie automatiquement. Évite le choix par défaut : chaque site doit avoir une identité propre.
 Règles : français naturel et précis, aucun lorem ipsum, aucune promesse illégale, prix réalistes pour la ville, ton professionnel et chaleureux. Si la demande ne précise pas de ville, choisis une ville française plausible.`;
 
 /** Extrait le premier objet JSON d'une réponse de modèle (tolère ```json …``` et le texte parasite). */
@@ -636,4 +755,119 @@ export function parsePlanJson(text: string): any {
   const raw = JSON.parse(t.slice(start, end + 1));
   if (!raw || typeof raw !== 'object' || !raw.businessName || !Array.isArray(raw.services)) throw new Error('Plan JSON incomplet.');
   return raw;
+}
+
+function llmsTxt(p: LocalProPlan): string {
+  return `# ${p.businessName}
+
+> ${p.tagline} à ${p.city}. ${p.heroSubtitle}
+
+## Coordonnées
+- Adresse : ${p.street}, ${p.postalCode} ${p.city}
+- Téléphone : ${p.phone}
+- E-mail : ${p.email}
+- Horaires : ${p.hours.map((h) => `${h.days} ${h.hours}`).join(' ; ')}
+- Zone d’intervention : ${p.areaServed.join(', ')}
+
+## Services
+${p.services.map((s) => `- ${s.title}${s.price ? ` (${s.price})` : ''} : ${s.description}`).join('\n')}
+
+## Pages
+- [Accueil](${p.siteUrl}/)
+- [Mentions légales](${p.siteUrl}/mentions-legales.html)
+- [Confidentialité](${p.siteUrl}/confidentialite.html)
+`;
+}
+
+const PALETTES: Record<LocalProDesign['palette'], { dark: string; light: string }> = {
+  ink: { dark: '', light: '' },
+  warm: { dark: '--bg:#14100c;--bg-2:#1c1611;--text:#f6efe6;--muted:#b9ab9a;--subtle:#8a7c6c', light: '--bg:#fbf6ee;--bg-2:#f3eadc;--text:#2a1f16;--muted:#6b5a48;--subtle:#8f7d69' },
+  forest: { dark: '--bg:#0a120e;--bg-2:#0f1a14;--text:#eef5ef;--muted:#9fb3a6;--subtle:#71877a', light: '--bg:#f6faf5;--bg-2:#e9f2e8;--text:#122017;--muted:#4b6253;--subtle:#6f8576' },
+  navy: { dark: '--bg:#070b16;--bg-2:#0c1222;--text:#eef2fb;--muted:#9aa6c2;--subtle:#6c7896', light: '--bg:#f7f9fd;--bg-2:#eaf0fa;--text:#0d1630;--muted:#4c5878;--subtle:#707b98' },
+  paper: { dark: '--bg:#111111;--bg-2:#191919;--text:#f2f2f0;--muted:#a8a8a4;--subtle:#7a7a76', light: '--bg:#ffffff;--bg-2:#f5f5f3;--text:#111111;--muted:#555555;--subtle:#777777' },
+};
+const SHAPES: Record<LocalProDesign['shape'], string> = {
+  soft: '--radius:18px;--radius-sm:12px;--btn-radius:999px;--border-w:1px',
+  sharp: '--radius:4px;--radius-sm:2px;--btn-radius:4px;--border-w:1px',
+  pill: '--radius:28px;--radius-sm:18px;--btn-radius:999px;--border-w:1px',
+  brutal: '--radius:0px;--radius-sm:0px;--btn-radius:0px;--border-w:2px',
+};
+const MOTIFS: Record<LocalProDesign['motif'], string> = {
+  grid: 'background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:64px 64px',
+  dots: 'background-image:radial-gradient(var(--line) 1.5px,transparent 1.6px);background-size:22px 22px',
+  blobs: 'background:radial-gradient(28% 34% at 82% 22%,var(--accent-soft),transparent 70%),radial-gradient(22% 28% at 12% 78%,var(--accent-soft),transparent 70%)',
+  lines: 'background-image:repeating-linear-gradient(135deg,var(--line) 0 1px,transparent 1px 18px)',
+  rings: 'background-image:repeating-radial-gradient(circle at 85% 15%,transparent 0 38px,var(--line) 38px 39px)',
+};
+const REVEALS: Record<LocalProDesign['reveal'], string> = {
+  rise: 'transform:translateY(24px)',
+  fade: 'transform:none',
+  scale: 'transform:scale(.96)',
+  slide: 'transform:translateX(-28px)',
+};
+
+/** Couche d'identité : polices, palette, formes, motif, apparition et variantes de mise en page. */
+function identityCss(p: LocalProPlan): string {
+  const d = D(p);
+  const f = FONT_PAIRS[d.fonts];
+  const pal = PALETTES[d.palette];
+  const hex = p.accent.slice(1);
+  const lum = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const L = 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2];
+  const onAccent = L > 0.4 ? '#111111' : '#ffffff';
+  // Accent clair : version assombrie pour le texte sur fond clair (contraste AA).
+  const textAccentLight = L > 0.18 ? 'color-mix(in srgb,var(--accent) 55%,#000)' : 'var(--accent)';
+  return `
+/* Identité — ${designSignature(d)} */
+:root{--on-accent:${onAccent}}
+.btn-primary,.badge,.brand-mark{color:var(--on-accent)}
+[data-theme="light"] em,[data-theme="light"] .kicker,[data-theme="light"] .step-n,[data-theme="light"] .svc-n,[data-theme="light"] .hero-chips .mono{color:${textAccentLight}}
+:root{--display:${f.display},var(--font);--font:${f.body},ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--serif:${f.accent},Georgia,serif;${SHAPES[d.shape]}}
+${pal.dark ? `[data-theme="dark"]{${pal.dark}}` : ''}
+${pal.light ? `[data-theme="light"]{${pal.light}}` : ''}
+em{font-style:${f.accentItalic ? 'italic' : 'normal'}}
+${d.fonts === 'outfit-caveat' ? 'em{font-size:1.12em}' : ''}
+.btn{border-radius:var(--btn-radius)}
+.card,.plan,.quote,.form,.hero-card,.steps li,.hero-visual,.stats-card{border-width:var(--border-w)}
+${d.shape === 'brutal' ? '.card,.plan,.quote,.form,.hero-card,.hero-visual,.stats-card{box-shadow:6px 6px 0 var(--text)}.btn-primary{box-shadow:4px 4px 0 var(--text)}.card:hover{transform:translate(-3px,-3px);box-shadow:9px 9px 0 var(--accent)}' : ''}
+${d.shape === 'sharp' ? '.section-head h2{text-transform:none;letter-spacing:-.035em}.kicker{border-left:3px solid var(--accent);padding-left:.6rem}' : ''}
+.motif{position:absolute;inset:0;z-index:-2;${MOTIFS[d.motif]};mask-image:radial-gradient(ellipse at 50% 30%,#000 25%,transparent 75%);opacity:.7;pointer-events:none}
+.reveal{${REVEALS[d.reveal]}}
+.reveal.in{transform:none}
+.card .card-icon{transition:transform .35s var(--ease)}.card:hover .card-icon{transform:rotate(-6deg) scale(1.08)}
+.btn-primary:hover{filter:brightness(1.08)}
+/* Hero centré */
+.hero-centered .hero-inner{grid-template-columns:1fr;text-align:center;justify-items:center}
+.hero-centered .lead{margin-inline:auto}.hero-centered .cta-row{justify-content:center}
+.hero-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:.6rem;list-style:none;padding:0;margin-top:2.5rem}
+.hero-chips li{display:flex;gap:.5rem;align-items:center;padding:.5rem 1rem;border:var(--border-w) solid var(--line);border-radius:var(--btn-radius);background:var(--surface);font-weight:500}
+.hero-chips .mono{color:var(--accent)}
+/* Hero éditorial */
+.hero-editorial h1{font-size:clamp(2.8rem,7.5vw,6.4rem)}
+.hero-visual{position:relative;aspect-ratio:4/5;border-radius:var(--radius);border:var(--border-w) solid var(--line);overflow:hidden;background:linear-gradient(160deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--bg)));color:#fff;box-shadow:var(--shadow)}
+.visual-letter{position:absolute;right:-.08em;bottom:-.25em;font-family:var(--serif);font-style:italic;font-size:clamp(14rem,26vw,22rem);line-height:1;opacity:.22}
+.visual-badge{position:absolute;left:1.4rem;top:1.4rem;padding:1rem 1.2rem;border-radius:var(--radius-sm);background:rgba(0,0,0,.28);backdrop-filter:blur(8px)}
+.visual-badge strong{display:block;font-size:2rem;line-height:1}.visual-badge span{font-size:.85rem;opacity:.85}
+.visual-foot{position:absolute;left:1.4rem;bottom:1.4rem;display:flex;gap:.6rem;align-items:center;font-size:.9rem}
+/* Hero bandeau */
+.hero-banner .hero{padding-top:72px}
+.banner{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#000));color:#fff;padding:clamp(4rem,9vw,7rem) 0 clamp(6rem,10vw,8rem);clip-path:polygon(0 0,100% 0,100% 88%,0 100%)}
+.banner .hero-inner{grid-template-columns:1fr}.banner .lead,.banner .eyebrow{color:rgba(255,255,255,.88)}.banner em{color:#fff}
+.banner .chip{background:rgba(255,255,255,.2);color:#fff}.banner .eyebrow{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
+.banner .btn-primary{background:#fff;color:#111;box-shadow:none}.banner .btn-ghost{color:#fff;border-color:rgba(255,255,255,.4);background:transparent}
+.banner .motif{--line:rgba(255,255,255,.18)}
+.stats-card{margin-top:-4rem;position:relative;background:var(--bg);border:var(--border-w) solid var(--line);border-radius:var(--radius);padding:1.6rem 1.8rem 1.8rem;box-shadow:var(--shadow)}
+/* Services en liste */
+.svc-list{list-style:none;padding:0;margin:0;border-top:var(--border-w) solid var(--line)}
+.svc-list li{display:grid;grid-template-columns:auto 1fr auto;gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-bottom:var(--border-w) solid var(--line);transition:padding .3s var(--ease)}
+.svc-list li:hover{padding-left:.8rem}
+.svc-n{font-family:var(--serif);font-style:italic;font-size:2rem;color:var(--accent);line-height:1}
+.svc-list h3{font-size:1.4rem;margin-bottom:.3rem}.svc-list p{color:var(--muted);margin:0;max-width:60ch}
+/* Services bento */
+.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+.bento-main{grid-column:span 2;grid-row:span 2;background:linear-gradient(150deg,var(--accent-soft),var(--surface))}
+.bento-main h3{font-size:clamp(1.5rem,2.6vw,2.2rem)}.bento-main p{font-size:1.05rem}
+@media (max-width:960px){.bento{grid-template-columns:1fr 1fr}.hero-visual{aspect-ratio:16/10}}
+@media (max-width:760px){.bento{grid-template-columns:1fr}.bento-main{grid-column:auto;grid-row:auto}.svc-list li{grid-template-columns:auto 1fr}.svc-list .price-tag{grid-column:2}.stats-card{margin-top:-3rem;padding:1.2rem}}
+`;
 }
