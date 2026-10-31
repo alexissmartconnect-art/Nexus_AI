@@ -56,8 +56,12 @@ export async function runGeminiTts(deps: TtsDeps): Promise<{ audio: string; mode
         new Promise<never>((_, rej) => controller.signal.addEventListener('abort', () => rej(new Error('délai dépassé')))),
       ]);
       const parts = response?.candidates?.[0]?.content?.parts ?? [];
-      const audioPart = parts.find((p: any) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
-      const audio: string | undefined = audioPart?.inlineData?.data;
+      const audioParts = parts.filter((p: any) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      const audioPart = audioParts[0];
+      // Plusieurs parties audio possibles : on les concatène (base64 décodé puis ré-encodé, sinon padding invalide).
+      const audio: string | undefined = audioParts.length > 1
+        ? Buffer.concat(audioParts.map((p: any) => Buffer.from(p.inlineData.data, 'base64'))).toString('base64')
+        : audioPart?.inlineData?.data;
       // mimeType (ex. audio/L16;codec=pcm;rate=24000) : le client en lit la fréquence réelle au lieu de supposer 24 kHz.
       if (audio) {
         const mimeType = audioPart?.inlineData?.mimeType;

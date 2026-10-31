@@ -138,7 +138,76 @@ export function prepareUtterance(
   const trimmed = trimSilence(samples, sampleRate);
   // copie (la vue pointe sur le buffer d'origine) avant modification en place
   const copy = new Float32Array(trimmed);
+  gateNoiseFloor(copy, sampleRate);
   return { samples: applyEdgeFades(copy, sampleRate), sampleRate };
+}
+
+// ---------------------------------------------------------------------------
+// Porte de bruit douce (expandeur) : le « pshhh » ENTRE les mots
+// ---------------------------------------------------------------------------
+
+/** Seuil RMS (≈ -40 dBFS) sous lequel une fenêtre est considérée comme souffle / bruit de fond. */
+export const NOISE_GATE_RMS = 0.01;
+/** Gain appliqué au souffle (≈ -20 dB) : on atténue, on ne coupe pas (sinon effet « pompage »). */
+export const NOISE_GATE_FLOOR = 0.1;
+
+/**
+ * Le TTS Gemini (modèles « lite » surtout) laisse un souffle large bande dans chaque micro-pause entre
+ * les mots. Masqué pendant la voix, il devient un « pshhh » audible à chaque blanc, amplifié par le
+ * traitement de sortie Windows / casques. `trimSilence` ne traitait que la tête et la queue.
+ * Ici : enveloppe RMS par fenêtres de 5 ms, maintien 25 ms, attaque 2 ms, relâche 30 ms → les pauses
+ * internes sont atténuées de ~20 dB sans toucher la voix ni créer de discontinuité (gain lissé). EN PLACE.
+ */
+export function gateNoiseFloor(
+  samples: Float32Array,
+  sampleRate: number,
+  threshold = NOISE_GATE_RMS,
+  floor = NOISE_GATE_FLOOR
+): Float32Array {
+  const n = samples.length;
+  if (n === 0) return samples;
+  const win = Math.max(1, Math.floor(0.005 * sampleRate));
+  const holdWins = Math.ceil(25 / 5);
+  const windows = Math.ceil(n / win);
+  const open = new Uint8Array(windows);
+  for (let w = 0; w < windows; w++) {
+    let sum = 0;
+    const a = w * win;
+    const b = Math.min(n, a + win);
+    for (let i = a; i < b; i++) sum += samples[i] * samples[i];
+    open[w] = Math.sqrt(sum / (b - a)) >= threshold ? 1 : 0;
+  }
+  // maintien (avant ET après) : les attaques/consonnes faibles en bord de mot restent intactes
+  const held = new Uint8Array(windows);
+  for (let w = 0; w < windows; w++) {
+    if (!open[w]) continue;
+    for (let k = Math.max(0, w - holdWins); k <= Math.min(windows - 1, w + holdWins); k++) held[k] = 1;
+  }
+  const attack = 1 / Math.max(1, 0.002 * sampleRate);
+  const release = 1 / Math.max(1, 0.03 * sampleRate);
+  let g = held[0] ? 1 : floor;
+  for (let i = 0; i < n; i++) {
+    const target = held[Math.floor(i / win)] ? 1 : floor;
+    if (g < target) g = Math.min(target, g + attack);
+    else if (g > target) g = Math.max(target, g - release);
+    samples[i] *= g;
+  }
+  return samples;
+}
+
+/** Plus grand saut entre deux échantillons consécutifs (détecteur de clic, utilisé par les tests). */
+export function maxSampleJump(samples: Float32Array): number {
+  let m = 0;
+  for (let i = 1; i < samples.length; i++) m = Math.max(m, Math.abs(samples[i] - samples[i - 1]));
+  return m;
+}
+
+/**
+ * Tête de lecture continue pour enchaîner les phrases sans trou : la phrase suivante démarre
+ * exactement à la fin de la précédente si elle est prête à temps, sinon `leadSec` après maintenant.
+ */
+export function nextSentenceStart(now: number, playhead: number, leadSec = 0.02): number {
+  return playhead > now + 0.005 ? playhead : now + leadSec;
 }
 
 // ---------------------------------------------------------------------------
