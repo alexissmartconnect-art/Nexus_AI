@@ -19,7 +19,11 @@ import {
   parsePcmMimeRate,
   createTtsPlaybackContext,
   prepareUtterance,
+  nextSentenceStart,
 } from './voiceAudioCore';
+
+/** La phrase suivante est planifiée ~200 ms avant la fin de la courante (enchaînement sans trou). */
+const SCHEDULE_AHEAD_SEC = 0.2;
 
 /** Rampe de coupure (Stop / interruption) : 10 ms évitent le « clac » d'un arrêt à amplitude non nulle. */
 const STOP_FADE_SEC = 0.01;
@@ -161,6 +165,11 @@ export class NexusSpeechSynthesizer {
   private analyserNode: AnalyserNode | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
   private currentGain: GainNode | null = null;
+  /** Sources planifiées (enchaînement sans trou : la suivante peut être programmée avant la fin de la courante). */
+  private scheduled = new Map<AudioBufferSourceNode, GainNode>();
+  /** Tête de lecture continue (temps AudioContext de fin de la dernière phrase planifiée). */
+  private playhead = 0;
+  private lastEnded: Promise<void> = Promise.resolve();
   private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController: AbortController | null = null;
   private options: SpeechSynthesizerOptions = {};
@@ -345,6 +354,7 @@ export class NexusSpeechSynthesizer {
         // Réponse déjà verrouillée sur la voix du navigateur : on y reste pour
         // TOUTES les phrases (une seule voix par réponse, pas d'alternance).
         if (this.lockedTtsEngine === 'browser') {
+          await this.lastEnded;
           await this.speakWithBrowserTts(item.text, item.options.lang || LIVE_SPEECH_LANGUAGE, item.options.rate || 1.05);
           continue;
         }
@@ -374,6 +384,7 @@ export class NexusSpeechSynthesizer {
           // Rien n'a encore été prononcé avec la voix Gemini : bascule complète
           // et définitive de CETTE réponse vers la voix du navigateur.
           this.lockedTtsEngine = 'browser';
+          await this.lastEnded;
           await this.speakWithBrowserTts(item.text, item.options.lang || LIVE_SPEECH_LANGUAGE, item.options.rate || 1.05);
         } else {
           // La voix Gemini a déjà commencé cette réponse : mieux vaut sauter
@@ -381,6 +392,7 @@ export class NexusSpeechSynthesizer {
           console.warn('[NexusSpeechSynthesizer] Phrase sans audio (échec TTS répété) — voix conservée, phrase ignorée à l’oral.');
         }
       }
+      if (!isStale()) await this.lastEnded; // la dernière phrase planifiée doit finir avant onEnd
     } catch (err) {
       console.warn('[NexusSpeechSynthesizer] Queue processing notice:', err);
       this.callbacks.onError?.(err);
@@ -431,6 +443,7 @@ export class NexusSpeechSynthesizer {
 
       if (audioBuffer) {
         await this.playAudioBuffer(audioBuffer);
+        await this.lastEnded;
         this.cleanup();
         this.callbacks.onEnd?.();
         return true;
@@ -529,6 +542,9 @@ export class NexusSpeechSynthesizer {
    * Plays an AudioBuffer with AnalyserNode frequency analysis driving the 3D Orb.
    */
   private playAudioBuffer(audioBuffer: AudioBuffer): Promise<void> {
+    // Résout ~SCHEDULE_AHEAD_SEC avant la fin : la file planifie la phrase suivante PILE à la fin de
+    // celle-ci (tête de lecture continue) au lieu d'attendre `onended` (latence JS → trou + reprise).
+    // `this.lastEnded` résout à la vraie fin.
     return new Promise((resolve) => {
       try {
         const ctx = this.getOrCreateAudioContext();
@@ -556,6 +572,7 @@ export class NexusSpeechSynthesizer {
         gain.connect(this.analyserNode);
         this.currentSource = source;
         this.currentGain = gain;
+        this.scheduled.set(source, gain);
 
         if (!this.isSpeaking) {
           this.isSpeaking = true;
@@ -563,16 +580,27 @@ export class NexusSpeechSynthesizer {
           this.startAnalyserLoop();
         }
 
-        source.onended = () => {
-          try { source.disconnect(); gain.disconnect(); } catch {}
-          if (this.currentSource === source) {
-            this.currentSource = null;
-            this.currentGain = null;
-          }
-          resolve();
-        };
+        const startAt = nextSentenceStart(ctx.currentTime, this.playhead);
+        this.playhead = startAt + audioBuffer.duration;
 
-        source.start();
+        let settled = false;
+        const settle = () => { if (!settled) { settled = true; resolve(); } };
+        this.lastEnded = new Promise<void>((endResolve) => {
+          source.onended = () => {
+            try { source.disconnect(); gain.disconnect(); } catch {}
+            this.scheduled.delete(source);
+            if (this.currentSource === source) {
+              this.currentSource = null;
+              this.currentGain = null;
+            }
+            settle();
+            endResolve();
+          };
+        });
+
+        source.start(startAt);
+        const aheadMs = Math.max(0, (this.playhead - ctx.currentTime - SCHEDULE_AHEAD_SEC) * 1000);
+        setTimeout(settle, aheadMs);
       } catch (err) {
         console.warn('[NexusSpeechSynthesizer] Audio buffer playback error:', err);
         resolve();
@@ -739,9 +767,12 @@ export class NexusSpeechSynthesizer {
     this.isProcessingQueue = false;
     this.lockedTtsEngine = null;
 
-    if (this.currentSource) {
-      const source = this.currentSource;
-      const gain = this.currentGain;
+    const toStop = new Map(this.scheduled);
+    if (this.currentSource && this.currentGain) toStop.set(this.currentSource, this.currentGain);
+    this.scheduled.clear();
+    this.playhead = 0;
+    this.lastEnded = Promise.resolve();
+    for (const [source, gain] of toStop) {
       try {
         if (gain && this.audioContext && this.audioContext.state === 'running') {
           // Coupure douce : rampe à 0 en 10 ms puis arrêt (un stop() brut claque).
@@ -754,9 +785,9 @@ export class NexusSpeechSynthesizer {
           source.stop();
         }
       } catch {}
-      this.currentSource = null;
-      this.currentGain = null;
     }
+    this.currentSource = null;
+    this.currentGain = null;
 
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       try {
