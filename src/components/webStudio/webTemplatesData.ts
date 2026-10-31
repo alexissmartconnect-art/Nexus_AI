@@ -275,9 +275,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const filter = btn.getAttribute('data-filter');
       projectItems.forEach(item => {
         if (filter === 'all' || item.getAttribute('data-category') === filter) {
-          (item as HTMLElement).style.display = 'block';
+          item.style.display = 'block';
         } else {
-          (item as HTMLElement).style.display = 'none';
+          item.style.display = 'none';
         }
       });
     });
@@ -289,7 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
   contactForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (feedback) feedback.classList.remove('hidden');
-    (contactForm as HTMLFormElement).reset();
+    contactForm.reset();
   });
 });`,
       },
@@ -554,16 +554,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const rect = card.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      (card as HTMLElement).style.setProperty('--mouse-x', \`\${x}px\`);
-      (card as HTMLElement).style.setProperty('--mouse-y', \`\${y}px\`);
+      card.style.setProperty('--mouse-x', \`\${x}px\`);
+      card.style.setProperty('--mouse-y', \`\${y}px\`);
     });
   });
 
   // 3D Tilt Cards Logic
   const tiltCards = document.querySelectorAll('.tilt-card');
   tiltCards.forEach(card => {
-    const htmlCard = card as HTMLElement;
-    const glare = htmlCard.querySelector('.glare-effect') as HTMLElement;
+    const htmlCard = card;
+    const glare = htmlCard.querySelector('.glare-effect');
     const rotXSpan = htmlCard.querySelector('.rot-x');
     const rotYSpan = htmlCard.querySelector('.rot-y');
 
@@ -598,7 +598,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Magnetic Button Effect
   const magneticBtns = document.querySelectorAll('.magnetic-btn');
   magneticBtns.forEach(btn => {
-    const htmlBtn = btn as HTMLElement;
+    const htmlBtn = btn;
     htmlBtn.addEventListener('mousemove', (e) => {
       const rect = htmlBtn.getBoundingClientRect();
       const x = e.clientX - rect.left - rect.width / 2;
@@ -785,7 +785,7 @@ document.addEventListener('DOMContentLoaded', () => {
         path: 'script.js',
         content: `// Cyber-Vortex 60FPS Particle Engine & Web Audio Synth
 document.addEventListener('DOMContentLoaded', () => {
-  const canvas = document.getElementById('particleCanvas') as HTMLCanvasElement;
+  const canvas = document.getElementById('particleCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -800,14 +800,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Particle System
   const particleCount = 120;
-  const particles: Array<{
-    x: number;
-    y: number;
-    vx: number;
-    vy: number;
-    radius: number;
-    color: string;
-  }> = [];
+  const particles = [];
 
   const colorPalettes = [
     ['#e879f9', '#c084fc', '#38bdf8', '#818cf8'],
@@ -902,10 +895,10 @@ document.addEventListener('DOMContentLoaded', () => {
   render();
 
   // Web Audio Synthesizer
-  let audioCtx: AudioContext | null = null;
-  const playSynthesizerNote = (freq = 440, type: OscillatorType = 'sine') => {
+  let audioCtx = null;
+  const playSynthesizerNote = (freq = 440, type = 'sine') => {
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') audioCtx.resume();
       
       const osc = audioCtx.createOscillator();
