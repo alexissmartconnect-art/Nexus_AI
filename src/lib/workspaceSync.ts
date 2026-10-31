@@ -206,8 +206,8 @@ export function dedupePrompts<T extends PromptItem>(list: T[]): T[] {
   return out;
 }
 
-/** Ids des anciennes cartes vidéo (fusionnées dans « p_video_unified »). */
-const LEGACY_VIDEO_IDS = new Set(['p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio', 'p_ltx_tiktok_15s']);
+/** Ids des cartes retirées : anciennes cartes vidéo (fusionnées dans « p_video_unified ») et « p2 » Tests Unitaires (fusionnée dans « p1 »). */
+const LEGACY_VIDEO_IDS = new Set(['p2', 'p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio', 'p_ltx_tiktok_15s']);
 const isVideoCat = (c?: string) => c === 'video' || c === 'wangp';
 
 /**

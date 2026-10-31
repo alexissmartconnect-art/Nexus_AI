@@ -49,3 +49,27 @@ describe('Migration des prompts persistés', () => {
     assert.deepEqual(migrateDuplicatePrompts(d, custom).map((p) => p.id), ['b', 'c']);
   });
 });
+
+describe('Fusion des 3 doublons prompts / workflows / équipes de chat', () => {
+  it('workflows doublons retirés, équipes de chat enrichies, p2 fusionnée dans p1', async () => {
+    const { DEFAULT_AGENT_WORKFLOWS } = await import('../src/data/defaultData');
+    const { DEFAULT_CHAT_TEAM_PRESETS, migrateChatTeamMembers } = await import('../src/data/chatTeamPresets');
+    const wf = DEFAULT_AGENT_WORKFLOWS.map((w) => w.id);
+    for (const id of ['web-avengers', 'deep-research', 'code-auditor']) assert.ok(!wf.includes(id), id);
+    const av = DEFAULT_CHAT_TEAM_PRESETS.find((p) => p.id === 'squad-avengers-fullstack')!;
+    assert.equal(DEFAULT_CHAT_TEAM_PRESETS[0], av);
+    assert.equal(av.members.length, 4);
+    const rs = DEFAULT_CHAT_TEAM_PRESETS.find((p) => p.id === 'research-squad')!;
+    assert.ok(rs.members.some((m) => /SWOT/.test(m.systemInstruction ?? '')));
+    const p1 = DEFAULT_PROMPTS.find((p) => p.id === 'p1')!;
+    assert.match(p1.text, /OWASP/);
+    assert.match(p1.text, /cas limites/);
+    assert.ok(!DEFAULT_PROMPTS.some((p) => p.id === 'p2'));
+    assert.ok(!withDefaultPrompts(DEFAULT_PROMPTS, [{ id: 'p2', cat: 'code', model: 'm', title: 'Tests', text: 'x', updatedAt: 1 }]).some((p) => p.id === 'p2'));
+    // équipe sauvegardée = ancien preset → version fusionnée ; équipe perso → intacte
+    const oldAv = ['member-architect', 'member-dev', 'member-qa'].map((id) => ({ id, roleName: id, modelId: 'x', provider: 'x', emoji: '' }));
+    assert.equal(migrateChatTeamMembers(oldAv).length, 4);
+    const custom = [{ id: 'mine', roleName: 'r', modelId: 'x', provider: 'x', emoji: '' }];
+    assert.deepEqual(migrateChatTeamMembers(custom), custom);
+  });
+});

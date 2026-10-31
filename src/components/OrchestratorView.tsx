@@ -100,7 +100,7 @@ import {
   RequestTelemetry,
   NoteItem,
 } from '../types';
-import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
+import { DEFAULT_CHAT_TEAM_PRESETS, migrateChatTeamMembers } from '../data/chatTeamPresets';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
 import { MultiModelMessageCard } from './chat/MultiModelMessageCard';
 import { AnonymityTelemetryModal } from './chat/AnonymityTelemetryModal';
@@ -416,7 +416,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [chatTeamMembers, setChatTeamMembers] = useState<ChatTeamMember[]>(() => {
     try {
       const saved = localStorage.getItem('cockpit_chat_team_members');
-      if (saved) return JSON.parse(saved);
+      if (saved) return migrateChatTeamMembers(JSON.parse(saved));
     } catch {}
     return DEFAULT_CHAT_TEAM_PRESETS[0].members;
   });
