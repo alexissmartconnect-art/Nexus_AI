@@ -10,6 +10,7 @@ import {
   webModelChain,
   type SiteCategory,
 } from '../../lib/webStudioFree';
+import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, isLocalBusinessRequest, normalizeLocalPlan, parsePlanJson } from './localProSite';
 
 /** Réponse d'un appel modèle : texte + modèle et fournisseur RÉELS (jamais le modèle demandé). */
 export interface SimpleChatResult {
@@ -71,6 +72,8 @@ RÈGLES :
 - Accessible (balises sémantiques, alt, contrastes), responsive (mobile d'abord), meta title et description.
 - Les formulaires doivent valider les champs côté navigateur et afficher un message de confirmation clair.
 - ${CATEGORY_GUIDANCE[category]}
+- Balises SEO complètes (title, description, Open Graph, canonical) et JSON-LD schema.org adapté à l’activité.
+- Design system : variables CSS (couleurs, rayons, espacements), typographie soignée, animations discrètes respectant prefers-reduced-motion, thème clair/sombre.
 - Reste concis : une seule page, mais fournis toujours les trois fichiers index.html, style.css et script.js (même courts), jamais de référence à un fichier non fourni.`;
 }
 
@@ -103,6 +106,34 @@ export async function generateSiteFromPrompt(opts: {
 }): Promise<GeneratedSite> {
   const prompt = opts.prompt.trim();
   const category = autoSiteCategory(prompt);
+
+  // Entreprise locale : plan JSON (fiable même en gratuit) → site multi-pages construit par le design system.
+  if (isLocalBusinessRequest(prompt)) {
+    try {
+      const { result } = await runWithModelChain(
+        webModelChain(opts.selectedModel),
+        async (model) => {
+          opts.onStatus?.('Étape 1/2 : plan du site (contenu, services, tarifs, FAQ)…');
+          const res = await opts.chat({ model, system: LOCAL_PLAN_SYSTEM_PROMPT, user: prompt, signal: opts.signal });
+          return { res, plan: normalizeLocalPlan(parsePlanJson(res.text)) };
+        },
+        opts.signal,
+      );
+      opts.onStatus?.('Étape 2/2 : construction des pages, du SEO et du formulaire…');
+      return {
+        files: buildLocalProSite(result.plan),
+        name: result.plan.businessName,
+        summary: `Site « ${result.plan.businessName} » prêt : accueil complet (services, méthode, tarifs, avis, FAQ, contact), 3 pages légales, formulaire PHP, schema.org et thème clair/sombre. Pense à remplacer les coordonnées fictives.`,
+        model: result.res.model,
+        provider: result.res.provider,
+        category,
+      };
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      opts.onStatus?.('Plan indisponible, génération directe du site…');
+    }
+  }
+
   const system = buildSiteSystemPrompt(category);
   const chain = webModelChain(opts.selectedModel);
 

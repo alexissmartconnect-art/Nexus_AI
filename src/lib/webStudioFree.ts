@@ -248,5 +248,7 @@ export const WEB_MODEL_OPTIONS: WebModelOption[] = [
   { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (gratuit)', free: true },
   { value: 'groq/openai/gpt-oss-120b', label: 'Groq GPT-OSS 120B (gratuit)', free: true },
   { value: FREE_OPENROUTER_MODEL, label: 'OpenRouter gratuit', free: true },
+  { value: 'openrouter/deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (payant, le moins cher, coût affiché avant)', free: false },
+  { value: 'openrouter/moonshotai/kimi-k2.5', label: 'Kimi K2.5 (payant, coût affiché avant)', free: false },
   { value: 'openrouter/anthropic/claude-sonnet-4.5', label: 'Claude Sonnet 4.5 (payant, votre clé)', free: false },
 ];

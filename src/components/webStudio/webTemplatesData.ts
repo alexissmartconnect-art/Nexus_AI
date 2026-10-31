@@ -1,4 +1,5 @@
 import { SiteTemplatePreset } from './webStudioTypes';
+import { buildLocalProSite } from './localProSite';
 
 export const TEMPLATE_PRESETS: SiteTemplatePreset[] = [
   // ==========================================
@@ -959,5 +960,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });`,
       },
     ],
+  },
+  {
+    id: 'local_service_pro',
+    title: 'Service local pro — Artisan, dépanneur, cabinet',
+    category: 'landing',
+    description: 'Site multi-pages professionnel pour entreprise locale : hero, services, méthode, tarifs, avis, FAQ, contact (formulaire PHP Hostinger), mentions légales, CGU, confidentialité, schema.org LocalBusiness, SEO et thème clair/sombre.',
+    badge: '⭐ Premium local',
+    gradient: 'from-orange-500/20 via-rose-500/10 to-zinc-500/10',
+    icon: 'Briefcase',
+    tags: ['Multi-pages', 'SEO local', 'Formulaire', 'RGPD', 'Clair/Sombre'],
+    theme: 'dark',
+    prompt: 'Site professionnel pour un dépanneur informatique à domicile à Lyon',
+    defaultFiles: buildLocalProSite({}),
   },
 ];
