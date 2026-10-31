@@ -89,6 +89,6 @@ describe('Dédoublonnage des prompts', () => {
       { ...p('d1', 'autre texte'), isCustom: true, updatedAt: 4 },
       { ...p('c4', 'Un autre prompt'), isCustom: true, updatedAt: 5 },
     ];
-    assert.deepEqual(withDefaultPrompts(def, custom as never).map((x) => x.id), ['d1', 'c2', 'c4']);
+    assert.deepEqual(withDefaultPrompts(def, custom as never).map((x) => x.id), ['d1', 'c3', 'c4']); // copie la plus récente gardée
   });
 });

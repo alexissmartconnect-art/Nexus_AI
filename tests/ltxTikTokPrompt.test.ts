@@ -6,9 +6,9 @@ import { DEFAULT_PROMPTS } from '../src/data/defaultData';
 const prompt = 'A medium shot frames a small blue robot in its yellow cotton jacket. Warm light fills the kitchen. It lifts the same red cup in its right hand and looks surprised. The camera slowly pushes in. Soft cartoon clicks accompany the gesture.';
 const plan = (n = 3) => ({ title: 'Le robot surpris', bible: 'Robot bleu, veste jaune, tasse rouge, voix cartoon aiguë française.', units: Array.from({ length: n }, () => ({ seconds: 15 / n, prompt })) });
 
-test('specialist card exists once, without removing the unified card', () => {
-  assert.equal(DEFAULT_PROMPTS.filter(p => p.id === 'p_ltx_tiktok_15s').length, 1);
-  assert.ok(DEFAULT_PROMPTS.some(p => p.id === 'p_video_unified'));
+test('TikTok rules merged into the unified video card (no duplicate card)', () => {
+  assert.equal(DEFAULT_PROMPTS.filter(p => p.id === 'p_ltx_tiktok_15s').length, 0);
+  assert.ok(DEFAULT_PROMPTS.find(p => p.id === 'p_video_unified')!.text.includes(LTX_TIKTOK_RULES));
   for (const text of ['15 secondes', 'UNIQUEMENT français', 'dessin animé', '24 mots', 'vêtements', 'chevauchements', 'pas de garantie', 'image réellement jointe']) assert.ok(LTX_TIKTOK_RULES.includes(text), text);
 });
 

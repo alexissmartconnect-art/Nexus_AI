@@ -100,34 +100,20 @@ Règle absolue : n'affirme jamais qu'un code tourne sans preuve d'exécution.`,
   {
     id: 'p1',
     cat: 'code',
-    title: 'Audit & Refactoring Senior',
+    title: 'Audit Sécurité, Refactoring & Tests Unitaires',
     model: 'Gemini 3.7 Flash / Claude Sonnet',
     color: 'violet',
-    text: `Tu es un Tech Lead Senior exigeant. Analyse le code [LANGAGE] suivant :
+    text: `Tu es un Tech Lead Senior exigeant, expert en cybersécurité et en haute performance. Analyse le code [LANGAGE] suivant :
 
 [VOTRE CODE ICI]
 
 Fournis une revue structurée :
-1. 🐛 Vulnérabilités & bugs potentiels
-2. ⚡ Optimisations de performance et mémoire
-3. 📐 Respect des principes Clean Code & patterns modernes
-4. 💡 Version refactorisée complète avec commentaires clairs`,
-  },
-  {
-    id: 'p2',
-    cat: 'code',
-    title: 'Génération de Tests Unitaires Jest/Vitest',
-    model: 'Gemini 3.7 Flash',
-    color: 'cyan',
-    text: `Écris une suite exhaustive de tests unitaires avec [FRAMEWORK] pour ce module :
-
-[CODE DU MODULE]
-
-Couvre :
-- Les cas nominaux
-- Les cas limites (valeurs nulles, chaînes vides, bornes)
-- Les cas d'erreur et levées d'exceptions
-- Les mocks nécessaires`,
+1. 🛡️ Sécurité (OWASP) : injections, secrets, rate limiting, CSRF/XSS/SSRF — chaque faille avec sa sévérité (Critique, Haute, Moyenne) et son vecteur d'attaque
+2. 🐛 Bugs potentiels et cas non gérés
+3. ⚡ Performance : complexité temporelle/spatiale O(n), fuites mémoire, goulots d'étranglement, scalabilité
+4. 📐 Clean Code, lisibilité, dette technique et patterns de conception adaptés
+5. 💡 Version refactorisée complète, prête pour la production, avec gestion des erreurs et commentaires clairs
+6. 🧪 Suite de tests unitaires exhaustive avec [FRAMEWORK] (Jest/Vitest par défaut) : cas nominaux, cas limites (valeurs nulles, chaînes vides, bornes), cas d'erreur et levées d'exceptions, mocks nécessaires`,
   },
   {
     id: 'p3',
@@ -197,126 +183,6 @@ Inclus : sujet principal, éclairage (volumetric lighting, cinematic glow), styl
 ];
 
 export const DEFAULT_AGENT_WORKFLOWS: AgentWorkflow[] = [
-  {
-    id: 'web-avengers',
-    name: 'Escouade Avengers : Bâtisseur Web Full-Stack Multi-IA',
-    icon: '⚡',
-    badge: 'Multi-IA (OpenRouter + DeepSeek + Mistral + Groq + Gemini)',
-    description: 'Une équipe d’agents d’élite type Avengers collaborant en séquence autonome multi-fournisseurs (OpenRouter, DeepSeek, Claude, Mistral, Groq, Gemini) pour concevoir, coder, équiper d’un chatbot et sécuriser un site web complet de A à Z.',
-    suggestedPrompt: 'Conçois et code un site web moderne de plomberie d’urgence 24/7 avec diagnostic interactif, devis express, chatbot d’assistance client et connexion Google pour l’espace client',
-    steps: [
-      {
-        title: 'Agent 1 : Iron Architect (Spécifications, Parcours UX & Modèle Données)',
-        description: 'Établit le cahier des charges technique, l’arborescence des pages, les formulaires d’urgence et les interfaces TypeScript.',
-        modelSpecialty: 'OpenRouter (Claude Sonnet 5.5 / DeepSeek V4 Pro / Gemini 3.1 Pro)',
-        provider: 'openrouter',
-        modelId: 'openrouter/anthropic/claude-sonnet-4.5',
-        webSearch: false,
-        enableSubagent: true,
-        systemPrompt: 'Tu es l’architecte logiciel en chef (Iron Architect). Définit la structure complète du projet web demandé : arborescence, schémas de données TypeScript, parcours utilisateur d’urgence et composants requis.',
-      },
-      {
-        title: 'Agent 2 : Vision Designer & Frontend Lead (Composants React & Tailwind)',
-        description: 'Rédige le code frontend interactif, accessible, mobile-first avec Tailwind CSS et animations soignées.',
-        modelSpecialty: 'OpenRouter (OpenAI GPT-4o / Claude Sonnet 5.5 / Gemini 3.7 Flash)',
-        provider: 'openrouter',
-        modelId: 'openrouter/openai/gpt-4o-mini',
-        webSearch: false,
-        enableSubagent: true,
-        systemPrompt: 'Tu es le lead développeur frontend (Vision Designer). Rédige le code des composants React complets avec Tailwind CSS moderne : page d’accueil, module d’urgence plomberie, formulaire de devis et bouton de connexion Google.',
-      },
-      {
-        title: 'Agent 3 : Backend Thor (API REST, Chatbot IA & Authentification Google OAuth)',
-        description: 'Implémente la logique serveur : endpoints API, moteur du chatbot d’assistance client 24/7 et flux de connexion Google.',
-        modelSpecialty: 'Mistral (Codestral) / DeepSeek Coder / OpenRouter',
-        provider: 'mistral',
-        modelId: 'mistral/mistral-small-latest',
-        webSearch: false,
-        systemPrompt: 'Tu es l’ingénieur backend (Backend Thor). Développe l’API Node/Express complète : endpoint du chatbot d’assistance plomberie avec contexte de dépannage, gestion des devis et intégration Google OAuth sécurisée côté client.',
-      },
-      {
-        title: 'Agent 4 : Hulk QA & Security Guardian (Audit OWASP, Tests & Déploiement)',
-        description: 'Vérifie la robustesse, colmate les failles de sécurité, rédige les tests unitaires et fournit la documentation de mise en ligne.',
-        modelSpecialty: 'Groq (GPT-OSS 120B) / OpenRouter Security / Gemini Flash',
-        provider: 'groq',
-        modelId: 'groq/openai/gpt-oss-120b',
-        webSearch: false,
-        systemPrompt: 'Tu es l’auditeur qualité et sécurité impitoyable (Hulk QA). Audite le code produit aux étapes précédentes : validation des inputs, protection SSRF/XSS, tests unitaires et instructions de déploiement Cloud Run / Vercel.',
-      },
-    ],
-  },
-  {
-    id: 'deep-research',
-    name: 'Analyste Stratégique & Veille 360° Multi-Fournisseurs',
-    icon: '🔍',
-    badge: 'Recherche & SWOT Multi-IA',
-    description: 'Explore un sujet sous 3 angles : faits et données récents avec Grounding Web, analyse critique & risques, et feuille de route opérationnelle via des modèles croisés.',
-    suggestedPrompt: 'Analyse l’impact de l’IA générative et des modèles de raisonnement sur les cabinets de conseil d’ici 2028',
-    steps: [
-      {
-        title: 'Agent 1 : Recherche Factuelle & Données Récentes',
-        description: 'Collecte des faits marquants, chiffres clés du marché et signaux faibles.',
-        modelSpecialty: 'Gemini 3.5 Flash + Grounding Web (Vision & 1M Contexte)',
-        provider: 'gemini',
-        modelId: 'gemini-3.5-flash',
-        webSearch: true,
-        systemPrompt: 'Tu es un analyste de données et chercheur chevronné. Fournis une analyse factuelle, chiffrée, sourcée et objective sans parti pris.',
-      },
-      {
-        title: 'Agent 2 : Analyse Critique, Risques & Biais (SWOT)',
-        description: 'Examen des failles, dépendances, défis réglementaires et opportunités manquées.',
-        modelSpecialty: 'OpenRouter (DeepSeek V4 Pro / Claude Sonnet 5.5 / Gemini 3.1 Pro)',
-        provider: 'openrouter',
-        modelId: 'openrouter/deepseek/deepseek-chat',
-        webSearch: false,
-        enableSubagent: true,
-        systemPrompt: 'Tu es un auditeur stratégique impitoyable et contradicteur. Évalue les risques opérationnels, limites techniques, impacts éthiques/légaux et points aveugles de l’analyse précédente.',
-      },
-      {
-        title: 'Agent 3 : Synthèse & Feuille de Route Actionnable',
-        description: 'Plan d’action par trimestre, jalons clés et matrice de priorisation (ROI vs Effort).',
-        modelSpecialty: 'Mistral Large / Gemini 3.5 Flash / OpenRouter',
-        provider: 'mistral',
-        modelId: 'mistral/mistral-small-latest',
-        webSearch: false,
-        systemPrompt: 'Tu es un directeur de la transformation et consultant senior. Synthétise les étapes précédentes en un plan d’action exécutif percutant, structuré en étapes chronologiques et KPIs mesurables.',
-      },
-    ],
-  },
-  {
-    id: 'code-auditor',
-    name: 'Auditeur de Sécurité & Refactoring Code',
-    icon: '🛡️',
-    badge: 'SecOps & Architecture Multi-Modèles',
-    description: 'Passe au crible un fichier, une fonction ou une architecture logicielle : détection OWASP, profilage de performance, et code refactoré testé.',
-    suggestedPrompt: 'Audite cette fonction de connexion et token JWT pour une application SaaS en TypeScript/Node.js',
-    steps: [
-      {
-        title: 'Agent 1 : Audit de Sécurité OWASP & Vulnérabilités',
-        description: 'Détection des failles d’injection, gestion des secrets, rate limiting et CSRF/XSS.',
-        modelSpecialty: 'DeepSeek Reasoner / Gemini 3.1 Pro / OpenRouter',
-        provider: 'openrouter',
-        modelId: 'openrouter/deepseek/deepseek-chat',
-        systemPrompt: 'Tu es un expert en cybersécurité et pentester certifié. Identifie toutes les vulnérabilités potentielles avec leur sévérité (Critique, Haute, Moyenne) et le vecteur d’attaque.',
-      },
-      {
-        title: 'Agent 2 : Profilage de Performance & Dette Technique',
-        description: 'Analyse de complexité temporelle/spatiale O(n), fuites mémoire et scalabilité.',
-        modelSpecialty: 'Groq (GPT-OSS 120B Hyper-Fast)',
-        provider: 'groq',
-        modelId: 'groq/openai/gpt-oss-120b',
-        systemPrompt: 'Tu es un architecte logiciel spécialisé en haute performance. Analyse les goulots d’étranglement, la lisibilité et propose les patterns de conception adaptés.',
-      },
-      {
-        title: 'Agent 3 : Patch de Production & Tests Unitaires',
-        description: 'Code refactoré prêt pour la production avec gestion des erreurs et tests Jest/Vitest.',
-        modelSpecialty: 'Gemini 3.5 Flash / OpenRouter Qwen Coder',
-        provider: 'gemini',
-        modelId: 'gemini-3.5-flash',
-        systemPrompt: 'Tu es un tech lead senior. Rédige le code TypeScript/JavaScript complet, blindé, propre, commenté, accompagné de ses tests unitaires complets.',
-      },
-    ],
-  },
   {
     id: 'content-creator',
     name: 'Studio Omni-Canal (Blog + LinkedIn + X)',
