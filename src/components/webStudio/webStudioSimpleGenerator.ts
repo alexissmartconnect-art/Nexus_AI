@@ -10,7 +10,8 @@ import {
   webModelChain,
   type SiteCategory,
 } from '../../lib/webStudioFree';
-import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, isLocalBusinessRequest, normalizeLocalPlan, parsePlanJson } from './localProSite';
+import { EN_FIELDS, EN_SYSTEM_PROMPT } from './localProLotB';
+import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, type SiteFeatures, isLocalBusinessRequest, normalizeLocalPlan, parsePlanJson } from './localProSite';
 
 /** Réponse d'un appel modèle : texte + modèle et fournisseur RÉELS (jamais le modèle demandé). */
 export interface SimpleChatResult {
@@ -103,7 +104,10 @@ export async function generateSiteFromPrompt(opts: {
   selectedModel?: string;
   signal?: AbortSignal;
   onStatus?: (message: string) => void;
+  /** Options du lot B (cases à cocher du studio). */
+  features?: SiteFeatures;
 }): Promise<GeneratedSite> {
+  const features = opts.features ?? {};
   const prompt = opts.prompt.trim();
   const category = autoSiteCategory(prompt);
 
@@ -114,14 +118,33 @@ export async function generateSiteFromPrompt(opts: {
         webModelChain(opts.selectedModel),
         async (model) => {
           opts.onStatus?.('Étape 1/2 : plan du site (contenu, services, tarifs, FAQ)…');
-          const res = await opts.chat({ model, system: LOCAL_PLAN_SYSTEM_PROMPT, user: prompt, signal: opts.signal });
+          const system = features.blog ? `${LOCAL_PLAN_SYSTEM_PROMPT}\nAjoute aussi la clé "blog": [{"title":"","excerpt":"1 phrase","body":["3 à 5 paragraphes concrets et utiles"]}] (exactement 3 articles de conseils liés au métier et à la ville).` : LOCAL_PLAN_SYSTEM_PROMPT;
+          const res = await opts.chat({ model, system, user: prompt, signal: opts.signal });
           return { res, plan: normalizeLocalPlan(parsePlanJson(res.text)) };
         },
         opts.signal,
       );
+      let en: Record<string, unknown> | undefined;
+      if (features.multilingual) {
+        // Un seul appel supplémentaire, même cascade (gratuit d'abord). Échec → site livré en français seulement.
+        try {
+          opts.onStatus?.('Traduction anglaise (/en/)…');
+          const src = Object.fromEntries(EN_FIELDS.map((k) => [k, result.plan[k]]));
+          const { result: tr } = await runWithModelChain(webModelChain(opts.selectedModel), async (model) => {
+            const r = await opts.chat({ model, system: EN_SYSTEM_PROMPT, user: JSON.stringify(src), signal: opts.signal });
+            const m = r.text.match(/\{[\s\S]*\}/);
+            if (!m) throw new Error('Traduction illisible.');
+            return JSON.parse(m[0]) as Record<string, unknown>;
+          }, opts.signal);
+          en = Object.fromEntries(EN_FIELDS.filter((k) => tr[k] !== undefined).map((k) => [k, tr[k]]));
+        } catch (err) {
+          if (opts.signal?.aborted) throw err;
+          opts.onStatus?.('Traduction indisponible : site livré en français.');
+        }
+      }
       opts.onStatus?.('Étape 2/2 : construction des pages, du SEO et du formulaire…');
       return {
-        files: buildLocalProSite(result.plan),
+        files: buildLocalProSite(result.plan, features, en),
         name: result.plan.businessName,
         summary: `Site « ${result.plan.businessName} » prêt : accueil complet (services, méthode, tarifs, avis, FAQ, contact), 3 pages légales, formulaire PHP, schema.org et thème clair/sombre. Pense à remplacer les coordonnées fictives.`,
         model: result.res.model,

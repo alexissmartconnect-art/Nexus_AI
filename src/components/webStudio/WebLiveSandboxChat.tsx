@@ -20,6 +20,7 @@ import { isStarterProject } from './webStarter';
 import { WebCloneInspectionResult } from '../../types/webClone';
 import { generateCompleteProjectFiles } from '../../lib/webCloneGenerator';
 import { generateSiteFromPrompt, makeWebChat } from './webStudioSimpleGenerator';
+import type { SiteFeatures } from './localProLotB';
 import {
   AUTO_MODEL,
   WebStudioAiError,
@@ -76,6 +77,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [activeRoleMode, setActiveRoleMode] = useState<RoleMode>('moa_full');
 
   const [heroInput, setHeroInput] = useState('');
+  const [features, setFeatures] = useState<SiteFeatures>({});
   const [createError, setCreateError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [status, setStatus] = useState('');
@@ -143,6 +145,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         selectedModel,
         signal: ac.signal,
         onStatus: setStatus,
+        features,
       });
       clearSiteAssets();
       onFilesChange(site.files);
@@ -520,6 +523,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
             onImportZip={() => setIsZipImportModalOpen(true)}
             advancedOpen={advancedOpen}
             onAdvancedToggle={setAdvancedOpen}
+            features={features}
+            onFeaturesChange={setFeatures}
           />
         )}
         {tab === 'edit' && renderEditBody()}
