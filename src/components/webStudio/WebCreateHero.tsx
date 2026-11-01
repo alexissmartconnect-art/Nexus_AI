@@ -2,6 +2,8 @@ import React from 'react';
 import { ChevronDown, Globe, Loader2, Sparkles, X } from 'lucide-react';
 import { detectIntent } from '../../lib/webStudioFree';
 import { TEMPLATE_PRESETS } from './webTemplatesData';
+import { WebSiteFeatures } from './WebSiteFeatures';
+import type { SiteFeatures } from './localProLotB';
 import { WebAdvancedOptions, type RoleMode } from './WebAdvancedOptions';
 import type { UsedModel } from './WebModelBadge';
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from './webStudioUi';
@@ -23,6 +25,8 @@ interface Props {
   onImportZip: () => void;
   advancedOpen: boolean;
   onAdvancedToggle: (open: boolean) => void;
+  features?: SiteFeatures;
+  onFeaturesChange?: (f: SiteFeatures) => void;
 }
 
 const IDEAS = [
@@ -106,6 +110,7 @@ export const WebCreateHero: React.FC<Props> = (p) => {
             <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
           </summary>
           <div className="mt-4 space-y-4">
+            {p.onFeaturesChange && <WebSiteFeatures value={p.features ?? {}} onChange={p.onFeaturesChange} disabled={p.busy} />}
             <WebAdvancedOptions model={p.model} onModelChange={p.onModelChange} role={p.role} onRoleChange={p.onRoleChange} idPrefix="hero" />
             <div>
               <div className="mb-1.5 text-xs font-semibold text-zinc-300">Partir d’un modèle</div>

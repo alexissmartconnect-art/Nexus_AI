@@ -11,6 +11,8 @@
  */
 import type { WebProjectFile } from './webStudioTypes';
 
+import { EN_CHROME, LOT_B_CSS, LOT_B_JS, blogSection, bookingSection, fabs, normalizeBlog, parsePrice, quoteSection, rssFeed, safeAnalyticsSnippet, safeBookingUrl, serviceWorker, type BlogArticle, type SiteFeatures } from './localProLotB';
+export type { SiteFeatures } from './localProLotB';
 export interface LocalProService { title: string; description: string; icon?: string; price?: string }
 export interface LocalProPlan {
   businessName: string;
@@ -46,6 +48,8 @@ export interface LocalProPlan {
   host: string;
   /** Direction artistique (choisie par le modèle, complétée de façon déterministe). */
   design?: Partial<LocalProDesign>;
+  /** Articles bruts proposés par le modèle (option Blog du lot B). */
+  blog?: unknown;
 }
 
 const ICONS: Record<string, string> = {
@@ -222,6 +226,7 @@ export function normalizeLocalPlan(raw: any): LocalProPlan {
     legalForm: str(r.legalForm, d.legalForm, 60),
     siret: str(r.siret, d.siret, 20),
     host: d.host,
+    blog: Array.isArray(r.blog) ? r.blog.slice(0, 3) : undefined,
     design: resolveDesign(r.design, `${str(r.businessName, d.businessName, 60)}|${str(r.activity, d.activity, 80)}|${city}`),
   };
 }
@@ -864,22 +869,95 @@ http_response_code($sent ? 200 : 500);
 echo json_encode(['ok' => (bool) $sent]);
 `;
 
-/** Construit tous les fichiers du site à partir d'un plan (déterministe, sans IA). */
-export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPlan): WebProjectFile[] {
+/** Déplace une page dans un sous-dossier : les liens relatifs remontent d'un niveau. */
+export function relocate(html: string, prefix = '../'): string {
+  return html.replace(/(href|src)="(?!https?:|#|mailto:|tel:|data:|\/|\.\.\/)([^"]*)"/g, (_m, a, u) => `${a}="${prefix}${u}"`);
+}
+
+function blogPage(p: LocalProPlan, a: BlogArticle): string {
+  const path = `blog/${a.slug}.html`;
+  const ld = JSON.stringify({ '@context': 'https://schema.org', '@type': 'BlogPosting', headline: a.title, datePublished: a.date, author: { '@type': 'Organization', name: p.businessName }, mainEntityOfPage: `${p.siteUrl}/${path}` }).replace(/</g, '\\u003c');
+  return `${head(p, `${a.title} — ${p.businessName}`, a.excerpt.slice(0, 158), path, `<script type="application/ld+json">${ld}</script>\n`)}
+${bodyOpen(p)}
+${header(p, false)}
+<main id="main"><article class="article">
+  <p class="kicker mono"><a href="index.html">Accueil</a> / <a href="index.html#actualites">Actualités</a></p>
+  <h1>${esc(a.title)}</h1><p class="muted"><time datetime="${a.date}">${a.date.split('-').reverse().join('/')}</time></p>
+  ${a.body.map((x) => `<p>${esc(x)}</p>`).join('\n  ')}
+  <p><a class="btn btn-primary" href="index.html#contact">Demander un devis gratuit</a></p>
+</article></main>
+${footer(p)}`;
+}
+
+/** Applique les options du lot B à une page déjà rendue. */
+function withFeatures(html: string, p: LocalProPlan, f: SiteFeatures, ctx: { lang: 'fr' | 'en'; frPath: string; swPath?: string }): string {
+  const analytics = safeAnalyticsSnippet(f.analyticsSnippet);
+  if (analytics) html = html.replace('</head>', `${analytics}\n</head>`);
+  if (f.pwa && ctx.swPath) html = html.replace(/<html lang="(\w+)"/, `<html lang="$1" data-sw="${ctx.swPath}"`);
+  if (f.multilingual && ctx.frPath === 'index.html') {
+    const alt = `<link rel="alternate" hreflang="fr" href="${esc(p.siteUrl)}/">\n<link rel="alternate" hreflang="en" href="${esc(p.siteUrl)}/en/">\n<link rel="alternate" hreflang="x-default" href="${esc(p.siteUrl)}/">\n`;
+    html = html.replace('</head>', `${alt}</head>`);
+    const sw = ctx.lang === 'fr' ? '<a class="lang-switch" href="en/" hreflang="en" lang="en" aria-label="English version">EN</a>' : '<a class="lang-switch" href="index.html" hreflang="fr" lang="fr" aria-label="Version française">FR</a>';
+    html = html.replace('<button class="icon-btn" id="theme-toggle"', `${sw}\n      <button class="icon-btn" id="theme-toggle"`);
+  }
+  if (f.whatsapp) html = html.replace('<script src="script.js" defer></script>', `${fabs(p, telHref(p.phone))}\n<script src="script.js" defer></script>`);
+  return html;
+}
+
+function homeFeatures(html: string, p: LocalProPlan, f: SiteFeatures, posts: BlogArticle[]): string {
+  const blocks: string[] = [];
+  const booking = safeBookingUrl(f.bookingUrl);
+  if (booking) blocks.push(bookingSection(booking));
+  if (f.quote) blocks.push(quoteSection(p));
+  if (f.blog) blocks.push(blogSection(posts));
+  if (blocks.filter(Boolean).length) html = html.replace('  <section id="contact"', `${blocks.filter(Boolean).join('\n\n')}\n\n  <section id="contact"`);
+  if (f.serviceFilters) {
+    const cat = (i: number) => (parsePrice(p.services[i]?.price) === null ? 'devis' : 'fixe');
+    let k = 0;
+    html = html.replace(/(<section id="services"[\s\S]*?<\/section>)/, (sec) => {
+      sec = sec.replace(/<(article class="card reveal(?: bento-main)?"|li class="reveal")>/g, (m, t) => (k < p.services.length ? `<${t} data-cat="${cat(k++)}">` : m));
+      const bar = '<div class="filters" role="group" aria-label="Filtrer les services"><button type="button" data-filter="all" aria-pressed="true">Tous</button><button type="button" data-filter="fixe" aria-pressed="false">Prix annoncé</button><button type="button" data-filter="devis" aria-pressed="false">Sur devis</button></div>';
+      return sec.replace(/(<\/h2><\/div>)/, `$1${bar}`);
+    });
+  }
+  return html;
+}
+
+/** Construit tous les fichiers du site à partir d'un plan (déterministe, sans IA). `en` = traduction anglaise (option multilingue). */
+export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPlan, features: SiteFeatures = {}, en?: Partial<LocalProPlan>): WebProjectFile[] {
   const p = normalizeLocalPlan(planInput);
+  const f = features;
+  const posts = f.blog ? normalizeBlog(p.blog, p) : [];
   const pages = ['index.html', 'mentions-legales.html', 'cgu.html', 'confidentialite.html'];
+  const multi = !!(f.multilingual && en);
+  const sw = (depth: string) => (f.pwa ? `${depth}sw.js` : undefined);
   const files: Record<string, string> = {
-    'index.html': indexHtml(p),
-    ...legalPages(p),
-    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS,
+    'index.html': withFeatures(homeFeatures(indexHtml(p), p, f, posts), p, f, { lang: 'fr', frPath: 'index.html', swPath: sw('') }),
+    ...Object.fromEntries(Object.entries(legalPages(p)).map(([k, v]) => [k, withFeatures(v, p, f, { lang: 'fr', frPath: k, swPath: sw('') })])),
+    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS + (Object.values(f).some(Boolean) ? LOT_B_CSS : ''),
     'site.webmanifest': JSON.stringify({ name: p.businessName, short_name: p.businessName.slice(0, 12), description: p.heroSubtitle, lang: 'fr', start_url: './', display: 'standalone', background_color: D(p).theme === 'dark' ? '#0b0b0f' : '#fbfaf7', theme_color: p.accent, icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' }] }, null, 2),
     'llms.txt': llmsTxt(p),
-    'script.js': JS,
+    'script.js': JS + (f.quote || f.serviceFilters || f.pwa || safeBookingUrl(f.bookingUrl) ? LOT_B_JS : ''),
     'contact.php': PHP(p.email),
     'favicon.svg': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${p.accent}"/><text x="50%" y="56%" text-anchor="middle" dominant-baseline="middle" font-family="Arial,sans-serif" font-weight="800" font-size="36" fill="#fff">${esc(p.businessName.charAt(0))}</text></svg>`,
     'robots.txt': `User-agent: *\nAllow: /\nSitemap: ${p.siteUrl}/sitemap.xml\n`,
-    'sitemap.xml': `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.map((pg) => `  <url><loc>${esc(p.siteUrl)}/${pg === 'index.html' ? '' : pg}</loc></url>`).join('\n')}\n</urlset>\n`,
   };
+  for (const a of posts) {
+    const path = `blog/${a.slug}.html`;
+    files[path] = relocate(withFeatures(blogPage(p, a), p, f, { lang: 'fr', frPath: path, swPath: sw('') }));
+    pages.push(path);
+  }
+  if (posts.length) files['rss.xml'] = rssFeed(p, posts);
+  if (multi) {
+    const pe = normalizeLocalPlan({ ...planInput, ...en, design: p.design, accent: p.accent, businessName: p.businessName, phone: p.phone, email: p.email, siteUrl: p.siteUrl });
+    let html = withFeatures(homeFeatures(indexHtml(pe), pe, { ...f, blog: false }, []), pe, f, { lang: 'en', frPath: 'index.html', swPath: sw('') });
+    for (const [a, b] of EN_CHROME) html = html.split(a).join(b);
+    html = html.replace('<html lang="fr"', '<html lang="en"').replace('og:locale" content="fr_FR"', 'og:locale" content="en_GB"').replace(`<link rel="canonical" href="${esc(p.siteUrl)}/">`, `<link rel="canonical" href="${esc(p.siteUrl)}/en/">`).replace(`og:url" content="${esc(p.siteUrl)}/"`, `og:url" content="${esc(p.siteUrl)}/en/"`);
+    files['en/index.html'] = relocate(html);
+    pages.push('en/');
+  }
+  if (f.pwa) files['sw.js'] = serviceWorker(pages.filter((x) => x.endsWith('.html')), String(hashString(JSON.stringify(p))));
+  files['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${pages.map((pg) => `  <url><loc>${esc(p.siteUrl)}/${pg === 'index.html' ? '' : pg}</loc>${multi && (pg === 'index.html' || pg === 'en/') ? `<xhtml:link rel="alternate" hreflang="fr" href="${esc(p.siteUrl)}/"/><xhtml:link rel="alternate" hreflang="en" href="${esc(p.siteUrl)}/en/"/>` : ''}</url>`).join('\n')}\n</urlset>\n`;
   return Object.entries(files).map(([path, content]) => ({ path, content, size: new Blob([content]).size, isModified: true }));
 }
 
