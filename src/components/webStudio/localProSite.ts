@@ -364,7 +364,7 @@ function sectionHtml(p: LocalProPlan): Record<string, string> {
     avis: `  <section id="avis" class="section" aria-labelledby="avis-title">
     <div class="container">
       <div class="section-head reveal"><p class="kicker mono">Avis clients</p><h2 id="avis-title">Ils nous font <em>confiance.</em></h2></div>
-      <div class="testimonials">${p.testimonials.map((t) => `<figure class="quote reveal"><div class="stars" aria-label="${t.rating || 5} sur 5">${'★'.repeat(t.rating || 5)}</div><blockquote>« ${esc(t.quote)} »</blockquote><figcaption><strong>${esc(t.name)}</strong><span>${esc(t.role)}</span></figcaption></figure>`).join('')}</div>
+      <div class="testimonials" tabindex="0" aria-label="Avis clients, faites défiler">${p.testimonials.map((t) => `<figure class="quote reveal"><div class="stars" aria-label="${t.rating || 5} sur 5">${'★'.repeat(t.rating || 5)}</div><blockquote>« ${esc(t.quote)} »</blockquote><figcaption><strong>${esc(t.name)}</strong><span>${esc(t.role)}</span></figcaption></figure>`).join('')}</div>
     </div>
   </section>`,
     faq: `  <section id="faq" class="section" aria-labelledby="faq-title">
@@ -423,12 +423,72 @@ function servicesHtml(p: LocalProPlan, fallback: string): string {
   return fallback.replace(/<div class="cards">[\s\S]*<\/div>\n    <\/div>\n  <\/section>$/, `${inner}\n    </div>\n  </section>`);
 }
 
+
+// ---------------------------------------------------------------------------
+// Lot A : vraies images (Unsplash sans clé, repli picsum), galerie, carte, carrousel
+// ---------------------------------------------------------------------------
+const PHOTO_SETS: { re: RegExp; ids: string[] }[] = [
+  { re: /avocat|notaire|juridi|droit|cabinet|comptab|courtier|conseil/i, ids: ['1589829545856-d10d557cf95f', '1505664194779-8beaceb93744', '1497366216548-37526070297c', '1600880292203-757bb62b4baf', '1519389950473-47ba0277781c', '1517245386807-bb43f82c33c4', '1503387762-592deb58ef4e'] },
+  { re: /fleur|jardin|paysag|botan|plante/i, ids: ['1490750967868-88aa4486c946', '1416879595882-3373a0480b5b', '1487754180451-c456f719a1fc', '1556911220-bff31c812dba', '1527515637462-cff94eecc1ac', '1600880292203-757bb62b4baf', '1497366216548-37526070297c'] },
+  { re: /garage|auto|mécan|mecan|carross|pneu|moto|taxi/i, ids: ['1486262715619-67b85e0b08d3', '1487754180451-c456f719a1fc', '1504148455328-c376907d081c', '1581092160562-40aa08e78837', '1600880292203-757bb62b4baf', '1503387762-592deb58ef4e', '1621905251189-08b45d6a269e'] },
+  { re: /plomb|électric|electric|chauff|climat|maçon|macon|menuis|couvreur|peintre|bâti|bati|rénov|renov|serrur|nettoyage|ménage|menage/i, ids: ['1621905251189-08b45d6a269e', '1504148455328-c376907d081c', '1503387762-592deb58ef4e', '1581578731548-c64695cc6952', '1581092160562-40aa08e78837', '1486262715619-67b85e0b08d3', '1600880292203-757bb62b4baf'] },
+  { re: /coiff|esthét|esthet|beauté|beaute|institut|spa|ongl|barbier/i, ids: ['1560066984-138dadb4c035', '1527515637462-cff94eecc1ac', '1490750967868-88aa4486c946', '1600880292203-757bb62b4baf', '1556911220-bff31c812dba', '1497366216548-37526070297c', '1519389950473-47ba0277781c'] },
+  { re: /restau|traiteur|boulang|cuisin|café|cafe|pâtiss|patiss|bar\b/i, ids: ['1556911220-bff31c812dba', '1600880292203-757bb62b4baf', '1490750967868-88aa4486c946', '1527515637462-cff94eecc1ac', '1497366216548-37526070297c', '1519389950473-47ba0277781c', '1560066984-138dadb4c035'] },
+  { re: /informati|ordinat|web|réseau|reseau|tech|numérique|numerique|data/i, ids: ['1517245386807-bb43f82c33c4', '1519389950473-47ba0277781c', '1581092160562-40aa08e78837', '1497366216548-37526070297c', '1600880292203-757bb62b4baf', '1504148455328-c376907d081c', '1503387762-592deb58ef4e'] },
+];
+export interface SitePhoto { src: string; srcset: string; alt: string; width: number; height: number }
+const unsplash = (id: string, w: number, h: number) => `https://images.unsplash.com/photo-${id}?w=${w}&h=${h}&fit=crop&fm=webp&q=70&auto=format`;
+const picsum = (seed: string, w: number, h: number) => `https://picsum.photos/seed/${encodeURIComponent(seed)}/${w}/${h}.webp`;
+/** Choisit des photos libres de droits (sans clé API) selon les mots-clés du métier ; repli picsum déterministe. */
+export function pickPhotos(p: Pick<LocalProPlan, 'activity' | 'tagline' | 'businessName' | 'schemaType'>, count: number, w = 1200, h = 800): SitePhoto[] {
+  const text = `${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`;
+  const set = PHOTO_SETS.find((x) => x.re.test(text));
+  const seed = p.businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'site';
+  return Array.from({ length: count }, (_, i) => {
+    const id = set ? set.ids[i % set.ids.length] : null;
+    const u = (ww: number) => (id ? unsplash(id, ww, Math.round((ww * h) / w)) : picsum(`${seed}-${i}`, ww, Math.round((ww * h) / w)));
+    return { src: u(w), srcset: [480, 800, w].filter((x, k, a) => a.indexOf(x) === k).map((ww) => `${u(ww)} ${ww}w`).join(', '), alt: `${p.activity || p.businessName} — photo ${i + 1}`, width: w, height: h };
+  });
+}
+const imgTag = (ph: SitePhoto, sizes: string, eager = false, cls = '') =>
+  `<img${cls ? ` class="${cls}"` : ''} src="${esc(ph.src)}" srcset="${esc(ph.srcset)}" sizes="${sizes}" width="${ph.width}" height="${ph.height}" alt="${esc(ph.alt)}" ${eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+
+function galleryHtml(p: LocalProPlan, photos: SitePhoto[]): string {
+  return `  <section id="galerie" class="section" aria-labelledby="galerie-title">
+    <div class="container">
+      <div class="section-head reveal"><p class="kicker mono">Galerie</p><h2 id="galerie-title">Nos réalisations <em>en images.</em></h2></div>
+      <ul class="gallery">${photos.map((ph, i) => `<li class="reveal"><button type="button" class="gallery-item" data-index="${i}" aria-label="Agrandir la photo ${i + 1}">${imgTag(ph, '(max-width:760px) 50vw, 33vw')}</button></li>`).join('')}</ul>
+    </div>
+    <dialog class="lightbox" id="lightbox" aria-label="Visionneuse de photos">
+      <button type="button" class="lb-close icon-btn" aria-label="Fermer">✕</button>
+      <button type="button" class="lb-prev icon-btn" aria-label="Photo précédente">‹</button>
+      <img class="lb-img" alt="" width="1200" height="800">
+      <button type="button" class="lb-next icon-btn" aria-label="Photo suivante">›</button>
+      <p class="lb-count mono" aria-live="polite"></p>
+    </dialog>
+  </section>`;
+}
+function mapHtml(p: LocalProPlan): string {
+  const q = `${p.street}, ${p.postalCode} ${p.city}`;
+  return `<div class="map-box reveal" id="map-box" data-q="${esc(q)}"><p class="muted">La carte OpenStreetMap n’est chargée que si vous la demandez.</p><button type="button" class="btn btn-ghost" id="map-load">Afficher la carte</button> <a class="muted" href="https://www.openstreetmap.org/search?query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Ouvrir dans OpenStreetMap</a></div>`;
+}
+function addLotA(p: LocalProPlan, html: string): string {
+  const photos = pickPhotos(p, 7 + p.services.length);
+  const hero = `<figure class="container hero-photo reveal">${imgTag(photos[0], '(max-width:1220px) 100vw, 1180px', true)}</figure>\n    `;
+  html = html.replace(/<div class="container( stats|"><div class="stats)/, (m) => hero + m);
+  let k = 0;
+  html = html.replace(/<article class="card reveal( bento-main)?">/g, (m) => `${m}${imgTag(photos[7 + (k++ % p.services.length)], '(max-width:760px) 100vw, 380px', false, 'card-photo')}`);
+  html = html.replace(/(<ol class="svc-list">)/, `<figure class="svc-photo reveal">${imgTag(photos[7], '(max-width:1220px) 100vw, 1180px')}</figure>$1`);
+  const gal = galleryHtml(p, photos.slice(1, 7));
+  return html.replace(/(<section id="services"[\s\S]*?<\/section>)/, `$1\n\n${gal}`);
+}
+
 function orderedSections(p: LocalProPlan): string {
   const all = sectionHtml(p);
   all.hero = heroHtml(p, all.hero);
   all.services = servicesHtml(p, all.services);
   const order = SECTION_ORDERS[D(p).order];
-  return [all.hero, ...order.map((k, i) => (i % 2 === 1 ? all[k].replace('class="section"', 'class="section alt"') : all[k]))].join('\n\n');
+  return addLotA(p, [all.hero, ...order.map((k, i) => (i % 2 === 1 ? all[k].replace('class="section"', 'class="section alt"') : all[k]))].join('\n\n'));
 }
 
 function indexHtml(p: LocalProPlan): string {
@@ -446,6 +506,7 @@ ${orderedSections(p)}
         <p class="kicker mono">Contact</p><h2 id="contact-title">Parlons de <em>votre besoin.</em></h2>
         <p class="lead">Réponse sous 24 h ouvrées. Pour une urgence, appelez directement.</p>
         <ul class="contact-list"><li>${icon('phone', 0)}<a href="${telHref(p.phone)}">${esc(p.phone)}</a></li><li>${icon('spark', 0)}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a></li><li>${icon('home', 0)}<span>${esc(p.street)}, ${esc(p.postalCode)} ${esc(p.city)}</span></li><li>${icon('clock', 0)}<span>${p.hours.map((h) => `${esc(h.days)} : ${esc(h.hours)}`).join(' · ')}</span></li></ul>
+        ${mapHtml(p)}
       </div>
       <form class="form" id="contact-form" action="contact.php" method="post" novalidate data-mailto="${esc(p.email)}">
         <div class="field"><label for="f-name">Nom</label><input id="f-name" name="name" autocomplete="name" required></div>
@@ -453,6 +514,7 @@ ${orderedSections(p)}
         <div class="field"><label for="f-phone">Téléphone <span class="muted">(facultatif)</span></label><input id="f-phone" name="phone" type="tel" autocomplete="tel"></div>
         <div class="field"><label for="f-msg">Votre demande</label><textarea id="f-msg" name="message" rows="5" required></textarea></div>
         <div class="hp" aria-hidden="true"><label for="f-website">Site web</label><input id="f-website" name="website" tabindex="-1" autocomplete="off"></div>
+        <input type="hidden" name="ts" id="f-ts" value="">
         <label class="consent"><input type="checkbox" name="consent" required> J’accepte que mes données soient utilisées pour répondre à ma demande (<a href="confidentialite.html">confidentialité</a>).</label>
         <button class="btn btn-primary" type="submit">Envoyer ma demande</button>
         <p class="form-status" role="status" aria-live="polite"></p>
@@ -630,6 +692,35 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:#ff5d5d}
 .steps,.footer-grid{grid-template-columns:1fr}.footer-bottom{flex-direction:column;gap:.6rem}}
 `;
 
+
+const LOT_A_CSS = `
+/* Lot A — photos, galerie, visionneuse, carrousel d'avis, carte, apparition au défilement */
+.hero-photo{margin-top:clamp(2rem,5vw,3.5rem);margin-bottom:0;padding:0}
+.hero-photo img{width:100%;height:auto;aspect-ratio:3/2;max-height:520px;object-fit:cover;border-radius:var(--radius);box-shadow:var(--shadow)}
+.card-photo{width:calc(100% + 3.6rem);max-width:none;margin:-1.8rem -1.8rem 1.2rem;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:var(--radius) var(--radius) 0 0}
+.card{overflow:hidden}
+.svc-photo{margin:0 0 2rem}.svc-photo img{width:100%;height:auto;aspect-ratio:3/1;object-fit:cover;border-radius:var(--radius)}
+.gallery{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem}
+.gallery-item{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;border-radius:var(--radius-sm);overflow:hidden}
+.gallery-item img{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;transition:transform .5s var(--ease)}
+.gallery-item:hover img,.gallery-item:focus-visible img{transform:scale(1.05)}
+.lightbox{border:0;padding:0;background:transparent;max-width:min(1100px,94vw);max-height:92vh;overflow:visible}
+.lightbox::backdrop{background:rgba(0,0,0,.85);backdrop-filter:blur(4px)}
+.lb-img{width:100%;height:auto;max-height:82vh;object-fit:contain;border-radius:var(--radius-sm)}
+.lb-close,.lb-prev,.lb-next{position:absolute;z-index:2;background:rgba(0,0,0,.55);color:#fff;border-color:rgba(255,255,255,.25)}
+.lb-close{top:-.6rem;right:-.6rem}.lb-prev{left:.6rem;top:50%;transform:translateY(-50%)}.lb-next{right:.6rem;top:50%;transform:translateY(-50%)}
+.lb-count{text-align:center;color:#fff;margin:.6rem 0 0}
+.testimonials{display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 1rem;padding-bottom:1rem;overscroll-behavior-x:contain;scrollbar-width:thin}
+.testimonials>.quote{flex:0 0 min(360px,85%);scroll-snap-align:start}
+.map-box{margin-top:2rem;padding:1.2rem;border:1px dashed var(--line);border-radius:var(--radius-sm);display:flex;flex-wrap:wrap;gap:.8rem;align-items:center}
+.map-box p{flex-basis:100%;margin:0}
+.map-box iframe{width:100%;height:320px;border:0;border-radius:var(--radius-sm)}
+@media (max-width:760px){.gallery{grid-template-columns:repeat(2,1fr)}}
+@keyframes lp-reveal{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+@supports (animation-timeline: view()){@media (prefers-reduced-motion:no-preference){.reveal,.reveal.in{opacity:1;transform:none;transition:none;animation:lp-reveal linear both;animation-timeline:view();animation-range:entry 0% cover 28%}}}
+@media (prefers-reduced-motion:reduce){.reveal,.reveal.in{opacity:1!important;transform:none!important;animation:none!important}.gallery-item img{transition:none}}
+`;
+
 const JS = `// Thème, menu mobile, en-tête, animations d'apparition et formulaire (JavaScript pur, sans dépendance)
 (function () {
   var root = document.documentElement;
@@ -657,15 +748,56 @@ const JS = `// Thème, menu mobile, en-tête, animations d'apparition et formula
   window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
 
   var items = document.querySelectorAll('.reveal');
-  if ('IntersectionObserver' in window) {
+  var cssScroll = window.CSS && CSS.supports && CSS.supports('animation-timeline: view()');
+  if (cssScroll) items.forEach(function (el) { el.classList.add('in'); });
+  else if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
     }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
     items.forEach(function (el) { io.observe(el); });
   } else items.forEach(function (el) { el.classList.add('in'); });
 
+  // Galerie + visionneuse (<dialog> natif, clavier : flèches, Échap)
+  var lb = document.getElementById('lightbox');
+  var shots = Array.prototype.slice.call(document.querySelectorAll('.gallery-item img'));
+  if (lb && lb.showModal && shots.length) {
+    var cur = 0, lbImg = lb.querySelector('.lb-img'), lbCount = lb.querySelector('.lb-count'), opener = null;
+    var show = function (i) {
+      cur = (i + shots.length) % shots.length;
+      var s = shots[cur];
+      lbImg.src = s.currentSrc || s.src; lbImg.alt = s.alt;
+      lbCount.textContent = (cur + 1) + ' / ' + shots.length;
+    };
+    document.querySelectorAll('.gallery-item').forEach(function (b) {
+      b.addEventListener('click', function () { opener = b; show(Number(b.dataset.index)); lb.showModal(); });
+    });
+    lb.querySelector('.lb-prev').addEventListener('click', function () { show(cur - 1); });
+    lb.querySelector('.lb-next').addEventListener('click', function () { show(cur + 1); });
+    lb.querySelector('.lb-close').addEventListener('click', function () { lb.close(); });
+    lb.addEventListener('click', function (e) { if (e.target === lb) lb.close(); });
+    lb.addEventListener('keydown', function (e) { if (e.key === 'ArrowLeft') show(cur - 1); else if (e.key === 'ArrowRight') show(cur + 1); });
+    lb.addEventListener('close', function () { if (opener) opener.focus(); });
+  }
+
+  // Carte OpenStreetMap chargée uniquement au clic (aucun traceur avant)
+  var mapBtn = document.getElementById('map-load');
+  if (mapBtn) mapBtn.addEventListener('click', function () {
+    var box = document.getElementById('map-box'), q = box.dataset.q;
+    mapBtn.disabled = true; mapBtn.textContent = 'Chargement…';
+    fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j || !j[0]) throw 0;
+        var lat = +j[0].lat, lon = +j[0].lon, d = 0.006;
+        box.innerHTML = '<iframe title="Plan d’accès" loading="lazy" width="600" height="320" src="https://www.openstreetmap.org/export/embed.html?bbox=' + (lon - d) + ',' + (lat - d) + ',' + (lon + d) + ',' + (lat + d) + '&layer=mapnik&marker=' + lat + ',' + lon + '"></iframe>';
+      })
+      .catch(function () { window.open('https://www.openstreetmap.org/search?query=' + encodeURIComponent(q), '_blank', 'noopener'); mapBtn.disabled = false; mapBtn.textContent = 'Afficher la carte'; });
+  });
+
   var form = document.getElementById('contact-form');
   if (!form) return;
+  var ts = document.getElementById('f-ts');
+  if (ts) ts.value = String(Math.floor(Date.now() / 1000));
   var status = form.querySelector('.form-status');
   var say = function (msg, ok) { status.textContent = msg; status.className = 'form-status ' + (ok ? 'ok' : 'err'); };
   form.addEventListener('submit', function (e) {
@@ -693,10 +825,13 @@ const JS = `// Thème, menu mobile, en-tête, animations d'apparition et formula
 `;
 
 const PHP = (email: string) => `<?php
-// Formulaire de contact (hébergement PHP type Hostinger). Envoi via mail() ; anti-spam : champ piège + limite de longueur.
+// Formulaire de contact (hébergement PHP type Hostinger). Envoi via mail() ; anti-spam : champ piège + délai minimal + limite de longueur.
 header('Content-Type: application/json; charset=utf-8');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); echo json_encode(['ok' => false]); exit; }
 if (!empty($_POST['website'])) { echo json_encode(['ok' => true]); exit; }
+// Délai minimal : un humain met plus de 3 s à remplir le formulaire (les robots non).
+$ts = (int) ($_POST['ts'] ?? 0);
+if ($ts <= 0 || time() - $ts < 3) { echo json_encode(['ok' => true]); exit; }
 $name = trim(strip_tags($_POST['name'] ?? ''));
 $email = filter_var(trim($_POST['email'] ?? ''), FILTER_VALIDATE_EMAIL);
 $phone = trim(strip_tags($_POST['phone'] ?? ''));
@@ -718,7 +853,7 @@ export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPla
   const files: Record<string, string> = {
     'index.html': indexHtml(p),
     ...legalPages(p),
-    'style.css': CSS(p.accent) + identityCss(p),
+    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS,
     'site.webmanifest': JSON.stringify({ name: p.businessName, short_name: p.businessName.slice(0, 12), description: p.heroSubtitle, lang: 'fr', start_url: './', display: 'standalone', background_color: D(p).theme === 'dark' ? '#0b0b0f' : '#fbfaf7', theme_color: p.accent, icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' }] }, null, 2),
     'llms.txt': llmsTxt(p),
     'script.js': JS,
