@@ -13,6 +13,7 @@ import type { WebProjectFile } from './webStudioTypes';
 
 import { EN_CHROME, LOT_B_CSS, LOT_B_JS, blogSection, bookingSection, fabs, normalizeBlog, parsePrice, quoteSection, rssFeed, safeAnalyticsSnippet, safeBookingUrl, serviceWorker, type BlogArticle, type SiteFeatures } from './localProLotB';
 export type { SiteFeatures } from './localProLotB';
+import { activeEffects, astroFiles, bodyClasses, effectSections, heroLayers, lotCCss, lotCJs, lottieJson } from './localProLotC';
 export interface LocalProService { title: string; description: string; icon?: string; price?: string }
 export interface LocalProPlan {
   businessName: string;
@@ -910,6 +911,14 @@ function homeFeatures(html: string, p: LocalProPlan, f: SiteFeatures, posts: Blo
   if (booking) blocks.push(bookingSection(booking));
   if (f.quote) blocks.push(quoteSection(p));
   if (f.blog) blocks.push(blogSection(posts));
+  const fx = activeEffects(f.effects);
+  const fxSec = effectSections(p, fx);
+  if (fxSec) blocks.unshift(fxSec);
+  const layers = heroLayers(fx);
+  if (layers) html = html.replace('<div class="hero-glow" aria-hidden="true"></div>', `<div class="hero-glow" aria-hidden="true"></div>${layers}`);
+  const bc = bodyClasses(fx);
+  if (bc) html = html.replace(/<body class="/, `<body class="${bc} `);
+  if (lotCJs(fx)) html = html.replace('<script src="script.js" defer></script>', '<script src="script.js" defer></script>\n<script src="effects.js" defer></script>');
   if (blocks.filter(Boolean).length) html = html.replace('  <section id="contact"', `${blocks.filter(Boolean).join('\n\n')}\n\n  <section id="contact"`);
   if (f.serviceFilters) {
     const cat = (i: number) => (parsePrice(p.services[i]?.price) === null ? 'devis' : 'fixe');
@@ -934,7 +943,7 @@ export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPla
   const files: Record<string, string> = {
     'index.html': withFeatures(homeFeatures(indexHtml(p), p, f, posts), p, f, { lang: 'fr', frPath: 'index.html', swPath: sw('') }),
     ...Object.fromEntries(Object.entries(legalPages(p)).map(([k, v]) => [k, withFeatures(v, p, f, { lang: 'fr', frPath: k, swPath: sw('') })])),
-    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS + (Object.values(f).some(Boolean) ? LOT_B_CSS : ''),
+    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS + (Object.entries(f).some(([k, v]) => k !== 'effects' && !!v) ? LOT_B_CSS : '') + lotCCss(activeEffects(f.effects)),
     'site.webmanifest': JSON.stringify({ name: p.businessName, short_name: p.businessName.slice(0, 12), description: p.heroSubtitle, lang: 'fr', start_url: './', display: 'standalone', background_color: D(p).theme === 'dark' ? '#0b0b0f' : '#fbfaf7', theme_color: p.accent, icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' }] }, null, 2),
     'llms.txt': llmsTxt(p),
     'script.js': JS + (f.quote || f.serviceFilters || f.pwa || safeBookingUrl(f.bookingUrl) ? LOT_B_JS : ''),
@@ -956,8 +965,13 @@ export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPla
     files['en/index.html'] = relocate(html);
     pages.push('en/');
   }
+  const fx = activeEffects(f.effects);
+  const fxJs = lotCJs(fx);
+  if (fxJs) files['effects.js'] = fxJs;
+  if (fx.lottie) files['fx/anim.json'] = lottieJson(p.accent);
   if (f.pwa) files['sw.js'] = serviceWorker(pages.filter((x) => x.endsWith('.html')), String(hashString(JSON.stringify(p))));
   files['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${pages.map((pg) => `  <url><loc>${esc(p.siteUrl)}/${pg === 'index.html' ? '' : pg}</loc>${multi && (pg === 'index.html' || pg === 'en/') ? `<xhtml:link rel="alternate" hreflang="fr" href="${esc(p.siteUrl)}/"/><xhtml:link rel="alternate" hreflang="en" href="${esc(p.siteUrl)}/en/"/>` : ''}</url>`).join('\n')}\n</urlset>\n`;
+  if (fx.astroExport) Object.assign(files, astroFiles(files, p.businessName));
   return Object.entries(files).map(([path, content]) => ({ path, content, size: new Blob([content]).size, isModified: true }));
 }
 
