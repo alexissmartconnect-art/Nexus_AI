@@ -21,6 +21,8 @@ export interface SiteFeatures {
   analyticsSnippet?: string;
   /** Filtres de services (onglets accessibles). */
   serviceFilters?: boolean;
+  /** Lot C — effets avancés (tous désactivés par défaut). */
+  effects?: import('./localProLotC').SiteEffects;
 }
 
 export interface BlogArticle { slug: string; title: string; excerpt: string; body: string[]; date: string }
