@@ -19,11 +19,27 @@ describe('Service local pro : lot A (images, galerie, carte, anti-spam)', () => 
       }
     });
   }
-  it('photos choisies selon le métier, en webp, repli picsum', () => {
+  it('photos choisies selon le métier, en webp, sans doublon, repli neutre', () => {
     assert.match(pickPhotos({ ...DEFAULT_LOCAL_PLAN, activity: 'Fleuriste', businessName: 'Fleurs' }, 1)[0].src, /images\.unsplash\.com.*fm=webp/);
-    const fb = pickPhotos({ activity: 'Zzz', tagline: 'zzz', businessName: 'Zorg', schemaType: 'LocalBusiness' }, 2);
-    assert.match(fb[0].src, /picsum\.photos\/seed\/zorg-0/);
-    assert.notEqual(fb[0].src, fb[1].src);
+    const id = (s: string) => s.match(/photo-([\w-]+)\?/)![1];
+    const trades = ['Fleuriste', 'Garage automobile', 'Avocat', 'Plombier', 'Électricien', 'Maçon', 'Coiffeur', 'Boulangerie', 'Restaurant', 'Kinésithérapeute', 'Agence immobilière', 'Photographe', 'Dépannage informatique'];
+    const firsts = new Set<string>();
+    for (const activity of trades) {
+      const ph = pickPhotos({ activity, tagline: '', businessName: 'X', schemaType: 'LocalBusiness' }, 8);
+      assert.equal(new Set(ph.map((x) => id(x.src))).size, 8, `doublon pour ${activity}`);
+      firsts.add(id(ph[0].src));
+    }
+    assert.equal(firsts.size, trades.length, 'chaque métier a sa propre photo principale');
+    const fb = pickPhotos({ activity: 'Zzz', tagline: 'zzz', businessName: 'Zorg', schemaType: 'LocalBusiness' }, 9);
+    assert.match(fb[0].src, /images\.unsplash\.com/);
+    assert.match(fb[8].src, /picsum\.photos\/seed\/zorg-8/);
+  });
+  it('aucune photo répétée dans une page', () => {
+    for (const activity of ['Garage automobile', 'Fleuriste', 'Avocat']) {
+      const html = site({ activity }).get('index.html')!;
+      const srcs = [...html.matchAll(/<img[^>]* src="([^"]+)"/g)].map((m) => m[1]).filter((s) => /unsplash|picsum/.test(s));
+      assert.equal(new Set(srcs).size, srcs.length, activity);
+    }
   });
   it('galerie de 6 photos + visionneuse <dialog> accessible', () => {
     const doc = new JSDOM(site({}).get('index.html')!).window.document;
