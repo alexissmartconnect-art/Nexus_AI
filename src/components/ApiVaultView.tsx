@@ -48,10 +48,11 @@ import { PROVIDER_METADATA, syncLiveModelsCatalog, MASTER_MODELS_CATALOG } from 
 import {
   backupToGoogleDrive,
   restoreFromGoogleDrive,
+  DriveError,
   downloadLocalEncryptedVault,
   restoreLocalEncryptedVault,
 } from '../lib/googleDriveSync';
-import { signInWithGoogle } from '../lib/firebase';
+import { connectGoogleDrive, driveTokenSource, getGoogleDriveAccessToken } from '../lib/firebase';
 import { OFFICIAL_PROVIDERS } from './SettingsModal';
 import {
   countServerOnlyKeys,
@@ -139,9 +140,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
 
   // Google Drive & Encrypted Backup State
   const [showDriveModal, setShowDriveModal] = useState(false);
-  const [driveSubTab, setDriveSubTab] = useState<'drive' | 'local'>('drive');
   const [drivePassword, setDrivePassword] = useState('');
-  const [driveTokenInput, setDriveTokenInput] = useState('');
   const [isDriveBusy, setIsDriveBusy] = useState(false);
   const [driveModalMessage, setDriveModalMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const encFileInputRef = useRef<HTMLInputElement>(null);
@@ -402,20 +401,30 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     return full;
   };
 
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => !!getGoogleDriveAccessToken());
+
+  const driveErrorText = (err: any, fallback: string) => {
+    if (err instanceof DriveError && (err.kind === 'reconnect' || err.kind === 'scope')) setDriveConnected(false);
+    return err?.message || fallback;
+  };
+
+  const handleConnectDrive = async () => {
+    setDriveModalMessage(null);
+    try {
+      await connectGoogleDrive();
+      setDriveConnected(true);
+      setDriveModalMessage({ type: 'success', text: 'Google Drive connecté.' });
+    } catch (e: any) {
+      setDriveConnected(false);
+      setDriveModalMessage({ type: 'error', text: e?.message || 'Connexion Google Drive impossible.' });
+    }
+  };
+
   const handleBackupToGoogleDrive = async () => {
     if (!drivePassword.trim() || drivePassword.length < 6) {
       setDriveModalMessage({ type: 'error', text: 'Veuillez saisir un mot de passe de chiffrement d\'au moins 6 caractères.' });
       return;
     }
-    const token = driveTokenInput.trim() || (typeof window !== 'undefined' ? sessionStorage.getItem('google_drive_access_token') || '' : '');
-    if (!token) {
-      setDriveModalMessage({
-        type: 'error',
-        text: 'Jeton d\'accès Google requis. Connectez-vous avec votre compte Google ou renseignez un token OAuth Google Drive.',
-      });
-      return;
-    }
-
     setIsDriveBusy(true);
     setDriveModalMessage(null);
     try {
@@ -424,14 +433,12 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         setDriveModalMessage({ type: 'error', text: 'Sauvegarde annulée : récupérez d’abord vos clés (reconnexion rapide), pour ne pas enregistrer une archive incomplète.' });
         return;
       }
-      await backupToGoogleDrive(token, backupKeys, drivePassword.trim());
-      setDriveModalMessage({
-        type: 'success',
-        text: 'Coffre sauvegardé et chiffré sur Google Drive avec succès ! (Fichier: nexus_private_api_vault.enc)',
-      });
+      const res = await backupToGoogleDrive(driveTokenSource, backupKeys, drivePassword.trim());
+      setDriveConnected(true);
+      setDriveModalMessage({ type: 'success', text: `Sauvegardé sur Google Drive (${new Date(res.modifiedTime).toLocaleString('fr-FR')}).` });
       showToast('☁️ Coffre sauvegardé sur Google Drive !');
     } catch (err: any) {
-      setDriveModalMessage({ type: 'error', text: err.message || 'Erreur lors de la sauvegarde Google Drive.' });
+      setDriveModalMessage({ type: 'error', text: driveErrorText(err, 'Erreur lors de la sauvegarde Google Drive.') });
     } finally {
       setIsDriveBusy(false);
     }
@@ -442,33 +449,25 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       setDriveModalMessage({ type: 'error', text: 'Veuillez saisir votre mot de passe de déchiffrement.' });
       return;
     }
-    const token = driveTokenInput.trim() || (typeof window !== 'undefined' ? sessionStorage.getItem('google_drive_access_token') || '' : '');
-    if (!token) {
-      setDriveModalMessage({
-        type: 'error',
-        text: 'Jeton d\'accès Google requis. Connectez-vous avec votre compte Google ou renseignez un token OAuth Google Drive.',
-      });
-      return;
-    }
-
     setIsDriveBusy(true);
     setDriveModalMessage(null);
     try {
-      const res = await restoreFromGoogleDrive(token, drivePassword.trim());
+      const res = await restoreFromGoogleDrive(driveTokenSource, drivePassword.trim());
+      setDriveConnected(true);
       if (res.apiKeys && Array.isArray(res.apiKeys) && onImportKeys) {
         onImportKeys(res.apiKeys, false);
       }
-      setDriveModalMessage({
-        type: 'success',
-        text: `Restauration réussie depuis Google Drive (${res.apiKeys.length} clés restaurées) !`,
-      });
+      setDriveModalMessage({ type: 'success', text: `Restauration réussie depuis Google Drive (${res.apiKeys.length} clés restaurées) !` });
       showToast('✨ Clés restaurées depuis Google Drive avec succès !');
     } catch (err: any) {
-      setDriveModalMessage({ type: 'error', text: err.message || 'Erreur lors de la restauration Google Drive.' });
+      setDriveModalMessage({ type: 'error', text: driveErrorText(err, 'Erreur lors de la restauration Google Drive.') });
     } finally {
       setIsDriveBusy(false);
     }
   };
+
+  /** Bouton unique : Drive si connecté, sinon fichier chiffré téléchargé. */
+  const handleSaveNow = () => (driveConnected ? handleBackupToGoogleDrive() : handleLocalEncryptedDownload());
 
   const handleLocalEncryptedDownload = async () => {
     if (!drivePassword.trim() || drivePassword.length < 6) {
@@ -1591,7 +1590,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
             title="Synchroniser avec Google Drive ou exporter une archive chiffrée AES-GCM"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Google Drive &amp; Chiffrement</span>
+            <span>Sauvegarde</span>
           </button>
 
           <button
@@ -2712,7 +2711,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">
-                    Google Drive &amp; Coffre Chiffré AES-GCM
+                    Sauvegarde
                   </h3>
                   <p className="text-xs text-zinc-400">
                     Sauvegarde hermétique et synchronisation personnelle sur votre Google Drive
@@ -2745,38 +2744,6 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               </div>
             )}
 
-            {/* Mode Switcher */}
-            <div className="flex rounded-xl border border-white/10 bg-black/40 p-1 gap-1 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSubTab('drive');
-                  setDriveModalMessage(null);
-                }}
-                className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  driveSubTab === 'drive'
-                    ? 'bg-emerald-600 text-white shadow-sm font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                ☁️ Google Drive
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDriveSubTab('local');
-                  setDriveModalMessage(null);
-                }}
-                className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  driveSubTab === 'local'
-                    ? 'bg-violet-600 text-white shadow-sm font-bold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                💾 Archive Locale (.enc)
-              </button>
-            </div>
-
             {/* Password input (Master Key) */}
             <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 space-y-1.5">
               <label className="block text-xs font-bold text-zinc-300">
@@ -2797,122 +2764,63 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
               </p>
             </div>
 
-            {/* Sub-tab 1: Google Drive */}
-            {driveSubTab === 'drive' && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/15 p-3 text-xs text-emerald-200/90 space-y-1.5">
-                  <div className="font-bold flex items-center gap-1.5 text-white">
-                    <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                    Synchronisation avec votre Google Drive
-                  </div>
-                  <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Le fichier <code>nexus_private_api_vault.enc</code> sera créé ou mis à jour directement dans votre Google Drive personnel. Il est 100% indéchiffrable sans votre mot de passe secret.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-400 mb-1">
-                    Jeton d'Accès Google OAuth (Optionnel si connecté avec Google) :
-                  </label>
-                  <input
-                    type="password"
-                    value={driveTokenInput}
-                    onChange={(e) => setDriveTokenInput(e.target.value)}
-                    placeholder="ya29.a0Ac... (Détecté automatiquement si connecté Google)"
-                    className="w-full rounded-xl border border-white/15 bg-black/50 py-2 px-3 text-xs text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none font-mono"
-                  />
-                  {!(driveTokenInput.trim() || (typeof window !== 'undefined' ? sessionStorage.getItem('google_drive_access_token') : '')) && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await signInWithGoogle();
-                          setDriveModalMessage({ type: 'success', text: 'Compte Google connecté avec succès ! Jeton Drive activé.' });
-                        } catch (e: any) {
-                          setDriveModalMessage({ type: 'error', text: e.message || 'Erreur connexion Google.' });
-                        }
-                      }}
-                      className="w-full mt-2 py-2 px-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-200 flex items-center justify-center gap-2 transition-all cursor-pointer"
-                    >
-                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24">
-                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-                      </svg>
-                      <span>Connecter mon Google Drive (1-Clic)</span>
+            {/* Sauvegarde simplifiée : un bouton pour sauvegarder, un pour restaurer */}
+            <input
+              type="file"
+              ref={encFileInputRef}
+              onChange={handleLocalEncryptedUpload}
+              accept=".enc,.bin,application/octet-stream"
+              className="hidden"
+            />
+            <div className="space-y-2" data-testid="backup-simple">
+              <button
+                type="button"
+                onClick={handleSaveNow}
+                disabled={isDriveBusy}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3 px-3 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isDriveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
+                <span>Sauvegarder maintenant</span>
+              </button>
+              <p className="text-[10px] text-zinc-400 text-center">
+                {driveConnected ? 'Destination : votre Google Drive (fichier nexus_private_api_vault.enc).' : 'Destination : un fichier chiffré .enc téléchargé sur cet appareil.'}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleRestoreFromGoogleDrive}
+                  disabled={isDriveBusy || !driveConnected}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 px-3 text-xs font-bold text-emerald-200 transition-all cursor-pointer disabled:opacity-40"
+                >
+                  <CloudDownload className="h-4 w-4" />
+                  <span>Restaurer depuis Drive</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => encFileInputRef.current?.click()}
+                  disabled={isDriveBusy}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 py-2.5 px-3 text-xs font-bold text-zinc-200 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>Restaurer un fichier</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                <span className={driveConnected ? 'text-emerald-300' : 'text-zinc-400'}>
+                  {driveConnected ? '☁️ Google Drive connecté' : '☁️ Google Drive non connecté'}
+                </span>
+                <div className="flex gap-2">
+                  <button type="button" onClick={handleConnectDrive} className="px-2 py-1 rounded-lg border border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/10 cursor-pointer">
+                    {driveConnected ? 'Reconnecter Google Drive' : 'Connecter Google Drive'}
+                  </button>
+                  {driveConnected && (
+                    <button type="button" onClick={handleLocalEncryptedDownload} disabled={isDriveBusy} className="px-2 py-1 rounded-lg border border-white/10 text-zinc-300 hover:text-white cursor-pointer">
+                      Télécharger aussi le fichier
                     </button>
                   )}
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleBackupToGoogleDrive}
-                    disabled={isDriveBusy}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 px-3 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isDriveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
-                    <span>Sauvegarder sur Drive</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleRestoreFromGoogleDrive}
-                    disabled={isDriveBusy}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 py-2.5 px-3 text-xs font-bold text-emerald-200 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isDriveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudDownload className="h-4 w-4" />}
-                    <span>Restaurer de Drive</span>
-                  </button>
-                </div>
               </div>
-            )}
-
-            {/* Sub-tab 2: Local Encrypted File */}
-            {driveSubTab === 'local' && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-violet-500/20 bg-violet-950/15 p-3 text-xs text-violet-200/90 space-y-1.5">
-                  <div className="font-bold flex items-center gap-1.5 text-white">
-                    <ShieldCheck className="w-3.5 h-3.5 text-violet-400" />
-                    Archive Locale Chiffrée AES-GCM
-                  </div>
-                  <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    Exportez un fichier binaire chiffré <code>.enc</code> autonome que vous pouvez conserver sur une clé USB ou déplacer entre différents navigateurs en toute sécurité.
-                  </p>
-                </div>
-
-                <input
-                  type="file"
-                  ref={encFileInputRef}
-                  onChange={handleLocalEncryptedUpload}
-                  accept=".enc,.bin,application/octet-stream"
-                  className="hidden"
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleLocalEncryptedDownload}
-                    disabled={isDriveBusy}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 hover:bg-violet-500 py-2.5 px-3 text-xs font-bold text-white shadow-lg shadow-violet-600/20 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isDriveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                    <span>Télécharger l'Archive (.enc)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => encFileInputRef.current?.click()}
-                    disabled={isDriveBusy}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 py-2.5 px-3 text-xs font-bold text-violet-200 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {isDriveBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                    <span>Restaurer Fichier (.enc)</span>
-                  </button>
-                </div>
-              </div>
-            )}
+            </div>
 
             {/* Zero Trust Footer */}
             <div className="border-t border-white/10 pt-3 text-[10px] text-zinc-400 flex items-center justify-between">

@@ -141,137 +141,127 @@ export async function restoreLocalEncryptedVault(file: File, password: string): 
 
 // 6. Google Drive Sync Operations via REST API
 const DRIVE_VAULT_FILENAME = 'nexus_private_api_vault.enc';
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+export type DriveErrorKind = 'reconnect' | 'scope' | 'api_disabled' | 'quota' | 'not_found' | 'other';
+
+/** Erreur Drive lisible : `kind` dit à l'interface quoi proposer (reconnexion, activer l'API…). */
+export class DriveError extends Error {
+  constructor(public status: number, public kind: DriveErrorKind, message: string, public reason?: string) {
+    super(message);
+    this.name = 'DriveError';
+  }
+}
+
+/** Traduit une réponse d'erreur Google Drive (statut + corps JSON) en message clair. */
+export function parseDriveError(status: number, bodyText: string): DriveError {
+  let reason = '';
+  let detailReason = '';
+  let message = '';
+  try {
+    const j = JSON.parse(bodyText || '{}');
+    reason = j?.error?.errors?.[0]?.reason || j?.error?.status || '';
+    message = j?.error?.message || '';
+    detailReason = (j?.error?.details || []).map((d: any) => d?.reason).filter(Boolean).join(',');
+  } catch { /* corps non JSON */ }
+  const all = `${reason} ${detailReason} ${message}`.toLowerCase();
+  if (status === 401) {
+    return new DriveError(status, 'reconnect', 'Accès Google Drive expiré : cliquez sur « Reconnecter Google Drive ».', reason);
+  }
+  if (status === 403) {
+    if (all.includes('accessnotconfigured') || all.includes('service_disabled') || all.includes('has not been used') || all.includes('is disabled')) {
+      return new DriveError(status, 'api_disabled', "L'API Google Drive n'est pas activée pour ce projet Google Cloud (console Google Cloud > API et services > activer « Google Drive API »).", reason || detailReason);
+    }
+    if (all.includes('insufficient') || all.includes('access_token_scope_insufficient') || all.includes('scope')) {
+      return new DriveError(status, 'scope', "Google n'a pas donné l'accès à Drive (case « Drive » non cochée lors de la connexion). Cliquez sur « Reconnecter Google Drive » et cochez l'accès aux fichiers Drive.", reason || detailReason);
+    }
+    if (all.includes('ratelimit') || all.includes('quota')) {
+      return new DriveError(status, 'quota', 'Google Drive limite temporairement les requêtes. Réessayez dans une minute.', reason);
+    }
+    if (all.includes('appnotauthorizedtofile')) {
+      return new DriveError(status, 'scope', "Ce fichier Drive n'a pas été créé par Nexus : reconnectez Google Drive, une nouvelle sauvegarde sera créée.", reason);
+    }
+    return new DriveError(status, 'scope', `Google Drive refuse l'accès (403${reason ? ` : ${reason}` : ''}). Cliquez sur « Reconnecter Google Drive ».`, reason);
+  }
+  if (status === 404) return new DriveError(status, 'not_found', 'Sauvegarde introuvable sur Google Drive.', reason);
+  return new DriveError(status, 'other', `Erreur Google Drive (${status})${message ? ` : ${message.slice(0, 160)}` : ''}`, reason);
+}
+
+/** Jeton fixe, ou fournisseur capable d'en obtenir un neuf (`fresh=true` après un 401/403). */
+export type DriveTokenSource = string | ((fresh: boolean) => Promise<string | null>);
+
+async function driveFetch(tokenSource: DriveTokenSource, url: string, init: RequestInit = {}): Promise<Response> {
+  const get = async (fresh: boolean) => (typeof tokenSource === 'string' ? tokenSource : await tokenSource(fresh));
+  const call = (token: string) => fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` } });
+  const token = await get(false);
+  if (!token) throw new DriveError(401, 'reconnect', 'Google Drive non connecté : cliquez sur « Reconnecter Google Drive ».');
+  let res = await call(token);
+  if ((res.status === 401 || res.status === 403) && typeof tokenSource === 'function') {
+    const body = await res.clone().text();
+    const parsed = parseDriveError(res.status, body);
+    if (parsed.kind === 'reconnect' || parsed.kind === 'scope') {
+      const fresh = await get(true);
+      if (fresh && fresh !== token) res = await call(fresh);
+    }
+  }
+  if (!res.ok) throw parseDriveError(res.status, await res.text());
+  return res;
+}
+
+function vaultSearchUrl() {
+  const q = encodeURIComponent(`name='${DRIVE_VAULT_FILENAME}' and trashed=false`);
+  return `https://www.googleapis.com/drive/v3/files?q=${q}&spaces=drive&orderBy=modifiedTime desc&fields=${encodeURIComponent('files(id,name,modifiedTime)')}`;
+}
 
 export async function backupToGoogleDrive(
-  accessToken: string,
+  tokenSource: DriveTokenSource,
   apiKeys: ApiKeyRecord[],
   password: string
 ): Promise<{ success: boolean; fileId: string; modifiedTime: string }> {
   const encryptedContent = await encryptVault(apiKeys, password);
-
-  // Search if file already exists in user's Drive
-  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=name='${DRIVE_VAULT_FILENAME}' and trashed=false&fields=files(id, name, modifiedTime)`;
-  const searchRes = await fetch(searchUrl, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
-
-  if (!searchRes.ok) {
-    const errText = await searchRes.text();
-    throw new Error(`Erreur recherche Google Drive (${searchRes.status}): ${errText}`);
-  }
-
-  const searchData = await searchRes.json();
+  const searchData = await (await driveFetch(tokenSource, vaultSearchUrl())).json();
   const existingFile = searchData.files?.[0];
 
   if (existingFile) {
-    // Update existing file
-    const updateUrl = `https://www.googleapis.com/upload/drive/v3/files/${existingFile.id}?uploadType=media`;
-    const updateRes = await fetch(updateUrl, {
+    const updateUrl = `https://www.googleapis.com/upload/drive/v3/files/${existingFile.id}?uploadType=media&fields=id,modifiedTime`;
+    const updated = await (await driveFetch(tokenSource, updateUrl, {
       method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/octet-stream',
-      },
+      headers: { 'Content-Type': 'application/octet-stream' },
       body: encryptedContent,
-    });
-
-    if (!updateRes.ok) {
-      throw new Error(`Échec de mise à jour sur Google Drive (${updateRes.status})`);
-    }
-
-    const updated = await updateRes.json();
-    return {
-      success: true,
-      fileId: existingFile.id,
-      modifiedTime: updated.modifiedTime || new Date().toISOString(),
-    };
-  } else {
-    // Create new file via multipart
-    const metadata = {
-      name: DRIVE_VAULT_FILENAME,
-      mimeType: 'application/octet-stream',
-      description: 'Sauvegarde chiffrée AES-GCM du coffre-fort de clés API NEXUS OS',
-    };
-
-    const boundary = '-------314159265358979323846';
-    const delimiter = `\r\n--${boundary}\r\n`;
-    const closeDelimiter = `\r\n--${boundary}--`;
-
-    const multipartRequestBody =
-      delimiter +
-      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-      JSON.stringify(metadata) +
-      delimiter +
-      'Content-Type: application/octet-stream\r\n\r\n' +
-      encryptedContent +
-      closeDelimiter;
-
-    const createUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-    const createRes = await fetch(createUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartRequestBody,
-    });
-
-    if (!createRes.ok) {
-      const errText = await createRes.text();
-      throw new Error(`Échec de création sur Google Drive (${createRes.status}): ${errText}`);
-    }
-
-    const created = await createRes.json();
-    return {
-      success: true,
-      fileId: created.id,
-      modifiedTime: created.modifiedTime || new Date().toISOString(),
-    };
+    })).json();
+    return { success: true, fileId: existingFile.id, modifiedTime: updated.modifiedTime || new Date().toISOString() };
   }
+
+  const metadata = {
+    name: DRIVE_VAULT_FILENAME,
+    mimeType: 'application/octet-stream',
+    description: 'Sauvegarde chiffrée AES-GCM du coffre-fort de clés API NEXUS OS',
+  };
+  const boundary = '-------314159265358979323846';
+  const body =
+    `\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+    JSON.stringify(metadata) +
+    `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n` +
+    encryptedContent +
+    `\r\n--${boundary}--`;
+  const created = await (await driveFetch(tokenSource, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime', {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  })).json();
+  return { success: true, fileId: created.id, modifiedTime: created.modifiedTime || new Date().toISOString() };
 }
 
 export async function restoreFromGoogleDrive(
-  accessToken: string,
+  tokenSource: DriveTokenSource,
   password: string
 ): Promise<{ success: boolean; apiKeys: ApiKeyRecord[]; modifiedTime?: string }> {
-  // Find file in user's Drive
-  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=name='${DRIVE_VAULT_FILENAME}' and trashed=false&fields=files(id, name, modifiedTime)`;
-  const searchRes = await fetch(searchUrl, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
-
-  if (!searchRes.ok) {
-    throw new Error(`Erreur recherche Google Drive (${searchRes.status})`);
-  }
-
-  const searchData = await searchRes.json();
+  const searchData = await (await driveFetch(tokenSource, vaultSearchUrl())).json();
   const file = searchData.files?.[0];
   if (!file) {
-    throw new Error(`Aucun fichier de sauvegarde "${DRIVE_VAULT_FILENAME}" trouvé sur votre Google Drive.`);
+    throw new DriveError(404, 'not_found', `Aucune sauvegarde "${DRIVE_VAULT_FILENAME}" trouvée sur votre Google Drive.`);
   }
-
-  // Download file content
-  const downloadUrl = `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`;
-  const downloadRes = await fetch(downloadUrl, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
-
-  if (!downloadRes.ok) {
-    throw new Error(`Échec du téléchargement depuis Google Drive (${downloadRes.status})`);
-  }
-
-  const encryptedContent = await downloadRes.text();
+  const encryptedContent = await (await driveFetch(tokenSource, `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`)).text();
   const apiKeys = await decryptVault(encryptedContent, password);
-
-  return {
-    success: true,
-    apiKeys,
-    modifiedTime: file.modifiedTime,
-  };
+  return { success: true, apiKeys, modifiedTime: file.modifiedTime };
 }

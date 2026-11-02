@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  reauthenticateWithPopup,
+  linkWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInWithEmailAndPassword,
@@ -49,15 +51,97 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 // Add Drive scope for personal API vault cloud backup
 googleProvider.addScope('https://www.googleapis.com/auth/drive.file');
 
-// In-memory & session cache for Google OAuth access token
+// Jeton OAuth Google Drive : en mémoire + sessionStorage, AVEC son heure d'expiration.
+// Les jetons Google durent ~1 h ; la session Firebase, elle, dure des semaines : sans
+// expiration on réutilisait un jeton mort ou sans le droit Drive (→ 401/403 Drive).
+const DRIVE_TOKEN_KEY = 'google_drive_access_token';
+const DRIVE_TOKEN_EXP_KEY = 'google_drive_access_token_exp';
+const DRIVE_TOKEN_TTL_MS = 55 * 60 * 1000;
 let cachedGoogleAccessToken: string | null = null;
+let cachedGoogleAccessTokenExp = 0;
 
-export const getGoogleDriveAccessToken = (): string | null => {
-  if (cachedGoogleAccessToken) return cachedGoogleAccessToken;
+export const storeGoogleDriveAccessToken = (token: string | null, now = Date.now()): void => {
+  cachedGoogleAccessToken = token;
+  cachedGoogleAccessTokenExp = token ? now + DRIVE_TOKEN_TTL_MS : 0;
+  if (typeof window === 'undefined') return;
+  if (token) {
+    sessionStorage.setItem(DRIVE_TOKEN_KEY, token);
+    sessionStorage.setItem(DRIVE_TOKEN_EXP_KEY, String(cachedGoogleAccessTokenExp));
+  } else {
+    sessionStorage.removeItem(DRIVE_TOKEN_KEY);
+    sessionStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
+  }
+};
+
+/** Jeton Drive encore valide, sinon null (jamais un jeton expiré). */
+export const getGoogleDriveAccessToken = (now = Date.now()): string | null => {
+  if (cachedGoogleAccessToken && cachedGoogleAccessTokenExp > now) return cachedGoogleAccessToken;
   if (typeof window !== 'undefined') {
-    return sessionStorage.getItem('google_drive_access_token');
+    const t = sessionStorage.getItem(DRIVE_TOKEN_KEY);
+    const exp = Number(sessionStorage.getItem(DRIVE_TOKEN_EXP_KEY) || 0);
+    if (t && exp > now) {
+      cachedGoogleAccessToken = t;
+      cachedGoogleAccessTokenExp = exp;
+      return t;
+    }
+    if (t) storeGoogleDriveAccessToken(null);
   }
   return null;
+};
+
+/** Fournisseur dédié à Drive : redemande explicitement le consentement (consentement granulaire Google). */
+export const buildDriveProvider = (email?: string | null): GoogleAuthProvider => {
+  const p = new GoogleAuthProvider();
+  p.addScope('https://www.googleapis.com/auth/drive.file');
+  p.setCustomParameters({ prompt: 'consent', include_granted_scopes: 'true', ...(email ? { login_hint: email } : {}) });
+  return p;
+};
+
+/** Vérifie auprès de Google que le jeton porte bien le droit drive.file. */
+export const tokenHasDriveScope = async (token: string): Promise<boolean> => {
+  try {
+    const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`);
+    if (!r.ok) return false;
+    const j = await r.json();
+    return String(j.scope || '').split(' ').includes('https://www.googleapis.com/auth/drive.file');
+  } catch {
+    return true; // réseau indisponible : on laisse Drive trancher
+  }
+};
+
+/**
+ * (Re)connecte Google Drive pour l'utilisateur courant sans changer de compte :
+ * reauthenticateWithPopup si le compte est déjà Google, sinon linkWithPopup.
+ */
+export const connectGoogleDrive = async (): Promise<string> => {
+  const user = auth.currentUser;
+  const provider = buildDriveProvider(user?.email);
+  let result;
+  if (!user) {
+    result = await signInWithPopup(auth, provider);
+  } else if (user.providerData.some((pd) => pd.providerId === 'google.com')) {
+    result = await reauthenticateWithPopup(user, provider);
+  } else {
+    result = await linkWithPopup(user, provider);
+  }
+  const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if (!token) throw new Error("Google n'a pas renvoyé d'accès Drive. Réessayez.");
+  if (!(await tokenHasDriveScope(token))) {
+    storeGoogleDriveAccessToken(null);
+    throw new Error("Accès Drive refusé : cochez la case « Voir, modifier, créer et supprimer les fichiers Google Drive utilisés avec cette application » dans la fenêtre Google.");
+  }
+  storeGoogleDriveAccessToken(token);
+  return token;
+};
+
+/** Source de jeton pour googleDriveSync : jeton valide, sinon reconnexion (popup) sur demande. */
+export const driveTokenSource = async (fresh: boolean): Promise<string | null> => {
+  if (!fresh) {
+    const t = getGoogleDriveAccessToken();
+    if (t) return t;
+  }
+  storeGoogleDriveAccessToken(null);
+  return connectGoogleDrive();
 };
 
 // Initialize Firestore (support named database if provided)
@@ -127,10 +211,7 @@ export const signInWithGoogle = async (): Promise<User> => {
     const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
-      cachedGoogleAccessToken = credential.accessToken;
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('google_drive_access_token', credential.accessToken);
-      }
+      storeGoogleDriveAccessToken(credential.accessToken);
     }
     const user = result.user;
     await syncUserProfileAfterAuth(user);
@@ -174,10 +255,7 @@ export const checkRedirectAuthResult = async (): Promise<User | null> => {
     if (result?.user) {
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
-        cachedGoogleAccessToken = credential.accessToken;
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('google_drive_access_token', credential.accessToken);
-        }
+        storeGoogleDriveAccessToken(credential.accessToken);
       }
       await syncUserProfileAfterAuth(result.user);
       return result.user;
@@ -272,10 +350,7 @@ export const resetPasswordOrRecoverPasscode = async (email: string): Promise<voi
 
 export const logOut = async (): Promise<void> => {
   try {
-    cachedGoogleAccessToken = null;
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem('google_drive_access_token');
-    }
+    storeGoogleDriveAccessToken(null);
     await signOut(auth);
   } catch (error: any) {
     console.error('Erreur déconnexion:', error);
