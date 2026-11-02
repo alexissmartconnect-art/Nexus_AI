@@ -36,12 +36,18 @@ export interface MemoryFact {
   category: MemoryCategory;
   createdAt: string;
   updatedAt: string;
+  /** 'manuel' : saisi par l'utilisateur (ou importé de l'ancienne mémoire de profil). */
+  source?: 'auto' | 'manuel';
 }
 
 export interface UserMemoryState {
   version: 1;
   enabled: boolean;
   facts: MemoryFact[];
+  /** Horodatage de la dernière modification (synchro cloud : le plus récent gagne). */
+  updatedAt?: number;
+  /** L'ancienne « Mémoire de profil » a déjà été importée pour ce compte. */
+  legacyImported?: boolean;
   /** Nombre de messages déjà lus par conversation (extraction incrémentale). */
   processed: Record<string, number>;
 }
@@ -116,6 +122,8 @@ function normalizeState(raw: unknown): UserMemoryState {
   if (!raw || typeof raw !== 'object') return s;
   const r = raw as Partial<UserMemoryState>;
   s.enabled = r.enabled !== false;
+  if (typeof r.updatedAt === 'number') s.updatedAt = r.updatedAt;
+  if (r.legacyImported === true) s.legacyImported = true;
   if (Array.isArray(r.facts)) {
     for (const f of r.facts) {
       const text = cleanText((f as MemoryFact)?.text);
@@ -127,6 +135,7 @@ function normalizeState(raw: unknown): UserMemoryState {
         category,
         createdAt: String((f as MemoryFact).createdAt || new Date().toISOString()),
         updatedAt: String((f as MemoryFact).updatedAt || new Date().toISOString()),
+        ...((f as MemoryFact).source === 'manuel' ? { source: 'manuel' as const } : {}),
       });
     }
     s.facts = s.facts.slice(0, USER_MEMORY_LIMITS.maxFacts);
@@ -142,18 +151,26 @@ function normalizeState(raw: unknown): UserMemoryState {
 export function readUserMemory(uid: string | null | undefined, storage?: Storage | null): UserMemoryState {
   const st = storage ?? defaultStorage();
   if (!st || !validUid(uid)) return { ...emptyState(), enabled: false };
+  let state: UserMemoryState;
   try {
     const raw = st.getItem(userMemoryStorageKey(uid));
-    return raw ? normalizeState(JSON.parse(raw)) : emptyState();
+    state = raw ? normalizeState(JSON.parse(raw)) : emptyState();
   } catch {
-    return emptyState();
+    state = emptyState();
   }
+  return migrateLegacyProfileMemories(uid, state, st);
 }
 
-export function writeUserMemory(uid: string | null | undefined, state: UserMemoryState, storage?: Storage | null): boolean {
+export function writeUserMemory(
+  uid: string | null | undefined,
+  state: UserMemoryState,
+  storage?: Storage | null,
+  opts: { keepTimestamp?: boolean } = {},
+): boolean {
   const st = storage ?? defaultStorage();
   if (!st || !validUid(uid)) return false;
   const clean = normalizeState(state);
+  if (!opts.keepTimestamp || !clean.updatedAt) clean.updatedAt = Date.now();
   const convs = Object.entries(clean.processed);
   if (convs.length > USER_MEMORY_LIMITS.maxConversations) {
     clean.processed = Object.fromEntries(convs.slice(-USER_MEMORY_LIMITS.maxConversations));
@@ -189,12 +206,101 @@ export function clearUserMemory(uid: string | null | undefined, storage?: Storag
   return writeUserMemory(uid, { ...s, facts: [], processed }, storage);
 }
 
+/** Ajout manuel d'un fait par l'utilisateur (refusé s'il ressemble à une donnée sensible). */
+export function addManualFact(uid: string | null | undefined, text: string, category: MemoryCategory = 'autre', storage?: Storage | null): 'ok' | 'sensitive' | 'empty' | 'no-account' {
+  if (!validUid(uid)) return 'no-account';
+  const clean = cleanText(text);
+  if (!clean) return 'empty';
+  if (isSensitiveFact(clean)) return 'sensitive';
+  const s = readUserMemory(uid, storage);
+  const facts = mergeFacts(s.facts, [{ text: clean, category }], undefined, 'manuel');
+  writeUserMemory(uid, { ...s, facts }, storage);
+  return 'ok';
+}
+
+// ───────────────────────── Ancienne « Mémoire de profil » (clé globale) ─────────────────────────
+
+/** Ancienne clé GLOBALE (non rangée par compte) : lue une seule fois puis supprimée. */
+export const LEGACY_PROFILE_MEMORY_KEY = 'cockpit_persistent_memories';
+/** Souvenirs d'exemple autrefois codés en dur (jamais importés). */
+const LEGACY_DEFAULT_IDS = new Set(['mem_1', 'mem_2', 'mem_3', 'mem_4']);
+const LEGACY_DEFAULT_PREFIXES = [
+  'Prénom : Alexis. Fondateur',
+  'Style de code : Préférer TypeScript strict',
+  'Langue de réponse : Français professionnel, direct',
+  'Plateforme active : Cockpit Multi-IA Pro',
+];
+const LEGACY_CATEGORY: Record<string, MemoryCategory> = { identity: 'metier', preference: 'preference', convention: 'style', project: 'projet' };
+
+/** Convertit d'anciens souvenirs de profil en faits (sans les exemples codés en dur ni les inactifs). */
+export function legacyProfileToFacts(raw: unknown): ExtractedFact[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ExtractedFact[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const it = item as { id?: unknown; content?: unknown; text?: unknown; category?: unknown; isActive?: unknown };
+    const text = String(it.content ?? it.text ?? '').trim();
+    if (!text || it.isActive === false) continue;
+    if (typeof it.id === 'string' && LEGACY_DEFAULT_IDS.has(it.id) && LEGACY_DEFAULT_PREFIXES.some((p) => text.startsWith(p))) continue;
+    if (LEGACY_DEFAULT_PREFIXES.some((p) => text.startsWith(p))) continue;
+    out.push({ text, category: LEGACY_CATEGORY[String(it.category)] ?? 'autre' });
+  }
+  return out;
+}
+
+/**
+ * Migration unique : les souvenirs de la clé globale vont au PREMIER compte connecté qui la lit
+ * (celui qui les a créés sur cet appareil), puis la clé globale est supprimée.
+ */
+export function migrateLegacyProfileMemories(uid: string, state: UserMemoryState, st: Storage): UserMemoryState {
+  let raw: string | null = null;
+  try { raw = st.getItem(LEGACY_PROFILE_MEMORY_KEY); } catch { return state; }
+  if (raw === null) return state;
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(raw); } catch { /* illisible : on supprime simplement */ }
+  const imported = legacyProfileToFacts(parsed);
+  const next: UserMemoryState = imported.length ? { ...state, facts: mergeFacts(state.facts, imported, undefined, 'manuel') } : state;
+  if (imported.length && !writeUserMemory(uid, next, st)) return state; // échec d'écriture : on garde l'ancienne clé
+  try { st.removeItem(LEGACY_PROFILE_MEMORY_KEY); } catch { /* ignore */ }
+  return imported.length ? readUserMemoryRaw(uid, st) : state;
+}
+
+function readUserMemoryRaw(uid: string, st: Storage): UserMemoryState {
+  try {
+    const raw = st.getItem(userMemoryStorageKey(uid));
+    return raw ? normalizeState(JSON.parse(raw)) : emptyState();
+  } catch {
+    return emptyState();
+  }
+}
+
+/**
+ * Synchro cloud (réglages du compte) : applique l'état distant s'il est plus récent, et importe une
+ * seule fois d'anciens souvenirs de profil restés dans le cloud. N'écrit jamais de clé globale.
+ */
+export function applyCloudUserMemory(uid: string | null | undefined, cloud: { userMemory?: unknown; persistentMemories?: unknown }, storage?: Storage | null): void {
+  const st = storage ?? defaultStorage();
+  if (!st || !validUid(uid)) return;
+  let local = readUserMemory(uid, st);
+  if (cloud.userMemory && typeof cloud.userMemory === 'object') {
+    const remote = normalizeState(cloud.userMemory);
+    if ((remote.updatedAt ?? 0) > (local.updatedAt ?? 0)) {
+      writeUserMemory(uid, { ...remote, legacyImported: remote.legacyImported || local.legacyImported }, st, { keepTimestamp: true });
+      local = readUserMemory(uid, st);
+    }
+  }
+  if (cloud.persistentMemories !== undefined && !local.legacyImported) {
+    const imported = legacyProfileToFacts(cloud.persistentMemories);
+    writeUserMemory(uid, { ...local, facts: mergeFacts(local.facts, imported, undefined, 'manuel'), legacyImported: true }, st);
+  }
+}
+
 // ───────────────────────── Fusion ─────────────────────────
 
 export interface ExtractedFact { text: string; category?: string; replaces?: string }
 
 /** Fusion incrémentale : met à jour un fait remplacé, ignore les doublons et les données sensibles. */
-export function mergeFacts(existing: MemoryFact[], incoming: ExtractedFact[], now = new Date().toISOString()): MemoryFact[] {
+export function mergeFacts(existing: MemoryFact[], incoming: ExtractedFact[], now = new Date().toISOString(), source: 'auto' | 'manuel' = 'auto'): MemoryFact[] {
   const out = existing.map((f) => ({ ...f }));
   for (const inc of incoming) {
     const text = cleanText(inc?.text);
@@ -206,7 +312,7 @@ export function mergeFacts(existing: MemoryFact[], incoming: ExtractedFact[], no
       target.updatedAt = now;
       continue;
     }
-    out.push({ id: newId(), text, category, createdAt: now, updatedAt: now });
+    out.push({ id: newId(), text, category, createdAt: now, updatedAt: now, ...(source === 'manuel' ? { source } : {}) });
   }
   // Les plus récemment confirmés d'abord, dans la limite autorisée.
   return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, USER_MEMORY_LIMITS.maxFacts);

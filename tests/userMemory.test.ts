@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   buildMemoryPromptBlock, clearUserMemory, createFreeFactExtractor, deleteMemoryFact, getUserMemoryPrompt,
   isSensitiveFact, mergeFacts, parseExtraction, readUserMemory, setUserMemoryEnabled, updateUserMemory,
-  appendMemoryToSystemPrompt, MEMORY_PROMPT_MARKER, type FactExtractor, type ExtractInput,
+  appendMemoryToSystemPrompt, MEMORY_PROMPT_MARKER, addManualFact, applyCloudUserMemory, LEGACY_PROFILE_MEMORY_KEY, writeUserMemory, type FactExtractor, type ExtractInput,
 } from '../src/lib/userMemory';
 import type { Message } from '../src/types';
 
@@ -151,5 +151,51 @@ describe('masquage avant envoi', () => {
     const out = redactSecrets('Mon mot de passe Wix est Lac2026! et mon IBAN FR7630006000011234567890189, je suis ostéopathe.');
     assert.doesNotMatch(out, /Lac2026|FR763000/);
     assert.match(out, /ostéopathe/);
+  });
+});
+
+describe('fusion de l’ancienne « Mémoire de profil »', () => {
+  const legacy = JSON.stringify([
+    { id: 'mem_1', category: 'identity', content: 'Prénom : Alexis. Fondateur de SmartConnect.', created: 'x', isActive: true },
+    { id: 'mem_99', category: 'identity', content: 'Je suis kiné à Nantes.', created: 'x', isActive: true },
+    { id: 'mem_98', category: 'convention', content: 'Toujours répondre en tableaux.', created: 'x', isActive: true },
+    { id: 'mem_97', category: 'project', content: 'Ancien projet désactivé.', created: 'x', isActive: false },
+  ]);
+
+  it('migre une seule fois vers le premier uid connecté, sans les exemples codés en dur, puis supprime la clé globale', () => {
+    const st = memStorage();
+    st.setItem(LEGACY_PROFILE_MEMORY_KEY, legacy);
+    const a = readUserMemory('A', st);
+    assert.deepEqual(a.facts.map((f) => [f.text, f.category, f.source]), [
+      ['Je suis kiné à Nantes.', 'metier', 'manuel'],
+      ['Toujours répondre en tableaux.', 'style', 'manuel'],
+    ]);
+    assert.equal(st.getItem(LEGACY_PROFILE_MEMORY_KEY), null);
+    assert.equal(readUserMemory('B', st).facts.length, 0);
+    assert.equal(a.enabled, true);
+  });
+
+  it('ajout manuel : refuse les données sensibles, déduplique', () => {
+    const st = memStorage();
+    assert.equal(addManualFact('A', 'Mon mot de passe est hunter2', 'autre', st), 'sensitive');
+    assert.equal(addManualFact('A', 'Je préfère les réponses courtes.', 'preference', st), 'ok');
+    assert.equal(addManualFact('A', 'Je préfère les réponses courtes.', 'preference', st), 'ok');
+    assert.equal(readUserMemory('A', st).facts.length, 1);
+    assert.equal(addManualFact(null, 'x', 'autre', st), 'no-account');
+  });
+
+  it('synchro cloud : le plus récent gagne et l’ancienne mémoire cloud n’est importée qu’une fois', () => {
+    const st = memStorage();
+    applyCloudUserMemory('A', { persistentMemories: JSON.parse(legacy) }, st);
+    const first = readUserMemory('A', st);
+    assert.equal(first.facts.length, 2);
+    assert.equal(first.legacyImported, true);
+    writeUserMemory('A', { ...first, facts: [] }, st); // l’utilisateur efface
+    applyCloudUserMemory('A', { persistentMemories: JSON.parse(legacy) }, st);
+    assert.equal(readUserMemory('A', st).facts.length, 0); // pas de résurrection
+    applyCloudUserMemory('A', { userMemory: { ...first, updatedAt: 1 } }, st); // ancien état distant ignoré
+    assert.equal(readUserMemory('A', st).facts.length, 0);
+    applyCloudUserMemory('A', { userMemory: { ...first, updatedAt: Date.now() + 60_000 } }, st);
+    assert.equal(readUserMemory('A', st).facts.length, 2);
   });
 });

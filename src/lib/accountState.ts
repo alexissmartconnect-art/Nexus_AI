@@ -1,3 +1,4 @@
+import { applyCloudUserMemory, readUserMemory } from './userMemory';
 import { localThemeChoice } from './studioTheme';
 import type { AIProviderId, ApiKeyRecord } from '../types';
 import { getSubscriptionPrefsStorageKey, mergePrefs, sanitizePrefs, type SubscriptionPrefs } from './subscriptionArbitrage';
@@ -70,7 +71,10 @@ export interface UserAccountSettings {
   brandKit?: Record<string, unknown>;
   enterpriseKnowledge?: unknown;
   aiSkills?: unknown;
+  /** Ancienne mémoire de profil (lecture seule : importée une fois dans userMemory). */
   persistentMemories?: unknown;
+  /** Mémoire du compte (faits durables), rangée par uid. */
+  userMemory?: unknown;
   toolFavorites?: unknown;
   toolLayout?: unknown;
   mcpServers?: unknown[];
@@ -368,7 +372,6 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const knowledgeRaw = localStorage.getItem('cockpit_laptek_knowledge_base');
     const skillsRaw = uid ? localStorage.getItem(skillsStorageKey(uid)) : null;
     const skillsInChatRaw = uid ? localStorage.getItem(skillsInChatStorageKey(uid)) : null;
-    const memoriesRaw = localStorage.getItem('cockpit_persistent_memories');
     const favoritesRaw = localStorage.getItem('nexus_tools_favorites_v1');
     const layoutRaw = localStorage.getItem('nexus_tools_layout_v1');
     const mcpRaw = localStorage.getItem(getMcpServersStorageKey(uid));
@@ -390,7 +393,7 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
     const brandKitParsed = parseJsonSetting(brandKitRaw);
     const knowledgeParsed = parseJsonSetting(knowledgeRaw);
     const skillsParsed = parseJsonSetting(skillsRaw);
-    const memoriesParsed = parseJsonSetting(memoriesRaw);
+    const userMemoryState = uid ? readUserMemory(uid) : null;
     const favoritesParsed = parseJsonSetting(favoritesRaw);
     const layoutParsed = parseJsonSetting(layoutRaw);
     const mcpParsed = parseJsonSetting(mcpRaw);
@@ -440,7 +443,7 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
       ...(knowledgeParsed !== undefined ? { enterpriseKnowledge: knowledgeParsed } : {}),
       ...(skillsParsed !== undefined ? { aiSkills: normalizeSkills(skillsParsed) } : {}),
       ...(skillsInChatRaw !== null ? { aiSkillsInChat: skillsInChatRaw === 'true' } : {}),
-      ...(memoriesParsed !== undefined ? { persistentMemories: memoriesParsed } : {}),
+      ...(userMemoryState && (userMemoryState.facts.length || userMemoryState.updatedAt) ? { userMemory: userMemoryState } : {}),
       ...(favoritesParsed !== undefined ? { toolFavorites: favoritesParsed } : {}),
       ...(layoutParsed !== undefined ? { toolLayout: layoutParsed } : {}),
       ...(Array.isArray(mcpParsed) ? { mcpServers: mcpParsed } : {}),
@@ -581,8 +584,9 @@ export function applyAccountSettingsToRuntime(
     if (uid && typeof settings.aiSkillsInChat === 'boolean') {
       writeSkillsInChat(uid, settings.aiSkillsInChat, undefined, true);
     }
-    if (settings.persistentMemories !== undefined) {
-      localStorage.setItem('cockpit_persistent_memories', JSON.stringify(settings.persistentMemories));
+    if (uid && (settings.userMemory !== undefined || settings.persistentMemories !== undefined)) {
+      // Jamais de clé globale : tout est rangé sous CE compte.
+      applyCloudUserMemory(uid, settings);
     }
     if (settings.toolFavorites !== undefined) {
       localStorage.setItem('nexus_tools_favorites_v1', JSON.stringify(settings.toolFavorites));

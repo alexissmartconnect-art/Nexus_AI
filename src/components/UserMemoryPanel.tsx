@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Brain, Trash2, ShieldCheck } from 'lucide-react';
+import { Brain, Trash2, ShieldCheck, Plus } from 'lucide-react';
 import {
   MEMORY_CATEGORY_LABELS,
+  addManualFact,
+  applyCloudUserMemory,
+  type MemoryCategory,
   USER_MEMORY_EVENT,
   clearUserMemory,
   deleteMemoryFact,
@@ -9,9 +12,13 @@ import {
   setUserMemoryEnabled,
   type UserMemoryState,
 } from '../lib/userMemory';
+import { loadUserDataFromCloud } from '../lib/firebase';
 
 /** Mémoire automatique du compte : voir, supprimer un fait, tout effacer, désactiver. */
-export const UserMemoryPanel: React.FC<{ userId?: string }> = ({ userId }) => {
+export const UserMemoryPanel: React.FC<{ userId?: string; allowManualAdd?: boolean }> = ({ userId, allowManualAdd = true }) => {
+  const [draft, setDraft] = useState('');
+  const [draftCategory, setDraftCategory] = useState<MemoryCategory>('preference');
+  const [addError, setAddError] = useState('');
   const [state, setState] = useState<UserMemoryState>(() => readUserMemory(userId));
   const [confirmClear, setConfirmClear] = useState(false);
   const reload = useCallback(() => setState(readUserMemory(userId)), [userId]);
@@ -22,6 +29,19 @@ export const UserMemoryPanel: React.FC<{ userId?: string }> = ({ userId }) => {
     window.addEventListener(USER_MEMORY_EVENT, reload);
     return () => window.removeEventListener(USER_MEMORY_EVENT, reload);
   }, [reload]);
+
+  // Import unique de l’ancienne « Mémoire de profil » synchronisée dans le cloud de CE compte.
+  useEffect(() => {
+    if (!userId || readUserMemory(userId).legacyImported) return;
+    let cancelled = false;
+    loadUserDataFromCloud(userId)
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.memories)) return;
+        applyCloudUserMemory(userId, { persistentMemories: data.memories });
+      })
+      .catch(() => { /* hors ligne : on réessaiera à la prochaine ouverture */ });
+    return () => { cancelled = true; };
+  }, [userId]);
 
   if (!userId) {
     return (
@@ -64,6 +84,42 @@ export const UserMemoryPanel: React.FC<{ userId?: string }> = ({ userId }) => {
         <p className="text-[11px] text-amber-300" id="userMemoryDisabled">
           Mémoire désactivée : rien n’est appris ni ajouté au chat. Les faits ci-dessous sont conservés jusqu’à ce que tu les effaces.
         </p>
+      )}
+
+      {allowManualAdd && (
+        <form
+          id="userMemoryAddForm"
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const r = addManualFact(userId, draft, draftCategory);
+            if (r === 'ok') { setDraft(''); setAddError(''); reload(); }
+            else setAddError(r === 'sensitive' ? 'Refusé : cela ressemble à une donnée sensible (clé, mot de passe, IBAN…).' : r === 'empty' ? '' : 'Connecte-toi d’abord.');
+          }}
+        >
+          <select
+            value={draftCategory}
+            onChange={(e) => setDraftCategory(e.target.value as MemoryCategory)}
+            className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs text-zinc-200"
+            aria-label="Catégorie du fait"
+          >
+            {(Object.keys(MEMORY_CATEGORY_LABELS) as MemoryCategory[]).map((c) => (
+              <option key={c} value={c}>{MEMORY_CATEGORY_LABELS[c]}</option>
+            ))}
+          </select>
+          <input
+            id="userMemoryAddInput"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            maxLength={240}
+            placeholder="Ajouter un fait à retenir (ex. « Je préfère des réponses courtes »)"
+            className="min-w-[12rem] flex-1 rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+          />
+          <button type="submit" disabled={!draft.trim()} className="flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-violet-500 disabled:opacity-40">
+            <Plus className="h-3.5 w-3.5" /> Ajouter
+          </button>
+          {addError && <p className="w-full text-[11px] text-rose-300" id="userMemoryAddError">{addError}</p>}
+        </form>
       )}
 
       {state.facts.length === 0 ? (
