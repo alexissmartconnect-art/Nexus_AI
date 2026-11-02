@@ -130,8 +130,10 @@ import {
   syncLiveModelsCatalog,
 } from '../lib/pricing';
 import { generateStyledDocumentPDF } from '../lib/pdfGenerator';
+import { compactHistory, compactionStoreFor, createFreeSummarizer } from '../lib/chatCompaction';
 import {
   createUserAbortError,
+  getActiveUserEmail,
   executeOrchestratedChat,
   executeOrchestratedChatParallel,
   streamOrchestratedChat,
@@ -1835,6 +1837,29 @@ Règles :
       // avec plafond de taille. Ajouté à l'envoi, jamais enregistré dans la conversation.
       const targetSystemPrompt = appendSkillsToSystemPrompt(baseSystemPrompt, getChatSkillsPrompt(userId));
 
+      // Compactage automatique : au-delà d'un seuil, les anciens tours sont résumés par la
+      // cascade GRATUITE (cache par utilisateur + conversation). Échec ⇒ historique complet.
+      let modelMessages: Message[] = updatedMessages;
+      let modelSystemPrompt = targetSystemPrompt;
+      try {
+        const compaction = await compactHistory({
+          userId,
+          conversationId: updatedConv.id,
+          messages: updatedMessages,
+          store: compactionStoreFor(userId),
+          summarize: createFreeSummarizer(fetch, { 'x-user-email': getActiveUserEmail(userEmail) }),
+          localOnly: /ollama/i.test(`${executionProviderName} ${effectiveExecutionModel}`),
+          signal: abortControllerRef.current?.signal,
+        });
+        if (compaction.compacted) {
+          modelMessages = compaction.messages;
+          modelSystemPrompt = `${targetSystemPrompt || ''}${compaction.summaryBlock}`;
+        }
+      } catch (compactErr) {
+        if (abortControllerRef.current?.signal.aborted) throw createUserAbortError();
+        console.warn('[Compactage] ignoré :', compactErr);
+      }
+
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
       let isStreamSuccessful = false;
@@ -1845,9 +1870,9 @@ Règles :
           await streamOrchestratedChat(
             executionProviderName,
             effectiveExecutionModel,
-            updatedMessages,
+            modelMessages,
             apiKeys,
-            targetSystemPrompt,
+            modelSystemPrompt,
             (chunk) => {
               streamedText += chunk;
               isStreamSuccessful = true;
@@ -1905,10 +1930,10 @@ Règles :
       let result;
       if (!userAborted && (!isStreamSuccessful || !streamedText.trim())) {
         result = await executeOrchestratedChatParallel({
-          messages: updatedMessages,
+          messages: modelMessages,
           selectedModel: effectiveExecutionModel,
           apiKeys,
-          systemInstruction: targetSystemPrompt,
+          systemInstruction: modelSystemPrompt,
           webSearch: isWebSearch,
           attachments: currentAttachments,
           signal: abortControllerRef.current.signal,
