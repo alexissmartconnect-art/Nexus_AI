@@ -174,7 +174,7 @@ describe('bascule automatique vers le modèle suivant', () => {
       return json(429, { error: { message: 'rate' } }, { 'retry-after': '40' });
     });
     const out = await runOrchestrated(input(), deps(f.impl));
-    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openai/gpt-4o-mini']);
+    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3.5-flash-lite', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
     assert.equal(out.tier, 'paid');
     assert.ok(out.paidBudget && out.paidBudget.capEur === 0.5);
   });
@@ -243,7 +243,8 @@ describe('pauses par fournisseur + clé + modèle', () => {
     const out = await runOrchestrated(input(), d);
     assert.equal(out.model, 'gemini-3.5-flash-lite');
     assert.match(out.fallbacks[0].reason, /En pause 1\d\d s \(rate_limit\)/);
-    assert.equal(f.calls.length, callsAfterFirst + 1, 'le modèle en pause n\'est pas rappelé');
+    const flashCalls = f.calls.slice(callsAfterFirst).filter((c: any) => c.body?.model === 'gemini-3.5-flash');
+    assert.equal(flashCalls.length, 0, 'le modèle en pause n\'est pas rappelé');
   });
 
   it('la pause expire (horloge injectée) et le modèle redevient candidat', async () => {
@@ -381,5 +382,21 @@ describe('classement gratuit / payant et rotation', () => {
     assert.ok(firsts.size > 1);
     for (let i = 0; i < 4; i += 1) assert.equal(rotateFree(list, env).at(-1)?.model, 'openai/gpt-4o-mini');
     assert.equal(rotateFree(list, {} as NodeJS.ProcessEnv)[0].model, list[0].model, 'désactivée par défaut');
+  });
+});
+
+describe('limites mesurées 02/11/2026', () => {
+  it('Mistral 429 avec limite 0 req/min ⇒ crédit (pause du compte), pas un simple 429', async () => {
+    const { zeroQuotaPlan } = await import('../server/ai/adapters/common');
+    assert.equal(zeroQuotaPlan(new Headers({ 'x-ratelimit-limit-req-minute': '0' })), true);
+    assert.equal(zeroQuotaPlan(new Headers({ 'x-ratelimit-limit-req-minute': '60' })), false);
+    assert.equal(zeroQuotaPlan(new Headers({})), false);
+  });
+  it('Qwen : modèle par défaut gratuit (qwen3.8-flash), jamais qwen-plus payant', async () => {
+    const { defaultModelFor } = await import('../server/ai/orchestrator');
+    const { tierOf } = await import('../server/ai/freeTier');
+    const m = defaultModelFor('qwen', {} as NodeJS.ProcessEnv);
+    assert.equal(m, 'qwen3.8-flash');
+    assert.equal(tierOf('qwen', m, {} as NodeJS.ProcessEnv), 'free');
   });
 });
