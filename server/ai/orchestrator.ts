@@ -5,6 +5,7 @@
  * Invariant : la liste des candidats est filtrée par assessment.allowedProviders AVANT
  * toute tentative. Une bascule ne relâche jamais la politique.
  */
+import { requestHasMedia, supportsNativePdf, supportsVision } from './chatMedia';
 import { CostGuardError, sharedCostGuard, type Authorization as CostAuthorization, type CostGuard, type Quote as CostQuote } from '../cost/costGuard';
 import { explainAuthError } from './regionDiagnosis';
 import { findSuccessor, successorNotice } from './modelSuccessor';
@@ -98,6 +99,8 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   // AI_MODEL_OPENROUTER_FALLBACK=openrouter/free pour revenir à un repli strictement gratuit.
   const orFallback = env.AI_MODEL_OPENROUTER_FALLBACK || OPENROUTER_FALLBACK;
   const orAuto = 'openrouter/auto';
+  const geminiReserve = (env.AI_MODEL_GEMINI_RESERVE || 'gemini-3-flash-preview,gemma-4-26b-a4b-it')
+    .split(',').map((m) => m.trim()).filter((m) => m && m !== geminiFlash && m !== geminiLite);
   switch (strategy) {
     case 'FREE':
       return [
@@ -124,11 +127,15 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       // GRATUIT D'ABORD : gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
       // `:free` (catalogue vivant) ; Qwen (si clé) et Agnes sont ajoutés plus bas ; l'étape PAYANTE
       // (OpenRouter gpt-4o-mini) vient en tout dernier, derrière le plafond de dépense.
+      // Réserves Gemini : chaque modèle a SON quota gratuit (par minute et par jour) sur la même clé —
+      // vérifié en réel le 02/11/2026 (gemini-3-flash-preview, gemma-4-26b-a4b-it : 200).
+      // Quand 3.5-flash sature (429), la cascade reste gratuite et capable (vision) au lieu de tomber sur le payant.
       return [
         { provider: 'gemini', model: geminiFlash },
         { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
         { provider: 'openrouter', model: orFree },
+        ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
         ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
       ];
   }
@@ -397,6 +404,25 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = candidates.filter((c) => !banned.some((b) => b.provider === c.provider && b.model === c.model));
   }
 
+  // 3f. PIÈCES JOINTES : seuls les modèles capables de les lire restent (jamais d'image chez un modèle texte seul).
+  // Gemini Flash (vision + PDF natif) en tête, puis OpenRouter vision gratuit. Le texte extrait du PDF voyage
+  // toujours dans le message : un PDF seul peut donc aussi aller chez un modèle texte en dernier recours.
+  const mediaNeeds = requestHasMedia(input.messages);
+  const mediaDropped: Candidate[] = [];
+  if (mediaNeeds.images || mediaNeeds.pdf) {
+    const capable = (c: Candidate) => (mediaNeeds.images ? supportsVision(c.provider, c.model) : true);
+    const rank = (c: Candidate) =>
+      (c.provider === 'gemini' && supportsVision(c.provider, c.model) ? 0 : supportsNativePdf(c.provider, c.model) && supportsVision(c.provider, c.model) ? 1 : 2) +
+      (tierOf(c.provider, c.model, env) === 'free' ? 0 : 10);
+    let kept = candidates.filter(capable);
+    if (!kept.some((c) => c.provider === 'gemini' && /flash/i.test(c.model))) kept.unshift({ provider: 'gemini', model: defaultModelFor('gemini', env) });
+    if (!kept.some((c) => c.provider === 'openrouter' && c.model === 'openrouter/free')) kept.push({ provider: 'openrouter', model: 'openrouter/free' });
+    const pinnedFirst = input.model && kept[0] && capable(candidates[0]) && candidates[0] === kept[0] ? [kept[0]] : [];
+    kept = [...pinnedFirst, ...kept.filter((c) => !pinnedFirst.includes(c)).sort((a, b) => rank(a) - rank(b))];
+    for (const c of candidates) if (!kept.includes(c) && !capable(c)) mediaDropped.push(c);
+    candidates = input.freeOnly ? kept.filter((c) => tierOf(c.provider, c.model, env) === 'free') : kept;
+  }
+
   if (input.pinnedOnly && input.model) candidates = candidates.slice(0, 1);
 
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
@@ -423,6 +449,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const note = (c: Candidate, reason: string) => {
     fallbacks.push({ provider: c.provider, model: c.model, reason });
   };
+  for (const c of mediaDropped) note(c, 'Écarté : ce modèle ne lit pas les images jointes.');
 
   // Bascule DeepSeek direct → DeepSeek via OpenRouter : sans clé DeepSeek, ou clé refusée (401) / solde épuisé (402).
   // Jamais en mode gratuit seul (le candidat OpenRouter est payant), jamais deux fois, et la politique/le plafond

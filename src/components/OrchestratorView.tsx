@@ -118,7 +118,7 @@ import { GEMINI_VOICES, getStoredLiveVoice, storeLiveVoice, type LiveVoiceName }
 import { AgentExecutionCard } from './AgentExecutionCard';
 import {
   MASTER_MODELS_CATALOG,
-  calculateCostEur,
+  displayCostEur,
   PROVIDER_METADATA,
   CAPABILITY_METADATA,
   determineSmartAutoRoute,
@@ -1930,10 +1930,11 @@ Règles :
       const promptTokens = result.usage?.promptTokens || Math.round(userText.length / 4);
       const completionTokens =
         result.usage?.candidatesTokens || Math.round((result.text?.length || 0) / 4);
-      const costEur = calculateCostEur(
+      const costEur = displayCostEur(
         result.model || effectiveExecutionModel,
         promptTokens,
-        completionTokens
+        completionTokens,
+        result.provider as string
       );
 
       const computedTokensPerSec = result.tokensPerSec || (latency > 0 && completionTokens > 0
@@ -3820,7 +3821,7 @@ ${transcript}`,
                           <Coins className="h-2.5 w-2.5" />
                           {msg.usage.estimatedCostEur === 0
                             ? 'Gratuit'
-                            : `${msg.usage.estimatedCostEur}€`}
+                            : msg.usage.estimatedCostEur < 0.0001 ? 'Payant (< 0,0001 €)' : `${msg.usage.estimatedCostEur}€`}
                         </span>
                       </>
                     )}
@@ -3896,7 +3897,7 @@ ${transcript}`,
                             </span>
                           </div>
                           <p className="mt-1 text-amber-200/90 text-[11px] leading-relaxed">
-                            Le modèle initial <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-300 font-mono text-[10px]">{msg.switchedFrom}</code> était indisponible ou sans clé serveur. L'orchestrateur a automatiquement relayé votre requête vers <strong className="text-white font-medium">{msg.model}</strong> sans interruption.
+                            Le modèle initial <code className="rounded bg-black/40 px-1.5 py-0.5 text-amber-300 font-mono text-[10px]">{msg.switchedFrom}</code> n'a pas répondu{msg.fallbackReason ? <> (motif réel : {msg.fallbackReason.slice(0, 220)})</> : ' (indisponible)'}. L'orchestrateur a automatiquement relayé votre requête vers <strong className="text-white font-medium">{msg.model}</strong> sans interruption.
                           </p>
                         </div>
                       </div>

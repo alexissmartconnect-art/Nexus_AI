@@ -21,9 +21,18 @@ export type ProviderId =
   | 'huggingface';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
+/** Pièce jointe binaire (image, PDF) transmise au modèle — base64 sans préfixe data:. */
+export interface MediaPart {
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
 export interface ChatMessage {
   role: ChatRole;
   content: string;
+  /** Pièces jointes binaires du message (images, PDF). Absent = message texte pur. */
+  media?: MediaPart[];
 }
 
 export interface AiRunRequest {

@@ -1121,6 +1121,28 @@ export function calculateCostEur(
   return Number((costUsd * getUsdToEur()).toFixed(5));
 }
 
+/**
+ * Coût AFFICHÉ sous une réponse : `undefined` quand le modèle servi est inconnu du catalogue et n'est pas
+ * un palier gratuit reconnu (avant : 0 ⇒ badge « Gratuit » sur openai/gpt-4o-mini, qui est payant).
+ * Les identifiants renvoyés par le serveur sans préfixe (`openai/gpt-4o-mini`) sont résolus via `openrouter/…`.
+ */
+export function displayCostEur(modelId: string, promptTokens = 0, completionTokens = 0, provider?: string): number | undefined {
+  const id = String(modelId || '').trim();
+  const candidates = [id, provider ? `${provider}/${id}` : '', `openrouter/${id}`].filter(Boolean);
+  const model = candidates.map((c) => MASTER_MODELS_CATALOG.find((m) => m.id === c)).find(Boolean);
+  if (model) {
+    if (model.cost === 'free' || !model.pricing) return model.cost === 'free' ? 0 : undefined;
+    const eur = calculateCostEur(model.id, promptTokens, completionTokens);
+    return eur > 0 ? eur : 0.00001; // jamais « Gratuit » pour un modèle payant, même minuscule
+  }
+  const p = (provider || '').toLowerCase();
+  const m = id.toLowerCase();
+  if (m === 'openrouter/free' || m.endsWith(':free')) return 0;
+  if ((p === 'gemini' || p === 'google' || /^gemini|^gemma/.test(m)) && !/pro/.test(m)) return 0;
+  if (p === 'groq') return 0;
+  return undefined;
+}
+
 /** Tarifs d'origine (codés en dur) de chaque modèle, mémorisés avant toute mise à jour dynamique. */
 const BASELINE_PRICING = new Map<string, { promptPerM: number; completionPerM: number } | undefined>();
 
@@ -1669,8 +1691,10 @@ export function determineSmartAutoRoute(
   // Politique gratuit d'abord : la délégation automatique ne choisit QUE des
   // modèles à palier gratuit (Codestral/Groq/OpenRouter free). Les fournisseurs
   // payants ne sont plus jamais sélectionnés en silence comme « ouvriers ».
+  // Message court (salutation, question simple) : la délégation coûte une étape et dégrade la réponse — le Chef répond.
+  const isShortMessage = (prompt || '').trim().length < 280 && attachments.length === 0;
   const pickBestWorker = (preferCode: boolean, preferSpeed: boolean): string => {
-    if (!isDelegationActive) return activeLead;
+    if (!isDelegationActive || isShortMessage) return activeLead;
     if (preferCode) {
       if (hasMistral) return 'mistral/codestral-latest';
       if (hasGroq) return 'groq/openai/gpt-oss-120b';
@@ -1706,6 +1730,34 @@ export function determineSmartAutoRoute(
   const hasPdfNative = attachments.some(
     (a) => a.mediaKind === 'pdf' || (a.type && a.type.includes('pdf')) || (a.name && a.name.toLowerCase().endsWith('.pdf'))
   );
+
+  // PIÈCES JOINTES (images, PDF) : jamais de délégation ni d'ouvrier texte seul (Groq gpt-oss ignorait l'image).
+  // Gemini Flash (vision + PDF natif, palier gratuit) d'abord, puis modèles OpenRouter gratuits capables de vision.
+  if ((hasImages || hasPdfNative) && !hasVideo && !hasAudio) {
+    const visionChain = [
+      ...(hasGoogle ? ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite'] : []),
+      'openrouter/google/gemma-4-31b-it:free',
+      'openrouter/free',
+    ];
+    const worker = visionChain[0];
+    return {
+      category: hasImages ? 'Analyse d\'image (vision)' : 'Lecture Native de PDF',
+      reason: hasImages
+        ? 'Image jointe : routage vers un modèle gratuit capable de vision (jamais un modèle texte seul).'
+        : 'PDF joint : lecture native par Gemini (sinon texte extrait).',
+      recommendedModelId: worker,
+      leadModel: activeLead,
+      workerModel: worker,
+      isDelegated: false,
+      tokenSavingsStrategy: 'Lecture directe, sans délégation',
+      estimatedTokensSaved: 0,
+      fallbackChain: visionChain,
+      provider: findProviderForModel(worker),
+      detectedCaps: hasImages ? ['vision'] : ['pdf', 'long', 'vision'],
+      confidence: 0.99,
+      explanation: `Pièce jointe ➔ ${worker} (vision/PDF natif, gratuit). Délégation désactivée.`,
+    };
+  }
 
   if (hasPdfNative) {
     const worker = isDelegationActive ? 'openrouter/free' : activeLead;

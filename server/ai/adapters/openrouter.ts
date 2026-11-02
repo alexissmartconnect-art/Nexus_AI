@@ -26,13 +26,17 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   const fallbacks = (req.fallbackModels ?? []).map(toOpenRouterSlug);
   const chain = fallbacks.length ? [model, ...fallbacks.filter((m) => m !== model)].slice(0, 3) : null;
   const body: Record<string, unknown> = chain
-    ? { models: chain, messages: toOpenAiMessages(req), stream: false }
-    : { model, messages: toOpenAiMessages(req), stream: false };
+    ? { models: chain, messages: toOpenAiMessages(req, { pdfAsFile: true }), stream: false }
+    : { model, messages: toOpenAiMessages(req, { pdfAsFile: true }), stream: false };
   // Kimi / DeepSeek V4 raisonnent : leurs jetons de réflexion sont décomptés DANS max_tokens. Sans réglage, une petite
   // limite donne une réponse vide (finish_reason=length). On borne l'effort et on garantit un plancher de jetons.
   const reasoning = isOpenRouterReasoningFamily(model);
   if (reasoning) body.reasoning = { effort: 'low' };
   if (req.webSearch) body.plugins = openRouterWebPlugin();
+  // PDF : moteur d'analyse « pdf-text » (gratuit) imposé — le moteur par défaut peut être l'OCR payant.
+  if (req.messages.some((m) => m.media?.some((x) => x.mimeType === 'application/pdf'))) {
+    body.plugins = [...((body.plugins as unknown[]) ?? []), { id: 'file-parser', pdf: { engine: 'pdf-text' } }];
+  }
   if (ctx.decision.zeroRetention) body.provider = openRouterPrivacyProvider();
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.maxOutputTokens !== undefined) {

@@ -14,6 +14,7 @@ import {
 import { DEEPSEEK_DIRECT_FLASH, GROQ_GPT_OSS_120B, normalizeDeepseekDirectModel, redirectDeadModel, stripRoutingPrefix } from './modelDefaults';
 import { getCachedResponse, setCachedResponse } from './semanticCache';
 import { isAutoModelChoice, isOllamaModel, markOllamaUnavailable, preferredLocalOllamaModel, streamOllamaChat, stripOllamaPrefix } from './ollamaLocal';
+import { attachmentsNeedVision, filterCandidatesForAttachments } from './attachmentRouting';
 import { applyFreeFirstPolicy, FREE_OPENROUTER_MODEL, isFreeOpenRouterModel } from './freeModelPolicy';
 import { filterHealthyCandidates, markProviderHealth } from './providerHealth';
 import { isUserAdmin } from '../types/subscription';
@@ -2042,7 +2043,12 @@ export async function executeOrchestratedChat(
   });
 
   // Filtrer les candidats selon l'état de santé du circuit-breaker (sans vider la liste)
-  const healthyCandidates = filterHealthyCandidates(policyCandidates);
+  // Pièces jointes image : jamais de modèle texte seul dans la cascade (il répondait « je ne vois pas l'image »).
+  const capableCandidates = filterCandidatesForAttachments(policyCandidates, attachments);
+  if (capableCandidates.length === 0 && attachmentsNeedVision(attachments)) {
+    throw new Error("Aucun modèle capable de lire l'image n'est disponible : ajoutez une clé Gemini (gratuite) ou OpenRouter dans le coffre.");
+  }
+  const healthyCandidates = filterHealthyCandidates(capableCandidates);
   // « Web Actif » : seuls Gemini (grounding Google) et OpenRouter (plugin web)
   // savent réellement chercher. Ils passent devant pour que la demande web
   // n'aboutisse pas chez un modèle hors-ligne qui refusera de répondre.

@@ -174,7 +174,7 @@ describe('bascule automatique vers le modèle suivant', () => {
       return json(429, { error: { message: 'rate' } }, { 'retry-after': '40' });
     });
     const out = await runOrchestrated(input(), deps(f.impl));
-    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
+    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openai/gpt-4o-mini']);
     assert.equal(out.tier, 'paid');
     assert.ok(out.paidBudget && out.paidBudget.capEur === 0.5);
   });
