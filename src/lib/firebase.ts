@@ -26,10 +26,19 @@ import {
   collection,
   serverTimestamp,
   onSnapshot,
+  deleteField,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isUserAdmin, UserSubscriptionData } from '../types/subscription';
-import { estimateDocBytes, classifyDocSize, type CloudSaveResult } from './workspaceSync';
+import { estimateDocBytes, classifyDocSize, mergeNotes, normalizeNotes, type CloudSaveResult } from './workspaceSync';
+import {
+  createSplitSync,
+  deleteConversationParts,
+  loadConversationsParts,
+  loadNotesParts,
+  workspaceDocPayload,
+  type CloudStore,
+} from './cloudLayout';
 import {
   applyAccountSettingsToRuntime,
   loadAccountStateFromServer,
@@ -496,6 +505,29 @@ export const updateUserSubscriptionByAdmin = async (
   }
 };
 
+/** Magasin Firestore pour la disposition « un document par conversation / note » (voir cloudLayout.ts). */
+const firestoreStore: CloudStore = {
+  async get(path) {
+    const snap = await getDoc(doc(db, path[0], ...path.slice(1)));
+    return snap.exists() ? (snap.data() as Record<string, any>) : null;
+  },
+  async set(path, data, opts) {
+    const payload: Record<string, any> = sanitizeForFirestore(data);
+    for (const f of opts?.deleteFields || []) payload[f] = deleteField();
+    await setDoc(doc(db, path[0], ...path.slice(1)), payload, opts?.merge || opts?.deleteFields ? { merge: true } : {});
+  },
+  async delete(path) {
+    await deleteDoc(doc(db, path[0], ...path.slice(1)));
+  },
+  async list(path) {
+    const snap = await getDocs(collection(db, path[0], ...path.slice(1)));
+    const out: Array<[string, Record<string, any>]> = [];
+    snap.forEach((d) => out.push([d.id, d.data() as Record<string, any>]));
+    return out;
+  },
+};
+const splitSync = createSplitSync(firestoreStore);
+
 // Sync User Cloud Data (conversations, notes, custom prompts, settings, apiKeys)
 // Ne lève jamais d'exception : renvoie { ok, bytes, reason } pour que l'UI puisse alerter l'utilisateur.
 export const saveUserDataToCloud = async (userId: string, data: any): Promise<CloudSaveResult> => {
@@ -510,7 +542,13 @@ export const saveUserDataToCloud = async (userId: string, data: any): Promise<Cl
   }
   let bytes = 0;
   try {
-    const cleanData = sanitizeForFirestore(data);
+    // Conversations et notes : un document chacune (sans base64), plus jamais dans le document unique.
+    const split = await splitSync(userId, {
+      conversations: Array.isArray(data?.conversations) ? data.conversations : [],
+      notes: Array.isArray(data?.notes) ? data.notes : [],
+      deletedNoteIds: data?.notesDeleted && typeof data.notesDeleted === 'object' ? Object.keys(data.notesDeleted) : [],
+    });
+    const cleanData = sanitizeForFirestore(workspaceDocPayload(data || {}));
     bytes = estimateDocBytes(cleanData);
     if (classifyDocSize(bytes) === 'too_large') {
       console.error(`Document cloud trop volumineux (${bytes} octets) : écriture annulée.`);
@@ -524,7 +562,7 @@ export const saveUserDataToCloud = async (userId: string, data: any): Promise<Cl
       },
       { merge: true }
     );
-    return { ok: true, bytes };
+    return split.ok ? { ok: true, bytes } : { ok: false, bytes, reason: 'error' };
   } catch (error: any) {
     if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
       console.warn('Firestore en mode hors-ligne : les modifications locales sont conservées.');
@@ -777,6 +815,15 @@ export const loadUserDataFromCloudChecked = async (userId: string): Promise<User
     if (docSnap.exists()) {
       firestoreData = docSnap.data();
     }
+    // Notes : documents individuels + ancien tableau du document unique (migration sans perte).
+    const splitNotes = await loadNotesParts(firestoreStore, userId);
+    if (splitNotes.length > 0) {
+      const docTime = Date.parse(firestoreData?.updatedAt || '') || 0;
+      firestoreData = {
+        ...(firestoreData || {}),
+        notes: mergeNotes(normalizeNotes(splitNotes), normalizeNotes(firestoreData?.notes, docTime), {}),
+      };
+    }
   } catch (error: any) {
     failure = { error };
     if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
@@ -879,33 +926,20 @@ export const getCurrentUserEmail = (): string => {
 export const saveConversationToCloud = async (userId: string, conversation: any): Promise<boolean> => {
   if (!userId || !conversation?.id) return false;
   try {
-    const cleanConv = sanitizeForFirestore(conversation);
-    const convRef = doc(db, 'users', userId, 'conversations', conversation.id);
-    await setDoc(
-      convRef,
-      {
-        ...cleanConv,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-    return true;
+    // Sans base64, découpée si besoin : chaque document reste sous 1 Mio.
+    const res = await splitSync(userId, { conversations: [conversation] });
+    return res.ok;
   } catch (error: any) {
-    if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
-      console.warn('[Cloud Session] Hors-ligne, session conservée en local.');
-    } else {
-      console.error('[Cloud Session] Erreur sauvegarde session:', error);
-    }
+    console.warn('[Cloud Session] Erreur sauvegarde session:', error);
     return false;
   }
 };
 
-// Delete a conversation / session from /users/{userId}/conversations/{convId}
+// Delete a conversation / session (et ses morceaux) from /users/{userId}/conversations/{convId}
 export const deleteConversationFromCloud = async (userId: string, conversationId: string): Promise<boolean> => {
   if (!userId || !conversationId) return false;
   try {
-    const convRef = doc(db, 'users', userId, 'conversations', conversationId);
-    await deleteDoc(convRef);
+    await deleteConversationParts(firestoreStore, userId, conversationId);
     return true;
   } catch (error: any) {
     console.warn('[Cloud Session] Erreur suppression session cloud:', error);
@@ -913,20 +947,11 @@ export const deleteConversationFromCloud = async (userId: string, conversationId
   }
 };
 
-// Load all individual conversations for a user from /users/{userId}/conversations
+// Load all individual conversations for a user (morceaux réassemblés)
 export const loadConversationsFromCloud = async (userId: string): Promise<any[]> => {
   if (!userId) return [];
   try {
-    const colRef = collection(db, 'users', userId, 'conversations');
-    const snap = await getDocs(colRef);
-    const list: any[] = [];
-    snap.forEach((d) => {
-      const data = d.data();
-      if (data?.id) {
-        list.push(data);
-      }
-    });
-    return list;
+    return await loadConversationsParts(firestoreStore, userId);
   } catch (error: any) {
     console.warn('[Cloud Session] Erreur chargement sessions cloud:', error);
     return [];

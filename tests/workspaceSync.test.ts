@@ -282,7 +282,7 @@ describe('workspaceSync — alertes de taille et d\'enregistrement', () => {
     assert.equal(statusFromSave({ ok: true, bytes: 10 }).kind, 'ok');
     assert.equal(statusFromSave({ ok: false, bytes: 10, reason: 'error' }).kind, 'save_failed');
     const big = statusFromSave({ ok: false, bytes: MAX_CLOUD_DOC_BYTES + 1, reason: 'too_large' });
-    assert.match(syncStatusMessage(big) ?? '', /dépasse 1 Mo/);
+    assert.match(syncStatusMessage(big) ?? '', /trop volumineux/);
     const near = statusFromSave({ ok: true, bytes: CLOUD_DOC_WARN_BYTES + 1 });
     assert.equal(near.kind, 'near_limit');
     assert.match(syncStatusMessage(near) ?? '', /approche la limite/);
