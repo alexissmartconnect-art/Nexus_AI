@@ -137,7 +137,9 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({ apiKeys 
             content: `Voici les données actuelles de mon CV :
 ${JSON.stringify(cvData, null, 2)}
 
-Optimise le résumé professionnel, les puces d'expérience pour les rendre plus percutantes (chiffrées, orientées résultats) et suggère 2 compétences clés supplémentaires.
+Reformule le résumé professionnel et les puces d'expérience pour les rendre plus clairs et percutants (verbes d'action, orientés résultats).
+RÈGLE ABSOLUE : n'invente RIEN. Aucune expérience, aucun employeur, aucune date, aucune durée (« plusieurs années »…), aucun chiffre, pourcentage ni résultat, aucun diplôme qui ne figure pas déjà dans les données ci-dessus. Si une information manque, garde la formulation d'origine plutôt que de la compléter.
+Tu peux suggérer au plus 2 compétences seulement si elles découlent directement des expériences listées.
 Renvoie UNIQUEMENT le JSON strict au même format exact :
 {
   "name": "...",

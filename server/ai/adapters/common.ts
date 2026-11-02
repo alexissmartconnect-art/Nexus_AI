@@ -27,10 +27,19 @@ export function parseDurationSec(value: string | null): number | undefined {
 }
 
 export function parseRemaining(headers: Headers): number | undefined {
-  const raw = headers.get('x-ratelimit-remaining') ?? headers.get('x-ratelimit-remaining-requests');
+  const raw = headers.get('x-ratelimit-remaining') ?? headers.get('x-ratelimit-remaining-requests') ?? headers.get('x-ratelimit-remaining-req-minute');
   if (raw === null) return undefined;
   const n = Number(raw);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Limite annoncée à 0 (ex. Mistral sans plan actif) : inutile de réessayer avant longtemps. */
+export function zeroQuotaPlan(headers: Headers): boolean {
+  for (const k of ['x-ratelimit-limit-req-minute', 'x-ratelimit-limit-requests']) {
+    const v = headers.get(k);
+    if (v !== null && v.trim() !== '' && Number(v) === 0) return true;
+  }
+  return false;
 }
 
 /** Délai avant réinitialisation de la fenêtre de quota, lu dans les en-têtes (Groq, OpenAI-like). */
@@ -92,6 +101,9 @@ export async function callJson(ctx: AiAdapterContext, opts: JsonCallOptions): Pr
       if (!(err instanceof AiProviderError)) throw err;
       lastError = err;
       const shortRateLimit = err.kind === 'rate_limit' && err.retryAfterSec !== undefined && err.retryAfterSec <= 2;
+      // Un délai dépassé n'est pas retenté sur le MÊME fournisseur : la cascade passe au suivant (mesuré le 02/11/2026 :
+      // Gemini lent = 27 s + 18 s perdus avant Groq/Agnes).
+      if (err.kind === 'timeout') throw err;
       if (isLast || !(isTransientKind(err.kind, err.status) || shortRateLimit)) throw err;
       const wait = shortRateLimit ? (err.retryAfterSec as number) * 1000 : backoffMs(attempt);
       if (wait >= ctx.timeoutMs - (Date.now() - startedAt) - 500) throw err;
@@ -130,6 +142,10 @@ async function singleCall(ctx: AiAdapterContext, opts: JsonCallOptions, budgetMs
   if (!response.ok) {
     const status = response.status;
     const detail = extractErrorMessage(raw);
+    if (status === 429 && zeroQuotaPlan(response.headers)) {
+      // Mistral : x-ratelimit-limit-req-minute = 0 ⇒ aucun palier actif sur ce compte (plan gratuit non activé).
+      throw new AiProviderError(opts.provider, 'credit', `${opts.provider} : aucun palier actif sur ce compte (limite 0 requête/min). Active le plan gratuit (Experiment) dans la console du fournisseur.`, { status, retryAfterSec, remaining, resetSec });
+    }
     const translated = opts.classify?.(status, raw) ?? null;
     if (translated) {
       throw new AiProviderError(opts.provider, translated.kind, translated.message, { status, retryAfterSec, remaining, resetSec });

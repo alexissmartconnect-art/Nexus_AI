@@ -239,7 +239,44 @@ export function normalizeLocalPlan(raw: any): LocalProPlan {
   };
 }
 
-const telHref = (p: string) => 'tel:' + p.replace(/[^\d+]/g, '').replace(/^0/, '+33');
+const telHref = (p: string) => (/\d{6}/.test(p.replace(/\D/g, '')) ? 'tel:' + p.replace(/[^\d+]/g, '').replace(/^0/, '+33') : '#contact');
+const mailHref = (e: string) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) ? 'mailto:' + esc(e) : '#contact');
+
+/** Coordonnées non fournies : marqueurs explicites à compléter (jamais de numéro / e-mail inventé). */
+export const CONTACT_PLACEHOLDERS = {
+  phone: '[Téléphone à compléter]',
+  email: '[E-mail à compléter]',
+  street: '[Adresse à compléter]',
+  postalCode: '',
+  siret: '[SIRET à compléter]',
+} as const;
+
+const digits = (x: string) => x.replace(/\D/g, '').replace(/^33/, '0');
+const fold = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9@.]+/g, ' ').trim();
+
+/**
+ * Ne garde une coordonnée (téléphone, e-mail, adresse, code postal, SIRET) proposée par le modèle
+ * QUE si elle figure dans ce que l'utilisateur a fourni (brief, PDF, photo décrite). Sinon : marqueur à compléter.
+ */
+export function groundContactDetails(plan: LocalProPlan, sourceText: string): LocalProPlan {
+  const src = String(sourceText || '');
+  const srcDigits = (src.match(/\+?\d[\d\s.\-()]{5,}\d/g) || []).map(digits);
+  const srcFold = fold(src);
+  const phoneOk = (() => { const d = digits(plan.phone || ''); return d.length >= 6 && srcDigits.some((x) => x.includes(d) || d.includes(x) && x.length >= 9); })();
+  const emailOk = !!plan.email && src.toLowerCase().includes(plan.email.toLowerCase());
+  const streetOk = !!plan.street && fold(plan.street).length > 3 && srcFold.includes(fold(plan.street));
+  const cpOk = /^\d{5}$/.test(plan.postalCode || '') && new RegExp(`(^|\\D)${plan.postalCode}(\\D|$)`).test(src);
+  const siretD = digits(plan.siret || '');
+  const siretOk = siretD.length >= 9 && src.replace(/\D/g, '').includes(siretD);
+  return {
+    ...plan,
+    phone: phoneOk ? plan.phone : CONTACT_PLACEHOLDERS.phone,
+    email: emailOk ? plan.email : CONTACT_PLACEHOLDERS.email,
+    street: streetOk ? plan.street : CONTACT_PLACEHOLDERS.street,
+    postalCode: cpOk ? plan.postalCode : CONTACT_PLACEHOLDERS.postalCode,
+    siret: siretOk ? plan.siret : CONTACT_PLACEHOLDERS.siret,
+  };
+}
 
 function head(p: LocalProPlan, title: string, description: string, path: string, extra = ''): string {
   const url = p.siteUrl + '/' + (path === 'index.html' ? '' : path);
@@ -298,7 +335,7 @@ function footer(p: LocalProPlan): string {
   return `<footer class="site-footer">
   <div class="container footer-grid">
     <div><a class="brand" href="index.html">${esc(p.businessName)}<span class="dot">.</span></a><p class="muted">${esc(p.tagline)} — ${esc(p.city)} et alentours.</p></div>
-    <div><h2 class="footer-title">Contact</h2><ul class="footer-list"><li><a href="${telHref(p.phone)}">${esc(p.phone)}</a></li><li><a href="mailto:${esc(p.email)}">${esc(p.email)}</a></li><li>${esc(p.street)}, ${esc(p.postalCode)} ${esc(p.city)}</li></ul></div>
+    <div><h2 class="footer-title">Contact</h2><ul class="footer-list"><li><a href="${telHref(p.phone)}">${esc(p.phone)}</a></li><li><a href="${mailHref(p.email)}">${esc(p.email)}</a></li><li>${esc(p.street)}, ${esc(p.postalCode)} ${esc(p.city)}</li></ul></div>
     <div><h2 class="footer-title">Horaires</h2><ul class="footer-list">${p.hours.map((h) => `<li>${esc(h.days)} : ${esc(h.hours)}</li>`).join('')}</ul></div>
     <div><h2 class="footer-title">Légal</h2><ul class="footer-list"><li><a href="mentions-legales.html">Mentions légales</a></li><li><a href="cgu.html">CGU</a></li><li><a href="confidentialite.html">Confidentialité</a></li></ul></div>
   </div>
@@ -317,8 +354,8 @@ export function buildJsonLd(p: LocalProPlan): string {
       name: p.businessName,
       description: p.heroSubtitle,
       url: p.siteUrl,
-      telephone: p.phone,
-      email: p.email,
+      telephone: /\d{6}/.test(p.phone.replace(/\D/g, '')) ? p.phone : undefined,
+      email: p.email.includes('@') ? p.email : undefined,
       address: { '@type': 'PostalAddress', streetAddress: p.street, postalCode: p.postalCode, addressLocality: p.city, addressRegion: p.region, addressCountry: 'FR' },
       areaServed: p.areaServed.map((name) => ({ '@type': 'City', name })),
       openingHours: p.hours.map((h) => `${h.days} ${h.hours}`),
@@ -560,10 +597,10 @@ ${orderedSections(p)}
       <div>
         <p class="kicker mono">Contact</p><h2 id="contact-title">Parlons de <em>votre besoin.</em></h2>
         <p class="lead">Réponse sous 24 h ouvrées. Pour une urgence, appelez directement.</p>
-        <ul class="contact-list"><li>${icon('phone', 0)}<a href="${telHref(p.phone)}">${esc(p.phone)}</a></li><li>${icon('spark', 0)}<a href="mailto:${esc(p.email)}">${esc(p.email)}</a></li><li>${icon('home', 0)}<span>${esc(p.street)}, ${esc(p.postalCode)} ${esc(p.city)}</span></li><li>${icon('clock', 0)}<span>${p.hours.map((h) => `${esc(h.days)} : ${esc(h.hours)}`).join(' · ')}</span></li></ul>
+        <ul class="contact-list"><li>${icon('phone', 0)}<a href="${telHref(p.phone)}">${esc(p.phone)}</a></li><li>${icon('spark', 0)}<a href="${mailHref(p.email)}">${esc(p.email)}</a></li><li>${icon('home', 0)}<span>${esc(p.street)}, ${esc(p.postalCode)} ${esc(p.city)}</span></li><li>${icon('clock', 0)}<span>${p.hours.map((h) => `${esc(h.days)} : ${esc(h.hours)}`).join(' · ')}</span></li></ul>
         ${mapHtml(p)}
       </div>
-      <form class="form" id="contact-form" action="contact.php" method="post" novalidate data-mailto="${esc(p.email)}">
+      <form class="form" id="contact-form" action="contact.php" method="post" novalidate data-mailto="${p.email.includes('@') ? esc(p.email) : ''}">
         <div class="field"><label for="f-name">Nom</label><input id="f-name" name="name" autocomplete="name" required></div>
         <div class="field"><label for="f-email">E-mail</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
         <div class="field"><label for="f-phone">Téléphone <span class="muted">(facultatif)</span></label><input id="f-phone" name="phone" type="tel" autocomplete="tel"></div>
@@ -950,7 +987,7 @@ function withFeatures(html: string, p: LocalProPlan, f: SiteFeatures, ctx: { lan
     const sw = ctx.lang === 'fr' ? '<a class="lang-switch" href="en/" hreflang="en" lang="en" aria-label="English version">EN</a>' : '<a class="lang-switch" href="index.html" hreflang="fr" lang="fr" aria-label="Version française">FR</a>';
     html = html.replace('<button class="icon-btn" id="theme-toggle"', `${sw}\n      <button class="icon-btn" id="theme-toggle"`);
   }
-  if (f.whatsapp) html = html.replace('<script src="script.js" defer></script>', `${fabs(p, telHref(p.phone))}\n<script src="script.js" defer></script>`);
+  if (f.whatsapp && /\d{6}/.test(p.phone.replace(/\D/g, ''))) html = html.replace('<script src="script.js" defer></script>', `${fabs(p, telHref(p.phone))}\n<script src="script.js" defer></script>`);
   return html;
 }
 
@@ -1035,8 +1072,9 @@ export function isLocalBusinessRequest(prompt: string): boolean {
 
 export const LOCAL_PLAN_SYSTEM_PROMPT = `Tu es directeur artistique et rédacteur web senior pour des entreprises locales françaises.
 Tu rédiges le CONTENU d'un site vitrine professionnel (le code est produit ailleurs).
+COORDONNÉES : n'invente JAMAIS de téléphone, d'e-mail, d'adresse postale, de code postal ni de SIRET. Reprends-les uniquement s'ils figurent dans la demande ou les informations fournies ; sinon laisse ces champs vides ("").
 Réponds UNIQUEMENT avec un objet JSON valide (pas de markdown, pas de texte autour) respectant exactement ce schéma :
-{"businessName":"nom court et crédible","tagline":"activité en 4-6 mots","heroTitle":"promesse forte, 3-6 mots, finit par une virgule","heroAccent":"chute courte 2-3 mots","heroSubtitle":"1-2 phrases concrètes (bénéfice, délai, zone)","activity":"activité","schemaType":"type schema.org précis (ex. ComputerStore, Plumber, Electrician, Locksmith, HairSalon, AutoRepair, Dentist, Attorney, HomeAndConstructionBusiness, LocalBusiness)","city":"","postalCode":"","street":"adresse fictive plausible","region":"","phone":"format français fictif 0X 00 00 00 00","email":"contact@nomdomaine.fr","siteUrl":"https://www.nomdomaine.fr","hours":[{"days":"","hours":""}],"areaServed":["5 à 8 communes proches réelles"],"stats":[{"value":"","label":""}] (exactement 4),"steps":[{"title":"1 mot","description":"1 phrase"}] (exactement 4),"services":[{"title":"","description":"1-2 phrases concrètes","icon":"un parmi wrench|laptop|shield|wifi|data|home|clock|star|phone|spark|leaf|heart","price":"dès XX €"}] (6),"pricing":[{"name":"","price":"","period":"","features":["3-4 points"],"featured":false}] (3, celle du milieu featured:true),"testimonials":[{"name":"Prénom N.","role":"profil, quartier","quote":"avis précis et naturel","rating":5}] (3),"faq":[{"q":"","a":""}] (5 questions réelles de clients),"about":"2-3 phrases","accent":"#rrggbb couleur d'accent adaptée au métier, contrastée sur fond sombre et clair","owner":"Prénom Nom","legalForm":"","siret":"000 000 000 00000","design":{"fonts":"inter-instrument|grotesk-fraunces|manrope-playfair|dmsans-dmserif|sora-lora|outfit-caveat","shape":"soft|sharp|pill|brutal","palette":"ink|warm|forest|navy|paper","theme":"dark|light"}}
+{"businessName":"nom court et crédible","tagline":"activité en 4-6 mots","heroTitle":"promesse forte, 3-6 mots, finit par une virgule","heroAccent":"chute courte 2-3 mots","heroSubtitle":"1-2 phrases concrètes (bénéfice, délai, zone)","activity":"activité","schemaType":"type schema.org précis (ex. ComputerStore, Plumber, Electrician, Locksmith, HairSalon, AutoRepair, Dentist, Attorney, HomeAndConstructionBusiness, LocalBusiness)","city":"","postalCode":"","street":"uniquement si fournie, sinon vide","region":"","phone":"uniquement si fourni, sinon vide","email":"uniquement si fourni, sinon vide","siteUrl":"https://www.nomdomaine.fr","hours":[{"days":"","hours":""}],"areaServed":["5 à 8 communes proches réelles"],"stats":[{"value":"","label":""}] (exactement 4),"steps":[{"title":"1 mot","description":"1 phrase"}] (exactement 4),"services":[{"title":"","description":"1-2 phrases concrètes","icon":"un parmi wrench|laptop|shield|wifi|data|home|clock|star|phone|spark|leaf|heart","price":"dès XX €"}] (6),"pricing":[{"name":"","price":"","period":"","features":["3-4 points"],"featured":false}] (3, celle du milieu featured:true),"testimonials":[{"name":"Prénom N.","role":"profil, quartier","quote":"avis précis et naturel","rating":5}] (3),"faq":[{"q":"","a":""}] (5 questions réelles de clients),"about":"2-3 phrases","accent":"#rrggbb couleur d'accent adaptée au métier, contrastée sur fond sombre et clair","owner":"Prénom Nom","legalForm":"","siret":"uniquement si fourni, sinon vide","design":{"fonts":"inter-instrument|grotesk-fraunces|manrope-playfair|dmsans-dmserif|sora-lora|outfit-caveat","shape":"soft|sharp|pill|brutal","palette":"ink|warm|forest|navy|paper","theme":"dark|light"}}
 Pour "design", choisis UNE valeur par axe qui exprime la personnalité du métier (ex. avocat : manrope-playfair, sharp, navy ; fleuriste : outfit-caveat, pill, paper ; garage : grotesk-fraunces, brutal, ink, dark ; dépanneur tech : sora-lora, soft, ink, dark). La mise en page (hero, sections, motif, animations) est choisie automatiquement. Évite le choix par défaut : chaque site doit avoir une identité propre.
 Règles : français naturel et précis, aucun lorem ipsum, aucune promesse illégale, prix réalistes pour la ville, ton professionnel et chaleureux. Si la demande ne précise pas de ville, choisis une ville française plausible.`;
 

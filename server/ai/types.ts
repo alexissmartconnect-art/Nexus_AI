@@ -26,6 +26,8 @@ export interface MediaPart {
   mimeType: string;
   data: string;
   name?: string;
+  /** PDF : texte extrait côté serveur et déjà recopié dans le message (lisible par un modèle texte). */
+  textExtracted?: boolean;
 }
 
 export interface ChatMessage {

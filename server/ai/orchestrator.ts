@@ -5,7 +5,7 @@
  * Invariant : la liste des candidats est filtrée par assessment.allowedProviders AVANT
  * toute tentative. Une bascule ne relâche jamais la politique.
  */
-import { requestHasMedia, supportsNativePdf, supportsVision } from './chatMedia';
+import { requestHasMedia, supportsNativePdf, supportsVision, withPdfText } from './chatMedia';
 import { CostGuardError, sharedCostGuard, type Authorization as CostAuthorization, type CostGuard, type Quote as CostQuote } from '../cost/costGuard';
 import { explainAuthError } from './regionDiagnosis';
 import { findSuccessor, successorNotice } from './modelSuccessor';
@@ -73,7 +73,7 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
     case 'anthropic': return resolveAnthropicModel(env.AI_MODEL_ANTHROPIC);
     case 'deepseek': return env.AI_MODEL_DEEPSEEK || DEEPSEEK_DIRECT_FLASH;
-    case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
+    case 'qwen': return env.AI_MODEL_QWEN || env.AI_MODEL_QWEN_FREE || 'qwen3.8-flash';
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
     case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
@@ -130,12 +130,16 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       // Réserves Gemini : chaque modèle a SON quota gratuit (par minute et par jour) sur la même clé —
       // vérifié en réel le 02/11/2026 (gemini-3-flash-preview, gemma-4-26b-a4b-it : 200).
       // Quand 3.5-flash sature (429), la cascade reste gratuite et capable (vision) au lieu de tomber sur le payant.
+      // Charge répartie entre fournisseurs (limites mesurées le 02/11/2026) : on alterne pour ne pas
+      // épuiser un seul quota. Groq : 1000 req/j, 8000 tok/min ; Gemini : quota par modèle ; Mistral : vision,
+      // seulement si le plan gratuit est actif (sinon pause du compte sur 429 « limite 0 »).
       return [
         { provider: 'gemini', model: geminiFlash },
-        { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
-        { provider: 'openrouter', model: orFree },
+        { provider: 'gemini', model: geminiLite },
+        { provider: 'mistral', model: mistralModel },
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
+        { provider: 'openrouter', model: orFree },
         ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
       ];
   }
@@ -303,6 +307,8 @@ function prepareFor(provider: ProviderId, messages: ChatMessage[], system?: stri
 }
 
 export async function runOrchestrated(input: OrchestratorInput, deps: OrchestratorDeps): Promise<OrchestratorOutput> {
+  // Texte des PDF joints extrait AVANT l'analyse de confidentialité (il est donc lui aussi évalué/caviardé).
+  if (requestHasMedia(input.messages).pdf) input = { ...input, messages: await withPdfText(input.messages) };
   const env = deps.env ?? process.env;
   // Budget temps GLOBAL de la cascade : sans lui, N fournisseurs lents × délai
   // unitaire pouvaient empiler plusieurs minutes avant la moindre réponse.
@@ -410,7 +416,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const mediaNeeds = requestHasMedia(input.messages);
   const mediaDropped: Candidate[] = [];
   if (mediaNeeds.images || mediaNeeds.pdf) {
-    const capable = (c: Candidate) => (mediaNeeds.images ? supportsVision(c.provider, c.model) : true);
+    const capable = (c: Candidate) =>
+      (mediaNeeds.images ? supportsVision(c.provider, c.model) : true) && (mediaNeeds.pdfNeedsNative ? supportsNativePdf(c.provider, c.model) : true);
     const rank = (c: Candidate) =>
       (c.provider === 'gemini' && supportsVision(c.provider, c.model) ? 0 : supportsNativePdf(c.provider, c.model) && supportsVision(c.provider, c.model) ? 1 : 2) +
       (tierOf(c.provider, c.model, env) === 'free' ? 0 : 10);
@@ -449,7 +456,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const note = (c: Candidate, reason: string) => {
     fallbacks.push({ provider: c.provider, model: c.model, reason });
   };
-  for (const c of mediaDropped) note(c, 'Écarté : ce modèle ne lit pas les images jointes.');
+  for (const c of mediaDropped) note(c, mediaNeeds.images ? 'Écarté : ce modèle ne lit pas les images jointes.' : 'Écarté : ce modèle ne lit pas ce PDF (sans texte extractible).');
 
   // Bascule DeepSeek direct → DeepSeek via OpenRouter : sans clé DeepSeek, ou clé refusée (401) / solde épuisé (402).
   // Jamais en mode gratuit seul (le candidat OpenRouter est payant), jamais deux fois, et la politique/le plafond
@@ -497,7 +504,10 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       continue;
     }
     // 4c'. PAUSE (429/crédit/404 récents) — par fournisseur + clé + modèle, durée lue dans les en-têtes.
-    const paused = cooldowns.active(c.provider, apiKey, c.model);
+    // Recherche web Gemini : quota googleSearch distinct → pause propre (« modèle#web ») qui ne coupe pas le chat simple.
+    const webKeyed = input.webSearch === true && c.provider === 'gemini';
+    const cooldownModel = webKeyed ? `${c.model}#web` : c.model;
+    const paused = cooldowns.active(c.provider, apiKey, c.model) ?? (webKeyed ? cooldowns.active(c.provider, apiKey, cooldownModel) : null);
     if (paused) {
       const switched = (paused.kind === 'credit' || paused.kind === 'auth') && openRouterEquivalentOf(c, `DeepSeek direct en pause (${paused.kind}) : ${paused.reason}.`);
       if (!switched) note(c, `En pause ${paused.remainingSec} s (${paused.kind}) : ${paused.reason}`);
@@ -574,7 +584,14 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     networkAttempts += 1;
     const attemptTimeoutMs = Math.max(1_000, Math.min(deps.timeoutMs, deadlineMs - elapsedMs));
 
-    const prepared = prepareFor(c.provider, input.messages, input.systemInstruction);
+    // Recherche web demandée mais modèle hors-ligne : consigne explicite, sinon il invente des « actualités ».
+    // OpenRouter facture TOUJOURS la recherche web (Exa/natif), même sur un modèle ':free' :
+    // en stratégie FREE, pas de plugin web (coût 0 garanti) → réponse honnête hors-ligne.
+    const webUsable = input.webSearch === true && supportsWebSearch(c.provider) && !(c.provider === 'openrouter' && strategy === 'FREE');
+    const offlineWebNote = input.webSearch && !webUsable
+      ? "Recherche web indisponible pour cette réponse (aucun accès Internet). Dis-le clairement en une phrase, n'invente aucune actualité, date d'événement ni source ; réponds seulement avec ce que tu sais de façon sûre."
+      : '';
+    const prepared = prepareFor(c.provider, input.messages, [input.systemInstruction, offlineWebNote].filter(Boolean).join('\n\n') || undefined);
     const req: AiRunRequest = {
       provider: c.provider,
       model: c.model,
@@ -582,7 +599,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       systemInstruction: prepared.system,
       temperature: input.temperature,
       maxOutputTokens: input.maxOutputTokens,
-      ...(input.webSearch ? { webSearch: true } : {}),
+      ...(webUsable ? { webSearch: true } : {}),
     };
     // OpenRouter gratuit : repli côté serveur sur le catalogue vivant (`models`, 3 max).
     if (c.provider === 'openrouter' && tier === 'free' && deps.freeCatalog) {
@@ -670,7 +687,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       }
       const plan = cooldownPlan(pe, env);
       if (plan) {
-        const key = plan.scope === 'account' ? CooldownStore.accountKey(c.provider, apiKey) : CooldownStore.key(c.provider, apiKey, c.model);
+        const key = plan.scope === 'account' ? CooldownStore.accountKey(c.provider, apiKey) : CooldownStore.key(c.provider, apiKey, cooldownModel);
         cooldowns.set(key, plan.seconds, pe.kind, pe.message.slice(0, 160));
       }
       if (pe.kind === 'not_found' && c.provider === 'openrouter') deps.freeCatalog?.markRemoved(req.model);
