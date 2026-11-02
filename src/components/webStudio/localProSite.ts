@@ -13,6 +13,7 @@ import type { WebProjectFile } from './webStudioTypes';
 
 import { EN_CHROME, LOT_B_CSS, LOT_B_JS, blogSection, bookingSection, fabs, normalizeBlog, parsePrice, quoteSection, rssFeed, safeAnalyticsSnippet, safeBookingUrl, serviceWorker, type BlogArticle, type SiteFeatures } from './localProLotB';
 export type { SiteFeatures } from './localProLotB';
+import { PROFILE_CSS, SITE_PROFILES, applyProfile, illustrationUrl, normalizeExtras, type PlanExtras, type SiteType } from './siteProfiles';
 import { activeEffects, astroFiles, bodyClasses, effectSections, heroLayers, lotCCss, lotCJs, lottieJson } from './localProLotC';
 export interface LocalProService { title: string; description: string; icon?: string; price?: string }
 export interface LocalProPlan {
@@ -51,6 +52,10 @@ export interface LocalProPlan {
   design?: Partial<LocalProDesign>;
   /** Articles bruts proposés par le modèle (option Blog du lot B). */
   blog?: unknown;
+  /** Type de site, galerie légendée, personnages / équipe / intervenants, style des illustrations. */
+  extras?: PlanExtras;
+  /** Photos fournies par l'utilisateur (chemins images/… inclus dans l'export), prioritaires sur le stock. */
+  userImages?: { src: string; alt: string; width?: number; height?: number }[];
 }
 
 const ICONS: Record<string, string> = {
@@ -228,6 +233,8 @@ export function normalizeLocalPlan(raw: any): LocalProPlan {
     siret: str(r.siret, d.siret, 20),
     host: d.host,
     blog: Array.isArray(r.blog) ? r.blog.slice(0, 3) : undefined,
+    extras: normalizeExtras(r.extras && typeof r.extras === 'object' ? { ...r, ...r.extras } : r, (r.siteType as SiteType) || 'local'),
+    userImages: Array.isArray(r.userImages) ? r.userImages.filter((x: any) => typeof x?.src === 'string' && /^(images\/[\w.-]+|data:image\/)/.test(x.src)).slice(0, 12).map((x: any) => ({ src: x.src, alt: str(x.alt, 'Photo', 120), width: Number(x.width) || 1200, height: Number(x.height) || 800 })) : undefined,
     design: resolveDesign(r.design, `${str(r.businessName, d.businessName, 60)}|${str(r.activity, d.activity, 80)}|${city}`),
   };
 }
@@ -305,7 +312,7 @@ function footer(p: LocalProPlan): string {
 export function buildJsonLd(p: LocalProPlan): string {
   const graph = [
     {
-      '@type': p.schemaType === 'LocalBusiness' ? 'LocalBusiness' : ['LocalBusiness', p.schemaType],
+      '@type': p.extras && p.extras.siteType !== 'local' ? p.schemaType : p.schemaType === 'LocalBusiness' ? 'LocalBusiness' : ['LocalBusiness', p.schemaType],
       '@id': `${p.siteUrl}/#business`,
       name: p.businessName,
       description: p.heroSubtitle,
@@ -459,17 +466,36 @@ function tradePhotoIds(text: string): string[] {
   return PHOTO_SETS.find((x) => x.re.test(text))?.ids ?? NEUTRAL_PHOTOS;
 }
 /** Choisit des photos libres de droits (sans clé API) selon le métier, sans doublon ; complète par le repli neutre puis picsum. */
-export function pickPhotos(p: Pick<LocalProPlan, 'activity' | 'tagline' | 'businessName' | 'schemaType'>, count: number, w = 1200, h = 800): SitePhoto[] {
-  const ids = [...new Set([...tradePhotoIds(`${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`), ...NEUTRAL_PHOTOS])];
+type PhotoSource = Pick<LocalProPlan, 'activity' | 'tagline' | 'businessName' | 'schemaType'> & Partial<Pick<LocalProPlan, 'extras' | 'userImages'>>;
+/** Sujet illustré (créatif, fictif, produit numérique) ou métier sans photos vérifiées → illustrations générées (gratuites, sans clé). */
+export function usesIllustrations(p: PhotoSource): boolean {
+  const x = p.extras;
+  if (!x?.imagePrompt) return false;
+  return SITE_PROFILES[x.siteType].illustrated || !PHOTO_SETS.some((s) => s.re.test(`${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`));
+}
+/** Le service d'illustration gratuit n'accepte qu'une requête à la fois par visiteur : peu de scènes distinctes, chargées en série par script.js. */
+export const ILLUS_SCENES = 6;
+const ILLUS_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 3 2%22/%3E';
+/** Photos de l'utilisateur d'abord, puis illustrations générées ou photos libres de droits (sans clé API) selon le métier, sans doublon. */
+export function pickPhotos(p: PhotoSource, count: number, w = 1200, h = 800): SitePhoto[] {
+  const own: SitePhoto[] = (p.userImages ?? []).map((u) => ({ src: u.src, srcset: '', alt: u.alt, width: u.width || w, height: u.height || h }));
   const seed = p.businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'site';
+  const illus = usesIllustrations(p);
+  const ids = [...new Set([...tradePhotoIds(`${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`), ...NEUTRAL_PHOTOS])];
   return Array.from({ length: count }, (_, i) => {
-    const id = ids[i] ?? null;
-    const u = (ww: number) => (id ? unsplash(id, ww, Math.round((ww * h) / w)) : picsum(`${seed}-${i}`, ww, Math.round((ww * h) / w)));
-    return { src: u(w), srcset: [480, 800, w].filter((x, k, a) => a.indexOf(x) === k).map((ww) => `${u(ww)} ${ww}w`).join(', '), alt: `${p.activity || p.businessName} — photo ${i + 1}`, width: w, height: h };
+    if (i < own.length) return own[i];
+    const j = i - own.length;
+    if (illus) {
+      const src = illustrationUrl(p.extras!.imagePrompt, j % ILLUS_SCENES, 1200, 800, seed);
+      return { src, srcset: '', alt: `${p.activity || p.businessName} — illustration ${j + 1}`, width: w, height: h };
+    }
+    const id = ids[j] ?? null;
+    const u = (ww: number) => (id ? unsplash(id, ww, Math.round((ww * h) / w)) : picsum(`${seed}-${j}`, ww, Math.round((ww * h) / w)));
+    return { src: u(w), srcset: [480, 800, w].filter((x, k, a) => a.indexOf(x) === k).map((ww) => `${u(ww)} ${ww}w`).join(', '), alt: `${p.activity || p.businessName} — photo ${j + 1}`, width: w, height: h };
   });
 }
 const imgTag = (ph: SitePhoto, sizes: string, eager = false, cls = '') =>
-  `<img${cls ? ` class="${cls}"` : ''} src="${esc(ph.src)}" srcset="${esc(ph.srcset)}" sizes="${sizes}" width="${ph.width}" height="${ph.height}" alt="${esc(ph.alt)}" ${eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+  `<img${cls ? ` class="${cls}"` : ''} ${ph.src.startsWith('https://image.pollinations.ai/') ? `src="${ILLUS_PLACEHOLDER}" data-illus="${esc(ph.src)}"` : `src="${esc(ph.src)}"`}${ph.srcset ? ` srcset="${esc(ph.srcset)}" sizes="${sizes}"` : ''} width="${ph.width}" height="${ph.height}" alt="${esc(ph.alt)}" ${eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
 
 function galleryHtml(p: LocalProPlan, photos: SitePhoto[]): string {
   return `  <section id="galerie" class="section" aria-labelledby="galerie-title">
@@ -492,13 +518,18 @@ function mapHtml(p: LocalProPlan): string {
 }
 function addLotA(p: LocalProPlan, html: string): string {
   // Uniquement des photos du métier, jamais deux fois la même : héros, galerie (≤ 6), bandeau services, puis cartes s'il en reste.
-  const trade = tradePhotoIds(`${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`).length;
+  const trade = usesIllustrations(p) ? 20 : tradePhotoIds(`${p.activity} ${p.tagline} ${p.businessName} ${p.schemaType}`).length + (p.userImages?.length ?? 0);
   const nGal = Math.max(3, Math.min(6, trade - 1));
   const banner = trade >= nGal + 2;
   const cards = trade >= nGal + 2 + p.services.length;
   const photos = pickPhotos(p, 1 + nGal + (banner ? 1 : 0) + (cards ? p.services.length : 0));
-  const hero = `<figure class="container hero-photo reveal">${imgTag(photos[0], '(max-width:1220px) 100vw, 1180px', true)}</figure>\n    `;
-  html = html.replace(/<div class="container( stats|"><div class="stats)/, (m) => hero + m);
+  if (html.includes('<aside class="hero-visual')) {
+    // Héros éditorial : la photo principale remplit le panneau visuel (jamais de bloc vide).
+    html = html.replace(/(<aside class="hero-visual[^>]*>)/, `$1${imgTag(photos[0], '(max-width:960px) 100vw, 520px', true, 'visual-img')}<span class="visual-shade" aria-hidden="true"></span>`);
+  } else {
+    const hero = `<figure class="container hero-photo reveal">${imgTag(photos[0], '(max-width:1220px) 100vw, 1180px', true)}</figure>\n    `;
+    html = html.replace(/<div class="container( stats|"><div class="stats)/, (m) => hero + m);
+  }
   let k = 0;
   const first = 2 + nGal;
   if (cards) html = html.replace(/<article class="card reveal( bento-main)?">/g, (m) => (k < p.services.length ? `${m}${imgTag(photos[first + k++], '(max-width:760px) 100vw, 380px', false, 'card-photo')}` : m));
@@ -747,6 +778,24 @@ const LOT_A_CSS = `
 
 const JS = `// Thème, menu mobile, en-tête, animations d'apparition et formulaire (JavaScript pur, sans dépendance)
 (function () {
+  // Image indisponible (illustration en file d'attente, réseau) : un nouvel essai, puis un fond décoratif plutôt qu'un trou.
+  function fail(img) {
+    if (!img.dataset.retry) { img.dataset.retry = '1'; setTimeout(function () { img.src = img.src.split('#')[0] + (img.src.indexOf('?') > -1 ? '&' : '?') + 'r=' + Date.now(); }, 2500 + Math.random() * 4000); return; }
+    img.classList.add('img-missing');
+  }
+  document.addEventListener('error', function (e) { if (e.target && e.target.tagName === 'IMG' && !e.target.dataset.illus && !e.target.classList.contains('lb-img')) fail(e.target); }, true);
+  // Illustrations générées : une requête à la fois (limite du service gratuit), chaque scène servant à plusieurs images.
+  var urls = []; document.querySelectorAll('img[data-illus]').forEach(function (i) { if (urls.indexOf(i.dataset.illus) < 0) urls.push(i.dataset.illus); });
+  (function next(k, tries) {
+    if (k >= urls.length) return;
+    var im = new Image();
+    im.onload = function () { document.querySelectorAll('img[data-illus]').forEach(function (i) { if (i.dataset.illus === urls[k]) i.src = urls[k]; }); next(k + 1, 0); };
+    im.onerror = function () { if (tries < 2) setTimeout(function () { next(k, tries + 1); }, 5000); else { document.querySelectorAll('img[data-illus]').forEach(function (i) { if (i.dataset.illus === urls[k]) i.classList.add('img-missing'); }); next(k + 1, 0); } };
+    im.src = urls[k];
+  })(0, 0);
+  document.querySelectorAll('img').forEach(function (img) { if (img.complete && !img.naturalWidth) fail(img); });
+})();
+(function () {
   var root = document.documentElement;
   var toggle = document.getElementById('theme-toggle');
   if (toggle) toggle.addEventListener('click', function () {
@@ -941,9 +990,9 @@ export function buildLocalProSite(planInput: Partial<LocalProPlan> | LocalProPla
   const multi = !!(f.multilingual && en);
   const sw = (depth: string) => (f.pwa ? `${depth}sw.js` : undefined);
   const files: Record<string, string> = {
-    'index.html': withFeatures(homeFeatures(indexHtml(p), p, f, posts), p, f, { lang: 'fr', frPath: 'index.html', swPath: sw('') }),
+    'index.html': withFeatures(homeFeatures(p.extras ? applyProfile(indexHtml(p), p, p.extras) : indexHtml(p), p, f, posts), p, f, { lang: 'fr', frPath: 'index.html', swPath: sw('') }),
     ...Object.fromEntries(Object.entries(legalPages(p)).map(([k, v]) => [k, withFeatures(v, p, f, { lang: 'fr', frPath: k, swPath: sw('') })])),
-    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS + (Object.entries(f).some(([k, v]) => k !== 'effects' && !!v) ? LOT_B_CSS : '') + lotCCss(activeEffects(f.effects)),
+    'style.css': CSS(p.accent) + identityCss(p) + LOT_A_CSS + PROFILE_CSS + (Object.entries(f).some(([k, v]) => k !== 'effects' && !!v) ? LOT_B_CSS : '') + lotCCss(activeEffects(f.effects)),
     'site.webmanifest': JSON.stringify({ name: p.businessName, short_name: p.businessName.slice(0, 12), description: p.heroSubtitle, lang: 'fr', start_url: './', display: 'standalone', background_color: D(p).theme === 'dark' ? '#0b0b0f' : '#fbfaf7', theme_color: p.accent, icons: [{ src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' }] }, null, 2),
     'llms.txt': llmsTxt(p),
     'script.js': JS + (f.quote || f.serviceFilters || f.pwa || safeBookingUrl(f.bookingUrl) ? LOT_B_JS : ''),
@@ -1090,6 +1139,7 @@ ${d.shape === 'sharp' ? '.section-head h2{text-transform:none;letter-spacing:-.0
 /* Hero éditorial */
 .hero-editorial h1{font-size:clamp(2.8rem,7.5vw,6.4rem)}
 .hero-visual{position:relative;aspect-ratio:4/5;border-radius:var(--radius);border:var(--border-w) solid var(--line);overflow:hidden;background:linear-gradient(160deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--bg)));color:#fff;box-shadow:var(--shadow)}
+.visual-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.visual-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.35),transparent 40%,rgba(0,0,0,.45))}.visual-badge,.visual-foot{z-index:1}.hero-visual:has(.visual-img) .visual-letter{display:none}
 .visual-letter{position:absolute;right:-.08em;bottom:-.25em;font-family:var(--serif);font-style:italic;font-size:clamp(14rem,26vw,22rem);line-height:1;opacity:.22}
 .visual-badge{position:absolute;left:1.4rem;top:1.4rem;padding:1rem 1.2rem;border-radius:var(--radius-sm);background:rgba(0,0,0,.28);backdrop-filter:blur(8px)}
 .visual-badge strong{display:block;font-size:2rem;line-height:1}.visual-badge span{font-size:.85rem;opacity:.85}
