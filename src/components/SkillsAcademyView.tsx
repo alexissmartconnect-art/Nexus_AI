@@ -44,6 +44,7 @@ import {
   SKILL_PROMPT_LIMITS,
 } from '../lib/skillsEngine';
 import { ApiKeyRecord } from '../types';
+import { UserMemoryPanel } from './UserMemoryPanel';
 
 interface SkillsAcademyViewProps {
   apiKeys: ApiKeyRecord[];
@@ -398,6 +399,9 @@ export const SkillsAcademyView: React.FC<SkillsAcademyViewProps> = ({
           </details>
         </div>
       </div>
+
+      {/* Mémoire automatique inter-conversations */}
+      <UserMemoryPanel userId={userId} />
 
       {!canSave && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200" id="skillsNoAccount">

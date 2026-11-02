@@ -130,6 +130,7 @@ import {
   syncLiveModelsCatalog,
 } from '../lib/pricing';
 import { generateStyledDocumentPDF } from '../lib/pdfGenerator';
+import { appendMemoryToSystemPrompt, createFreeFactExtractor, getUserMemoryPrompt, updateUserMemory } from '../lib/userMemory';
 import { compactHistory, compactionStoreFor, createFreeSummarizer } from '../lib/chatCompaction';
 import {
   createUserAbortError,
@@ -1835,7 +1836,11 @@ Règles :
         : systemPrompt + webInstructionAddition + webSearchInstruction;
       // « Mes méthodes » : seulement si l'utilisateur a allumé l'interrupteur, uniquement ses méthodes ACTIVES,
       // avec plafond de taille. Ajouté à l'envoi, jamais enregistré dans la conversation.
-      const targetSystemPrompt = appendSkillsToSystemPrompt(baseSystemPrompt, getChatSkillsPrompt(userId));
+      // Mémoire automatique inter-conversations (faits durables du compte), puis méthodes de l'Académie.
+      const targetSystemPrompt = appendSkillsToSystemPrompt(
+        appendMemoryToSystemPrompt(baseSystemPrompt, getUserMemoryPrompt(userId)),
+        getChatSkillsPrompt(userId),
+      );
 
       // Compactage automatique : au-delà d'un seuil, les anciens tours sont résumés par la
       // cascade GRATUITE (cache par utilisateur + conversation). Échec ⇒ historique complet.
@@ -2036,6 +2041,17 @@ Règles :
         messages: [...updatedMessages, assistantMsg],
       };
       onUpdateConversation(finalConv);
+
+      // Mémoire automatique : extraction en arrière-plan (modèle gratuit), jamais bloquante.
+      if (!userAborted && result.text) {
+        void updateUserMemory({
+          userId,
+          conversationId: finalConv.id,
+          messages: finalConv.messages,
+          extract: createFreeFactExtractor(fetch, { 'x-user-email': getActiveUserEmail(userEmail) }),
+          localOnly: /ollama/i.test(`${executionProviderName} ${effectiveExecutionModel}`),
+        }).catch(() => undefined);
+      }
 
       // Log expense in financial tracker
       if (costEur > 0) {
