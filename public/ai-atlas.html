@@ -664,6 +664,8 @@
     .tool-card:hover .tool-icon, .tool-card:focus-within .tool-icon { transform: scale(1.08) rotate(-3deg); }
     .tool-hover { inset: 0; z-index: 8; padding: 22px; border: 0; border-radius: inherit; background: rgba(12,12,20,.96); backdrop-filter: blur(24px) saturate(1.35); opacity: 0; transform: translateY(100%); transition: opacity .38s var(--ease), transform .38s var(--ease); }
     .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; transform: translateY(0); }
+    .tool-card > .card-top { z-index: 10; }
+    .tool-name h3, .tool-name p { padding-right: 2px; }
     .hover-cost-row { border-color: rgba(255,255,255,.12); }
     .creation-chip { border-radius: 100px; border-color: rgba(124,92,255,.28); background: rgba(124,92,255,.13); font-family: 'Geist Mono', ui-monospace, monospace; }
     .hover-model-prompt { border-radius: 100px; background: linear-gradient(105deg, #7c5cff, #00e5ff); box-shadow: 0 0 18px rgba(124,92,255,.22); }
@@ -791,6 +793,9 @@
       .tool-hover { display: flex; position: absolute !important; inset: 0 0 68px !important; margin-top: 0; opacity: 0; visibility: hidden; transform: translateY(100%); pointer-events: none; overflow-y: auto; overscroll-behavior: contain; border-radius: 22px 22px 0 0; }
       .tool-hover > * { flex-shrink: 0; }
       .tool-card > .card-actions { z-index: 9; flex-shrink: 0; }
+      /* The favourite star stays above the hover panel: the panel starts below the card header. */
+      .tool-card > .card-top { z-index: 10; }
+      .tool-card .tool-hover { inset: 76px 0 68px !important; border-radius: 0; }
       .tool-card:hover .tool-hover, .tool-card:focus-within .tool-hover { opacity: 1; visibility: visible; transform: translateY(0); pointer-events: auto; }
       .detail-toggle { display: none; }
       .tool-name h3 { font-size: 14px; }
