@@ -76,9 +76,60 @@ export function attachMedia(messages: ChatMessage[], extra: MediaPart[]): ChatMe
   return all;
 }
 
-export function requestHasMedia(messages: ChatMessage[]): { images: boolean; pdf: boolean } {
+export function requestHasMedia(messages: ChatMessage[]): { images: boolean; pdf: boolean; pdfNeedsNative: boolean } {
   const media = messages.flatMap((m) => m.media ?? []);
-  return { images: media.some((x) => x.mimeType.startsWith('image/')), pdf: media.some((x) => x.mimeType === 'application/pdf') };
+  const pdfs = media.filter((x) => x.mimeType === 'application/pdf');
+  return {
+    images: media.some((x) => x.mimeType.startsWith('image/')),
+    pdf: pdfs.length > 0,
+    // PDF sans texte extractible (scan, image) : seul un modèle qui lit le PDF nativement peut y répondre.
+    pdfNeedsNative: pdfs.some((x) => !x.textExtracted),
+  };
+}
+
+export const MAX_PDF_TEXT_CHARS = 60_000;
+
+/** Texte d'un PDF (base64) via pdfjs-dist, côté serveur. '' si illisible ou sans couche texte. */
+export async function extractPdfText(base64: string, maxChars = MAX_PDF_TEXT_CHARS): Promise<string> {
+  try {
+    const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const data = new Uint8Array(Buffer.from(base64, 'base64'));
+    const doc = await pdfjs.getDocument({ data, isEvalSupported: false, useSystemFonts: false, disableFontFace: true }).promise;
+    let out = '';
+    for (let i = 1; i <= Math.min(doc.numPages, 50) && out.length < maxChars; i += 1) {
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      out += tc.items.map((it: any) => (typeof it.str === 'string' ? it.str : '')).join(' ').replace(/\s+/g, ' ').trim() + '\n';
+    }
+    await doc.destroy?.();
+    return out.trim().slice(0, maxChars);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Recopie le texte des PDF joints dans le message utilisateur : un modèle texte (Groq, Mistral…) peut alors
+ * les lire en repli. Les PDF sans couche texte restent réservés aux modèles à lecture PDF native.
+ */
+export async function withPdfText(messages: ChatMessage[], extract: (b64: string) => Promise<string> = extractPdfText): Promise<ChatMessage[]> {
+  if (!messages.some((m) => m.media?.some((x) => x.mimeType === 'application/pdf' && !x.textExtracted))) return messages;
+  return Promise.all(
+    messages.map(async (m) => {
+      if (!m.media?.some((x) => x.mimeType === 'application/pdf' && !x.textExtracted)) return m;
+      let content = m.content;
+      const media = await Promise.all(
+        m.media.map(async (x) => {
+          if (x.mimeType !== 'application/pdf' || x.textExtracted) return x;
+          const text = await extract(x.data);
+          if (text.replace(/\s/g, '').length < 20) return x;
+          content += `\n\n[Contenu du PDF joint${x.name ? ` « ${x.name} »` : ''}]\n${text}`;
+          return { ...x, textExtracted: true };
+        })
+      );
+      return { ...m, content, media };
+    })
+  );
 }
 
 /**

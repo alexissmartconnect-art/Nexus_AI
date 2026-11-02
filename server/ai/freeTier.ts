@@ -152,6 +152,9 @@ export function cooldownPlan(err: AiProviderError, env: NodeJS.ProcessEnv = proc
     }
     case 'credit':
       // Quota gratuit épuisé sur UN modèle (Model Studio : AllocationQuota.FreeTierOnly) : on ne bloque pas les autres modèles.
+      // Gemini : un 429 « quota » vise UN modèle (ou l'outil googleSearch), pas tout le compte (mesuré 02/11/2026 :
+      // 3.x en 429 sur la recherche web pendant que 2.5-flash et la vision répondaient).
+      if (err.provider === 'gemini' && err.status === 429) return { seconds: num(env.AI_CREDIT_COOLDOWN_SEC, 1800), scope: 'model' };
       if (/quota gratuit épuisé/i.test(err.message)) return { seconds: num(env.AI_CREDIT_COOLDOWN_SEC, 1800), scope: 'model' };
       return { seconds: num(env.AI_CREDIT_COOLDOWN_SEC, 1800), scope: 'account' };
     case 'not_found':
