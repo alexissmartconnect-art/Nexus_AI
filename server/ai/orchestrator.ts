@@ -73,7 +73,7 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'openai': return env.AI_MODEL_OPENAI || 'gpt-4o-mini';
     case 'anthropic': return resolveAnthropicModel(env.AI_MODEL_ANTHROPIC);
     case 'deepseek': return env.AI_MODEL_DEEPSEEK || DEEPSEEK_DIRECT_FLASH;
-    case 'qwen': return env.AI_MODEL_QWEN || 'qwen-plus';
+    case 'qwen': return env.AI_MODEL_QWEN || env.AI_MODEL_QWEN_FREE || 'qwen3.8-flash';
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
     case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
@@ -130,12 +130,16 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       // Réserves Gemini : chaque modèle a SON quota gratuit (par minute et par jour) sur la même clé —
       // vérifié en réel le 02/11/2026 (gemini-3-flash-preview, gemma-4-26b-a4b-it : 200).
       // Quand 3.5-flash sature (429), la cascade reste gratuite et capable (vision) au lieu de tomber sur le payant.
+      // Charge répartie entre fournisseurs (limites mesurées le 02/11/2026) : on alterne pour ne pas
+      // épuiser un seul quota. Groq : 1000 req/j, 8000 tok/min ; Gemini : quota par modèle ; Mistral : vision,
+      // seulement si le plan gratuit est actif (sinon pause du compte sur 429 « limite 0 »).
       return [
         { provider: 'gemini', model: geminiFlash },
-        { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
-        { provider: 'openrouter', model: orFree },
+        { provider: 'gemini', model: geminiLite },
+        { provider: 'mistral', model: mistralModel },
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
+        { provider: 'openrouter', model: orFree },
         ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
       ];
   }

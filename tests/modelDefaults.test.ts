@@ -140,7 +140,7 @@ describe('Orchestrateur serveur : nouvelle cascade', () => {
   it('BALANCED gratuit en premier : gemini-3.5-flash, flash-lite, Groq gpt-oss-120b, OpenRouter :free, puis gpt-4o-mini payant en dernier', () => {
     assert.deepEqual(
       candidatesFor('BALANCED', {} as NodeJS.ProcessEnv).map((c) => `${c.provider}:${c.model}`),
-      ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openrouter/free', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openai/gpt-4o-mini']
+      ['gemini:gemini-3.5-flash', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3.5-flash-lite', 'mistral:mistral-small-latest', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']
     );
     for (const s of ['FREE', 'ECO', 'MAX_QUALITY', 'BALANCED'] as const) {
       for (const c of candidatesFor(s, {} as NodeJS.ProcessEnv)) assert.equal(isDeadModel(c.model), false, `${s}: ${c.model}`);
