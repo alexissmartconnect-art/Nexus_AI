@@ -116,6 +116,7 @@ import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/c
 import { formatLatencyMs } from '../lib/formatLatency';
 import { GEMINI_VOICES, getStoredLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { AgentExecutionCard } from './AgentExecutionCard';
+import { ensureConversation } from '../lib/conversationFallback';
 import {
   MASTER_MODELS_CATALOG,
   displayCostEur,
@@ -222,8 +223,13 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   onOpenOrb,
   onOpenCommandPalette,
 }) => {
-  const currentConv =
-    conversations.find((c) => c.id === activeConversationId) || conversations[0];
+  // Jamais de conversation `undefined` : sans session chargée (cloud suspendu, première visite, déconnexion),
+  // l'envoi plantait en silence (TypeError sur currentConv.messages) et le chat restait vide.
+  const fallbackConvRef = useRef<Conversation | null>(null);
+  const currentConv: Conversation =
+    conversations.find((c) => c.id === activeConversationId) ||
+    conversations[0] ||
+    (fallbackConvRef.current ??= ensureConversation(undefined));
 
   const [inputMessage, setInputMessage] = useState('');
 

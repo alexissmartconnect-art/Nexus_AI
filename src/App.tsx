@@ -18,6 +18,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { ChangelogBlogModal } from './components/ChangelogBlogModal';
 import { MemoryManagerModal } from './components/MemoryManagerModal';
 import { LandingPageView } from './components/LandingPageView';
+import { upsertConversation } from './lib/conversationFallback';
 import { AuthModal } from './components/AuthModal';
 import { LegalTermsModal, LegalTabId } from './components/LegalTermsModal';
 import { AccountDeletionModal } from './components/AccountDeletionModal';
@@ -1101,9 +1102,9 @@ export default function App() {
   };
 
   const handleUpdateConversation = (updated: Conversation) => {
-    setConversations((prev) =>
-      prev.map((c) => (c.id === updated.id ? updated : c))
-    );
+    // Upsert : une conversation absente de la liste (session de secours) est ajoutée au lieu d'être perdue.
+    setConversations((prev) => upsertConversation(prev, updated));
+    setActiveConvId((id) => (id && id !== '' ? id : updated.id));
     if (currentUser) {
       saveConversationToCloud(currentUser.uid, updated).catch(console.warn);
     }
