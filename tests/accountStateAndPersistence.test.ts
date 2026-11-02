@@ -527,7 +527,10 @@ describe('Synchronisation complète des préférences personnelles par compte', 
     assert.ok(ls.getItem('cockpit_usr_uid-alice_ai_skills')?.includes('audit'));
     assert.equal(ls.getItem('cockpit_ai_skills_v1'), null);
     assert.equal(ls.getItem('cockpit_usr_uid-bob_ai_skills'), null);
-    assert.ok(ls.getItem('cockpit_persistent_memories')?.includes('Préfère le français'));
+    // Ancienne mémoire de profil : importée sous CE compte, jamais en clé globale
+    assert.equal(ls.getItem('cockpit_persistent_memories'), null);
+    assert.ok(ls.getItem('cockpit_usr_uid-alice_auto_memory')?.includes('Préfère le français'));
+    assert.equal(ls.getItem('cockpit_usr_uid-bob_auto_memory'), null);
     assert.ok(ls.getItem('nexus_tools_favorites_v1')?.includes('studio'));
     assert.ok(ls.getItem('nexus_tools_layout_v1')?.includes('compact'));
     // MCP isolé par compte

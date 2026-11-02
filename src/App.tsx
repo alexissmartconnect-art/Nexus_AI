@@ -1948,6 +1948,7 @@ export default function App() {
       <MemoryManagerModal
         isOpen={isMemoryOpen}
         onClose={() => setIsMemoryOpen(false)}
+        userId={currentUser?.uid}
       />
 
       {/* Global Settings & Configuration Modal */}

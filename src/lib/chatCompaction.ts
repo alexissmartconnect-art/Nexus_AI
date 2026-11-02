@@ -219,29 +219,44 @@ export function compactionStoreFor(userId: string | undefined): CompactionStore 
   return s;
 }
 
+/**
+ * Appel texte à la cascade GRATUITE uniquement (/api/ai/run, strategy FREE, mêmes règles ZDR que le chat).
+ * Aucun jeton de confirmation payante n'est envoyé (le serveur répond 402 à tout niveau payant) et
+ * toute réponse non gratuite est écartée côté client.
+ */
+export async function runFreeTextModel(opts: {
+  systemInstruction: string;
+  content: string;
+  fetchImpl?: typeof fetch;
+  extraHeaders?: Record<string, string>;
+  signal?: AbortSignal;
+  maxOutputTokens?: number;
+}): Promise<string> {
+  const payload = applyZeroRetentionToPayload('free', '/api/ai/run', {
+    strategy: 'FREE',
+    systemInstruction: opts.systemInstruction,
+    messages: [{ role: 'user', content: opts.content.slice(0, 180_000) }],
+    temperature: 0.1,
+    maxOutputTokens: opts.maxOutputTokens ?? 1500,
+    zeroRetention: isZeroRetentionActive(),
+  });
+  const res = await (opts.fetchImpl ?? fetch)('/api/ai/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getZeroRetentionHeaders(), ...(opts.extraHeaders ?? {}) },
+    body: JSON.stringify(payload),
+    signal: opts.signal,
+  });
+  const data: any = await res.json().catch(() => null);
+  if (!res.ok || !data || data.error) throw new Error(`modèle gratuit indisponible (HTTP ${res.status})`);
+  if (data.tier && data.tier !== 'free') throw new Error('réponse non gratuite écartée');
+  if (typeof data.costEur === 'number' && data.costEur > 0) throw new Error('réponse non gratuite écartée');
+  return String(data.text || '');
+}
+
 /** Résumeur par défaut : /api/ai/run en stratégie FREE uniquement, mêmes règles ZDR que le chat. */
 export function createFreeSummarizer(fetchImpl: typeof fetch = fetch, extraHeaders: Record<string, string> = {}): Summarizer {
   return async ({ previousSummary, transcript, signal }) => {
     const content = `${previousSummary ? `Résumé précédent :\n${previousSummary}\n\n` : ''}Nouveaux messages à intégrer :\n${transcript}`;
-    const payload = applyZeroRetentionToPayload('free', '/api/ai/run', {
-      strategy: 'FREE',
-      systemInstruction: SUMMARY_INSTRUCTIONS,
-      messages: [{ role: 'user', content: content.slice(0, 180_000) }],
-      temperature: 0.1,
-      maxOutputTokens: 1500,
-      zeroRetention: isZeroRetentionActive(),
-    });
-    const res = await fetchImpl('/api/ai/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getZeroRetentionHeaders(), ...extraHeaders },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok || !data || data.error) throw new Error(`résumé indisponible (HTTP ${res.status})`);
-    // Garde-fou : on n'accepte qu'une réponse gratuite.
-    if (data.tier && data.tier !== 'free') throw new Error('résumé non gratuit écarté');
-    if (typeof data.costEur === 'number' && data.costEur > 0) throw new Error('résumé non gratuit écarté');
-    return String(data.text || '');
+    return runFreeTextModel({ systemInstruction: SUMMARY_INSTRUCTIONS, content, fetchImpl, extraHeaders, signal });
   };
 }
