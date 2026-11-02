@@ -101,6 +101,9 @@ export async function callJson(ctx: AiAdapterContext, opts: JsonCallOptions): Pr
       if (!(err instanceof AiProviderError)) throw err;
       lastError = err;
       const shortRateLimit = err.kind === 'rate_limit' && err.retryAfterSec !== undefined && err.retryAfterSec <= 2;
+      // Un délai dépassé n'est pas retenté sur le MÊME fournisseur : la cascade passe au suivant (mesuré le 02/11/2026 :
+      // Gemini lent = 27 s + 18 s perdus avant Groq/Agnes).
+      if (err.kind === 'timeout') throw err;
       if (isLast || !(isTransientKind(err.kind, err.status) || shortRateLimit)) throw err;
       const wait = shortRateLimit ? (err.retryAfterSec as number) * 1000 : backoffMs(attempt);
       if (wait >= ctx.timeoutMs - (Date.now() - startedAt) - 500) throw err;
