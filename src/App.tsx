@@ -89,6 +89,7 @@ import {
   makeDefaultNote,
   ensureDefaultNote,
 } from './lib/workspaceSync';
+import { mergeConversationSources } from './lib/cloudLayout';
 import { addTextToNotes, type AddToNotesOutcome } from './lib/chatShortcuts';
 import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
@@ -764,23 +765,21 @@ export default function App() {
           const cloudData: any = 'partial' in cloudResult ? cloudResult.partial : cloudResult.data;
 
           // Sessions / Conversations par utilisateur
-          let userConversations: Conversation[] = [];
-          if (Array.isArray(cloudConvs) && cloudConvs.length > 0) {
-            userConversations = cloudConvs;
-          } else if (cloudData?.conversations && Array.isArray(cloudData.conversations) && cloudData.conversations.length > 0) {
-            userConversations = cloudData.conversations;
-          } else {
-            try {
-              const userLocalKey = `cockpit_usr_${user.uid}_${currentProfile.id}_conversations`;
-              const localSaved = localStorage.getItem(userLocalKey);
-              if (localSaved) {
-                const parsed = JSON.parse(localSaved);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                  userConversations = parsed;
-                }
-              }
-            } catch {}
-          }
+          // Union sans perte : documents individuels + ancien document unique + copie de l'appareil
+          // (qui garde les pièces jointes en base64, jamais envoyées au cloud).
+          let localConvs: Conversation[] = [];
+          try {
+            const localSaved = localStorage.getItem(`cockpit_usr_${user.uid}_${currentProfile.id}_conversations`);
+            const parsed = localSaved ? JSON.parse(localSaved) : [];
+            if (Array.isArray(parsed)) localConvs = parsed;
+          } catch {}
+          const userConversations: Conversation[] = mergeConversationSources(
+            [
+              Array.isArray(cloudConvs) ? cloudConvs : [],
+              Array.isArray(cloudData?.conversations) ? cloudData.conversations : [],
+            ],
+            localConvs
+          );
 
           if (userConversations.length > 0) {
             setConversations(userConversations);

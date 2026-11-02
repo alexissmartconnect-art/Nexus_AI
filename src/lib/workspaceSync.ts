@@ -445,10 +445,10 @@ export function syncStatusMessage(status: CloudSyncStatus): string | null {
       return "Synchronisation cloud suspendue : impossible de charger tes données en ligne. Tes notes et prompts restent sur cet appareil et rien n'est écrasé.";
     case 'save_failed':
       return status.reason === 'too_large'
-        ? "Enregistrement cloud impossible : ton espace dépasse 1 Mo. Supprime d'anciennes conversations ou notes. Tes données restent sur cet appareil."
+        ? "Enregistrement cloud impossible pour tes réglages et prompts (trop volumineux). Tes conversations et notes sont sauvegardées à part, et tout reste sur cet appareil."
         : "Enregistrement cloud échoué : tes modifications restent sur cet appareil et seront renvoyées à la prochaine modification.";
     case 'near_limit':
-      return `Ton espace cloud approche la limite de 1 Mo (${Math.round((status.bytes / MAX_CLOUD_DOC_BYTES) * 100)} %). Pense à supprimer d'anciennes conversations ou notes.`;
+      return `Ton espace cloud approche la limite de 1 Mo (${Math.round((status.bytes / MAX_CLOUD_DOC_BYTES) * 100)} %). Tes conversations et notes ne sont pas concernées.`;
     default:
       return null;
   }
