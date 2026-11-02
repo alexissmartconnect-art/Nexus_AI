@@ -1,6 +1,6 @@
 import { isOpenRouterReasoningFamily } from '../../../src/lib/modelDefaults';
 import { providerApiBase } from '../../config/providerUrls';
-import { openRouterPrivacyProvider, interpretOpenRouterPolicyError } from '../policy';
+import { openRouterProviderFilter, interpretOpenRouterPolicyError } from '../policy';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { callJson, contentToText, requireText } from './common';
 import { toOpenAiMessages } from './openaiCompat';
@@ -17,7 +17,7 @@ export function toOpenRouterSlug(model: string): string {
 
 /**
  * Le filtre data_collection=deny + zdr=true est appliqué selon la DÉCISION serveur,
- * sans exemption pour les modèles ':free'. Une erreur de politique devient un message explicite.
+ * sauf exception pour les modèles gratuits OpenRouter sur contenu public (voir openRouterProviderFilter). Une erreur de politique devient un message explicite.
  */
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
   // `models` : repli côté serveur OpenRouter (3 max). Un identifiant inexistant fait échouer TOUT
@@ -37,7 +37,8 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   if (req.messages.some((m) => m.media?.some((x) => x.mimeType === 'application/pdf'))) {
     body.plugins = [...((body.plugins as unknown[]) ?? []), { id: 'file-parser', pdf: { engine: 'pdf-text' } }];
   }
-  if (ctx.decision.zeroRetention) body.provider = openRouterPrivacyProvider();
+  const privacyFilter = openRouterProviderFilter(chain ?? [model], ctx.decision);
+  if (privacyFilter) body.provider = privacyFilter;
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.maxOutputTokens !== undefined) {
     body.max_tokens = reasoning ? Math.max(req.maxOutputTokens, OPENROUTER_REASONING_MIN_TOKENS) : req.maxOutputTokens;

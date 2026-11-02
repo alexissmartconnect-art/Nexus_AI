@@ -585,7 +585,10 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     const attemptTimeoutMs = Math.max(1_000, Math.min(deps.timeoutMs, deadlineMs - elapsedMs));
 
     // Recherche web demandée mais modèle hors-ligne : consigne explicite, sinon il invente des « actualités ».
-    const offlineWebNote = input.webSearch && !supportsWebSearch(c.provider)
+    // OpenRouter facture TOUJOURS la recherche web (Exa/natif), même sur un modèle ':free' :
+    // en stratégie FREE, pas de plugin web (coût 0 garanti) → réponse honnête hors-ligne.
+    const webUsable = input.webSearch === true && supportsWebSearch(c.provider) && !(c.provider === 'openrouter' && strategy === 'FREE');
+    const offlineWebNote = input.webSearch && !webUsable
       ? "Recherche web indisponible pour cette réponse (aucun accès Internet). Dis-le clairement en une phrase, n'invente aucune actualité, date d'événement ni source ; réponds seulement avec ce que tu sais de façon sûre."
       : '';
     const prepared = prepareFor(c.provider, input.messages, [input.systemInstruction, offlineWebNote].filter(Boolean).join('\n\n') || undefined);
@@ -596,7 +599,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       systemInstruction: prepared.system,
       temperature: input.temperature,
       maxOutputTokens: input.maxOutputTokens,
-      ...(input.webSearch ? { webSearch: true } : {}),
+      ...(webUsable ? { webSearch: true } : {}),
     };
     // OpenRouter gratuit : repli côté serveur sur le catalogue vivant (`models`, 3 max).
     if (c.provider === 'openrouter' && tier === 'free' && deps.freeCatalog) {

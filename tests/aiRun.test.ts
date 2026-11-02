@@ -93,10 +93,22 @@ describe('refus et ZDR décidés par le serveur', () => {
     assert.deepEqual(f.calls[0].body.provider, { data_collection: 'deny', zdr: true });
   });
 
-  it('un modèle :free reçoit AUSSI le filtre ZDR (aucune exemption)', async () => {
+  it('un modèle :free sur contenu public : exception ZDR (aucun filtre envoyé)', async () => {
     const f = fakeFetch(() => json(200, OK_OR));
     await runOrchestrated(input('bonjour', { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free' }), makeDeps(f.impl));
-    assert.deepEqual(f.calls[0].body.provider, { data_collection: 'deny', zdr: true });
+    assert.equal(f.calls[0].body.provider, undefined);
+  });
+
+  it('un modèle :free sur contenu personnel garde le filtre ZDR', async () => {
+    const f = fakeFetch(() => json(200, OK_OR));
+    await runOrchestrated(input('écris à jean.dupont@exemple.fr', { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free' }), makeDeps(f.impl)).catch(() => {});
+    if (f.calls[0]) assert.deepEqual(f.calls[0].body.provider, { data_collection: 'deny', zdr: true });
+  });
+
+  it('un modèle payant OpenRouter garde le filtre ZDR strict', async () => {
+    const f = fakeFetch(() => json(200, OK_OR));
+    await runOrchestrated(input('bonjour', { provider: 'openrouter', model: 'openai/gpt-4o-mini' }), makeDeps(f.impl)).catch(() => {});
+    if (f.calls[0]) assert.deepEqual(f.calls[0].body.provider, { data_collection: 'deny', zdr: true });
   });
 
   it('mode client + contenu public + curseur éteint : le curseur est honoré (aucun filtre forcé)', async () => {

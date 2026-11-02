@@ -12,7 +12,7 @@ import {
   type SiteCategory,
 } from '../../lib/webStudioFree';
 import { EN_FIELDS, EN_SYSTEM_PROMPT } from './localProLotB';
-import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, type SiteFeatures, normalizeLocalPlan, parsePlanJson } from './localProSite';
+import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, type SiteFeatures, normalizeLocalPlan, parsePlanJson, groundContactDetails } from './localProSite';
 import { VISION_SYSTEM, parseVisionLines, type DescribeImagesFn } from './siteMedia';
 import { SITE_PROFILES, auditSite, detectSiteType, missingPlanKeys, planGuidance, type SiteAudit, type SiteType } from './siteProfiles';
 
@@ -197,7 +197,7 @@ export async function generateSiteFromPrompt(opts: {
           }
           if (!raw.siteType) raw.siteType = siteType;
           if (opts.userImages?.length) raw.userImages = opts.userImages;
-          return { res, plan: normalizeLocalPlan(raw) };
+          return { res, plan: groundContactDetails(normalizeLocalPlan(raw), `${opts.prompt}\n${opts.context ?? ''}`) };
         },
         opts.signal,
       );
@@ -225,7 +225,7 @@ export async function generateSiteFromPrompt(opts: {
       return {
         files,
         name: result.plan.businessName,
-        summary: `Site « ${result.plan.businessName} » prêt (${SITE_PROFILES[siteType].label.toLowerCase()}) : accueil complet, galerie, 3 pages légales, formulaire PHP, schema.org et thème clair/sombre.${audit.ok ? '' : ` Contrôle qualité : ${audit.issues.slice(0, 3).join(' ; ')}.`} Pense à remplacer les coordonnées fictives.`,
+        summary: `Site « ${result.plan.businessName} » prêt (${SITE_PROFILES[siteType].label.toLowerCase()}) : accueil complet, galerie, 3 pages légales, formulaire PHP, schema.org et thème clair/sombre.${audit.ok ? '' : ` Contrôle qualité : ${audit.issues.slice(0, 3).join(' ; ')}.`}${/à compléter/.test(`${result.plan.phone}|${result.plan.email}|${result.plan.street}|${result.plan.siret}`) ? ' Coordonnées non fournies : complète les champs marqués « à compléter » (téléphone, e-mail, adresse, SIRET).' : ''}`,
         model: result.res.model,
         provider: result.res.provider,
         category,

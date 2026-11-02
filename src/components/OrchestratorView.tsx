@@ -2087,6 +2087,13 @@ Texte à corriger :
 
   // In-place Quick Action: Optimize Prompt
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const promptLanguage = (t: string): string => {
+    const fr = (t.match(/[àâçéèêëîïôûùüœ]|\b(le|la|les|un|une|des|et|pour|avec|est|dans|du|qui|que)\b/gi) || []).length;
+    const en = (t.match(/\b(the|and|for|with|is|are|of|to|a|an|write|about|my|your)\b/gi) || []).length;
+    if (en > fr) return 'ANGLAIS (English) — write the whole optimized prompt in English';
+    if (fr > 0) return 'FRANÇAIS';
+    return 'la langue du prompt initial';
+  };
   const handleOptimizePrompt = async () => {
     if (!inputMessage.trim() || isOptimizing) return;
     setIsOptimizing(true);
@@ -2103,7 +2110,8 @@ Réécris et sublime l'instruction suivante pour un LLM de pointe :
 2. Structure le contexte, les contraintes et les étapes de raisonnement.
 3. Spécifie un format de sortie structuré (sections, listes, code).
 4. Conserve strictement l'intention et le sujet d'origine.
-5. Réponds UNIQUEMENT avec le prompt optimisé prêt à l'emploi.
+5. LANGUE DE SORTIE OBLIGATOIRE : ${promptLanguage(originalText)} (la même langue que le prompt initial, jamais une autre).
+6. Réponds UNIQUEMENT avec le prompt optimisé prêt à l'emploi.
 
 Prompt initial :
 "${originalText}"`,

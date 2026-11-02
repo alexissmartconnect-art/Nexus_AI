@@ -240,9 +240,32 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   fal: 'collects',
 };
 
-/** Filtre OpenRouter imposé : aucune exemption pour les modèles ':free'. */
+/** Filtre OpenRouter de rétention zéro (source unique). */
 export function openRouterPrivacyProvider(): { data_collection: 'deny'; zdr: true } {
   return { data_collection: 'deny', zdr: true };
+}
+
+/** Modèle gratuit OpenRouter (`…:free` ou le routeur `openrouter/free`). */
+export function isOpenRouterFreeModel(model: string): boolean {
+  const m = String(model ?? '').trim().toLowerCase();
+  return m.endsWith(':free') || m === 'openrouter/free';
+}
+
+/**
+ * Filtre `provider` à envoyer à OpenRouter.
+ * Exception décidée par l'opérateur : les modèles gratuits OpenRouter (qui peuvent entraîner sur
+ * les requêtes) sont acceptés SANS filtre ZDR, uniquement pour un contenu « public ».
+ * Contenu secret / personnel : filtre ZDR maintenu (le modèle gratuit sera alors refusé).
+ * Tous les autres modèles : filtre ZDR strict selon la décision.
+ */
+export function openRouterProviderFilter(
+  models: string[],
+  decision: Pick<PrivacyAssessment, 'zeroRetention' | 'level'>,
+): { data_collection: 'deny'; zdr: true } | undefined {
+  if (!decision.zeroRetention) return undefined;
+  const allFree = models.length > 0 && models.every(isOpenRouterFreeModel);
+  if (allFree && decision.level === 'public') return undefined;
+  return openRouterPrivacyProvider();
 }
 
 /**
