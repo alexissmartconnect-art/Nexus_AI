@@ -16,6 +16,7 @@ import { probeAllProviders } from './providerProbe';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
 import { registerMcpRoutes } from '../mcp/routes';
 import { registerConnectorRoutes } from '../connectors/routes';
+import { attachMedia, mediaFromAttachments, mediaFromContent } from './chatMedia';
 import { PrivacyRefusalError, messagesToText, paidProvidersFromEnv, PROVIDER_RETENTION, readZdrMode } from './policy';
 import { AiQuota, createAiQuotaFromEnv } from './quota';
 import { OpenRouterCatalog } from './openrouterCatalog';
@@ -179,8 +180,11 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     if (!role) throw new BadRequest(`messages[${i}].role invalide (system, user ou assistant).`);
     const content = typeof m.content === 'string' ? m.content : contentToText(m.content);
     if (content.length > MAX_CONTENT_CHARS) throw new BadRequest(`messages[${i}] dépasse ${MAX_CONTENT_CHARS} caractères.`);
-    return { role, content };
+    const media = role === 'user' ? mediaFromContent(m.content) : [];
+    return media.length ? { role, content, media } : { role, content };
   });
+  // Pièces jointes envoyées à part (champ `attachments`) : rattachées au dernier message utilisateur.
+  const withMedia = attachMedia(messages, mediaFromAttachments(body.attachments));
   const strategy = body.strategy === undefined ? undefined : body.strategy;
   if (strategy !== undefined && !(STRATEGIES as readonly string[]).includes(strategy)) {
     throw new BadRequest(`strategy invalide (${STRATEGIES.join(', ')}).`);
@@ -208,7 +212,7 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
   const rawSystemInstruction =
     typeof body.systemInstruction === 'string' && body.systemInstruction.trim() ? body.systemInstruction : undefined;
   return {
-    messages: dedupeSystemTemplate(messages, rawSystemInstruction),
+    messages: dedupeSystemTemplate(withMedia, rawSystemInstruction),
     systemInstruction: rawSystemInstruction,
     strategy,
     provider,
@@ -265,6 +269,7 @@ export function normalizeEnvelope(body: any): any {
     maxOutputTokens: inner.max_tokens ?? inner.maxOutputTokens,
     webSearch: inner.webSearch ?? inner.enableWebSearch ?? body.webSearch ?? body.enableWebSearch,
     zeroRetention: body.zeroRetention,
+    attachments: body.attachments ?? inner.attachments,
   };
 }
 

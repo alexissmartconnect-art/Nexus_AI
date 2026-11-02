@@ -2,10 +2,23 @@ import type { AiAdapterContext, AiProviderResult, AiRunRequest, ProviderId } fro
 import { callJson, contentToText, parseRemaining, parseResetSec, requireText } from './common';
 
 /** Messages au format OpenAI (system inclus si fourni). */
-export function toOpenAiMessages(req: AiRunRequest): { role: string; content: string }[] {
-  const out: { role: string; content: string }[] = [];
+export function toOpenAiMessages(req: AiRunRequest, opts: { pdfAsFile?: boolean } = {}): { role: string; content: unknown }[] {
+  const out: { role: string; content: unknown }[] = [];
   if (req.systemInstruction) out.push({ role: 'system', content: req.systemInstruction });
-  for (const m of req.messages) out.push({ role: m.role, content: m.content });
+  for (const m of req.messages) {
+    if (!m.media?.length || m.role !== 'user') {
+      out.push({ role: m.role, content: m.content });
+      continue;
+    }
+    // Pièces jointes : images en image_url ; PDF en bloc `file` (OpenRouter) — sinon seul le texte extrait voyage.
+    const parts: unknown[] = [{ type: 'text', text: m.content || 'Analyse la pièce jointe.' }];
+    for (const media of m.media) {
+      const url = `data:${media.mimeType};base64,${media.data}`;
+      if (media.mimeType.startsWith('image/')) parts.push({ type: 'image_url', image_url: { url } });
+      else if (media.mimeType === 'application/pdf' && opts.pdfAsFile) parts.push({ type: 'file', file: { filename: media.name || 'document.pdf', file_data: url } });
+    }
+    out.push({ role: m.role, content: parts });
+  }
   return out;
 }
 

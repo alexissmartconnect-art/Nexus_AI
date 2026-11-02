@@ -34,9 +34,9 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   let lastCompatibilityError: unknown;
   for (let index = 0; index < modelCandidates.length; index += 1) {
     const model = modelCandidates[index];
-    // Recherche web demandée : le grounding Google passe par generateContent
-    // (outil googleSearch), dont le support est le chemin documenté et stable.
-    if (req.webSearch) {
+    // Recherche web demandée (grounding googleSearch) ou pièces jointes (inlineData : images, PDF natif) :
+    // generateContent est le chemin documenté et stable.
+    if (req.webSearch || req.messages.some((m) => m.media?.length)) {
       try {
         return await runGenerateContent(model, req, systemInstruction, ctx);
       } catch (err) {
@@ -120,8 +120,12 @@ async function runGenerateContent(
     .filter((message) => message.role !== 'system')
     .map((message) => ({
       role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
-    }));
+      parts: [
+        ...(message.content ? [{ text: message.content }] : []),
+        ...(message.media ?? []).map((media) => ({ inlineData: { mimeType: media.mimeType, data: media.data } })),
+      ],
+    }))
+    .filter((c) => c.parts.length > 0);
   const body: Record<string, unknown> = {
     contents,
     generationConfig: {
