@@ -47,6 +47,7 @@
     "mailparser": "^3.12.4",
     "motion": "^12.23.24",
     "nodemailer": "^10.2.1",
+    "pdfjs-dist": "^4.10.38",
     "pptxgenjs": "^4.0.1",
     "prismjs": "^1.30.0",
     "qs": "^6.16.0",

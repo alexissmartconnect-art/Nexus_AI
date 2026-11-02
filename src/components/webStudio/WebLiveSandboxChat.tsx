@@ -19,7 +19,22 @@ import { TEMPLATE_PRESETS } from './webTemplatesData';
 import { isStarterProject } from './webStarter';
 import { WebCloneInspectionResult } from '../../types/webClone';
 import { generateCompleteProjectFiles } from '../../lib/webCloneGenerator';
-import { generateSiteFromPrompt, makeWebChat } from './webStudioSimpleGenerator';
+import { generateSiteFromPrompt, makeVisionDescriber, makeWebChat } from './webStudioSimpleGenerator';
+import { addSiteBinaryAssets, materializeIllustrations, prepareAttachments, validateAttachments } from './siteMedia';
+import { fetchSignedProxyUrl } from '../../lib/imageProxy';
+
+/** Illustration générée → Blob via le proxy signé du serveur (une requête à la fois, une reprise si le service gratuit sature). */
+async function fetchIllustration(url: string): Promise<Blob | null> {
+  for (let t = 0; t < 2; t++) {
+    const proxied = await fetchSignedProxyUrl(url);
+    if (proxied) {
+      const r = await fetch(proxied).catch(() => null);
+      if (r?.ok) return r.blob();
+    }
+    await new Promise((res) => setTimeout(res, 8000));
+  }
+  return null;
+}
 import type { SiteFeatures } from './localProLotB';
 import {
   AUTO_MODEL,
@@ -71,6 +86,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [showCode, setShowCode] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const [selectedFilePath, setSelectedFilePath] = useState<string>(() => files[0]?.path || 'index.html');
   const [isZipImportModalOpen, setIsZipImportModalOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>(AUTO_MODEL);
@@ -139,8 +155,15 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     const ac = beginRun();
     setStatus('Choix du modèle gratuit et rédaction du site…');
     try {
+      let prepared: Awaited<ReturnType<typeof prepareAttachments>> | null = null;
+      if (attachments.length) {
+        setStatus('Lecture de tes documents et photos…');
+        prepared = await prepareAttachments(attachments, makeVisionDescriber(apiKeys, ac.signal));
+      }
       const site = await generateSiteFromPrompt({
         prompt,
+        context: prepared?.context || undefined,
+        userImages: prepared?.images.map((im) => ({ src: im.path, alt: im.alt, width: im.width, height: im.height })),
         chat: makeWebChat(apiKeys),
         selectedModel,
         signal: ac.signal,
@@ -148,6 +171,14 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         features,
       });
       clearSiteAssets();
+      if (prepared?.images.length) await addSiteBinaryAssets(prepared.images.map((im) => ({ path: im.path, blob: im.blob })));
+      if (site.files.some((f) => f.content.includes('data-illus='))) {
+        const m = await materializeIllustrations(site.files, fetchIllustration, { onProgress: (d, t) => setStatus(`Illustrations ${d + 1}/${t}…`) });
+        site.files = m.files;
+        await addSiteBinaryAssets(m.assets);
+      }
+      if (prepared?.warnings.length) site.summary += `\n\n${prepared.warnings.join('\n')}`;
+      setAttachments([]);
       onFilesChange(site.files);
       onProjectNameChange?.(site.name);
       const badge = modelBadge(site.provider, site.model);
@@ -510,6 +541,13 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
             value={heroInput}
             onChange={setHeroInput}
             onSubmit={handleHeroSubmit}
+            attachments={attachments}
+            onAttach={(fl) => {
+              const { accepted, errors } = validateAttachments(fl, attachments.length);
+              setAttachments((a) => [...a, ...accepted]);
+              setCreateError(errors.join(' '));
+            }}
+            onRemoveAttachment={(i) => setAttachments((a) => a.filter((_, k) => k !== i))}
             onCancel={cancelRun}
             busy={isProcessing}
             status={status}

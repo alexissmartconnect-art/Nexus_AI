@@ -138,15 +138,16 @@ describe('Usine Web : générateur simple (appel modèle injecté)', () => {
     '=== SUMMARY ===Site vitrine pour Chez Luigi.=== END SUMMARY ===',
   ].join('\n');
 
-  it('renvoie de vrais fichiers, le modèle RÉEL et le résumé', async () => {
+  it('plan inexploitable sur toute la cascade → repli génération directe : vrais fichiers, modèle RÉEL et résumé', async () => {
     const seen: string[] = [];
     const chat: SimpleChatFn = async ({ model, system }) => {
       seen.push(model);
+      if (/directeur artistique/.test(system)) return { text: 'pas de JSON', model, provider: 'groq' };
       assert.match(system, /Sections : hero accueillant, carte/);
       return { text: goodReply, model: 'llama-3.3-70b', provider: 'groq' };
     };
     const site = await generateSiteFromPrompt({ prompt: 'Site pour mon restaurant italien', chat });
-    assert.deepEqual(seen, ['auto']);
+    assert.deepEqual(seen, ['auto', 'openrouter/free', 'auto']);
     assert.equal(site.model, 'llama-3.3-70b');
     assert.equal(site.provider, 'groq');
     assert.equal(site.category, 'restaurant');
@@ -154,9 +155,10 @@ describe('Usine Web : générateur simple (appel modèle injecté)', () => {
     assert.match(site.summary, /Chez Luigi/);
   });
 
-  it('réponse sans index.html → essai suivant, puis succès', async () => {
+  it('repli direct : réponse sans index.html → essai suivant, puis succès', async () => {
     let n = 0;
-    const chat: SimpleChatFn = async () => {
+    const chat: SimpleChatFn = async ({ system }) => {
+      if (/directeur artistique/.test(system)) throw new Error('plan indisponible');
       n += 1;
       return n === 1
         ? { text: 'Désolé, je ne peux pas.', model: 'x', provider: 'groq' }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, Globe, Loader2, Sparkles, X } from 'lucide-react';
+import { ChevronDown, FileText, Globe, Image as ImageIcon, Loader2, Paperclip, Sparkles, X } from 'lucide-react';
 import { detectIntent } from '../../lib/webStudioFree';
 import { TEMPLATE_PRESETS } from './webTemplatesData';
 import { WebSiteFeatures } from './WebSiteFeatures';
@@ -27,6 +27,10 @@ interface Props {
   onAdvancedToggle: (open: boolean) => void;
   features?: SiteFeatures;
   onFeaturesChange?: (f: SiteFeatures) => void;
+  /** Pièces jointes (PDF, photos) utilisées pour remplir le site. */
+  attachments?: File[];
+  onAttach?: (files: File[]) => void;
+  onRemoveAttachment?: (index: number) => void;
 }
 
 const IDEAS = [
@@ -36,6 +40,7 @@ const IDEAS = [
 ];
 
 export const WebCreateHero: React.FC<Props> = (p) => {
+  const fileRef = React.useRef<HTMLInputElement>(null);
   const intent = detectIntent(p.value);
   const hint =
     intent.kind === 'clone'
@@ -70,10 +75,44 @@ export const WebCreateHero: React.FC<Props> = (p) => {
                 }
               }}
               placeholder="Ex. Site vitrine pour une boulangerie artisanale à Bordeaux, ou https://stripe.com"
-              className={`${INPUT} resize-none pr-9`}
+              className={`${INPUT} resize-none pr-9 ${p.onAttach ? 'pb-10' : ''}`}
             />
             {intent.kind === 'clone' && <Globe className="absolute right-3 top-3 h-4 w-4 text-violet-300" />}
+            {p.onAttach && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/avif"
+                  className="hidden"
+                  data-testid="web-create-file"
+                  onChange={(e) => { const fl = Array.from(e.target.files ?? []); e.target.value = ''; if (fl.length) p.onAttach!(fl); }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={p.busy}
+                  aria-label="Joindre un PDF ou des photos"
+                  title="Joindre un PDF (plaquette, menu, tarifs) ou des photos"
+                  className="absolute bottom-2 left-2 flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40 cursor-pointer"
+                >
+                  <Paperclip className="h-3.5 w-3.5" /> PDF ou photos
+                </button>
+              </>
+            )}
           </div>
+          {!!p.attachments?.length && (
+            <ul className="flex flex-wrap gap-2" aria-label="Pièces jointes">
+              {p.attachments.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 py-1 pl-2.5 pr-1 text-[11px] text-zinc-300">
+                  {/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) ? <FileText className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                  <span className="max-w-[160px] truncate">{f.name}</span>
+                  <button type="button" onClick={() => p.onRemoveAttachment?.(i)} disabled={p.busy} aria-label={`Retirer ${f.name}`} className="rounded-full p-0.5 hover:bg-white/10 cursor-pointer"><X className="h-3 w-3" /></button>
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="text-[11px] text-zinc-500">{hint}</p>
 
           {p.error && (

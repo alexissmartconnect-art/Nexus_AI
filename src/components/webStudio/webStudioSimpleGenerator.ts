@@ -8,10 +8,13 @@ import {
   projectNameFromPrompt,
   runWithModelChain,
   webModelChain,
+  AUTO_MODEL,
   type SiteCategory,
 } from '../../lib/webStudioFree';
 import { EN_FIELDS, EN_SYSTEM_PROMPT } from './localProLotB';
-import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, type SiteFeatures, isLocalBusinessRequest, normalizeLocalPlan, parsePlanJson } from './localProSite';
+import { LOCAL_PLAN_SYSTEM_PROMPT, buildLocalProSite, type SiteFeatures, normalizeLocalPlan, parsePlanJson } from './localProSite';
+import { VISION_SYSTEM, parseVisionLines, type DescribeImagesFn } from './siteMedia';
+import { SITE_PROFILES, auditSite, detectSiteType, missingPlanKeys, planGuidance, type SiteAudit, type SiteType } from './siteProfiles';
 
 /** Réponse d'un appel modèle : texte + modèle et fournisseur RÉELS (jamais le modèle demandé). */
 export interface SimpleChatResult {
@@ -43,6 +46,31 @@ export function makeWebChat(apiKeys: ApiKeyRecord[]): SimpleChatFn {
   };
 }
 
+/**
+ * Description des photos jointes par un modèle de vision de la cascade GRATUITE uniquement (jamais le modèle
+ * payant choisi par l'utilisateur) : si aucun modèle gratuit ne répond, on s'en passe plutôt que de payer.
+ */
+export function makeVisionDescriber(apiKeys: ApiKeyRecord[], signal?: AbortSignal): DescribeImagesFn {
+  return async (thumbs) => {
+    let lastErr: unknown;
+    for (const model of webModelChain(AUTO_MODEL)) {
+      try {
+        const res = await executeOrchestratedChat({
+          systemInstruction: VISION_SYSTEM,
+          messages: [{ id: `vision-${Date.now()}`, role: 'user', content: `Décris ces ${thumbs.length} photos (noms : ${thumbs.map((t) => t.name).join(', ')}).`, timestamp: new Date().toISOString() }],
+          attachments: thumbs.map((t) => ({ name: t.name, type: 'image/jpeg', size: t.dataUrl.length, dataUrl: t.dataUrl, mediaKind: 'image' as const })),
+          selectedModel: model,
+          apiKeys,
+          signal,
+          suppressMcpTools: true,
+        });
+        if (res?.text?.trim()) return parseVisionLines(res.text, thumbs.length);
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr ?? new Error('Aucun modèle de vision gratuit disponible.');
+  };
+}
+
 export interface GeneratedSite {
   files: WebProjectFile[];
   name: string;
@@ -50,7 +78,31 @@ export interface GeneratedSite {
   model: string;
   provider: string;
   category: SiteCategory;
+  /** Type détecté (pipeline plan → construction pour toutes les idées). */
+  siteType?: SiteType;
+  /** Contrôle qualité automatique de la page d'accueil. */
+  audit?: SiteAudit;
 }
+
+/** Prompt de plan pour un type de site donné (+ documents fournis par l'utilisateur). */
+const TYPE_DESIGN_HINT: Record<Exclude<SiteType, 'local'>, string> = {
+  creator: 'fonts outfit-caveat ou grotesk-fraunces, shape brutal ou pill, palette warm ou paper, theme light',
+  saas: 'fonts inter-instrument ou dmsans-dmserif, shape pill ou sharp, palette navy ou ink, theme dark ou light',
+  association: 'fonts outfit-caveat ou dmsans-dmserif, shape pill ou soft, palette forest ou warm, theme light',
+  event: 'fonts grotesk-fraunces ou sora-lora, shape brutal ou sharp, palette ink ou warm, theme dark',
+  personal: 'fonts manrope-playfair ou dmsans-dmserif, shape sharp ou soft, palette paper ou navy, theme light',
+};
+
+export function planSystemPrompt(type: SiteType, blog: boolean): string {
+  let sys = LOCAL_PLAN_SYSTEM_PROMPT + planGuidance(type);
+  if (type !== 'local') sys = sys.replace('pour des entreprises locales françaises', 'pour des marques, créateurs, produits et organisations');
+  if (type !== 'local') sys += `\nDesign conseillé pour ce type (adapte-le au sujet, ne recopie pas l'exemple « dépanneur tech ») : ${TYPE_DESIGN_HINT[type]}.`;
+  if (blog) sys += '\nAjoute aussi la clé "blog": [{"title":"","excerpt":"1 phrase","body":["3 à 5 paragraphes concrets et utiles"]}] (exactement 3 articles de conseils liés au sujet).';
+  return sys;
+}
+
+/** Nombre maximal d'appels de réparation du plan (garde-fou de coût : la cascade reste gratuite d'abord). */
+export const MAX_PLAN_REPAIRS = 1;
 
 export function buildSiteSystemPrompt(category: SiteCategory): string {
   return `Tu es un développeur web senior. Tu crées un site complet, moderne et responsive à partir de la demande de l'utilisateur.
@@ -69,7 +121,7 @@ RÈGLES :
 - Puis une ligne de résumé : === SUMMARY === (1 à 2 phrases en français) === END SUMMARY ===
 - HTML5 + Tailwind CSS via <script src="https://cdn.tailwindcss.com"></script> + style.css + script.js (JavaScript pur, aucune dépendance).
 - Texte du site en français, sauf si la demande précise une autre langue. Contenu réaliste et cohérent avec l'activité décrite.
-- Aucune image externe : utilise des dégradés CSS, des formes ou du SVG en ligne. Pas de lorem ipsum.
+- Aucune image externe : utilise des dégradés CSS, des formes ou du SVG en ligne détaillé. Jamais d'emoji comme visuel. Pas de lorem ipsum, aucune grande zone vide.
 - Accessible (balises sémantiques, alt, contrastes), responsive (mobile d'abord), meta title et description.
 - Les formulaires doivent valider les champs côté navigateur et afficher un message de confirmation clair.
 - ${CATEGORY_GUIDANCE[category]}
@@ -106,21 +158,46 @@ export async function generateSiteFromPrompt(opts: {
   onStatus?: (message: string) => void;
   /** Options du lot B (cases à cocher du studio). */
   features?: SiteFeatures;
+  /** Texte extrait des documents joints (PDF, photos analysées) : nom, services, prix, coordonnées, ton. */
+  context?: string;
+  /** Photos de l'utilisateur déjà optimisées (chemins images/… fournis à l'aperçu et à l'export). */
+  userImages?: { src: string; alt: string; width?: number; height?: number }[];
 }): Promise<GeneratedSite> {
   const features = opts.features ?? {};
   const prompt = opts.prompt.trim();
   const category = autoSiteCategory(prompt);
 
-  // Entreprise locale : plan JSON (fiable même en gratuit) → site multi-pages construit par le design system.
-  if (isLocalBusinessRequest(prompt)) {
+  // TOUTES les idées : plan JSON typé (fiable même en gratuit) → site multi-pages construit par le design system.
+  // L'ancienne génération directe n'est plus qu'un dernier recours si aucun modèle ne rend de plan exploitable.
+  const siteType = detectSiteType(prompt);
+  const ctx = opts.context?.trim() ? `\n\nINFORMATIONS FOURNIES PAR LE CLIENT (documents joints, à utiliser en priorité, ne rien inventer qui les contredise) :\n${opts.context.trim().slice(0, 6000)}` : '';
+  const userMsg = prompt + ctx;
+  {
     try {
       const { result } = await runWithModelChain(
         webModelChain(opts.selectedModel),
         async (model) => {
-          opts.onStatus?.('Étape 1/2 : plan du site (contenu, services, tarifs, FAQ)…');
-          const system = features.blog ? `${LOCAL_PLAN_SYSTEM_PROMPT}\nAjoute aussi la clé "blog": [{"title":"","excerpt":"1 phrase","body":["3 à 5 paragraphes concrets et utiles"]}] (exactement 3 articles de conseils liés au métier et à la ville).` : LOCAL_PLAN_SYSTEM_PROMPT;
-          const res = await opts.chat({ model, system, user: prompt, signal: opts.signal });
-          return { res, plan: normalizeLocalPlan(parsePlanJson(res.text)) };
+          opts.onStatus?.(`Étape 1/2 : plan du site (${SITE_PROFILES[siteType].label.toLowerCase()})…`);
+          const system = planSystemPrompt(siteType, !!features.blog);
+          const res = await opts.chat({ model, system, user: userMsg, signal: opts.signal });
+          let raw = parsePlanJson(res.text);
+          // Auto-contrôle du plan : s'il manque des sections, une seule demande de complément (même modèle gratuit).
+          for (let k = 0; k < MAX_PLAN_REPAIRS; k++) {
+            const miss = missingPlanKeys(raw, siteType);
+            if (!miss.length) break;
+            opts.onStatus?.('Vérification : je complète les sections manquantes…');
+            try {
+              const fix = await opts.chat({ model, system, user: `${userMsg}\n\nTon plan précédent :\n${JSON.stringify(raw).slice(0, 8000)}\n\nIl manque ou est trop court : ${miss.join(', ')}. Renvoie le JSON COMPLET corrigé.`, signal: opts.signal });
+              const fixed = parsePlanJson(fix.text);
+              raw = { ...raw, ...Object.fromEntries(Object.entries(fixed).filter(([, v]) => v !== '' && v != null)) };
+            } catch (err) {
+              if (opts.signal?.aborted) throw err;
+              break;
+            }
+          }
+          if (!raw.siteType) raw.siteType = siteType;
+          if (opts.userImages?.length) raw.userImages = opts.userImages;
+          return { res, plan: normalizeLocalPlan(raw) };
         },
         opts.signal,
       );
@@ -143,13 +220,17 @@ export async function generateSiteFromPrompt(opts: {
         }
       }
       opts.onStatus?.('Étape 2/2 : construction des pages, du SEO et du formulaire…');
+      const files = buildLocalProSite(result.plan, features, en);
+      const audit = auditSite(files);
       return {
-        files: buildLocalProSite(result.plan, features, en),
+        files,
         name: result.plan.businessName,
-        summary: `Site « ${result.plan.businessName} » prêt : accueil complet (services, méthode, tarifs, avis, FAQ, contact), 3 pages légales, formulaire PHP, schema.org et thème clair/sombre. Pense à remplacer les coordonnées fictives.`,
+        summary: `Site « ${result.plan.businessName} » prêt (${SITE_PROFILES[siteType].label.toLowerCase()}) : accueil complet, galerie, 3 pages légales, formulaire PHP, schema.org et thème clair/sombre.${audit.ok ? '' : ` Contrôle qualité : ${audit.issues.slice(0, 3).join(' ; ')}.`} Pense à remplacer les coordonnées fictives.`,
         model: result.res.model,
         provider: result.res.provider,
         category,
+        siteType,
+        audit,
       };
     } catch (err) {
       if (opts.signal?.aborted) throw err;

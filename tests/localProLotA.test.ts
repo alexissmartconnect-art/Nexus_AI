@@ -9,7 +9,7 @@ describe('Service local pro : lot A (images, galerie, carte, anti-spam)', () => 
   for (const hero of ['split', 'centered', 'editorial', 'banner']) {
     it(`hero ${hero} : photo prioritaire + images de services paresseuses`, () => {
       const doc = new JSDOM(site({ design: { hero } }).get('index.html')!).window.document;
-      const heroImg = doc.querySelector('.hero-photo img')!;
+      const heroImg = doc.querySelector('.hero-photo img, .hero-visual img')!;
       assert.ok(heroImg, 'image hero');
       assert.equal(heroImg.getAttribute('fetchpriority'), 'high');
       assert.equal(heroImg.getAttribute('loading'), 'eager');
