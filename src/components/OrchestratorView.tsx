@@ -131,7 +131,7 @@ import {
 } from '../lib/pricing';
 import { generateStyledDocumentPDF } from '../lib/pdfGenerator';
 import { appendMemoryToSystemPrompt, createFreeFactExtractor, getUserMemoryPrompt, updateUserMemory } from '../lib/userMemory';
-import { compactHistory, compactionStoreFor, createFreeSummarizer } from '../lib/chatCompaction';
+import { compactHistory, compactionStoreFor, createFreeSummarizer, withCompactionTimeout } from '../lib/chatCompaction';
 import {
   createUserAbortError,
   getActiveUserEmail,
@@ -1848,7 +1848,7 @@ Règles :
       let modelMessages: Message[] = updatedMessages;
       let modelSystemPrompt = targetSystemPrompt;
       try {
-        const compaction = await compactHistory({
+        const compaction = await withCompactionTimeout(compactHistory({
           userId,
           conversationId: updatedConv.id,
           messages: updatedMessages,
@@ -1856,7 +1856,7 @@ Règles :
           summarize: createFreeSummarizer(fetch, { 'x-user-email': getActiveUserEmail(userEmail) }),
           localOnly: /ollama/i.test(`${executionProviderName} ${effectiveExecutionModel}`),
           signal: abortControllerRef.current?.signal,
-        });
+        }));
         if (compaction.compacted) {
           modelMessages = compaction.messages;
           modelSystemPrompt = `${targetSystemPrompt || ''}${compaction.summaryBlock}`;

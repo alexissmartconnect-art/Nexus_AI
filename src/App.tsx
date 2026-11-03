@@ -87,6 +87,7 @@ import {
   promptsTombstonesKey,
   statusFromSave,
   syncStatusMessage,
+  classifyCloudLoadError,
   makeDefaultNote,
   ensureDefaultNote,
 } from './lib/workspaceSync';
@@ -254,6 +255,8 @@ export default function App() {
   const hydratedAccountKeyRef = useRef<string | null>(null);
   // Synchro cloud notes/prompts : statut affiché, tombstones de suppression, jeton anti-course entre comptes
   const [cloudSync, setCloudSync] = useState<CloudSyncStatus>({ kind: 'loading' });
+  // Bannière de synchro masquée par l'utilisateur (jusqu'au prochain changement de statut).
+  const [cloudBannerDismissed, setCloudBannerDismissed] = useState<string | null>(null);
   const notesTombstonesRef = useRef<Tombstones>({});
   const promptsTombstonesRef = useRef<Tombstones>({});
   const prevNotesRef = useRef<{ uid: string; items: NoteItem[] } | null>(null);
@@ -808,7 +811,7 @@ export default function App() {
           // Échec de chargement cloud => on garde le local tel quel et la synchro montante reste suspendue.
           const hydrated = hydrateWorkspace(
             readLocalWorkspace(localStorage, user.uid, profileIdAtLogin),
-            cloudResult.ok ? { ok: true, data: cloudResult.data } : { ok: false }
+            cloudResult.ok ? { ok: true, data: cloudResult.data } : { ok: false, reason: classifyCloudLoadError('error' in cloudResult ? cloudResult.error : undefined) }
           );
           const notesTombs = mergeTombstones(hydrated.notesTombstones, notesTombstonesRef.current);
           const promptsTombs = mergeTombstones(hydrated.promptsTombstones, promptsTombstonesRef.current);
@@ -884,7 +887,7 @@ export default function App() {
           console.error('Erreur chargement cloud Firestore:', err);
           if (runId === authRunRef.current) {
             isCloudDataLoadedRef.current = false;
-            setCloudSync({ kind: 'load_failed' });
+            setCloudSync({ kind: 'load_failed', reason: classifyCloudLoadError(err) });
           }
         }
       } else {
@@ -2116,11 +2119,13 @@ export default function App() {
       />
 
       {/* Alerte discrète de synchro cloud (chargement/enregistrement échoué, document proche de 1 Mo) */}
-      {currentUser && syncStatusMessage(cloudSync) && (
+      {currentUser && syncStatusMessage(cloudSync) && cloudBannerDismissed !== syncStatusMessage(cloudSync) && (
         <div
           role="alert"
           id="cloudSyncBanner"
-          className="fixed bottom-16 md:bottom-5 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-amber-500/40 bg-[#1a1408]/95 px-3 py-2 text-xs text-amber-200 shadow-xl backdrop-blur-md"
+          data-testid="cloud-sync-banner"
+          // En HAUT de l'écran : en bas, la bannière (z-50) recouvrait la zone de saisie du chat et bloquait l'envoi.
+          className="fixed top-3 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-lg border border-amber-500/40 bg-[#1a1408]/95 px-3 py-2 text-xs text-amber-200 shadow-xl backdrop-blur-md"
         >
           <span>{syncStatusMessage(cloudSync)}</span>
           {cloudSync.kind === 'load_failed' && (
@@ -2132,6 +2137,14 @@ export default function App() {
               Réessayer
             </button>
           )}
+          <button
+            type="button"
+            aria-label="Masquer l'alerte de synchronisation"
+            onClick={() => setCloudBannerDismissed(syncStatusMessage(cloudSync))}
+            className="shrink-0 rounded px-1.5 py-0.5 text-amber-300 hover:bg-amber-500/20"
+          >
+            ✕
+          </button>
         </div>
       )}
 

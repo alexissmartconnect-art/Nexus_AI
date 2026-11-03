@@ -260,3 +260,18 @@ export function createFreeSummarizer(fetchImpl: typeof fetch = fetch, extraHeade
     return runFreeTextModel({ systemInstruction: SUMMARY_INSTRUCTIONS, content, fetchImpl, extraHeaders, signal });
   };
 }
+
+/** Délai max du compactage avant l'envoi : au-delà, le message part avec l'historique complet. */
+export const COMPACTION_TIMEOUT_MS = 8000;
+
+/**
+ * Le compactage ne doit JAMAIS bloquer l'envoi d'un message : si le résumé gratuit tarde
+ * (cascade saturée, 429 en chaîne…), on rejette après `ms` et l'appelant garde l'historique complet.
+ */
+export function withCompactionTimeout<T>(work: Promise<T>, ms: number = COMPACTION_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`compactage trop long (> ${ms} ms)`)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
