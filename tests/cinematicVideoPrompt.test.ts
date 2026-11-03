@@ -26,7 +26,7 @@ describe('Prompt vidéo cinématographique (plan unique)', () => {
   it('branché dans le générateur vidéo', () => {
     const src = readFileSync(new URL('../src/components/videoStudio/VideoPromptGeneratorWidget.tsx', import.meta.url), 'utf8');
     assert.match(src, /generateCinematicPrompt\(/);
-    assert.match(src, /Personnaliser/);
+    assert.match(src, /Réglages avancés/);
   });
   it('validateur : accepte le bon format, avec ou sans dialogue', () => {
     assert.deepEqual(validateCinematicPrompt(GOOD), { ok: true, errors: [] });
