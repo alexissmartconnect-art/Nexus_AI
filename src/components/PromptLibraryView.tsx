@@ -29,6 +29,7 @@ import {
   List,
 } from 'lucide-react';
 import { ApiKeyRecord, PromptItem } from '../types';
+import { FEATURE_FLAGS, visiblePromptCategories, resolvePromptCategory } from '../lib/featureFlags';
 const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
 const LtxTikTokPromptWidget = React.lazy(() => import('./videoStudio/LtxTikTokPromptWidget').then(m => ({ default: m.LtxTikTokPromptWidget })));
 const VideoPromptGeneratorWidget = React.lazy(() => import('./videoStudio/VideoPromptGeneratorWidget').then(m => ({ default: m.VideoPromptGeneratorWidget })));
@@ -53,7 +54,8 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   apiKeys = [],
   userKey,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<string>('all');
+  const [activeCategory, setActiveCategoryRaw] = useState<string>('all');
+  const setActiveCategory = (id: string) => setActiveCategoryRaw(resolvePromptCategory(id));
   const [searchQuery, setSearchQuery] = useState('');
   const [variableFilter, setVariableFilter] = useState<'all' | 'with-vars' | 'direct' | 'custom'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -461,7 +463,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
       {/* Category Tabs Bar */}
       <div className="space-y-3">
         <div className="flex gap-2 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-white/10">
-          {categories.map((c) => {
+          {visiblePromptCategories(categories).map((c) => {
             const count = categoryCounts[c.id] || 0;
             const Icon = c.icon;
             const isActive = activeCategory === c.id;
@@ -470,7 +472,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
               <button
                 key={c.id}
                 onClick={() => {
-                  if (c.id === 'wangp') {
+                  if (c.id === 'wangp' && FEATURE_FLAGS.wangpDatabase) {
                     setIsWangpModalOpen(true);
                   } else {
                     setActiveCategory(c.id);
@@ -1181,7 +1183,7 @@ Règles :
 
       {/* Wangp v12 Database Modal */}
       <React.Suspense fallback={<p role="status">Chargement de WanGP…</p>}>
-      {isWangpModalOpen && <WanGpDatabaseModal
+      {FEATURE_FLAGS.wangpDatabase && isWangpModalOpen && <WanGpDatabaseModal
         isOpen={isWangpModalOpen}
         onClose={() => setIsWangpModalOpen(false)}
         onInjectPrompt={onSendToOrchestrator}
