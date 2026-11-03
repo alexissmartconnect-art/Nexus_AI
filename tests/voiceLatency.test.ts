@@ -23,8 +23,8 @@ describe('voice model selection', () => {
     assert.equal(isFastVoiceModel(''), false);
   });
 
-  test('explicit voice preference always wins', () => {
-    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', voiceModelPreference: 'my/model', ...keys(true, true, true) }), 'my/model');
+  test('explicit voice-compatible preference wins', () => {
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', voiceModelPreference: 'my/model-flash', ...keys(true, true, true) }), 'my/model-flash');
   });
 
   test('already-fast selected model is kept', () => {
@@ -34,7 +34,7 @@ describe('voice model selection', () => {
   test('Groq key wins for voice (fastest measured), even over an already-fast or Mistral model', () => {
     assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.5-flash', ...keys(true, true, true) }), VOICE_FAST_GROQ_MODEL);
     assert.equal(pickVoiceModel({ selectedModel: 'mistral/mistral-small-latest', ...keys(false, true, false) }), VOICE_FAST_GROQ_MODEL);
-    assert.equal(pickVoiceModel({ selectedModel: 'mistral/mistral-small-latest', voiceModelPreference: 'mistral/mistral-small-latest', ...keys(false, true, false) }), 'mistral/mistral-small-latest');
+    assert.equal(pickVoiceModel({ selectedModel: 'mistral/mistral-small-latest', voiceModelPreference: 'mistral/mistral-small-latest', ...keys(false, true, false) }), VOICE_FAST_GROQ_MODEL);
   });
 
   test('Mistral free tier is never kept for voice when a faster key exists', () => {
@@ -113,5 +113,32 @@ describe('wiring (source-level guards)', () => {
   test('server relays every Live audio part, not only parts[0]', () => {
     const src = read('server.ts');
     assert.doesNotMatch(src, /modelTurn\?\.parts\?\.\[0\]/);
+  });
+});
+
+import { isVoiceCompatibleModel, isVoiceCompatibleModelId, listVoiceModels } from '../src/lib/voiceLatency';
+import { MASTER_MODELS_CATALOG } from '../src/lib/pricing';
+
+describe('modèles compatibles voix (ORB)', () => {
+  test('garde Groq gpt-oss 20b/120b et Flash-Lite, exclut Mistral, gros modèles et image', () => {
+    assert.ok(isVoiceCompatibleModelId('groq/openai/gpt-oss-20b'));
+    assert.ok(isVoiceCompatibleModelId('groq/openai/gpt-oss-120b'));
+    assert.ok(isVoiceCompatibleModelId('gemini-3.5-flash-lite'));
+    assert.ok(!isVoiceCompatibleModelId('mistral/ministral-8b-latest'));
+    assert.ok(!isVoiceCompatibleModelId('gemini-3.1-pro-preview'));
+    assert.ok(!isVoiceCompatibleModelId('gemini-2.5-flash-image'));
+  });
+  test('liste du catalogue : gratuits en tête, aucun Mistral ni payant', () => {
+    const list = listVoiceModels(MASTER_MODELS_CATALOG);
+    const ids = list.map((m) => m.id);
+    assert.ok(ids.includes('groq/openai/gpt-oss-20b') && ids.includes('groq/openai/gpt-oss-120b') && ids.includes('gemini-3.5-flash-lite'));
+    assert.ok(!ids.some((id) => id.startsWith('mistral/')));
+    assert.ok(!list.some((m) => m.cost === 'paid'));
+    assert.equal(list[0].cost, 'free');
+    assert.ok(!isVoiceCompatibleModel({ id: 'x/sonnet', provider: 'openrouter', caps: ['text', 'fast'], cost: 'paid' }));
+  });
+  test('préférence incompatible → meilleur modèle compatible', () => {
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro-preview', voiceModelPreference: 'mistral/mistral-large-latest', hasGoogleKey: true, hasGroqKey: false, hasOpenRouterKey: false }), VOICE_FAST_GEMINI_MODEL);
+    assert.equal(pickVoiceModel({ selectedModel: 'x', voiceModelPreference: 'groq/openai/gpt-oss-120b', hasGoogleKey: true, hasGroqKey: true, hasOpenRouterKey: false }), 'groq/openai/gpt-oss-120b');
   });
 });

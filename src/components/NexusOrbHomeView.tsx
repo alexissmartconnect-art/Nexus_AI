@@ -1,4 +1,4 @@
-import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory } from '../lib/voiceLatency';
+import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory, writeVoiceModelPreference } from '../lib/voiceLatency';
 import { VoiceStageTimer } from '../lib/voiceAudioCore';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -1204,6 +1204,8 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         onClose={() => setIsModelSelectorOpen(false)}
         selectedModelId={selectedModel || conversation.model || getOrchestratorLeadModel(apiKeys) || 'openrouter/free'}
         onSelectModel={(modelId) => {
+          // Choix fait depuis l'ORB = modèle vocal (sinon la clé Groq l'écraserait à chaque réponse).
+          writeVoiceModelPreference(modelId);
           if (onSelectModel) {
             onSelectModel(modelId);
           } else {
@@ -1213,6 +1215,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         }}
         catalog={MASTER_MODELS_CATALOG}
         apiKeys={apiKeys}
+        voiceMode
       />
     </div>
   );

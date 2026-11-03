@@ -25,6 +25,7 @@ import {
   setOrchestratorLeadModel,
   syncLiveModelsCatalog,
 } from '../lib/pricing';
+import { listVoiceModels } from '../lib/voiceLatency';
 
 interface ModelSelectorModalProps {
   isOpen: boolean;
@@ -40,6 +41,8 @@ interface ModelSelectorModalProps {
   apiKeys: ApiKeyRecord[];
   orchestratorLeadModel?: string;
   onSetOrchestratorLead?: (modelId: string) => void;
+  /** ORB : n'affiche par défaut que les modèles compatibles voix (rapides, streaming, gratuits d'abord). */
+  voiceMode?: boolean;
 }
 
 export type ThemeFilterOption =
@@ -171,8 +174,10 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
   apiKeys,
   orchestratorLeadModel,
   onSetOrchestratorLead,
+  voiceMode = false,
 }) => {
   const [search, setSearch] = useState('');
+  const [showAllModels, setShowAllModels] = useState(false);
   const [activeTheme, setActiveTheme] = useState<ThemeFilterOption>('recommended');
   const [selectedCap, setSelectedCap] = useState<ModelCapability | 'all'>('all');
   const [selectedProvider, setSelectedProvider] = useState<string | 'all'>('all');
@@ -188,7 +193,9 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
     }
   }, [catalog]);
 
-  const activeCatalog = internalCatalog.length > 0 ? internalCatalog : catalog;
+  const baseCatalog = internalCatalog.length > 0 ? internalCatalog : catalog;
+  const voiceFiltered = voiceMode && !showAllModels;
+  const activeCatalog = voiceFiltered ? listVoiceModels(baseCatalog) : baseCatalog;
   const isSyncingActive = isSyncing || internalIsSyncing;
 
   const activeLead = orchestratorLeadModel || getOrchestratorLeadModel(apiKeys);
@@ -242,6 +249,11 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
     provider: selectedProvider,
     sort: sortOption,
   });
+
+  // ORB : ordre voix (gratuits puis débit) tant que le tri n'est pas changé
+  if (voiceFiltered && sortOption === 'recommended') {
+    filteredModels = listVoiceModels(filteredModels);
+  }
 
   // If "free" theme selected, prioritize free & cheap models
   if (activeTheme === 'free') {
@@ -411,6 +423,25 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
 
         {/* Search, Filter & Sort Controls Bar */}
         <div className="border-b border-white/10 bg-[#11131e] p-4 px-6 space-y-3">
+          {voiceMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2" id="voiceModelsFilterBar">
+              <span className="text-[11px] text-emerald-200">
+                {showAllModels
+                  ? 'Tous les modèles sont affichés : certains peuvent être lents à l’oral.'
+                  : `Modèles compatibles voix (${activeCatalog.length}) : rapides, en streaming, gratuits d’abord. Mistral et modèles lourds exclus.`}
+              </span>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-zinc-100">
+                <input
+                  type="checkbox"
+                  id="voiceShowAllModels"
+                  checked={showAllModels}
+                  onChange={(e) => setShowAllModels(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-emerald-500"
+                />
+                Afficher tous les modèles
+              </label>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Search input */}
             <div className="relative flex-1 min-w-[220px]">
