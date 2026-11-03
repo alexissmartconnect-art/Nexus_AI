@@ -644,6 +644,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
         : voiceModel;
       const stageTimer = new VoiceStageTimer();
       voiceTimerRef.current = stageTimer;
+      stageTimer.record('stt_ms', voiceRecorderRef.current?.lastTranscribeMs);
 
       try {
         let replyText = '';

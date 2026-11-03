@@ -512,7 +512,7 @@ export class NexusSpeechSynthesizer {
         return null;
       }
 
-      const decoded = this.decodePcmBase64ToAudioBuffer(data.audio, parsePcmMimeRate(data.mimeType, TTS_PCM_RATE));
+      const decoded = this.decodePcmBase64ToAudioBuffer(data.audio, parsePcmMimeRate(data.mimeType, TTS_PCM_RATE), text.length);
       if (decoded) sharedTtsBreaker.recordSuccess();
       return decoded;
     } catch (fetchErr) {
@@ -529,9 +529,9 @@ export class NexusSpeechSynthesizer {
    * Décode du PCM 16 bits base64 en AudioBuffer : alignement sûr (octet impair), en-tête WAV ignoré,
    * silences de bord retirés, rampes 6/10 ms anti-clic (cf. voiceAudioCore).
    */
-  private decodePcmBase64ToAudioBuffer(base64Data: string, sampleRate = TTS_PCM_RATE): AudioBuffer | null {
+  private decodePcmBase64ToAudioBuffer(base64Data: string, sampleRate = TTS_PCM_RATE, textLength?: number): AudioBuffer | null {
     const ctx = this.getOrCreateAudioContext();
-    const { samples } = prepareUtterance(base64ToBytes(base64Data), sampleRate);
+    const { samples } = prepareUtterance(base64ToBytes(base64Data), sampleRate, textLength);
     if (samples.length === 0) return null;
     const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
     audioBuffer.getChannelData(0).set(samples);

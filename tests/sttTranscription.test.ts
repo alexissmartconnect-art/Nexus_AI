@@ -38,16 +38,27 @@ describe('STT : parsing et chaîne', () => {
     assert.equal(out.body.model, 'gemini-3.5-transcribe');
   });
 
-  it('Gemini entièrement en échec ⇒ Groq whisper-large-v3-turbo', async () => {
+  it('clé Groq présente ⇒ Groq whisper-large-v3-turbo EN PREMIER (latence), Gemini jamais appelé', async () => {
     const models: string[] = [];
+    let geminiCalls = 0;
     const out = await transcribeAudioWithFallbacks(base, {
-      generate: async () => { throw new Error('503 overloaded'); },
+      generate: async () => { geminiCalls++; return { text: 'gemini' }; },
       whisper: async (o) => { models.push(o.model); return 'depuis groq'; },
     });
     assert.equal(out.body.provider, 'groq');
     assert.equal(out.body.text, 'depuis groq');
     assert.deepEqual(models, ['whisper-large-v3-turbo']);
-    assert.match(String(out.body.warning), /Gemini indisponible/);
+    assert.equal(geminiCalls, 0);
+    assert.equal(out.body.warning, undefined);
+  });
+
+  it('Groq en échec ⇒ repli Gemini', async () => {
+    const out = await transcribeAudioWithFallbacks(base, {
+      generate: async () => ({ candidates: [{ content: { parts: [{ text: 'via gemini' }] } }] }),
+      whisper: async () => { throw new AiProviderError('groq', 'http', 'down', { status: 500 }); },
+    });
+    assert.equal(out.body.provider, 'gemini');
+    assert.equal(out.body.text, 'via gemini');
   });
 
   it('un appel Gemini qui ne répond jamais est interrompu puis on bascule', async () => {

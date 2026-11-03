@@ -78,10 +78,57 @@ export async function transcribeAudioWithFallbacks(input: {
     return classified;
   };
 
-  // 1) Gemini multimodal (comportement historique).
+  // 1) Groq Whisper turbo EN PREMIER quand la clé existe : ~0,2–0,25 s mesurés (03/11/2026),
+  //    contre plusieurs secondes pour Gemini multimodal (jusqu'à 3 modèles en série). Gratuit.
+  // Politique gratuit : Whisper OpenAI (payant à la minute) n'est plus tenté
+  // automatiquement pour l'analyse/transcription.
+  const audioBuffer = Buffer.from(base64Data, 'base64');
+  const whisperCandidates: Array<{ provider: 'groq'; baseUrl: string; models: string[] }> = [];
+  if (providerKeys.groq) {
+    whisperCandidates.push({ provider: 'groq', baseUrl: providerApiBase('groq'), models: ['whisper-large-v3-turbo', 'whisper-large-v3'] });
+  }
+  const tryGroq = async (): Promise<TranscriptionOutcome | null> => {
+  for (const candidate of whisperCandidates) {
+    for (const model of candidate.models) {
+      try {
+        const text = await whisper({
+          provider: candidate.provider,
+          baseUrl: candidate.baseUrl,
+          apiKey: providerKeys[candidate.provider],
+          model,
+          audio: audioBuffer,
+          mimeType: cleanMime,
+        });
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            text,
+            provider: candidate.provider,
+            model,
+            ...(attempts.length > 0 && firstClassified
+              ? { warning: `Gemini indisponible (${firstClassified?.code || 'erreur'}) : transcription réalisée via ${candidate.provider} (${model}).`, fallbacks: attempts }
+              : {}),
+          },
+        };
+      } catch (err: unknown) {
+        noteFailure(candidate.provider, model, err);
+        console.warn(`[transcription] ${candidate.provider} ${model} failed:`, err instanceof Error ? err.message : err);
+        if (isNonRetryableWithSameKey(err, candidate.provider)) break;
+      }
+    }
+  }
+  return null;
+  };
+
+  const groqFirst = await tryGroq();
+  if (groqFirst) return groqFirst;
+
+  // 2) Gemini multimodal (si pas de Groq, ou Groq en échec).
   if (providerKeys.gemini) {
     const sttModels = GEMINI_STT_MODELS;
     let geminiAnsweredSilence = false;
+    const attemptsBeforeGemini = attempts.length;
 
     for (const modelCandidate of sttModels) {
       try {
@@ -118,47 +165,8 @@ export async function transcribeAudioWithFallbacks(input: {
         if (isNonRetryableWithSameKey(err, 'gemini')) break;
       }
     }
-    if (geminiAnsweredSilence && attempts.length === 0) {
+    if (geminiAnsweredSilence && attempts.length === attemptsBeforeGemini) {
       return { status: 200, body: { ok: true, text: '', provider: 'gemini' } };
-    }
-  }
-
-  // 2) Repli Whisper compatible : Groq uniquement (palier gratuit).
-  // Politique gratuit : Whisper OpenAI (payant à la minute) n'est plus tenté
-  // automatiquement pour l'analyse/transcription.
-  const audioBuffer = Buffer.from(base64Data, 'base64');
-  const whisperCandidates: Array<{ provider: 'groq'; baseUrl: string; models: string[] }> = [];
-  if (providerKeys.groq) {
-    whisperCandidates.push({ provider: 'groq', baseUrl: providerApiBase('groq'), models: ['whisper-large-v3-turbo', 'whisper-large-v3'] });
-  }
-  for (const candidate of whisperCandidates) {
-    for (const model of candidate.models) {
-      try {
-        const text = await whisper({
-          provider: candidate.provider,
-          baseUrl: candidate.baseUrl,
-          apiKey: providerKeys[candidate.provider],
-          model,
-          audio: audioBuffer,
-          mimeType: cleanMime,
-        });
-        return {
-          status: 200,
-          body: {
-            ok: true,
-            text,
-            provider: candidate.provider,
-            model,
-            ...(attempts.length > 0
-              ? { warning: `Gemini indisponible (${firstClassified?.code || 'erreur'}) : transcription réalisée via ${candidate.provider} (${model}).`, fallbacks: attempts }
-              : {}),
-          },
-        };
-      } catch (err: unknown) {
-        noteFailure(candidate.provider, model, err);
-        console.warn(`[transcription] ${candidate.provider} ${model} failed:`, err instanceof Error ? err.message : err);
-        if (isNonRetryableWithSameKey(err, candidate.provider)) break;
-      }
     }
   }
 

@@ -38,6 +38,8 @@ export interface VoiceRecorderCallbacks {
 }
 
 export class VoiceAudioRecorder {
+  /** Durée de la dernière transcription (ms) : mesure de l'étape STT de la latence vocale. */
+  public lastTranscribeMs: number | null = null;
   private status: VoiceRecorderState['status'] = 'idle';
   private stream: MediaStream | null = null;
   private mediaRecorder: MediaRecorder | null = null;
@@ -513,7 +515,9 @@ export class VoiceAudioRecorder {
       this.notify();
 
       try {
+        const sttStart = Date.now();
         const transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
+        this.lastTranscribeMs = Date.now() - sttStart;
         const resolvedText = transcript?.trim() || finalInterim;
 
         if (resolvedText) {
