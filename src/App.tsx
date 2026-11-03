@@ -54,6 +54,7 @@ import { useToolLauncher } from './hooks/useToolLauncher';
 import { ToolFeedback } from './components/tools/ToolFeedback';
 import McpConfirmHost from './components/McpConfirmHost';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { migrateLocalDataToNewUid } from './lib/uidMigration';
 import {
   auth,
   checkRedirectAuthResult,
@@ -688,6 +689,13 @@ export default function App() {
         isCloudDataLoadedRef.current = false;
         const runId = ++authRunRef.current;
         setCloudSync({ kind: 'loading' });
+
+        // Changement de projet Firebase : même e-mail, nouvel uid → copie (jamais d'effacement) des données locales.
+        try {
+          const migratedFrom = await migrateLocalDataToNewUid(localStorage, user);
+          if (migratedFrom.length) console.info('[auth] données locales reprises depuis', migratedFrom.length, 'ancien(s) identifiant(s)');
+        } catch {}
+        if (runId !== authRunRef.current) return;
 
         // Isolation notes/prompts : migration unique des anciennes clés partagées (seulement si ce
         // compte était le dernier actif du navigateur), sinon purge. Les clés « invité » ne migrent jamais.
