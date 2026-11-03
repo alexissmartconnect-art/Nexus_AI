@@ -21,6 +21,8 @@ import { createOrchestratorLlm, hasTextKey } from './llm';
 import { runAgent } from './runner';
 import { FREE_RANKING } from './strategy';
 import { buildRegistry, selectEnabled } from './tools';
+import { PUBLIC_API_TOOLS } from './tools/publicApis';
+import { validateArgs } from './decide';
 import type { AgentEvent, AgentLlm, AgentTool, EmittedEvent, ToolKeys } from './types';
 
 export const MAX_GOAL_CHARS = 2000;
@@ -245,6 +247,31 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
     if (!owned) return;
     owned.run.ctrl.abort();
     res.json({ ok: true });
+  });
+
+  // ---- API publiques gratuites en appel direct (atelier de site, UI) : mêmes outils, mêmes garde-fous ----
+  app.get('/api/agent/public-tools', (_req: Request, res: Response) => {
+    res.json({ ok: true, tools: PUBLIC_API_TOOLS.map((t) => ({ name: t.name, description: t.description, args: t.args })) });
+  });
+  app.post('/api/agent/public-tools/:name', async (req: Request, res: Response) => {
+    const who = await requireUid(req, res);
+    if (!who) return;
+    const tool = PUBLIC_API_TOOLS.find((t) => t.name === req.params.name);
+    if (!tool?.run) return void reject(res, 404, 'UNKNOWN_TOOL', 'Outil public inconnu.');
+    const v = validateArgs(tool.args, (req.body as Record<string, unknown> | undefined)?.args);
+    if (v.ok === false) return void reject(res, 400, 'BAD_REQUEST', (v as { error: string }).error);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), tool.timeoutMs);
+    req.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
+    try {
+      const out = await tool.run({
+        uid: who.uid, signal: ctrl.signal, fetchImpl: opts.fetchImpl, lookup: opts.lookup, keys: {}, env,
+        llm: (async () => { throw new Error('indisponible'); }) as AgentLlm,
+        memory: { allowedUrls: new Set<string>(), sources: [] },
+        options: { paidFallback: false, allowPublicImages: false }, confirm: async () => false, now: () => Date.now(),
+      }, v.args);
+      res.status(out.ok ? 200 : 502).json({ ok: out.ok, summary: out.summary, text: typeof out.data === 'string' ? out.data : JSON.stringify(out.data) });
+    } finally { clearTimeout(timer); }
   });
 
   app.get('/api/agent/runs', async (req: Request, res: Response) => {

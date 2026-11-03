@@ -52,6 +52,7 @@ import { useLaptekTheme } from './context/LaptekThemeContext';
 import { resolveGlobalToolShortcut } from './lib/toolKeyboard';
 import { useToolLauncher } from './hooks/useToolLauncher';
 import { ToolFeedback } from './components/tools/ToolFeedback';
+import McpConfirmHost from './components/McpConfirmHost';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   auth,
@@ -215,6 +216,11 @@ export default function App() {
       return false;
     }
   });
+
+  // Retour d'une connexion MCP par compte (OAuth) : ouvrir la page Connecteurs, qui affiche le résultat.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('mcp_oauth')) setActiveTab('connecteurs');
+  }, []);
 
   useEffect(() => {
     const handleFullscreen = () => {
@@ -2144,6 +2150,7 @@ export default function App() {
         <HelpCircle className="h-4 w-4 text-cyan-400 group-hover:rotate-12 transition-transform" />
         <span className="hidden sm:inline">Guide & Chat Support</span>
       </button>
+      <McpConfirmHost />
     </div>
   );
 }
