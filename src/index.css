@@ -70,3 +70,13 @@ html.light {
 }
 
 
+
+/* Barre de progression indéterminée (ProgressBar) : glissement, désactivé si mouvement réduit */
+@keyframes nexus-progress-slide {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+.nexus-progress-indeterminate { animation: nexus-progress-slide 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .nexus-progress-indeterminate { animation: none; left: 0; width: 100%; opacity: 0.55; }
+}

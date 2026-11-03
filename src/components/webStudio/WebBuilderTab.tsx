@@ -1,3 +1,4 @@
+import { ProgressBar } from '../ProgressBar';
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -446,6 +447,11 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
             )}
           </button>
         </div>
+        <ProgressBar
+          id="webBuilderProgress"
+          active={isGenerating}
+          label={generationProgress || 'Génération du site…'}
+        />
       </div>
     </div>
   );

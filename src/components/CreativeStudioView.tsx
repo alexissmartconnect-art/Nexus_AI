@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Palette, FileText, Image as ImageIcon, Film, ChevronDown, ChevronUp } from 'lucide-react';
 import { ImageStudioView } from './ImageStudioView';
 import { DocumentStudioView } from './DocumentStudioView';
+import { hasVideoStudioPrefill } from '../lib/videoRemake';
 import { AgnesVideoStudioView } from './videoStudio/AgnesVideoStudioView';
 import { AgnesCapacitiesView } from './studio/AgnesCapacitiesView';
 import { OmniProductionFactoryView } from './studio/OmniProductionFactoryView';
@@ -38,12 +39,13 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   initialTab = DEFAULT_STUDIO_TAB,
 }) => {
   const { isDark } = useLaptekTheme();
-  const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
+  // Un prompt « Recréer cette vidéo » en attente ouvre directement l'onglet vidéo.
+  const [activeTab, setActiveTab] = useState<StudioTab>(() => (hasVideoStudioPrefill() ? ('video' as StudioTab) : initialTab));
   const [showMore, setShowMore] = useState(isMoreTab(initialTab));
   const [factorySubMode, setFactorySubMode] = useState<'single_asset' | 'omni_pack'>('single_asset');
 
   React.useEffect(() => {
-    if (initialTab) {
+    if (initialTab && !hasVideoStudioPrefill()) {
       setActiveTab(initialTab);
       if (isMoreTab(initialTab)) setShowMore(true);
     }

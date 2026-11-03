@@ -27,7 +27,26 @@ export interface VideoViralAnalysis {
     spokenText: string;
     retentionSignal: 'high' | 'medium' | 'drop_risk';
     editingTip: string;
+    /** Observé dans la vidéo (optionnel : absent si non observable). */
+    shotType?: string;
+    cameraMove?: string;
+    onScreenText?: string;
+    /** Même description visuelle, en anglais, pour les générateurs. */
+    visualDescriptionEn?: string;
   }>;
+  /** Style visuel OBSERVÉ (jamais déduit du titre) — sert à « Recréer cette vidéo ». */
+  visualStyle?: {
+    subjects?: string;
+    setting?: string;
+    lighting?: string;
+    colors?: string;
+    cameraWork?: string;
+    textOverlays?: string;
+    musicVoice?: string;
+    pacing?: string;
+    aspectRatio?: string;
+    en?: Partial<Record<'subjects' | 'setting' | 'lighting' | 'colors' | 'cameraWork' | 'textOverlays' | 'musicVoice' | 'pacing', string>>;
+  };
   psychologicalTriggers: Array<{
     trigger: string;
     explanation: string;

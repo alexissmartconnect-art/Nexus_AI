@@ -6,6 +6,7 @@ import { useAgentRun, type AgentRunController, type SpeakKind } from '../../hook
 import type { AgentArtifact, AgentDeliverable } from '../../lib/agent/types';
 import { isWeatherArtifact } from '../../lib/weather';
 import { WeatherCard } from '../weather/WeatherCard';
+import { ProgressBar } from '../ProgressBar';
 
 const EXAMPLES = [
   'Cherche des infos sur la Tour Eiffel et crée une note de synthèse',
@@ -167,8 +168,16 @@ export const AgentBox: React.FC<Props> = ({ apiKeys, onCreateNote, controller, c
       )}
 
       {agent.running && !state.pending && (
-        <div className="mt-2 flex items-center gap-2 text-xs text-zinc-400" role="status">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> {state.note || state.thinking || 'L’agent travaille…'}
+        <div className="mt-2" role="status">
+          <ProgressBar
+            id="agentRunProgress"
+            active
+            compact
+            label={state.steps.find((x) => x.status === 'running')?.label || state.note || state.thinking || 'L’agent travaille…'}
+            detail={state.steps.some((x) => x.status !== 'running') ? `${state.steps.filter((x) => x.status !== 'running').length} étape(s) terminée(s)` : undefined}
+            onCancel={agent.cancel}
+            cancelLabel="Stop"
+          />
         </div>
       )}
 

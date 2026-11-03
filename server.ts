@@ -134,6 +134,7 @@ import {
 import { PricingStore } from './server/pricing/store';
 import { createPricingRouter } from './server/routes/pricing';
 import { applyPricingCatalogToModels, getUsdToEur, MASTER_MODELS_CATALOG as PRICED_MODELS } from './src/lib/pricing';
+import { normalizeVideoUrl, contentUnavailableError, buildGroundingBlock, isUngroundedReport } from './server/media/videoGrounding';
 import { createPageReaderHandler, loadInspectUrl, fetchStylesheets, capSnippet } from './server/routes/pageReader';
 
 const app = express();
@@ -2831,6 +2832,19 @@ ${filterFillers ? '- Nettoyage audio : supprime les hésitations parasites ("euh
 });
 
 // Helper to download real video stream using yt-dlp & ffmpeg (Hostinger / VPS / Local environment)
+/** Durée réelle via ffprobe (Instagram ne renvoie pas toujours la durée). */
+async function probeDurationSec(filePath: string): Promise<number | undefined> {
+  const candidates = [process.env.FFPROBE_BIN_PATH, '/home/u553470204/bin/ffprobe', '/usr/bin/ffprobe', '/usr/local/bin/ffprobe'].filter(Boolean) as string[];
+  const bin = candidates.find((p) => fs.existsSync(p));
+  if (!bin) return undefined;
+  return new Promise((resolve) => {
+    execFile(bin, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath], { timeout: 8000 }, (err, stdout) => {
+      const n = Number(String(stdout || '').trim());
+      resolve(!err && Number.isFinite(n) && n > 0 ? n : undefined);
+    });
+  });
+}
+
 async function downloadVideoWithYtDlp(url: string): Promise<{
   videoBase64?: string;
   mimeType?: string;
@@ -2915,9 +2929,12 @@ async function downloadVideoWithYtDlp(url: string): Promise<{
 
   return new Promise((resolve) => {
     const args = [
+      // --print active --simulate par défaut : sans --no-simulate, AUCUN fichier n'était téléchargé
+      // (d'où des analyses « métadonnées seules » inventées, ex. Instagram).
+      '--no-simulate',
       '--no-playlist',
       '--max-filesize', '25M',
-      '-f', 'b[filesize<25M]/w',
+      '-f', 'b[filesize<25M]/b[filesize_approx<25M]/b',
       '--print', 'title',
       '--print', 'duration',
       '--extractor-args', 'youtube:player_client=android,ios,web',
@@ -2963,7 +2980,8 @@ async function downloadVideoWithYtDlp(url: string): Promise<{
           const fileBuffer = await fs.promises.readFile(filePath);
           const lines = String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean);
           const title = lines[0] || undefined;
-          const duration = lines[1] ? Number(lines[1]) : undefined;
+          const durNum = lines[1] ? Number(lines[1]) : NaN;
+          const duration = Number.isFinite(durNum) && durNum > 0 ? durNum : await probeDurationSec(filePath);
 
           const ext = path.extname(filePath).toLowerCase();
           const mimeType = ext === '.webm' ? 'video/webm' : 'video/mp4';
@@ -3326,13 +3344,15 @@ app.post('/api/video/analyze-viral', async (req, res) => {
       audioBase64,
       mimeType = 'video/mp4',
       transcriptText: transcriptTextInput,
-      videoUrl,
+      videoUrl: rawVideoUrl,
       topic,
       platformCategory = 'tiktok',
       niche = 'Général & Tech',
       apiKey,
       apiKeys: bodyApiKeys,
     } = req.body;
+    // Formes canoniques (Instagram /reels/ → /reel/, sans traqueurs) avant toute extraction.
+    const videoUrl = normalizeVideoUrl(rawVideoUrl) || undefined;
     let transcriptText = typeof transcriptTextInput === 'string' ? transcriptTextInput : '';
     let transcriptSource: string | undefined;
     let transcriptAutoExtracted = false;
@@ -3454,6 +3474,18 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     const hasDirectMedia = Boolean(activeVideoBase64 || audioBase64);
     const hasProvidedTranscript = Boolean(transcriptText && transcriptText.trim());
 
+    // JAMAIS d'analyse sans contenu réel : titre/métadonnées seuls ⇒ refus explicite + proposition d'import.
+    const unavailable = contentUnavailableError({ hasMedia: hasDirectMedia, transcriptText, videoUrl });
+    if (unavailable) {
+      console.warn(`[Video Viral Analyzer] Contenu réel indisponible pour ${videoUrl || '(sans URL)'} — analyse refusée.`);
+      return res.status(422).json({ success: false, ...unavailable, extractedVia: platformMeta?.extractedVia });
+    }
+    const groundingBlock = buildGroundingBlock({
+      durationSec: Number(platformMeta?.duration) || undefined,
+      transcriptText,
+      source: hasDirectMedia ? `fichier média (${platformMeta?.extractedVia || 'import utilisateur'})` : (transcriptSource || 'transcription fournie'),
+    });
+
     // Strict Anti-Hallucination directives based on available input modality
     let antiHallucinationDirectives = '';
     if (!hasDirectMedia && !hasProvidedTranscript) {
@@ -3518,7 +3550,11 @@ Structure JSON attendue (respecte TOUS les champs scrupuleusement) :
       "actionDescription": "Ce qui se passe visuellement à l'écran",
       "spokenText": "Paroles prononcées ou sujet authentique abordé",
       "retentionSignal": "high",
-      "editingTip": "Conseil de rythme ou de découpage"
+      "editingTip": "Conseil de rythme ou de découpage",
+      "shotType": "Plan observé (ex: gros plan visage) — omettre si non observé",
+      "cameraMove": "Mouvement caméra observé (ex: zoom avant lent, caméra à l'épaule) — omettre si non observé",
+      "onScreenText": "Texte incrusté réellement visible — omettre sinon",
+      "visualDescriptionEn": "Same visual description in English"
     },
     {
       "timestamp": "00:03 - 00:15",
@@ -3545,6 +3581,18 @@ Structure JSON attendue (respecte TOUS les champs scrupuleusement) :
       "editingTip": "CTA rapide sans transition lourde pour relancer la boucle"
     }
   ],
+  "visualStyle": {
+    "subjects": "Sujets / personnes réellement visibles",
+    "setting": "Décor observé",
+    "lighting": "Lumière observée",
+    "colors": "Palette observée",
+    "cameraWork": "Cadrages et mouvements caméra observés",
+    "textOverlays": "Style des textes incrustés observés",
+    "musicVoice": "Musique / voix entendues",
+    "pacing": "Rythme de montage mesuré (ex: un plan toutes les 2 s)",
+    "aspectRatio": "9:16",
+    "en": { "subjects": "...", "setting": "...", "lighting": "...", "colors": "...", "cameraWork": "...", "textOverlays": "...", "musicVoice": "...", "pacing": "..." }
+  },
   "psychologicalTriggers": [
     { "trigger": "Curiosity Gap (Biais de curiosité)", "explanation": "Création d'une tension cognitive résolue uniquement à la fin." },
     { "trigger": "Preuve Sociale Immédiate", "explanation": "Chiffres concrets ou démonstration directe sans blabla." },
@@ -3651,7 +3699,9 @@ ${platformDetailsPrompt}
 DIRECTIVES CRITIQUES :
 1. Le titre et le contexte de la vidéo ont été authentifiés : "${platformMeta?.title || topic || 'Vidéo'}" par ${platformMeta?.authorName || 'le créateur'}.
 2. Analyse précisément ce contenu réel (sujet, invités, ton, dynamique, punchlines, moments forts, controverses ou accroches clés). N'invente pas un sujet imaginaire ou générique.
-${antiHallucinationDirectives}`;
+${antiHallucinationDirectives}
+
+${groundingBlock}`;
 
     parts.push({ text: contextDescription });
 
@@ -3833,6 +3883,13 @@ ${antiHallucinationDirectives}`;
       parsedJson = JSON.parse(jsonMatch[0]);
     } else {
       throw new Error('Format JSON invalide renvoyé par l\'IA');
+    }
+    if (isUngroundedReport(parsedJson)) {
+      return res.status(422).json({
+        success: false,
+        code: 'VIDEO_CONTENT_UNAVAILABLE',
+        error: 'L’IA n’a pu observer aucun moment précis de cette vidéo : rapport refusé plutôt qu’inventé. Importe le fichier MP4 directement.',
+      });
     }
 
     parsedJson.id = `analysis-${Date.now()}`;
