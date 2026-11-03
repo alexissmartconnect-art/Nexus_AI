@@ -40,7 +40,6 @@ const ALLOWED_FIREBASE_PROJECT_IDS = new Set(
   [
     FIREBASE_PROJECT_ID,
     'project-441137dc-d838-4c7b-88c',
-    'gen-lang-client-0700027566',
   ].filter(Boolean),
 );
 
