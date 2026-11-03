@@ -45,7 +45,8 @@ import {
 } from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
-import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret } from './server/account/store';
+import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret, resolveAuthenticatedUid, getAccountApiKeysMap } from './server/account/store';
+import { createByokCreditsHandler, type FetchLike } from './server/credits/byokBalance';
 import { safeErrorMessage, safeUpstreamMessage, logServerError } from './server/security/publicError';
 import {
   IMAGE_PROXY_PATH,
@@ -5819,6 +5820,14 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
     return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur du contrôle qualité.') });
   }
 });
+
+// Crédit restant des clés PERSONNELLES (BYOK) de l'utilisateur connecté : chiffres fournisseur uniquement, cache 5 min.
+app.get('/api/credits/byok', createByokCreditsHandler({
+  resolveUid: resolveAuthenticatedUid,
+  getKeys: getAccountApiKeysMap,
+  fetch: fetch as unknown as FetchLike,
+  safeError: (err) => safeErrorMessage(err, 'Erreur lecture des crédits.'),
+}));
 
 // Statut des services IA : présence des clés uniquement, aucun solde ni « illimité » inventé (voir server/credits/status.ts).
 app.get('/api/credits/status', (req, res) => {

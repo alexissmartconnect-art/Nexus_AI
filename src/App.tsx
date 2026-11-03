@@ -1744,6 +1744,7 @@ export default function App() {
             {activeTab === 'budget' && (
               <TokenEconomyView
                 expenses={expenses}
+                conversations={conversations}
                 onNavigateTab={handleNavigateTab}
                 onOpenVault={() => handleNavigateTab('api_vault')}
                 uid={currentUser?.uid}
