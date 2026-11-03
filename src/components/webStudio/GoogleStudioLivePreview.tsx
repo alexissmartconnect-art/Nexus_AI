@@ -535,7 +535,11 @@ html, body {
     if (!vfsActive || !siteAssets) return null;
     const target =
       instrumentedFiles.find((f) => f.path === currentPagePath) ||
-      instrumentedFiles.find((f) => f.path.toLowerCase() === currentPagePath.toLowerCase());
+      instrumentedFiles.find((f) => f.path.toLowerCase() === currentPagePath.toLowerCase()) ||
+      // Page courante pas encore resynchronisée (nouveau projet) : même repli que l'aperçu fusionné,
+      // sinon l'iframe VFS reste vide (écran noir).
+      instrumentedFiles.find((f) => f.path === pickEntryPage()) ||
+      instrumentedFiles.find((f) => /\.html?$/i.test(f.path) && !isBackupPath(f.path));
     if (!target) return null;
     const index = buildSiteIndex(files, siteAssets);
     const source = isReactSourceEntryPage(files, target.path) ? buildReactLivePreviewHtml(files, 'Aperçu') : target.content;
