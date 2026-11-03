@@ -66,12 +66,12 @@ describe('Prompts vidéo unifiés', () => {
     assert.deepEqual(calls[0].images, ['data:image/jpeg;base64,AAA']);
     assert.match(calls[0].user, /Mouvement \+ Mouvement de caméra/);
   });
-  it('UI : un champ, un bouton, liste des modèles, image au même endroit pour tous, calibreurs en mode expert', () => {
+  it('UI : une idée, un sélecteur de modèle, image facultative, réglages avancés, une seule carte de sortie', () => {
     const src = readFileSync(new URL('../src/components/videoStudio/VideoPromptGeneratorWidget.tsx', import.meta.url), 'utf8');
     assert.match(src, /data-testid="cine-target"/);
     assert.match(src, /data-testid="cine-image-input"/);
-    assert.match(src, /data-testid="video-expert"/);
-    assert.match(src, /format: cineFormat/);
-    assert.doesNotMatch(src.slice(0, src.indexOf('data-testid="cinematic-prompt"')), /setEngine\('ltx2'\)/);
+    assert.match(src, /data-testid="video-advanced"/);
+    assert.equal(src.match(/data-testid="cinematic-prompt"/g)?.length, 1);
+    assert.doesNotMatch(src, /video-expert|PRESET_SCENARIOS|setEngine/);
   });
 });
