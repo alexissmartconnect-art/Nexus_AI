@@ -1,5 +1,5 @@
 /* GÉNÉRÉ par scripts/gen-light-theme.mjs — ne pas éditer à la main. */
-/* 609 classes sombres remappées pour le thème clair. */
+/* 613 classes sombres remappées pour le thème clair. */
 html.light [class~="bg-[#030408]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]/70"] { background-color: rgba(248, 250, 252, 0.7); }
@@ -272,6 +272,7 @@ html.light [class~="bg-zinc-900"] { background-color: rgba(255, 255, 255, 1); }
 html.light [class~="bg-zinc-900/40"] { background-color: rgba(255, 255, 255, 0.7); }
 html.light [class~="bg-zinc-900/50"] { background-color: rgba(255, 255, 255, 0.7); }
 html.light [class~="bg-zinc-900/60"] { background-color: rgba(255, 255, 255, 0.7); }
+html.light [class~="bg-zinc-900/70"] { background-color: rgba(255, 255, 255, 0.7); }
 html.light [class~="bg-zinc-900/80"] { background-color: rgba(255, 255, 255, 0.8); }
 html.light [class~="bg-zinc-900/90"] { background-color: rgba(255, 255, 255, 0.9); }
 html.light [class~="bg-zinc-900/95"] { background-color: rgba(255, 255, 255, 0.95); }
@@ -416,6 +417,7 @@ html.light [class~="hover:text-red-400"]:hover { color: var(--color-red-700); }
 html.light [class~="hover:text-rose-200"]:hover { color: var(--color-rose-700); }
 html.light [class~="hover:text-rose-300"]:hover { color: var(--color-rose-700); }
 html.light [class~="hover:text-rose-400"]:hover { color: var(--color-rose-700); }
+html.light [class~="hover:text-sky-200"]:hover { color: var(--color-sky-700); }
 html.light [class~="hover:text-slate-200"]:hover { color: #1e293b; }
 html.light [class~="hover:text-slate-300"]:hover { color: #334155; }
 html.light [class~="hover:text-violet-200"]:hover { color: var(--color-violet-700); }
@@ -504,6 +506,7 @@ html.light [class~="text-rose-400"] { color: var(--color-rose-700); }
 html.light [class~="text-sky-100/80"] { color: var(--color-sky-700); }
 html.light [class~="text-sky-200"] { color: var(--color-sky-700); }
 html.light [class~="text-sky-300"] { color: var(--color-sky-700); }
+html.light [class~="text-sky-300/90"] { color: var(--color-sky-700); }
 html.light [class~="text-sky-400"] { color: var(--color-sky-700); }
 html.light [class~="text-slate-100"] { color: #0f172a; }
 html.light [class~="text-slate-200"] { color: #1e293b; }
@@ -524,6 +527,7 @@ html.light [class~="text-zinc-200"] { color: #1e293b; }
 html.light [class~="text-zinc-300"] { color: #334155; }
 html.light [class~="text-zinc-400"] { color: #475569; }
 html.light [class~="text-zinc-400/80"] { color: #475569; }
+html.light [class~="text-zinc-50"] { color: #0f172a; }
 html.light [class~="text-zinc-500"] { color: #475569; }
 html.light [class~="to-[#08090f]"] { --tw-gradient-to: #f8fafc; }
 html.light [class~="to-[#080912]"] { --tw-gradient-to: #f8fafc; }

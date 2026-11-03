@@ -60,7 +60,18 @@ export interface LlmResult {
 }
 export type AgentLlm = (req: LlmRequest) => Promise<LlmResult>;
 
-export interface ToolArtifact {
+export type WeatherIcon = 'sun' | 'partly' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
+export interface WeatherDay { date: string; min: number | null; max: number | null; code: number; icon: WeatherIcon; label: string; rain: number | null }
+export interface WeatherArtifact {
+  kind: 'weather';
+  place: string;
+  name: string;
+  source: 'Open-Meteo';
+  current: { time: string; temp: number | null; code: number; icon: WeatherIcon; label: string; wind: number | null } | null;
+  daily: WeatherDay[];
+}
+export type ToolArtifact = ImageArtifact | WeatherArtifact;
+export interface ImageArtifact {
   kind: 'image';
   /** URL (proxy) ou data URL affichable par le navigateur. */
   src: string;
