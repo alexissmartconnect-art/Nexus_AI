@@ -45,7 +45,8 @@ import {
 } from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
-import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret } from './server/account/store';
+import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret, resolveAuthenticatedUid, getAccountApiKeysMap } from './server/account/store';
+import { getByokBalances, type FetchLike } from './server/credits/byokBalance';
 import { safeErrorMessage, safeUpstreamMessage, logServerError } from './server/security/publicError';
 import {
   IMAGE_PROXY_PATH,
@@ -5817,6 +5818,21 @@ app.post('/api/media/storyboard/qa-verify', async (req, res) => {
   } catch (err: any) {
     logServerError('[qa]', err);
     return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur du contrôle qualité.') });
+  }
+});
+
+// Crédit restant des clés PERSONNELLES (BYOK) de l'utilisateur connecté : chiffres fournisseur uniquement, cache 5 min.
+app.get('/api/credits/byok', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const uid = await resolveAuthenticatedUid(req);
+    if (!uid) return res.status(401).json({ ok: false, error: 'Connexion requise.' });
+    let keys: Record<string, string> = {};
+    try { keys = getAccountApiKeysMap(uid); } catch { keys = {}; }
+    const data = await getByokBalances(uid, keys, { fetch: fetch as unknown as FetchLike, probeLimits: req.query.probe === 'limits' });
+    return res.json({ ok: true, data });
+  } catch (err: unknown) {
+    return res.status(500).json({ ok: false, error: safeErrorMessage(err, 'Erreur lecture des crédits.') });
   }
 });
 

@@ -17,7 +17,9 @@ import {
   Award,
 } from 'lucide-react';
 import { getCacheStats, clearCache } from '../lib/semanticCache';
-import { ExpenseRecord } from '../types';
+import { ExpenseRecord, Conversation } from '../types';
+import { ByokCreditsCard } from './ByokCreditsCard';
+import { SavingsCard } from './SavingsCard';
 import { MASTER_MODELS_CATALOG } from '../lib/pricing';
 import { usePricingCatalog } from '../lib/usePricingCatalog';
 import { SubscriptionArbitrageCard } from './SubscriptionArbitrageCard';
@@ -28,6 +30,8 @@ export interface TokenEconomyViewProps {
   onOpenVault: () => void;
   /** Compte connecté : les choix d'abonnements sont propres à chaque compte. */
   uid?: string | null;
+  /** Historique de conversation : source des appels (y compris gratuits) pour le calcul des économies. */
+  conversations?: Conversation[];
 }
 
 export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
@@ -35,6 +39,7 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
   onNavigateTab,
   onOpenVault,
   uid,
+  conversations = [],
 }) => {
   // Charge le catalogue dynamique (tarifs des modèles + taux) et rafraîchit le tableau ci-dessous.
   usePricingCatalog(Boolean(uid));
@@ -94,6 +99,10 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* CRÉDIT RESTANT (clés BYOK) + ÉCONOMIES */}
+      <ByokCreditsCard uid={uid} />
+      <SavingsCard conversations={conversations} />
 
       {/* ARBITRAGE ABONNEMENTS (tarifs dynamiques) */}
       <SubscriptionArbitrageCard uid={uid} expenses={expenses} />
