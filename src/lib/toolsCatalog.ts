@@ -17,6 +17,7 @@ import {
   KeyRound,
   PieChart,
   Video,
+  Plug,
 } from 'lucide-react';
 
 export type ToolThemeId = 'web_code' | 'media_audio' | 'ai_agents' | 'prompts_academy' | 'security_system';
@@ -500,6 +501,26 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
   },
 
   // 5. THEME : GOUVERNANCE, SÉCURITÉ & COÛTS
+  {
+    id: 'connecteurs',
+    name: 'Connecteurs MCP',
+    theme: 'security_system',
+    themeLabel: TOOL_THEMES.security_system.label,
+    function: 'protect',
+    functionLabel: TOOL_FUNCTIONS.protect.label,
+    shortDescription: 'Branche Notion, Canva, GitHub, Linear… en un clic pour que l’assistant s’en serve.',
+    fullDescription: 'Connexion guidée aux services (compte ou clé), statut en clair, test de connexion, choix des outils autorisés et confirmation avant toute action qui modifie vos données.',
+    details: ['Connexion en un clic (OAuth sécurisé)', 'Statut connecté / à reconnecter / erreur', 'Outils activables un par un', 'Confirmation avant chaque écriture'],
+    capabilities: ['MCP', 'OAuth PKCE', 'Test', 'Confirmation'],
+    icon: Plug,
+    accentColor: 'text-indigo-300 border-indigo-500/40 bg-indigo-500/10',
+    bgGradient: 'from-indigo-500/15 via-sky-500/5 to-transparent',
+    badge: 'MCP',
+    actionType: 'tab',
+    target: 'connecteurs',
+    shortcut: 'G',
+    tags: ['mcp', 'connecteurs', 'connecteur', 'notion', 'canva', 'github', 'linear', 'integrations', 'outils externes'],
+  },
   {
     id: 'api_vault',
     name: 'Mes clés',
