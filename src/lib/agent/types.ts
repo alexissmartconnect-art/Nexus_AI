@@ -4,7 +4,9 @@
  */
 export type AgentRunStatus = 'done' | 'step_limit' | 'time_limit' | 'repeat' | 'cancelled' | 'error' | 'invalid_decision';
 
-export interface AgentArtifact {
+import type { WeatherArtifact } from '../weather';
+export type AgentArtifact = ImageArtifact | WeatherArtifact;
+export interface ImageArtifact {
   kind: 'image';
   src: string;
   alt: string;

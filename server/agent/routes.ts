@@ -270,7 +270,8 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
         memory: { allowedUrls: new Set<string>(), sources: [] },
         options: { paidFallback: false, allowPublicImages: false }, confirm: async () => false, now: () => Date.now(),
       }, v.args);
-      res.status(out.ok ? 200 : 502).json({ ok: out.ok, summary: out.summary, text: typeof out.data === 'string' ? out.data : JSON.stringify(out.data) });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(out.ok ? 200 : 502).json({ ok: out.ok, summary: out.summary, text: typeof out.data === 'string' ? out.data : JSON.stringify(out.data), ...(out.artifact?.kind === 'weather' ? { artifact: out.artifact } : {}) });
     } finally { clearTimeout(timer); }
   });
 

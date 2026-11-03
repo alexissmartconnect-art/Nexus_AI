@@ -163,6 +163,7 @@ import {
 import { useTaskTracker } from '../context/TaskActivityContext';
 
 // Mini-agent : chargé à la demande (ne pèse pas sur le chat).
+const WeatherBubble = React.lazy(() => import('./weather/WeatherBubble'));
 const AgentBox = React.lazy(() => import('./agent/AgentBox').then((m) => ({ default: m.AgentBox })));
 
 interface OrchestratorViewProps {
@@ -4699,6 +4700,11 @@ ${transcript}`,
               </div>
             </div>
           )}
+
+          {/* Bulle météo discrète (réductible), au-dessus de la zone de saisie */}
+          <div className="pointer-events-none fixed bottom-28 right-3 z-30 flex justify-end sm:bottom-32 sm:right-4">
+            <div className="pointer-events-auto"><React.Suspense fallback={null}><WeatherBubble /></React.Suspense></div>
+          </div>
 
           {/* Mini-agent (recherche, image, note, présentation) — panneau repliable */}
           {isAgentPanelOpen && (

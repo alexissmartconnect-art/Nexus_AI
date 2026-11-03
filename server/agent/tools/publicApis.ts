@@ -8,7 +8,7 @@
  * User-Agent générique).
  */
 import { safeFetchWithTimeout } from '../../security/ssrf';
-import type { AgentTool, ToolContext, ToolOutcome } from '../types';
+import type { AgentTool, ToolContext, ToolOutcome, WeatherArtifact, WeatherDay, WeatherIcon } from '../types';
 
 const UA = 'NexusIII/1.0 (+https://rosybrown-bee-361798.hostingersite.com)';
 const TIMEOUT_MS = 8_000;
@@ -101,33 +101,69 @@ function guarded(name: string, run: (ctx: ToolContext, args: Record<string, unkn
 // ---------------------------------------------------------------------------
 const WMO: Record<number, string> = { 0: 'ciel clair', 1: 'plutôt clair', 2: 'partiellement nuageux', 3: 'couvert', 45: 'brouillard', 48: 'brouillard givrant', 51: 'bruine légère', 53: 'bruine', 55: 'bruine dense', 61: 'pluie faible', 63: 'pluie', 65: 'forte pluie', 66: 'pluie verglaçante', 67: 'forte pluie verglaçante', 71: 'neige faible', 73: 'neige', 75: 'forte neige', 77: 'grains de neige', 80: 'averses', 81: 'averses', 82: 'fortes averses', 85: 'averses de neige', 86: 'fortes averses de neige', 95: 'orage', 96: 'orage avec grêle', 99: 'orage avec forte grêle' };
 
+/** Icône simple (clé courte) pour un code WMO : partagée avec la carte météo du client. */
+export function wmoIcon(code: number): WeatherIcon {
+  if (code === 0 || code === 1) return 'sun';
+  if (code === 2) return 'partly';
+  if (code === 3) return 'cloud';
+  if (code === 45 || code === 48) return 'fog';
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow';
+  if (code >= 95) return 'storm';
+  if (code >= 51 && code <= 82) return 'rain';
+  return 'cloud';
+}
+
 export const weatherTool: AgentTool = {
   name: 'weather',
-  description: "Météo actuelle et prévisions (jusqu'à 7 jours) pour une ville, via Open-Meteo (gratuit). Donne le nom de la ville.",
+  description: "Météo actuelle et prévisions (jusqu'à 7 jours : min/max, ciel, risque de pluie) pour une ville, via Open-Meteo (gratuit). Donne le nom de la ville.",
   args: {
-    city: { type: 'string', required: true, max: 80, description: 'Ville (ex. « Lyon », « Bordeaux, France »).' },
+    city: { type: 'string', max: 80, description: 'Ville (ex. « Lyon », « Bordeaux, France »).' },
     days: { type: 'number', integer: true, min: 1, max: 7, description: 'Nombre de jours de prévision (défaut 3).' },
+    latitude: { type: 'number', min: -90, max: 90, description: 'Latitude (seulement si l’utilisateur a partagé sa position).' },
+    longitude: { type: 'number', min: -180, max: 180, description: 'Longitude (avec latitude).' },
   },
   kind: 'server',
   confirm: 'never',
   timeoutMs: 20_000,
-  label: (a) => ({ label: `Météo à ${clean(a.city, 60)}`, spoken: 'Je regarde la météo.' }),
+  label: (a) => ({ label: a.city ? `Météo à ${clean(a.city, 60)}` : 'Météo à ma position', spoken: 'Je regarde la météo.' }),
   run: guarded('weather', async (ctx, a) => {
-    const city = clean(a.city, 80).split(',')[0].trim();
+    const city = clean(a.city ?? '', 80).split(',')[0].trim();
     const days = Math.min(7, Math.max(1, Number(a.days) || 3));
-    const geo = await getJson(ctx, `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=fr&format=json`, 86_400);
-    const place = geo?.results?.[0];
-    if (!place) return { ok: false, summary: 'Ville introuvable', data: `Ville « ${city} » introuvable dans Open-Meteo.` };
-    const lat = Number(place.latitude).toFixed(3);
-    const lon = Number(place.longitude).toFixed(3);
+    const hasPos = Number.isFinite(Number(a.latitude)) && Number.isFinite(Number(a.longitude)) && a.latitude !== undefined && a.longitude !== undefined;
+    let lat: string; let lon: string; let where: string; let name: string;
+    if (hasPos) {
+      // Position arrondie (~1 km) : assez pour la météo, sans adresse précise.
+      lat = Number(a.latitude).toFixed(2); lon = Number(a.longitude).toFixed(2);
+      where = name = city || 'Ma position';
+    } else {
+      if (!city) return { ok: false, summary: 'Ville manquante', data: 'Indique une ville.' };
+      const geo = await getJson(ctx, `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=fr&format=json`, 86_400);
+      const place = geo?.results?.[0];
+      if (!place) return { ok: false, summary: 'Ville introuvable', data: `Ville « ${city} » introuvable dans Open-Meteo.` };
+      lat = Number(place.latitude).toFixed(3); lon = Number(place.longitude).toFixed(3);
+      where = [place.name, place.admin1, place.country].filter(Boolean).join(', ');
+      name = String(place.name);
+    }
     const w = await getJson(ctx, `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=${days}`, 900);
-    const where = [place.name, place.admin1, place.country].filter(Boolean).join(', ');
     const cur = w?.current;
     const lines = [`Météo ${where} (source Open-Meteo, CC BY 4.0).`];
     if (cur) lines.push(`Maintenant (${cur.time}) : ${cur.temperature_2m} °C, ${WMO[cur.weather_code] ?? `code ${cur.weather_code}`}, vent ${cur.wind_speed_10m} km/h.`);
     const d = w?.daily;
-    if (d?.time) d.time.forEach((t: string, i: number) => lines.push(`${t} : ${d.temperature_2m_min[i]}–${d.temperature_2m_max[i]} °C, ${WMO[d.weather_code[i]] ?? ''}, pluie ${d.precipitation_probability_max?.[i] ?? '?'} %.`));
-    return { ok: true, summary: `Météo ${place.name}`, data: lines.join('\n') };
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const daily: WeatherDay[] = [];
+    if (Array.isArray(d?.time)) d.time.slice(0, 7).forEach((t: string, i: number) => {
+      const code = Number(d.weather_code?.[i]);
+      daily.push({ date: String(t).slice(0, 10), min: num(d.temperature_2m_min?.[i]), max: num(d.temperature_2m_max?.[i]), code, icon: wmoIcon(code), label: WMO[code] ?? '', rain: num(d.precipitation_probability_max?.[i]) });
+      lines.push(`${t} : ${d.temperature_2m_min[i]}–${d.temperature_2m_max[i]} °C, ${WMO[code] ?? ''}, pluie ${d.precipitation_probability_max?.[i] ?? '?'} %.`);
+    });
+    if (!cur && !daily.length) return { ok: false, summary: 'Météo indisponible', data: 'Open-Meteo n’a renvoyé aucune donnée.' };
+    const ccode = Number(cur?.weather_code);
+    const artifact: WeatherArtifact = {
+      kind: 'weather', place: clean(where, 120), name: clean(name, 60), source: 'Open-Meteo',
+      current: cur ? { time: String(cur.time), temp: num(cur.temperature_2m), code: ccode, icon: wmoIcon(ccode), label: WMO[ccode] ?? '', wind: num(cur.wind_speed_10m) } : null,
+      daily,
+    };
+    return { ok: true, summary: `Météo ${name}`, data: lines.join('\n'), artifact };
   }),
 };
 

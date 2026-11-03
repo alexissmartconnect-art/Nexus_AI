@@ -4,6 +4,8 @@ import type { ApiKeyRecord } from '../../types';
 import { useAgentHandlers } from '../../hooks/useAgentHandlers';
 import { useAgentRun, type AgentRunController, type SpeakKind } from '../../hooks/useAgentRun';
 import type { AgentArtifact, AgentDeliverable } from '../../lib/agent/types';
+import { isWeatherArtifact } from '../../lib/weather';
+import { WeatherCard } from '../weather/WeatherCard';
 
 const EXAMPLES = [
   'Cherche des infos sur la Tour Eiffel et crée une note de synthèse',
@@ -26,7 +28,7 @@ interface Props {
 }
 
 const Artifact: React.FC<{ a: AgentArtifact }> = ({ a }) =>
-  SAFE_SRC.test(a.src) ? (
+  a.kind === 'weather' ? (isWeatherArtifact(a) ? <WeatherCard w={a} /> : null) : SAFE_SRC.test(a.src) ? (
     <figure className="mt-2">
       <img src={a.src} alt={a.alt} className="max-h-64 rounded-lg border border-white/10" loading="lazy" />
       <figcaption className="mt-1 text-[10px] text-zinc-400">

@@ -40,6 +40,28 @@ const METEO = {
 beforeEach(() => resetPublicApiState());
 
 describe('API publiques gratuites', () => {
+  it('météo : artefact structuré (actuel + jours min/max/icône/pluie) pour la carte du chat', async () => {
+    const m = mockFetch(METEO);
+    const r = await weatherTool.run!(ctx(m.f), { city: 'Lyon', days: 7 });
+    assert.equal(r.ok, true);
+    const a = r.artifact as any;
+    assert.equal(a.kind, 'weather');
+    assert.equal(a.name, 'Lyon');
+    assert.deepEqual(a.current, { time: '2026-11-03T10:00', temp: 12.3, code: 3, icon: 'cloud', label: 'couvert', wind: 9 });
+    assert.deepEqual(a.daily, [{ date: '2026-11-03', min: 8, max: 14, code: 61, icon: 'rain', label: 'pluie faible', rain: 70 }]);
+    assert.match(m.seen[1], /forecast_days=7/);
+  });
+
+  it('météo : position partagée → pas de géocodage, coordonnées arrondies ~1 km ; sans ville ni position → refus', async () => {
+    const m = mockFetch(METEO);
+    const r = await weatherTool.run!(ctx(m.f), { latitude: 45.764043, longitude: 4.835659, days: 7 });
+    assert.equal(r.ok, true);
+    assert.equal(m.seen.length, 1, 'aucun appel de géocodage');
+    assert.match(m.seen[0], /latitude=45\.76&longitude=4\.84&/);
+    const none = await weatherTool.run!(ctx(mockFetch(METEO).f), {});
+    assert.equal(none.ok, false);
+  });
+
   it('toutes enregistrées dans le registre par défaut, côté serveur, sans confirmation', () => {
     for (const t of PUBLIC_API_TOOLS) {
       assert.ok(DEFAULT_TOOLS.includes(t), t.name);
