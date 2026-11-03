@@ -44,6 +44,7 @@
     "google/gemma-4-31b-it:free",
     "gpt-4o",
     "gpt-4o-mini",
+    "ministral-8b-latest",
     "mistralai/codestral-2508",
     "mistralai/mistral-large-4-0",
     "mistralai/mistral-small-24b-instruct-2501",

@@ -34,7 +34,7 @@ import * as deepseek from './adapters/deepseek';
 import * as qwen from './adapters/qwen';
 import * as agnes from './adapters/agnes';
 import * as cloudflare from './adapters/cloudflare';
-import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, orderFreeFirst, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
+import { CooldownStore, MISTRAL_FREE_MODELS, PaidBudgetGuard, cooldownPlan, estimateCallEur, isMistralFreeModel, orderFreeFirst, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
 import { OPENROUTER_FREE_ROUTER, type OpenRouterCatalog } from './openrouterCatalog';
 import {
   AGNES_FLASH,
@@ -92,7 +92,11 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
-  const mistralModel = env.AI_MODEL_MISTRAL || 'mistral-small-latest';
+  // Palier gratuit Mistral (plan « Experiment ») : open-mistral-nemo d'abord (le plus fiable sur un projet long,
+  // testé le 03/11/2026), puis ministral-8b-latest. Débit bas : un 429 met CE modèle en pause et la cascade passe au suivant.
+  const mistralFree = (env.AI_MODEL_MISTRAL_FREE || MISTRAL_FREE_MODELS.join(','))
+    .split(',').map((m) => m.trim()).filter(Boolean);
+  const mistralFreeCandidates = mistralFree.map((model) => ({ provider: 'mistral' as ProviderId, model }));
   const cfModel = env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
   const orFree = 'openrouter/free';
   // Repli OpenRouter de la chaîne chat : gpt-4o-mini (≈ 0,15 $/M tokens, testé OK). Mettre
@@ -106,7 +110,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       return [
         { provider: 'groq', model: groqModel },
         { provider: 'gemini', model: geminiLite },
-        { provider: 'mistral', model: mistralModel },
+        ...mistralFreeCandidates,
         { provider: 'cloudflare', model: cfModel },
         { provider: 'openrouter', model: orFree },
       ];
@@ -137,7 +141,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
         { provider: 'gemini', model: geminiFlash },
         { provider: 'groq', model: groqModel },
         { provider: 'gemini', model: geminiLite },
-        { provider: 'mistral', model: mistralModel },
+        ...mistralFreeCandidates,
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
         { provider: 'openrouter', model: orFree },
         ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
@@ -155,6 +159,8 @@ export interface PriceInfo {
  * ou variante ':free' d'OpenRouter.
  */
 export function priceEur(provider: ProviderId, model: string, usage: AiUsage): PriceInfo {
+  // Modèles du palier gratuit Mistral : coût 0 (jamais d'alerte de coût sur la clé personnelle).
+  if (provider === 'mistral' && isMistralFreeModel(model)) return { costEur: 0, known: true };
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
   if (provider === 'huggingface' && !entry) {
@@ -490,7 +496,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       continue;
     }
     // 4b. CLÉ.
-    const apiKey = input.apiKeys?.[c.provider] || deps.serverKeys[c.provider];
+    // Mistral : uniquement la clé personnelle (Réglages > Clés), jamais une clé serveur partagée entre comptes.
+    const apiKey = input.apiKeys?.[c.provider] || (c.provider === 'mistral' ? undefined : deps.serverKeys[c.provider]);
     if (!apiKey) {
       if (!openRouterEquivalentOf(c, 'Aucune clé DeepSeek (ni dans le coffre, ni côté serveur).')) {
         note(c, 'Aucune clé disponible (ni dans le coffre, ni côté serveur).');
