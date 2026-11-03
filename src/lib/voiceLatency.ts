@@ -35,6 +35,8 @@ export interface VoiceModelInput {
 }
 
 const HEAVY = /(^|[-/:._ ])(pro|opus|sonnet|ultra|thinking|reason(?:ing|er)?|r1|o1|o3|o4|gpt-5|gpt-4o(?!-mini)|405b|120b|large|max|deep-?research)([-/:._ ]|$)/i;
+/** Fournisseurs dont le palier gratuit est trop lent / limité pour la voix. */
+const SLOW_FREE_TIER = /(^|\/)(mistral|ministral|open-mistral|codestral)/i;
 const FAST = /(flash|lite|mini|haiku|nano|instant|small|8b|20b|free)/i;
 
 /** Vrai si le modèle est déjà adapté à une conversation vocale (rapide, sans raisonnement long). */
@@ -48,17 +50,20 @@ export function isFastVoiceModel(model: string): boolean {
 /**
  * Choisit le modèle pour une réponse VOCALE.
  * 1. préférence explicite → telle quelle ;
- * 2. modèle sélectionné déjà rapide → conservé ;
- * 3. sinon le modèle rapide gratuit pour lequel une clé existe : Gemini Flash-Lite > Groq gpt-oss-20b > OpenRouter free ;
+ * 2. clé Groq → gpt-oss-20b (le plus rapide mesuré) ;
+ * 3. modèle sélectionné déjà rapide (hors Mistral gratuit) → conservé ;
+ * 4. sinon Gemini Flash-Lite > OpenRouter free ;
  * 4. aucune clé côté client (clés serveur) → modèle sélectionné inchangé.
  */
 export function pickVoiceModel(input: VoiceModelInput): string {
   const pref = (input.voiceModelPreference || '').trim();
   if (pref) return pref;
   const selected = (input.selectedModel || '').trim();
-  if (selected && isFastVoiceModel(selected)) return selected;
-  if (input.hasGoogleKey) return VOICE_FAST_GEMINI_MODEL;
+  // Groq d'abord : mesuré le 03/11/2026, 1er jeton 0,46–0,64 s et réponse complète < 0,7 s.
+  // Le palier gratuit Mistral (même « small »/« ministral ») renvoyait 429 ou 3,6 s avant la 1re phrase.
   if (input.hasGroqKey) return VOICE_FAST_GROQ_MODEL;
+  if (selected && isFastVoiceModel(selected) && !SLOW_FREE_TIER.test(selected)) return selected;
+  if (input.hasGoogleKey) return VOICE_FAST_GEMINI_MODEL;
   if (input.hasOpenRouterKey) return VOICE_FAST_OPENROUTER_MODEL;
   return selected || VOICE_FAST_OPENROUTER_MODEL;
 }

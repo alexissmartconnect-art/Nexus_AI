@@ -28,11 +28,22 @@ describe('voice model selection', () => {
   });
 
   test('already-fast selected model is kept', () => {
-    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.5-flash', ...keys(true, true, true) }), 'gemini-3.5-flash');
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.5-flash', ...keys(true, false, true) }), 'gemini-3.5-flash');
   });
 
-  test('heavy model is replaced by the fastest free model that has a key (Gemini > Groq > OpenRouter)', () => {
-    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', ...keys(true, true, true) }), VOICE_FAST_GEMINI_MODEL);
+  test('Groq key wins for voice (fastest measured), even over an already-fast or Mistral model', () => {
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.5-flash', ...keys(true, true, true) }), VOICE_FAST_GROQ_MODEL);
+    assert.equal(pickVoiceModel({ selectedModel: 'mistral/mistral-small-latest', ...keys(false, true, false) }), VOICE_FAST_GROQ_MODEL);
+    assert.equal(pickVoiceModel({ selectedModel: 'mistral/mistral-small-latest', voiceModelPreference: 'mistral/mistral-small-latest', ...keys(false, true, false) }), 'mistral/mistral-small-latest');
+  });
+
+  test('Mistral free tier is never kept for voice when a faster key exists', () => {
+    assert.equal(pickVoiceModel({ selectedModel: 'mistral/ministral-8b-latest', ...keys(true, false, false) }), VOICE_FAST_GEMINI_MODEL);
+  });
+
+  test('heavy model is replaced by the fastest free model that has a key (Groq > Gemini > OpenRouter)', () => {
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', ...keys(true, true, true) }), VOICE_FAST_GROQ_MODEL);
+    assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', ...keys(true, false, true) }), VOICE_FAST_GEMINI_MODEL);
     assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', ...keys(false, true, true) }), VOICE_FAST_GROQ_MODEL);
     assert.equal(pickVoiceModel({ selectedModel: 'gemini-3.1-pro', ...keys(false, false, true) }), VOICE_FAST_OPENROUTER_MODEL);
   });

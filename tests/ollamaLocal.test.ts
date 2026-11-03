@@ -32,14 +32,46 @@ describe('Ollama local', () => {
     let url = '';
     const st = await detectOllama({ userAgent: CHROME, fetchImpl: (async (u: any) => { url = String(u); return Response.json({ models: [{ name: 'llama3.2:latest' }, { name: 'qwen3:8b' }] }); }) as any });
     assert.equal(url, 'http://127.0.0.1:11434/api/tags');
-    assert.deepEqual(st, { ok: true, models: ['llama3.2:latest', 'qwen3:8b'] });
+    assert.deepEqual(st, { ok: true, base: 'http://127.0.0.1:11434', models: ['llama3.2:latest', 'qwen3:8b'] });
   });
 
-  it('non démarré / CORS refusé => injoignable (repli gracieux)', async () => {
-    const st = await detectOllama({ userAgent: CHROME, fetchImpl: (async () => { throw new TypeError('Failed to fetch'); }) as any });
+  it('non démarré => not_running (127.0.0.1 puis localhost essayés)', async () => {
+    const urls: string[] = [];
+    const st = await detectOllama({ userAgent: CHROME, fetchImpl: (async (u: any) => { urls.push(String(u)); throw new TypeError('Failed to fetch'); }) as any });
     assert.equal(st.ok, false);
-    assert.equal((st as any).reason, 'unreachable');
-    assert.match((st as any).message, /OLLAMA_ORIGINS/);
+    assert.equal((st as any).reason, 'not_running');
+    assert.match((st as any).message, /lancez Ollama/);
+    assert.ok(urls.some((u) => u.startsWith('http://127.0.0.1:11434/api/tags')));
+    assert.ok(urls.some((u) => u.startsWith('http://localhost:11434/api/tags')), 'repli localhost');
+  });
+
+  it('Ollama tourne mais CORS refusé => cors_refused + OLLAMA_ORIGINS du site', async () => {
+    const inits: any[] = [];
+    const st = await detectOllama({ userAgent: CHROME, fetchImpl: (async (_u: any, init: any) => {
+      inits.push(init);
+      if (init?.mode === 'no-cors') return new Response(null, { status: 200 }); // réponse opaque : le serveur répond
+      throw new TypeError('Failed to fetch'); // CORS
+    }) as any });
+    assert.equal((st as any).reason, 'cors_refused');
+    assert.match((st as any).message, new RegExp(`OLLAMA_ORIGINS=${OLLAMA_SITE_ORIGIN.replace(/[.]/g, '\\.')}`));
+    assert.ok(inits.every((i) => i.targetAddressSpace === 'local' && i.credentials === 'omit'), 'accès réseau local Chrome');
+  });
+
+  it('localhost seul répond => détecté et adresse mémorisée', async () => {
+    const st = await detectOllama({ userAgent: CHROME, fetchImpl: (async (u: any) => {
+      if (String(u).startsWith('http://127.0.0.1')) throw new TypeError('Failed to fetch');
+      return Response.json({ models: [{ name: 'llama3.2' }] });
+    }) as any });
+    assert.equal(st.ok, true);
+    assert.equal((st as any).base, 'http://localhost:11434');
+  });
+
+  it('chat : Ollama muet => erreur après le délai de connexion (ne bloque plus l’envoi)', async () => {
+    await assert.rejects(
+      streamOllamaChat({ model: 'llama3.2', messages: [{ role: 'user', content: 'a' }], connectTimeoutMs: 30,
+        fetchImpl: ((_u: any, init: any) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => rej(new Error('abort'))))) as any }),
+      /pas de réponse/
+    );
   });
 
   it('aucun modèle installé et Safari signalés clairement', async () => {
@@ -54,7 +86,7 @@ describe('Ollama local', () => {
 
   it('délai de détection borné', async () => {
     const st = await detectOllama({ userAgent: CHROME, timeoutMs: 30, fetchImpl: ((_u: any, init: any) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => rej(new Error('abort'))))) as any });
-    assert.equal((st as any).reason, 'unreachable');
+    assert.equal((st as any).reason, 'not_running');
   });
 
   it('streaming NDJSON : morceaux dans l’ordre + jetons', async () => {

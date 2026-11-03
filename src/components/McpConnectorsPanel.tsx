@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+// Liste statique (aucun secret) embarquée : les cartes « en un clic » s'affichent même si /api/mcp/servers échoue.
+import { MCP_PRESETS } from '../../server/mcp/presets';
 import { accountHeaders, cacheMcpServersLocally, resolveActiveAccountUid, type McpServerConfig, type McpToolDefinition } from '../lib/mcpConnectors';
 
 interface Preset { id: string; name: string; description: string; url: string; auth: 'oauth' | 'token' | 'none'; emoji?: string; tokenUrl?: string; tokenHelp?: string; tokenPlaceholder?: string; tokenOptional?: boolean }
@@ -19,7 +21,7 @@ async function call(path: string, init: RequestInit = {}) {
 
 export default function McpConnectorsPanel() {
   const [servers, setServers] = useState<McpServerConfig[]>([]);
-  const [presets, setPresets] = useState<Preset[]>([]);
+  const [presets, setPresets] = useState<Preset[]>(() => MCP_PRESETS as Preset[]);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [tokenFor, setTokenFor] = useState<Preset | null>(null);
@@ -31,9 +33,12 @@ export default function McpConnectorsPanel() {
     try {
       const d = await call('/api/mcp/servers');
       setServers(d.servers || []);
-      if (d.presets) setPresets(d.presets);
+      if (Array.isArray(d.presets) && d.presets.length) setPresets(d.presets);
       cacheMcpServersLocally(resolveActiveAccountUid(), d.servers || []);
-    } catch (e: any) { setNotice({ ok: false, text: e.message }); }
+    } catch (e: any) {
+      const auth = /401|authentification/i.test(String(e?.message));
+      setNotice({ ok: false, text: auth ? 'Session non reconnue par le serveur : reconnecte-toi (Google) puis réessaie. Les connecteurs restent listés ci-dessous.' : e.message });
+    }
   }, []);
 
   useEffect(() => {

@@ -21,7 +21,7 @@ export type Tombstones = Record<string, number>;
 export type CloudSyncStatus =
   | { kind: 'loading' }
   | { kind: 'ok' }
-  | { kind: 'load_failed' }
+  | { kind: 'load_failed'; reason?: CloudLoadFailure }
   | { kind: 'save_failed'; reason: 'error' | 'too_large' }
   | { kind: 'near_limit'; bytes: number };
 
@@ -372,7 +372,26 @@ export function writeLocalTombstones(storage: StorageLike, key: string, tombs: T
 
 export type CloudLoad =
   | { ok: true; data: Record<string, unknown> | null }
-  | { ok: false };
+  | { ok: false; reason?: CloudLoadFailure };
+
+/** Pourquoi le chargement cloud a échoué (pour un message utile, sans détail technique). */
+export type CloudLoadFailure = 'firestore_disabled' | 'permission' | 'offline' | 'error';
+
+/**
+ * Classe une erreur Firestore. « API non activée / base inexistante » est un réglage du projet
+ * Firebase (console Google Cloud), pas un problème de l'utilisateur ni de son réseau.
+ */
+export function classifyCloudLoadError(err: unknown): CloudLoadFailure {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  const code = String(e?.code ?? '').toLowerCase();
+  const msg = String(e?.message ?? err ?? '').toLowerCase();
+  if (/has not been used|is disabled|service_disabled|api has not been|database .*does not exist|not_found.*database|firestore\.googleapis\.com/.test(msg)) {
+    return 'firestore_disabled';
+  }
+  if (code.includes('permission-denied') || /missing or insufficient permissions/.test(msg)) return 'permission';
+  if (code.includes('unavailable') || /offline|network|failed to fetch/.test(msg)) return 'offline';
+  return 'error';
+}
 
 export interface HydrationResult {
   notes: NoteItem[];
@@ -391,7 +410,7 @@ export interface HydrationResult {
  */
 export function hydrateWorkspace(local: LocalWorkspace, cloud: CloudLoad, now = Date.now()): HydrationResult {
   if (!cloud.ok) {
-    return { ...local, canPushToCloud: false, status: { kind: 'load_failed' } };
+    return { ...local, canPushToCloud: false, status: { kind: 'load_failed', ...('reason' in cloud && cloud.reason ? { reason: cloud.reason } : {}) } };
   }
   const doc = cloud.data;
   if (!doc) {
@@ -442,6 +461,12 @@ export function statusFromSave(result: CloudSaveResult): CloudSyncStatus {
 export function syncStatusMessage(status: CloudSyncStatus): string | null {
   switch (status.kind) {
     case 'load_failed':
+      if (status.reason === 'firestore_disabled') {
+        return "Synchronisation cloud indisponible : la base Firestore du projet n'est pas activée. Tes données restent sur cet appareil et sur le serveur, rien n'est écrasé.";
+      }
+      if (status.reason === 'offline') {
+        return "Synchronisation cloud suspendue : connexion à la base en ligne impossible pour l'instant. Tes données restent sur cet appareil, rien n'est écrasé.";
+      }
       return "Synchronisation cloud suspendue : impossible de charger tes données en ligne. Tes notes et prompts restent sur cet appareil et rien n'est écrasé.";
     case 'save_failed':
       return status.reason === 'too_large'

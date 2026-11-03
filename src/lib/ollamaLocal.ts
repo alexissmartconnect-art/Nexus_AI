@@ -11,6 +11,11 @@
  */
 
 export const OLLAMA_LOCAL_BASE = 'http://127.0.0.1:11434';
+/** Repli : certains Ollama (Windows/WSL, IPv6) ne répondent que sur « localhost ». */
+export const OLLAMA_LOCALHOST_BASE = 'http://localhost:11434';
+export const OLLAMA_BASES = [OLLAMA_LOCAL_BASE, OLLAMA_LOCALHOST_BASE] as const;
+/** Délai max avant la PREMIÈRE réponse d'Ollama au chat (chargement du modèle compris). */
+const CHAT_CONNECT_TIMEOUT_MS = 45_000;
 export const OLLAMA_SITE_ORIGIN = 'https://rosybrown-bee-361798.hostingersite.com';
 export const OLLAMA_PREFIX = 'ollama/';
 const DETECT_TIMEOUT_MS = 2500;
@@ -22,11 +27,18 @@ export interface OllamaLocalPrefs {
   model?: string;
   models?: string[];
   lastOkAt?: number;
+  /** Adresse qui a répondu à la dernière détection (127.0.0.1 ou localhost). */
+  base?: string;
 }
 
 export type OllamaStatus =
-  | { ok: true; models: string[]; version?: string }
-  | { ok: false; reason: 'unsupported_browser' | 'unreachable' | 'no_models' | 'bad_response'; message: string };
+  | { ok: true; models: string[]; version?: string; base?: string }
+  | {
+      ok: false;
+      /** not_running : rien n'écoute sur 11434 ; cors_refused : Ollama tourne mais refuse ce site (OLLAMA_ORIGINS). */
+      reason: 'unsupported_browser' | 'unreachable' | 'not_running' | 'cors_refused' | 'no_models' | 'bad_response';
+      message: string;
+    };
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -61,6 +73,7 @@ export function loadOllamaPrefs(user?: string, store: StorageLike | null = stora
         model: typeof p.model === 'string' ? p.model : undefined,
         models: Array.isArray(p.models) ? p.models.filter((m: unknown) => typeof m === 'string').slice(0, 200) : undefined,
         lastOkAt: typeof p.lastOkAt === 'number' ? p.lastOkAt : undefined,
+        base: (OLLAMA_BASES as readonly string[]).includes(p.base) ? p.base : undefined,
       };
     }
   } catch {
@@ -81,36 +94,70 @@ export function isSafariBrowser(ua: string = typeof navigator !== 'undefined' ? 
   return /Safari\//.test(ua) && !/(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS|Android)/.test(ua);
 }
 
-/** Détecte l'Ollama local et récupère la liste des modèles EN DIRECT (/api/tags). */
+/** Options fetch vers le réseau local : Chrome (Local Network Access) veut `targetAddressSpace`. */
+function localInit(init: RequestInit): RequestInit {
+  return { ...init, credentials: 'omit', targetAddressSpace: 'local' } as RequestInit;
+}
+
+async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await run(ctrl.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Détecte l'Ollama local et récupère la liste des modèles EN DIRECT (/api/tags).
+ * Essaie 127.0.0.1 puis localhost. En cas d'échec, une sonde `no-cors` distingue
+ * « Ollama ne tourne pas » de « Ollama tourne mais refuse ce site (OLLAMA_ORIGINS) ».
+ */
 export async function detectOllama(
   opts: { fetchImpl?: typeof fetch; userAgent?: string; timeoutMs?: number; base?: string } = {}
 ): Promise<OllamaStatus> {
   if (isSafariBrowser(opts.userAgent)) {
     return { ok: false, reason: 'unsupported_browser', message: 'Safari bloque l’accès à http://127.0.0.1 depuis un site https. Utilisez Chrome, Edge ou Firefox.' };
   }
-  const f = opts.fetchImpl || fetch;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? DETECT_TIMEOUT_MS);
-  try {
-    const res = await f(`${opts.base || OLLAMA_LOCAL_BASE}/api/tags`, { signal: ctrl.signal, credentials: 'omit' });
-    if (!res.ok) return { ok: false, reason: 'bad_response', message: `Ollama a répondu ${res.status}.` };
-    const data: any = await res.json().catch(() => null);
-    const models: string[] = Array.isArray(data?.models)
-      ? data.models.map((m: any) => String(m?.name || m?.model || '')).filter(Boolean)
-      : [];
-    if (models.length === 0) {
-      return { ok: false, reason: 'no_models', message: 'Ollama tourne mais aucun modèle n’est installé (ex. : ollama pull llama3.2).' };
+  const f = opts.fetchImpl || ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const ms = opts.timeoutMs ?? DETECT_TIMEOUT_MS;
+  const bases = opts.base ? [opts.base] : [...OLLAMA_BASES];
+  let reachableButRefused = false;
+  for (const base of bases) {
+    try {
+      const res = await withTimeout(ms, (signal) => f(`${base}/api/tags`, localInit({ signal })));
+      if (!res.ok) return { ok: false, reason: 'bad_response', message: `Ollama a répondu ${res.status}.` };
+      const data: any = await res.json().catch(() => null);
+      const models: string[] = Array.isArray(data?.models)
+        ? data.models.map((m: any) => String(m?.name || m?.model || '')).filter(Boolean)
+        : [];
+      if (models.length === 0) {
+        return { ok: false, reason: 'no_models', message: 'Ollama tourne mais aucun modèle n’est installé (ex. : ollama pull llama3.2).' };
+      }
+      return { ok: true, models, base };
+    } catch {
+      // Requête CORS refusée OU serveur absent : la sonde opaque (sans CORS) tranche.
+      try {
+        await withTimeout(ms, (signal) => f(`${base}/api/version`, localInit({ signal, mode: 'no-cors' })));
+        reachableButRefused = true;
+      } catch {
+        /* rien n'écoute à cette adresse (ou accès réseau local refusé) */
+      }
     }
-    return { ok: true, models };
-  } catch {
+  }
+  if (reachableButRefused) {
     return {
       ok: false,
-      reason: 'unreachable',
-      message: 'Ollama injoignable : non démarré, ou OLLAMA_ORIGINS n’autorise pas ce site (ou accès réseau local refusé dans Chrome).',
+      reason: 'cors_refused',
+      message: `Ollama tourne mais refuse ce site : ajoutez OLLAMA_ORIGINS=${OLLAMA_SITE_ORIGIN} puis QUITTEZ et relancez Ollama.`,
     };
-  } finally {
-    clearTimeout(timer);
   }
+  return {
+    ok: false,
+    reason: 'not_running',
+    message: 'Ollama ne répond pas sur le port 11434 : lancez Ollama (ou autorisez « accès au réseau local » si Chrome le demande).',
+  };
 }
 
 /** Détecte puis mémorise le résultat (par utilisateur/navigateur). */
@@ -119,7 +166,7 @@ export async function refreshOllamaDetection(opts: Parameters<typeof detectOllam
   const prefs = loadOllamaPrefs();
   if (status.ok) {
     const model = prefs.model && status.models.includes(prefs.model) ? prefs.model : status.models[0];
-    saveOllamaPrefs({ ...prefs, models: status.models, model, lastOkAt: Date.now() });
+    saveOllamaPrefs({ ...prefs, models: status.models, model, lastOkAt: Date.now(), base: status.base });
   } else {
     saveOllamaPrefs({ ...prefs, lastOkAt: undefined });
   }
@@ -181,19 +228,33 @@ export async function streamOllamaChat(params: {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   base?: string;
+  connectTimeoutMs?: number;
 }): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
   const f = params.fetchImpl || fetch;
   const messages = [
     ...(params.system ? [{ role: 'system' as const, content: params.system }] : []),
     ...params.messages.filter((m) => m && typeof m.content === 'string' && m.content.trim()),
   ];
-  const res = await f(`${params.base || OLLAMA_LOCAL_BASE}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: stripOllamaPrefix(params.model), messages, stream: true }),
-    signal: params.signal,
-    credentials: 'omit',
-  });
+  // Délai de connexion : sans lui, une demande d'accès réseau local en attente ou un Ollama figé
+  // bloquait l'envoi indéfiniment (« le message ne part pas »).
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  params.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => ctrl.abort(), params.connectTimeoutMs ?? CHAT_CONNECT_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await f(`${params.base || loadOllamaPrefs().base || OLLAMA_LOCAL_BASE}/api/chat`, localInit({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: stripOllamaPrefix(params.model), messages, stream: true }),
+      signal: ctrl.signal,
+    }));
+  } catch (err) {
+    if (params.signal?.aborted) throw err;
+    throw new Error('Ollama local : pas de réponse (non démarré, OLLAMA_ORIGINS ou accès réseau local refusé).');
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => '');
     throw new Error(`Ollama local : erreur ${res.status}${detail ? ` (${detail.slice(0, 200)})` : ''}`);

@@ -15,7 +15,8 @@ export const TTS_PCM_RATE = 24_000;
 export const MIC_PCM_RATE = 16_000;
 /** Rampes anti-clic : 5–10 ms suffisent à supprimer le clic sans altérer la diction. */
 export const FADE_IN_MS = 6;
-export const FADE_OUT_MS = 10;
+/** 25 ms en sortie : la fin de phrase du TTS s'arrête souvent sur une consonne forte ; 10 ms laissaient un « tic ». */
+export const FADE_OUT_MS = 25;
 
 // ---------------------------------------------------------------------------
 // Décodage PCM 16 bits
@@ -132,14 +133,88 @@ export function trimSilence(
 /** Pipeline complet d'une phrase TTS : décodage sûr → découpe → rampes. */
 export function prepareUtterance(
   bytes: Uint8Array,
-  sampleRate = TTS_PCM_RATE
+  sampleRate = TTS_PCM_RATE,
+  textLength?: number
 ): { samples: Float32Array; sampleRate: number } {
   const { samples } = pcm16ToFloat32(bytes);
-  const trimmed = trimSilence(samples, sampleRate);
+  const capped = typeof textLength === 'number' ? capUtteranceDuration(samples, sampleRate, textLength) : samples;
+  const trimmed = trimSilence(stripTrailingArtifact(trimSilence(capped, sampleRate), sampleRate), sampleRate);
   // copie (la vue pointe sur le buffer d'origine) avant modification en place
   const copy = new Float32Array(trimmed);
   gateNoiseFloor(copy, sampleRate);
   return { samples: applyEdgeFades(copy, sampleRate), sampleRate };
+}
+
+// ---------------------------------------------------------------------------
+// Queue parasite du TTS (le « son insupportable » en FIN de phrase)
+// ---------------------------------------------------------------------------
+
+/** Débit de parole le plus lent plausible (ms par caractère, pauses comprises) + marge fixe. */
+export const MAX_MS_PER_CHAR = 110;
+export const DURATION_MARGIN_MS = 1_200;
+
+/**
+ * Le TTS Gemini génère parfois, APRÈS la phrase, plusieurs secondes de bourdonnement / souffle / voix
+ * « hallucinée ». Ce n'est pas du silence (trimSilence le garde). Une phrase de N caractères ne dure
+ * jamais plus de N×110 ms + 1,2 s : au-delà, on coupe (la rampe de sortie est appliquée ensuite).
+ */
+export function capUtteranceDuration(samples: Float32Array, sampleRate: number, textLength: number): Float32Array {
+  if (!(textLength > 0)) return samples;
+  const max = Math.floor(((textLength * MAX_MS_PER_CHAR + DURATION_MARGIN_MS) / 1000) * sampleRate);
+  return samples.length > max ? samples.subarray(0, max) : samples;
+}
+
+interface WinStat { rms: number; zcr: number; peak: number }
+
+function windowStats(samples: Float32Array, win: number): WinStat[] {
+  const out: WinStat[] = [];
+  for (let s = 0; s < samples.length; s += win) {
+    const e = Math.min(samples.length, s + win);
+    let sum = 0, zc = 0, peak = 0;
+    for (let i = s; i < e; i++) {
+      const v = samples[i];
+      sum += v * v;
+      peak = Math.max(peak, Math.abs(v));
+      if (i > s && (v >= 0) !== (samples[i - 1] >= 0)) zc++;
+    }
+    const n = Math.max(1, e - s);
+    out.push({ rms: Math.sqrt(sum / n), zcr: zc / n, peak });
+  }
+  return out;
+}
+
+/**
+ * Retire un segment final « non vocal » séparé de la voix par une pause : souffle/statique (taux de
+ * passage par zéro très élevé), saturation/claquement (crête ≥ 0,98) ou rafale bien plus forte que la voix.
+ * Garde-fous : on ne touche qu'aux 800 dernières ms, il faut une pause ≥ 40 ms avant le segment,
+ * et un « s » final normal (court, peu fort) reste intact. Renvoie une vue.
+ */
+export function stripTrailingArtifact(samples: Float32Array, sampleRate: number): Float32Array {
+  const win = Math.max(1, Math.floor(0.01 * sampleRate));
+  const stats = windowStats(samples, win);
+  if (stats.length < 10) return samples;
+  const voiced = stats.filter((w) => w.rms >= 0.03).map((w) => w.rms).sort((a, b) => a - b);
+  const median = voiced.length ? voiced[Math.floor(voiced.length / 2)] : 0;
+  const quiet = (w: WinStat) => w.rms < 0.015;
+  const maxTail = Math.ceil(800 / 10);
+  // segment final = fenêtres non silencieuses contiguës depuis la fin
+  let i = stats.length - 1;
+  while (i >= 0 && quiet(stats[i])) i--;
+  const tailEnd = i;
+  while (i >= 0 && !quiet(stats[i])) i--;
+  const tailStart = i + 1;
+  const tailLen = tailEnd - tailStart + 1;
+  if (tailLen <= 0 || tailLen > maxTail || tailStart === 0) return samples;
+  let gap = 0;
+  while (i >= 0 && quiet(stats[i])) { gap++; i--; }
+  if (gap < 4 || i < 0) return samples; // pas de pause nette : c'est la fin de la phrase elle-même
+  const tail = stats.slice(tailStart, tailEnd + 1);
+  const avg = (k: keyof WinStat) => tail.reduce((a, w) => a + w[k], 0) / tail.length;
+  const noisy = avg('zcr') > 0.3 && tailLen >= 8;
+  const clipped = tail.some((w) => w.peak >= 0.98);
+  const burst = median > 0 && avg('rms') > median * 2.5;
+  if (!noisy && !clipped && !burst) return samples;
+  return samples.subarray(0, tailStart * win);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +433,10 @@ export class VoiceStageTimer {
   mark(stage: string): void {
     if (this.marks.some(([s]) => s === stage)) return; // une seule fois par étape
     this.marks.push([stage, Math.round(this.nowFn() - this.t0)]);
+  }
+  /** Durée mesurée ailleurs (ex. STT avant le début du minuteur). */
+  record(stage: string, ms: number | null | undefined): void {
+    if (typeof ms === 'number' && Number.isFinite(ms) && !this.marks.some(([s]) => s === stage)) this.marks.push([stage, Math.round(ms)]);
   }
   summary(): Record<string, number> {
     return Object.fromEntries(this.marks);

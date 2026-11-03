@@ -23,20 +23,36 @@ export function OllamaLocalCard() {
   const [busy, setBusy] = useState(false);
   const safari = isSafariBrowser();
 
-  const detect = async () => {
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const busyRef = React.useRef(false);
+
+  const detect = React.useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       setStatus(await refreshOllamaDetection());
       setPrefs(loadOllamaPrefs());
+      setCheckedAt(Date.now());
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  };
-
-  useEffect(() => {
-    if (prefs.enabled && !safari) void detect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Détection à l'ouverture (même désactivé : le voyant doit refléter l'état réel), puis à chaque
+  // retour sur l'onglet (après avoir lancé Ollama / réglé OLLAMA_ORIGINS, plus besoin de recharger).
+  useEffect(() => {
+    if (safari) return;
+    void detect();
+    const onFocus = () => { if (document.visibilityState !== 'hidden') void detect(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [detect, safari]);
 
   const update = (patch: Partial<typeof prefs>) => {
     const next = { ...prefs, ...patch };
@@ -79,7 +95,8 @@ export function OllamaLocalCard() {
         Utiliser en premier (gratuit, privé) quand il est détecté — sur ce navigateur uniquement
       </label>
 
-      {status && status.ok === false && <p role="status" style={{ fontSize: 13, color: '#f59e0b', margin: '8px 0 0' }}>{status.message} Repli automatique sur les modèles gratuits en ligne.</p>}
+      {status && status.ok === false && <p role="status" data-reason={status.reason} style={{ fontSize: 13, color: '#f59e0b', margin: '8px 0 0' }}>{status.message} Repli automatique sur les modèles gratuits en ligne.</p>}
+      {checkedAt && <p style={{ fontSize: 11, opacity: 0.6, margin: '4px 0 0' }}>Dernière vérification : {new Date(checkedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</p>}
 
       <details style={{ marginTop: 10, fontSize: 12, opacity: 0.85 }} open={!!status && !status.ok}>
         <summary style={{ cursor: 'pointer' }}>Comment l’activer ?</summary>
