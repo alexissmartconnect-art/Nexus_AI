@@ -5,8 +5,9 @@ import { writeTextTool } from './text';
 import { getTimeTool } from './time';
 import { readUrlTool, webSearchTool } from './web';
 import { GITHUB_AGENT_TOOLS } from './github';
+import { PUBLIC_API_TOOLS } from './publicApis';
 
-export const DEFAULT_TOOLS: AgentTool[] = [getTimeTool, webSearchTool, readUrlTool, generateImageTool, writeTextTool, createNoteTool, createPresentationTool, ...GITHUB_AGENT_TOOLS];
+export const DEFAULT_TOOLS: AgentTool[] = [getTimeTool, webSearchTool, readUrlTool, generateImageTool, writeTextTool, createNoteTool, createPresentationTool, ...PUBLIC_API_TOOLS, ...GITHUB_AGENT_TOOLS];
 
 export function buildRegistry(tools: AgentTool[] = DEFAULT_TOOLS): ToolRegistry {
   return Object.fromEntries(tools.map((t) => [t.name, t]));

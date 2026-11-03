@@ -26,6 +26,8 @@ import {
   type McpToolDefinition,
 } from './client';
 import { assertHostResolvesPublic, type HostLookup } from '../security/ssrf';
+import { MCP_PRESETS, findPreset, isReadOnlyTool, type McpAuthKind } from './presets';
+import { buildAuthorizeUrl, discoverAuthServer, exchangeCode, pkcePair, putPending, refreshTokens, registerClient, takePending, type OAuthClientInfo } from './oauth';
 
 export interface McpServerRecord {
   id: string;
@@ -41,10 +43,22 @@ export interface McpServerRecord {
   discoveredAt?: number;
   createdAt?: number;
   updatedAt?: number;
+  authKind?: McpAuthKind;
+  /** OAuth : jeton de rafraîchissement + client enregistré (jamais renvoyés au navigateur). */
+  refreshToken?: string;
+  expiresAt?: number;
+  oauthClient?: OAuthClientInfo;
+  /** État lisible : ok = connecté, reconnect = à reconnecter, error = erreur. */
+  status?: McpStatus;
+  statusDetail?: string;
+  checkedAt?: number;
 }
 
-export type McpPublicServerRecord = Omit<McpServerRecord, 'authToken'> & {
+export type McpStatus = 'ok' | 'reconnect' | 'error';
+
+export type McpPublicServerRecord = Omit<McpServerRecord, 'authToken' | 'refreshToken' | 'oauthClient' | 'tools'> & {
   hasAuthToken: boolean;
+  tools: Array<McpToolDefinition & { readOnly: boolean }>;
 };
 
 function sanitizeServerRecord(raw: unknown): McpServerRecord | null {
@@ -72,12 +86,36 @@ function sanitizeServerRecord(raw: unknown): McpServerRecord | null {
     discoveredAt: typeof r.discoveredAt === 'number' ? r.discoveredAt : undefined,
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : undefined,
     updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : undefined,
+    authKind: r.authKind === 'oauth' || r.authKind === 'token' || r.authKind === 'none' ? r.authKind : undefined,
+    refreshToken: typeof r.refreshToken === 'string' && r.refreshToken ? r.refreshToken : undefined,
+    expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : undefined,
+    oauthClient: r.oauthClient && typeof r.oauthClient === 'object' && typeof (r.oauthClient as any).clientId === 'string' ? (r.oauthClient as OAuthClientInfo) : undefined,
+    status: r.status === 'ok' || r.status === 'reconnect' || r.status === 'error' ? r.status : undefined,
+    statusDetail: typeof r.statusDetail === 'string' ? r.statusDetail.slice(0, 300) : undefined,
+    checkedAt: typeof r.checkedAt === 'number' ? r.checkedAt : undefined,
   };
 }
 
-function toPublicRecord(record: McpServerRecord): McpPublicServerRecord {
-  const { authToken, ...rest } = record;
-  return { ...rest, hasAuthToken: Boolean(authToken && authToken.trim()) };
+export function toPublicRecord(record: McpServerRecord): McpPublicServerRecord {
+  const { authToken, refreshToken: _r, oauthClient: _c, tools, ...rest } = record;
+  return {
+    ...rest,
+    hasAuthToken: Boolean(authToken && authToken.trim()),
+    tools: (tools || []).map((t) => ({ ...t, readOnly: isReadOnlyTool(t) })),
+  };
+}
+
+/** Traduit une erreur technique en état + phrase simple. */
+export function describeMcpError(err: unknown): { status: McpStatus; detail: string } {
+  if (err instanceof McpSsrfError) return { status: 'error', detail: 'Adresse refusée : les serveurs locaux ou privés ne sont pas autorisés.' };
+  if (err instanceof McpError) {
+    if (err.code === 'MCP_AUTH_REQUIRED') return { status: 'reconnect', detail: 'La connexion a expiré ou le jeton a été refusé. Cliquez sur « Reconnecter ».' };
+    if (err.code === 'MCP_UNREACHABLE') return { status: 'error', detail: 'Le service ne répond pas pour le moment. Réessayez dans quelques minutes.' };
+    if (err.code === 'MCP_HTTP_ERROR') return { status: 'error', detail: `Le service a renvoyé une erreur (HTTP ${err.httpStatus ?? '?'}). Vérifiez l’adresse ou réessayez plus tard.` };
+    if (err.code === 'MCP_RPC_ERROR') return { status: 'error', detail: 'Le service a répondu, mais pas comme un serveur MCP. Vérifiez l’adresse.' };
+    return { status: 'error', detail: err.message.slice(0, 200) };
+  }
+  return { status: 'error', detail: 'Erreur inattendue. Réessayez.' };
 }
 
 function readMcpServers(uid: string): McpServerRecord[] {
@@ -87,7 +125,7 @@ function readMcpServers(uid: string): McpServerRecord[] {
 }
 
 function writeMcpServers(uid: string, servers: McpServerRecord[]): McpServerRecord[] {
-  saveAccountState(uid, { settings: { mcpServers: servers } });
+  saveAccountState(uid, { settings: { mcpServers: servers }, trustedMcpWrite: true });
   return servers;
 }
 
@@ -117,12 +155,11 @@ export function isToolAllowed(record: McpServerRecord, tool: string): boolean {
 
 function sendMcpError(res: Response, err: unknown): void {
   if (err instanceof McpSsrfError) {
-    res.status(400).json({ ok: false, code: err.code, error: err.message });
+    res.status(400).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err) });
     return;
   }
   if (err instanceof McpError) {
-    const status = err.code === 'MCP_UNREACHABLE' || err.code === 'MCP_HTTP_ERROR' ? 502 : 502;
-    res.status(status).json({ ok: false, code: err.code, error: err.message });
+    res.status(502).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err) });
     return;
   }
   const message = err instanceof Error ? err.message : 'Erreur interne du connecteur MCP.';
@@ -137,7 +174,7 @@ export function registerMcpRoutes(app: Express): void {
       return;
     }
     const servers = readMcpServers(uid).map(toPublicRecord);
-    res.json({ ok: true, uid, servers });
+    res.json({ ok: true, uid, servers, presets: MCP_PRESETS });
   });
 
   app.post('/api/mcp/discover', async (req: Request, res: Response) => {
@@ -196,6 +233,14 @@ export function registerMcpRoutes(app: Express): void {
       discoveredAt: now,
       createdAt: previous?.createdAt || now,
       updatedAt: now,
+      authKind: authToken ? 'token' : previous?.authKind || (previous?.authToken ? 'token' : 'none'),
+      // Un nouveau jeton collé remplace une ancienne connexion OAuth.
+      refreshToken: authToken ? undefined : previous?.refreshToken,
+      expiresAt: authToken ? undefined : previous?.expiresAt,
+      oauthClient: authToken ? undefined : previous?.oauthClient,
+      status: 'ok',
+      statusDetail: `Connecté · ${discovered.tools.length} outil(s) disponible(s).`,
+      checkedAt: now,
     };
     const next = existing.some((s) => s.id === record.id)
       ? existing.map((s) => (s.id === record.id ? record : s))
@@ -206,7 +251,7 @@ export function registerMcpRoutes(app: Express): void {
       ok: true,
       uid,
       server: toPublicRecord(record),
-      tools: record.tools,
+      tools: toPublicRecord(record).tools,
       serverInfo: discovered.serverInfo,
     });
   });
@@ -246,13 +291,32 @@ export function registerMcpRoutes(app: Express): void {
     let url: string;
     let authToken: string;
     if (resolved) {
+      if (resolved.enabled === false) {
+        res.status(403).json({ ok: false, code: 'MCP_SERVER_DISABLED', error: `Le connecteur « ${resolved.name} » est en pause.` });
+        return;
+      }
       if (!isToolAllowed(resolved, tool)) {
         res.status(403).json({ ok: false, code: 'MCP_TOOL_NOT_ALLOWED', error: `Outil « ${tool} » non autorisé pour ce serveur (liste blanche).` });
         return;
       }
+      const def = (resolved.tools || []).find((t) => t.name === tool)!;
+      if (!isReadOnlyTool(def) && body.confirmed !== true) {
+        res.status(409).json({ ok: false, code: 'MCP_CONFIRM_REQUIRED', error: `L’outil « ${tool} » peut modifier vos données : confirmation requise.` });
+        return;
+      }
       url = resolved.url;
-      authToken = resolved.authToken || '';
+      try {
+        authToken = (await freshToken(req, uid, resolved)) || '';
+      } catch (err) {
+        markStatus(uid, resolved.id, describeMcpError(err));
+        sendMcpError(res, err);
+        return;
+      }
     } else {
+      if (body.confirmed !== true) {
+        res.status(409).json({ ok: false, code: 'MCP_CONFIRM_REQUIRED', error: 'Appel à un serveur non enregistré : confirmation requise.' });
+        return;
+      }
       // Appel direct (sans configuration enregistrée) : URL + jeton fournis par le corps.
       try {
         url = validateMcpServerUrl(String(body.url || ''));
@@ -277,7 +341,161 @@ export function registerMcpRoutes(app: Express): void {
         result: result.raw,
       });
     } catch (err) {
+      if (resolved && err instanceof McpError && err.code === 'MCP_AUTH_REQUIRED') markStatus(uid, resolved.id, describeMcpError(err));
       sendMcpError(res, err);
     }
   });
+
+  // ---- Catalogue 1 clic (source unique pour l'interface) ----
+  app.get('/api/mcp/presets', (_req: Request, res: Response) => {
+    res.json({ ok: true, presets: MCP_PRESETS });
+  });
+
+  const requireUid = async (req: Request, res: Response): Promise<string | null> => {
+    const uid = await resolveAuthenticatedUid(req);
+    if (!uid) res.status(401).json({ ok: false, error: 'Connectez-vous pour gérer vos connecteurs.' });
+    return uid;
+  };
+  const findOwned = (uid: string, id: string, res: Response): McpServerRecord | null => {
+    const rec = readMcpServers(uid).find((s) => s.id === id);
+    if (!rec) res.status(404).json({ ok: false, error: 'Connecteur introuvable.' });
+    return rec || null;
+  };
+
+  // ---- Tester la connexion ----
+  app.post('/api/mcp/servers/:id/test', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const rec = findOwned(uid, String(req.params.id), res);
+    if (!rec) return;
+    const started = Date.now();
+    try {
+      await assertPublicDns(req, rec.url);
+      const token = await freshToken(req, uid, rec);
+      const d = await discoverMcpServer({ url: rec.url, authToken: token, fetchImpl: resolveMcpFetch(req) });
+      const latest = readMcpServers(uid).find((s) => s.id === rec.id) || rec;
+      const known = new Set((latest.tools || []).map((t) => t.name));
+      // Nouveaux outils : désactivés par défaut s'il existe déjà une liste blanche.
+      const allowed = latest.allowedTools?.filter((n) => d.tools.some((t) => t.name === n));
+      const detail = `Connecté · ${d.tools.length} outil(s) · répond en ${((Date.now() - started) / 1000).toFixed(1)} s.`;
+      const updated = updateRecord(uid, rec.id, { tools: d.tools, allowedTools: allowed, discoveredAt: Date.now(), status: 'ok', statusDetail: detail, checkedAt: Date.now() });
+      res.json({ ok: true, status: 'ok', detail, newTools: d.tools.filter((t) => !known.has(t.name)).map((t) => t.name), server: updated && toPublicRecord(updated) });
+    } catch (err) {
+      const st = describeMcpError(err);
+      const updated = markStatus(uid, rec.id, st);
+      res.json({ ok: false, ...st, server: updated && toPublicRecord(updated) });
+    }
+  });
+
+  // ---- Modifier : pause, outils autorisés, nom ----
+  app.patch('/api/mcp/servers/:id', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const rec = findOwned(uid, String(req.params.id), res);
+    if (!rec) return;
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const patch: Partial<McpServerRecord> = {};
+    if (typeof b.enabled === 'boolean') patch.enabled = b.enabled;
+    if (typeof b.name === 'string' && b.name.trim()) patch.name = b.name.trim().slice(0, 120);
+    if (Array.isArray(b.allowedTools)) {
+      const names = new Set((rec.tools || []).map((t) => t.name));
+      patch.allowedTools = (b.allowedTools as unknown[]).filter((x): x is string => typeof x === 'string' && names.has(x));
+    }
+    const updated = updateRecord(uid, rec.id, { ...patch, updatedAt: Date.now() });
+    res.json({ ok: true, server: updated && toPublicRecord(updated) });
+  });
+
+  // ---- Déconnecter (supprime aussi les jetons du coffre) ----
+  app.delete('/api/mcp/servers/:id', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const rec = findOwned(uid, String(req.params.id), res);
+    if (!rec) return;
+    writeMcpServers(uid, readMcpServers(uid).filter((s) => s.id !== rec.id));
+    res.json({ ok: true });
+  });
+
+  // ---- Connexion par compte (OAuth) ----
+  app.post('/api/mcp/oauth/start', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const preset = findPreset(b.presetId);
+    const existing = typeof b.serverId === 'string' ? readMcpServers(uid).find((s) => s.id === b.serverId) : undefined;
+    let url: string;
+    try {
+      url = validateMcpServerUrl(String(preset?.url || existing?.url || b.url || ''));
+      await assertPublicDns(req, url);
+      const deps = oauthDeps(req);
+      const { meta, resource, scopes } = await discoverAuthServer(url, deps);
+      const redirectUri = callbackUrl(req);
+      const reg = existing?.oauthClient && existing.url === url ? existing.oauthClient : { ...(await registerClient(meta, redirectUri, deps)), tokenEndpoint: meta.token_endpoint, resource };
+      const { verifier, challenge } = pkcePair();
+      const state = putPending({ uid, verifier, redirectUri, client: reg, url, name: preset?.name || existing?.name || new URL(url).hostname, presetId: preset?.id || existing?.presetId, serverId: existing?.id, createdAt: Date.now() });
+      res.json({ ok: true, authorizeUrl: buildAuthorizeUrl(meta, { clientId: reg.clientId, redirectUri, state, challenge, resource, scopes }) });
+    } catch (err) {
+      sendMcpError(res, err);
+    }
+  });
+
+  app.get('/api/mcp/oauth/callback', async (req: Request, res: Response) => {
+    const back = (ok: boolean, msg: string) => res.redirect(302, `/?tab=connecteurs&mcp_oauth=${ok ? 'ok' : 'error'}&mcp_msg=${encodeURIComponent(msg.slice(0, 200))}`);
+    const p = takePending(String(req.query.state || ''));
+    if (!p) return void back(false, 'Lien de connexion expiré. Recommencez depuis la page Connecteurs.');
+    // Le navigateur qui revient doit être celui du compte qui a lancé la connexion.
+    const sessionUid = await resolveAuthenticatedUid(req).catch(() => null);
+    if (sessionUid && sessionUid !== p.uid) return void back(false, 'Compte différent : reconnectez-vous puis recommencez.');
+    if (req.query.error) return void back(false, req.query.error === 'access_denied' ? 'Connexion annulée.' : 'Le service a refusé la connexion.');
+    const code = String(req.query.code || '');
+    if (!code) return void back(false, 'Réponse du service incomplète.');
+    try {
+      const deps = oauthDeps(req);
+      const tok = await exchangeCode(p.client, code, p.verifier, p.redirectUri, deps);
+      const d = await discoverMcpServer({ url: p.url, authToken: tok.accessToken, fetchImpl: resolveMcpFetch(req) });
+      const now = Date.now();
+      const servers = readMcpServers(p.uid);
+      const prev = servers.find((s) => s.id === p.serverId) || servers.find((s) => s.url === p.url);
+      const rec: McpServerRecord = {
+        id: prev?.id || `mcp_${now}_${Math.random().toString(36).slice(2, 8)}`,
+        name: prev?.name || p.name, url: p.url, enabled: prev?.enabled !== false, presetId: p.presetId,
+        authKind: 'oauth', authToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, oauthClient: p.client,
+        tools: d.tools, allowedTools: prev?.allowedTools?.filter((n) => d.tools.some((t) => t.name === n)),
+        discoveredAt: now, createdAt: prev?.createdAt || now, updatedAt: now,
+        status: 'ok', statusDetail: `Connecté · ${d.tools.length} outil(s) disponible(s).`, checkedAt: now,
+      };
+      writeMcpServers(p.uid, prev ? servers.map((s) => (s.id === prev.id ? rec : s)) : [...servers, rec]);
+      back(true, `${rec.name} est connecté (${d.tools.length} outil(s)).`);
+    } catch (err) {
+      back(false, describeMcpError(err).detail);
+    }
+  });
+}
+
+function oauthDeps(req: Request) {
+  return { fetchImpl: req.app.locals.mcpFetchImpl as typeof fetch | undefined, lookup: req.app.locals.mcpLookup as HostLookup | undefined };
+}
+
+function callbackUrl(req: Request): string {
+  const base = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
+  return `${base}/api/mcp/oauth/callback`;
+}
+
+function updateRecord(uid: string, id: string, patch: Partial<McpServerRecord>): McpServerRecord | null {
+  let out: McpServerRecord | null = null;
+  const next = readMcpServers(uid).map((s) => (s.id === id ? (out = { ...s, ...patch }) : s));
+  if (out) writeMcpServers(uid, next);
+  return out;
+}
+
+function markStatus(uid: string, id: string, st: { status: McpStatus; detail: string }): McpServerRecord | null {
+  return updateRecord(uid, id, { status: st.status, statusDetail: st.detail, checkedAt: Date.now() });
+}
+
+/** Jeton à jour : rafraîchit un jeton OAuth expiré (ou presque) avant l'appel. */
+async function freshToken(req: Request, uid: string, rec: McpServerRecord): Promise<string | undefined> {
+  if (rec.authKind !== 'oauth' || !rec.expiresAt || rec.expiresAt - 60_000 > Date.now()) return rec.authToken;
+  if (!rec.refreshToken || !rec.oauthClient) throw new McpError('Connexion expirée.', 'MCP_AUTH_REQUIRED', 401);
+  const tok = await refreshTokens(rec.oauthClient, rec.refreshToken, oauthDeps(req));
+  updateRecord(uid, rec.id, { authToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt });
+  return tok.accessToken;
 }

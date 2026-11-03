@@ -19,6 +19,9 @@ export interface McpToolDefinition {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean };
+  /** Calculé par le serveur : false = peut modifier des données (confirmation demandée). */
+  readOnly?: boolean;
 }
 
 export interface McpServerConfig {
@@ -29,9 +32,35 @@ export interface McpServerConfig {
   presetId?: string;
   authToken?: string;
   tools?: McpToolDefinition[];
+  /** Outils autorisés (absent = tous). */
+  allowedTools?: string[];
+  authKind?: 'oauth' | 'token' | 'none';
+  hasAuthToken?: boolean;
+  status?: 'ok' | 'reconnect' | 'error';
+  statusDetail?: string;
+  checkedAt?: number;
   discoveredAt?: number;
   createdAt?: number;
   updatedAt?: number;
+}
+
+/** Outils réellement utilisables : découverts ET cochés. */
+export function usableMcpTools(server: McpServerConfig): McpToolDefinition[] {
+  const tools = Array.isArray(server.tools) ? server.tools : [];
+  return server.allowedTools ? tools.filter((t) => server.allowedTools!.includes(t.name)) : tools;
+}
+
+// ---- Confirmation avant une action d'écriture (fenêtre montée par McpConfirmHost) ----
+export interface McpConfirmRequest { serverName: string; tool: string; description?: string; args: Record<string, unknown> }
+type ConfirmHandler = (req: McpConfirmRequest) => Promise<boolean>;
+let confirmHandler: ConfirmHandler | null = null;
+export function setMcpConfirmHandler(h: ConfirmHandler | null): void { confirmHandler = h; }
+export async function askMcpConfirm(req: McpConfirmRequest): Promise<boolean> {
+  if (confirmHandler) return confirmHandler(req);
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    return window.confirm(`${req.serverName} : autoriser « ${req.tool} » ?\n\nCette action peut modifier vos données.\n${JSON.stringify(req.args).slice(0, 300)}`);
+  }
+  return false;
 }
 
 export interface McpPreset {
@@ -192,6 +221,13 @@ export function saveStoredMcpServers(
   return clean;
 }
 
+/** Copie locale (sans jetons) de la liste du serveur, SANS renvoyer vers le coffre : le serveur fait foi. */
+export function cacheMcpServersLocally(uid: string | null | undefined, servers: McpServerConfig[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(getMcpServersStorageKey(uid), JSON.stringify(servers));
+  } catch {}
+}
+
 export function upsertMcpServer(
   uid: string | null | undefined,
   server: McpServerConfig
@@ -214,7 +250,7 @@ export function getActiveMcpServers(uid?: string | null): McpServerConfig[] {
   return getStoredMcpServers(uid).filter((s) => s.enabled !== false);
 }
 
-function accountHeaders(uid?: string | null): Record<string, string> {
+export function accountHeaders(uid?: string | null): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (uid) headers['x-account-uid'] = uid;
   return headers;
@@ -254,7 +290,7 @@ export async function executeMcpToolCall(
   input: { serverId?: string; url?: string; tool: string; args?: Record<string, unknown> }
 ): Promise<McpToolCallOutcome> {
   try {
-    const res = await fetch('/api/mcp/call', {
+    const send = (confirmed: boolean) => fetch('/api/mcp/call', {
       method: 'POST',
       headers: accountHeaders(uid),
       body: JSON.stringify({
@@ -262,9 +298,25 @@ export async function executeMcpToolCall(
         url: input.url,
         tool: input.tool,
         arguments: input.args || {},
+        confirmed,
       }),
     });
-    const data = await res.json().catch(() => ({} as any));
+    let res = await send(false);
+    let data = await res.json().catch(() => ({} as any));
+    if (res.status === 409 && data?.code === 'MCP_CONFIRM_REQUIRED') {
+      const srv = getStoredMcpServers(uid).find((s) => s.id === input.serverId);
+      const ok = await askMcpConfirm({
+        serverName: srv?.name || input.serverId || 'Connecteur',
+        tool: input.tool,
+        description: srv?.tools?.find((t) => t.name === input.tool)?.description,
+        args: input.args || {},
+      });
+      if (!ok) {
+        return { server: input.serverId || input.url || 'mcp', tool: input.tool, args: input.args || {}, ok: false, error: 'Action refusée par l’utilisateur.' };
+      }
+      res = await send(true);
+      data = await res.json().catch(() => ({} as any));
+    }
     if (!res.ok || data?.isError) {
       return {
         server: input.serverId || input.url || 'mcp',
@@ -306,7 +358,7 @@ export function buildActiveMcpToolsSystemPrompt(servers?: McpServerConfig[] | nu
     active = [];
   }
   const withTools = active.filter(
-    (s) => s.enabled !== false && Array.isArray(s.tools) && (s.tools as McpToolDefinition[]).length > 0
+    (s) => s.enabled !== false && s.status !== 'reconnect' && usableMcpTools(s).length > 0
   );
   if (withTools.length === 0) return '';
 
@@ -319,12 +371,12 @@ export function buildActiveMcpToolsSystemPrompt(servers?: McpServerConfig[] | nu
   ];
   for (const server of withTools) {
     lines.push(`### Serveur MCP "${server.id}" (${server.name})`);
-    for (const tool of server.tools || []) {
+    for (const tool of usableMcpTools(server)) {
       const schema = tool.inputSchema
         ? ` — arguments : ${JSON.stringify(tool.inputSchema).slice(0, 400)}`
         : '';
       lines.push(
-        `- ${tool.name}${schema}${tool.description ? ` : ${tool.description.slice(0, 200)}` : ''}`
+        `- ${tool.name}${tool.readOnly === false ? ' [écriture : l’utilisateur confirmera]' : ''}${schema}${tool.description ? ` : ${tool.description.slice(0, 200)}` : ''}`
       );
     }
     lines.push('');

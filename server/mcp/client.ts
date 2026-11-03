@@ -13,6 +13,8 @@ export interface McpToolDefinition {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  /** Indications MCP (readOnlyHint, destructiveHint…) : servent à décider s'il faut une confirmation. */
+  annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 export interface McpServerInfo {
@@ -35,10 +37,12 @@ export interface McpToolCallResult {
 
 export class McpError extends Error {
   readonly code: string;
-  constructor(message: string, code = 'MCP_ERROR') {
+  readonly httpStatus?: number;
+  constructor(message: string, code = 'MCP_ERROR', httpStatus?: number) {
     super(message);
     this.name = 'McpError';
     this.code = code;
+    this.httpStatus = httpStatus;
   }
 }
 
@@ -236,7 +240,8 @@ async function rpcCall(
   if (!res.ok) {
     throw new McpError(
       `Le serveur MCP a répondu HTTP ${res.status} : ${rawBody.slice(0, 300)}`,
-      'MCP_HTTP_ERROR'
+      res.status === 401 || res.status === 403 ? 'MCP_AUTH_REQUIRED' : 'MCP_HTTP_ERROR',
+      res.status
     );
   }
 
@@ -315,7 +320,8 @@ function normalizeTools(rawTools: unknown): McpToolDefinition[] {
   const tools: McpToolDefinition[] = [];
   for (const raw of rawTools) {
     if (!raw || typeof raw !== 'object') continue;
-    const t = raw as { name?: unknown; description?: unknown; inputSchema?: unknown };
+    const t = raw as { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: unknown };
+    const an = t.annotations && typeof t.annotations === 'object' ? (t.annotations as Record<string, unknown>) : null;
     if (typeof t.name !== 'string' || !t.name.trim()) continue;
     tools.push({
       name: t.name.trim(),
@@ -324,6 +330,13 @@ function normalizeTools(rawTools: unknown): McpToolDefinition[] {
         t.inputSchema && typeof t.inputSchema === 'object'
           ? (t.inputSchema as Record<string, unknown>)
           : undefined,
+      annotations: an
+        ? {
+            title: typeof an.title === 'string' ? an.title.slice(0, 120) : undefined,
+            readOnlyHint: typeof an.readOnlyHint === 'boolean' ? an.readOnlyHint : undefined,
+            destructiveHint: typeof an.destructiveHint === 'boolean' ? an.destructiveHint : undefined,
+          }
+        : undefined,
     });
   }
   return tools;

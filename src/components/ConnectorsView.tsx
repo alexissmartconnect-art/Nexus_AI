@@ -3,6 +3,7 @@
  * GitHub (outils intégrés) + « Serveur MCP distant » générique (URL + jeton).
  * Les jetons partent au coffre chiffré du compte et ne reviennent jamais en clair.
  */
+import McpConnectorsPanel from './McpConnectorsPanel';
 import React, { useCallback, useEffect, useState } from 'react';
 import { OllamaLocalCard } from './OllamaLocalCard';
 import { Github, Plug, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -110,28 +111,8 @@ export function ConnectorsView() {
         )}
       </section>
 
-      <section style={card} aria-label="Serveur MCP distant">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Plug size={18} /> Serveur MCP distant</strong>
-          <Dot ok={mcp.length > 0} label={`${mcp.length} serveur(s)`} />
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input style={input} placeholder="https://… (URL du serveur MCP)" value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} aria-label="URL MCP" />
-          <input style={{ ...input, flex: '0 1 200px' }} type="password" autoComplete="off" placeholder="Jeton (optionnel)" value={mcpToken} onChange={(e) => setMcpToken(e.target.value)} aria-label="Jeton MCP" />
-          <button style={btn} disabled={!mcpUrl.trim() || busy !== null} onClick={addMcp}>
-            {busy === 'mcp' ? <Loader2 size={16} className="animate-spin" /> : 'Ajouter'}
-          </button>
-        </div>
-        {mcp.length > 0 && (
-          <ul style={{ listStyle: 'none', padding: 0, margin: '12px 0 0', display: 'grid', gap: 6 }}>
-            {mcp.map((s) => (
-              <li key={s.id} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <span><Dot ok={s.enabled} label={s.name} /> <span style={{ opacity: 0.6 }}>· {s.tools.length} outil(s){s.hasAuthToken ? ' · jeton ✓' : ''}</span></span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p style={{ fontSize: 12, opacity: 0.65, margin: '8px 0 0' }}>Adresses locales ou privées refusées. Délai max 20 s par appel.</p>
+      <section style={card} aria-label="Connecteurs MCP">
+        <McpConnectorsPanel />
       </section>
     </div>
   );

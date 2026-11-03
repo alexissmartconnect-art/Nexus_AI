@@ -465,6 +465,8 @@ export function saveAccountState(
     replaceKeys?: boolean;
     /** Secrets de réglages à effacer explicitement (une chaîne vide seule ne les efface pas : elle peut venir d'une copie masquée). */
     clearSecretSettings?: string[];
+    /** Écriture faite par le serveur MCP lui-même (jetons OAuth inclus) : pas de filtrage navigateur. */
+    trustedMcpWrite?: boolean;
   }
 ): AccountVaultRecord {
   const current = getAccountState(uid);
@@ -487,16 +489,22 @@ export function saveAccountState(
     }
     if (Array.isArray(incoming.mcpServers)) {
       // Une copie masquée (sans authToken) ne doit pas effacer le jeton déjà enregistré.
-      const prev = new Map<string, unknown>();
+      const prev = new Map<string, Record<string, unknown>>();
       for (const m of (Array.isArray(current.settings?.mcpServers) ? current.settings.mcpServers : []) as any[]) {
-        if (m && typeof m.id === 'string' && typeof m.authToken === 'string') prev.set(m.id, m.authToken);
+        if (m && typeof m.id === 'string') prev.set(m.id, m);
       }
       incoming.mcpServers = (incoming.mcpServers as unknown[]).map((m) => {
         if (!m || typeof m !== 'object') return m;
         const r = { ...(m as Record<string, unknown>) };
         delete r.hasAuthToken;
+        const old = typeof r.id === 'string' ? prev.get(r.id) : undefined;
         const t = r.authToken;
-        if ((typeof t !== 'string' || !t.trim() || looksMaskedKey(t)) && typeof r.id === 'string' && prev.has(r.id)) r.authToken = prev.get(r.id);
+        if ((typeof t !== 'string' || !t.trim() || looksMaskedKey(t)) && typeof old?.authToken === 'string') r.authToken = old.authToken;
+        // Données OAuth : uniquement écrites par le serveur, jamais acceptées depuis le navigateur.
+        if (!input.trustedMcpWrite) for (const k of ['refreshToken', 'oauthClient', 'expiresAt', 'authKind']) {
+          if (old && old[k] !== undefined) r[k] = old[k];
+          else delete r[k];
+        }
         return r;
       });
     }
@@ -626,7 +634,7 @@ export function maskAccountSettings(settings: Record<string, unknown>): Record<s
     // Jetons des serveurs MCP : jamais renvoyés au navigateur.
     out.mcpServers = (out.mcpServers as unknown[]).map((m) => {
       if (!m || typeof m !== 'object') return m;
-      const { authToken, ...rest } = m as Record<string, unknown>;
+      const { authToken, refreshToken: _r, oauthClient: _c, ...rest } = m as Record<string, unknown>;
       return { ...rest, hasAuthToken: typeof authToken === 'string' && authToken.trim().length > 0 };
     });
   }
