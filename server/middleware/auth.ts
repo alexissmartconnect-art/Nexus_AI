@@ -39,8 +39,12 @@ export const FIREBASE_PROJECT_ID =
 const ALLOWED_FIREBASE_PROJECT_IDS = new Set(
   [
     FIREBASE_PROJECT_ID,
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim(),
     'project-441137dc-d838-4c7b-88c',
-  ].filter(Boolean),
+    // Ancien projet : sessions ouvertes avant la bascule AI LAPTEK (signature toujours vérifiée).
+    'gen-lang-client-0700027566',
+    ...(process.env.FIREBASE_EXTRA_PROJECT_IDS || '').split(',').map((id) => id.trim()),
+  ].filter((id): id is string => Boolean(id)),
 );
 
 /**
@@ -263,12 +267,10 @@ export async function verifyFirebaseIdToken(rawToken: string, options: VerifyOpt
   const claims = decodeSegment<FirebaseClaims>(payloadB64);
   if (!claims || typeof claims !== 'object') return null;
 
-  const explicitProjectId = (
-    options.projectId ||
-    process.env.FIREBASE_PROJECT_ID?.trim() ||
-    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
-    ''
-  ).trim();
+  // Un projet explicite (tests, appel ciblé) reste strict. Les variables d'environnement, elles, ne font
+  // qu'AJOUTER un projet à la liste : un FIREBASE_PROJECT_ID resté sur l'ancien projet côté hébergeur
+  // rejetait tous les jetons du nouveau projet (régression « Authentification requise »).
+  const explicitProjectId = (options.projectId || '').trim();
   const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
   const skew = options.clockSkewSec ?? 30;
 
