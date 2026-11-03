@@ -462,7 +462,7 @@ export function syncStatusMessage(status: CloudSyncStatus): string | null {
   switch (status.kind) {
     case 'load_failed':
       if (status.reason === 'firestore_disabled') {
-        return "Synchronisation cloud indisponible : la base Firestore du projet n'est pas activée. Tes données restent sur cet appareil et sur le serveur, rien n'est écrasé.";
+        return "Synchronisation cloud indisponible : l'application n'est pas reliée à la bonne base Firestore (base introuvable ou désactivée dans la configuration Firebase). Tes données restent sur cet appareil et sur le serveur, rien n'est écrasé.";
       }
       if (status.reason === 'offline') {
         return "Synchronisation cloud suspendue : connexion à la base en ligne impossible pour l'instant. Tes données restent sur cet appareil, rien n'est écrasé.";

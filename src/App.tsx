@@ -92,6 +92,7 @@ import {
   ensureDefaultNote,
 } from './lib/workspaceSync';
 import { mergeConversationSources } from './lib/cloudLayout';
+import { conversationsScope, readAllLocalConversations, writeConversationsIfHydrated } from './lib/conversationStorage';
 import { addTextToNotes, type AddToNotesOutcome } from './lib/chatShortcuts';
 import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
@@ -253,6 +254,8 @@ export default function App() {
   const [isSubscriptionLoading, setIsSubscriptionLoading] = useState<boolean>(false);
   const isCloudDataLoadedRef = useRef<boolean>(false);
   const hydratedAccountKeyRef = useRef<string | null>(null);
+  // Clé locale de conversations déjà relue : aucune écriture avant (sinon l'écran de chargement écrase l'historique).
+  const conversationsHydratedKeyRef = useRef<string | null>(conversationsScope(null));
   // Synchro cloud notes/prompts : statut affiché, tombstones de suppression, jeton anti-course entre comptes
   const [cloudSync, setCloudSync] = useState<CloudSyncStatus>({ kind: 'loading' });
   // Bannière de synchro masquée par l'utilisateur (jusqu'au prochain changement de statut).
@@ -693,6 +696,16 @@ export default function App() {
           previousActiveUid = localStorage.getItem('cockpit_last_active_uid');
         } catch {}
         const profileIdAtLogin = currentProfile.id;
+        // Historique local lu AVANT toute écriture du compte, et affiché tout de suite (même si le cloud échoue).
+        conversationsHydratedKeyRef.current = null;
+        let localConvsAtLogin: Conversation[] = [];
+        try {
+          localConvsAtLogin = readAllLocalConversations(localStorage, user.uid, profileIdAtLogin, previousActiveUid);
+        } catch {}
+        if (localConvsAtLogin.length > 0) {
+          setConversations(localConvsAtLogin);
+          setActiveConvId(localConvsAtLogin[0].id);
+        }
         let localWorkspace = readLocalWorkspace(localStorage, user.uid, profileIdAtLogin);
         try {
           migrateLegacyNotesPrompts(localStorage, user.uid, profileIdAtLogin, previousActiveUid);
@@ -776,12 +789,7 @@ export default function App() {
           // Sessions / Conversations par utilisateur
           // Union sans perte : documents individuels + ancien document unique + copie de l'appareil
           // (qui garde les pièces jointes en base64, jamais envoyées au cloud).
-          let localConvs: Conversation[] = [];
-          try {
-            const localSaved = localStorage.getItem(`cockpit_usr_${user.uid}_${currentProfile.id}_conversations`);
-            const parsed = localSaved ? JSON.parse(localSaved) : [];
-            if (Array.isArray(parsed)) localConvs = parsed;
-          } catch {}
+          const localConvs: Conversation[] = localConvsAtLogin;
           const userConversations: Conversation[] = mergeConversationSources(
             [
               Array.isArray(cloudConvs) ? cloudConvs : [],
@@ -790,6 +798,7 @@ export default function App() {
             localConvs
           );
 
+          conversationsHydratedKeyRef.current = conversationsScope(user.uid);
           if (userConversations.length > 0) {
             setConversations(userConversations);
             setActiveConvId(userConversations[0].id);
@@ -887,6 +896,11 @@ export default function App() {
           console.error('Erreur chargement cloud Firestore:', err);
           if (runId === authRunRef.current) {
             isCloudDataLoadedRef.current = false;
+            // Le local reste affiché et redevient la référence de l'appareil.
+            if (localConvsAtLogin.length > 0) {
+              setConversations((prev) => mergeConversationSources([prev], localConvsAtLogin));
+            }
+            conversationsHydratedKeyRef.current = conversationsScope(user.uid);
             setCloudSync({ kind: 'load_failed', reason: classifyCloudLoadError(err) });
           }
         }
@@ -909,6 +923,7 @@ export default function App() {
           const restored = normalizeAndMergeApiKeys(INITIAL_API_KEYS, storedLocalKeys);
           setApiKeys(restored);
           localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
+          conversationsHydratedKeyRef.current = conversationsScope(null);
           setConversations([]);
           setActiveConvId('');
           setNotes([]);
@@ -1002,10 +1017,7 @@ export default function App() {
   useEffect(() => {
     const activeKey = currentUser?.uid || 'unauth';
     if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
-    localStorage.setItem(
-      getStorageKey('conversations'),
-      JSON.stringify(conversations)
-    );
+    writeConversationsIfHydrated(localStorage, getStorageKey('conversations'), conversationsHydratedKeyRef.current, conversations);
   }, [conversations, currentProfile.id, currentUser, getStorageKey]);
 
   useEffect(() => {
