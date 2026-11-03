@@ -773,8 +773,8 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:#ff5d5d}
 .footer-list a{text-decoration:none}.footer-list a:hover{color:var(--text)}
 .footer-bottom{display:flex;justify-content:space-between;margin-top:3rem;padding-top:1.5rem;border-top:1px solid var(--line);font-size:.85rem;color:var(--subtle)}
 .legal{padding-top:calc(72px + 4rem)}.legal h1{font-size:clamp(2.2rem,5vw,3.4rem)}.legal h2{font-size:1.35rem;margin-top:2.2rem}.legal p{color:var(--muted)}
-.reveal{opacity:0;transform:translateY(24px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
-.reveal.in{opacity:1;transform:none}
+.js .reveal{opacity:0;transform:translateY(24px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
+.js .reveal.in{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}.reveal{opacity:1;transform:none}}
 @media (max-width:960px){.hero-inner,.about,.contact{grid-template-columns:1fr}.steps{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.stat:nth-child(3){border-left:0;padding-left:0}.footer-grid{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.site-header .brand{font-size:.98rem}.menu-btn{display:grid}.hide-sm,.status{display:none}
@@ -858,6 +858,10 @@ const JS = `// Thème, menu mobile, en-tête, animations d'apparition et formula
   window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
 
   var items = document.querySelectorAll('.reveal');
+  // Contenu visible par défaut : il n'est masqué (classe js) que si ce script tourne, et tout réapparaît
+  // au bout de 2,5 s si l'observateur ne se déclenche pas (aperçu en iframe, onglet en arrière-plan…).
+  document.documentElement.classList.add('js');
+  setTimeout(function () { items.forEach(function (el) { el.classList.add('in'); }); }, 2500);
   var cssScroll = window.CSS && CSS.supports && CSS.supports('animation-timeline: view()');
   if (cssScroll) items.forEach(function (el) { el.classList.add('in'); });
   else if ('IntersectionObserver' in window) {
@@ -1164,8 +1168,8 @@ ${d.fonts === 'outfit-caveat' ? 'em{font-size:1.12em}' : ''}
 ${d.shape === 'brutal' ? '.card,.plan,.quote,.form,.hero-card,.hero-visual,.stats-card{box-shadow:6px 6px 0 var(--text)}.btn-primary{box-shadow:4px 4px 0 var(--text)}.card:hover{transform:translate(-3px,-3px);box-shadow:9px 9px 0 var(--accent)}' : ''}
 ${d.shape === 'sharp' ? '.section-head h2{text-transform:none;letter-spacing:-.035em}.kicker{border-left:3px solid var(--accent);padding-left:.6rem}' : ''}
 .motif{position:absolute;inset:0;z-index:-2;${MOTIFS[d.motif]};mask-image:radial-gradient(ellipse at 50% 30%,#000 25%,transparent 75%);opacity:.7;pointer-events:none}
-.reveal{${REVEALS[d.reveal]}}
-.reveal.in{transform:none}
+.js .reveal{${REVEALS[d.reveal]}}
+.js .reveal.in{transform:none}
 .card .card-icon{transition:transform .35s var(--ease)}.card:hover .card-icon{transform:rotate(-6deg) scale(1.08)}
 .btn-primary:hover{filter:brightness(1.08)}
 /* Hero centré */
