@@ -218,3 +218,25 @@ export async function getByokBalances(
   cache.set(uid, { at: now(), probeLimits, data: providers });
   return { providers, cached: false, generatedAt: checkedAt };
 }
+
+/** Gestionnaire HTTP de GET /api/credits/byok (dépendances injectées pour les tests). */
+export function createByokCreditsHandler(deps: {
+  resolveUid: (req: any) => Promise<string | null>;
+  getKeys: (uid: string) => Record<string, string>;
+  fetch: FetchLike;
+  safeError?: (err: unknown) => string;
+}) {
+  return async (req: any, res: any) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const uid = await deps.resolveUid(req);
+      if (!uid) return res.status(401).json({ ok: false, error: 'Connexion requise.' });
+      let keys: Record<string, string> = {};
+      try { keys = deps.getKeys(uid); } catch { keys = {}; }
+      const data = await getByokBalances(uid, keys, { fetch: deps.fetch, probeLimits: req.query?.probe === 'limits' });
+      return res.json({ ok: true, data });
+    } catch (err: unknown) {
+      return res.status(500).json({ ok: false, error: deps.safeError ? deps.safeError(err) : 'Erreur lecture des crédits.' });
+    }
+  };
+}

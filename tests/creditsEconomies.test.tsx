@@ -141,3 +141,17 @@ test('UI : crédit BYOK affiché / « non disponible via l’API » ; économies
     restore();
   }
 });
+
+test('route /api/credits/byok : 401 sans connexion, toujours no-store, aucune clé renvoyée', async () => {
+  const { createByokCreditsHandler } = await import('../server/credits/byokBalance');
+  clearByokBalanceCache();
+  const mk = () => { const r: any = { headers: {} as Record<string, string>, code: 200, body: undefined as any };
+    r.setHeader = (k: string, v: string) => { r.headers[k.toLowerCase()] = v; }; r.status = (c: number) => { r.code = c; return r; }; r.json = (b: unknown) => { r.body = b; return r; }; return r; };
+  const h = createByokCreditsHandler({ resolveUid: async () => null, getKeys: () => ({ openrouter: KEY }), fetch: mockFetch([]) });
+  const r1 = mk(); await h({ query: {} }, r1);
+  assert.equal(r1.code, 401); assert.equal(r1.headers['cache-control'], 'no-store');
+  const h2 = createByokCreditsHandler({ resolveUid: async () => 'u9', getKeys: () => ({ openrouter: KEY }), fetch: mockFetch([]) });
+  const r2 = mk(); await h2({ query: {} }, r2);
+  assert.equal(r2.code, 200); assert.equal(r2.headers['cache-control'], 'no-store'); assert.equal(r2.body.ok, true);
+  assert.ok(!JSON.stringify(r2.body).includes(KEY));
+});
