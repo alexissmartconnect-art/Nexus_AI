@@ -280,6 +280,8 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [isWebSearch, setIsWebSearch] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  // Étape RÉELLE de l'envoi : 0 = préparation/compactage, 1 = attente du modèle (pas de minuterie).
+  const [chatStage, setChatStage] = useState(0);
 
   // Live 3.8 Holographic Orb & Google Human Voice State
   const [orchestratorViewMode, setOrchestratorViewMode] = useState<'combined' | 'orb_stage' | 'chat_workspace'>('combined');
@@ -1847,6 +1849,7 @@ Règles :
       // cascade GRATUITE (cache par utilisateur + conversation). Échec ⇒ historique complet.
       let modelMessages: Message[] = updatedMessages;
       let modelSystemPrompt = targetSystemPrompt;
+      setChatStage(0);
       try {
         const compaction = await withCompactionTimeout(compactHistory({
           userId,
@@ -1865,6 +1868,7 @@ Règles :
         if (abortControllerRef.current?.signal.aborted) throw createUserAbortError();
         console.warn('[Compactage] ignoré :', compactErr);
       }
+      setChatStage(1);
 
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
@@ -4282,24 +4286,16 @@ ${transcript}`,
                 isActive={isGenerating}
                 variant="card"
                 label={
-                  isWebSearch
-                    ? `Recherche Web & Inférence en cours (${elapsedStreamSeconds}s)...`
-                    : `Inférence & Réflexion en direct (${elapsedStreamSeconds}s)...`
+                  chatStage === 0
+                    ? 'Préparation de la conversation (compactage de l’historique si besoin)…'
+                    : isWebSearch
+                      ? `Recherche web et réponse de ${activeModelSpec.label}…`
+                      : `Réponse de ${activeModelSpec.label} en cours…`
                 }
                 modelName={activeModelSpec.label}
-                steps={
-                  isWebSearch
-                    ? [
-                        'Interrogation des moteurs et exploration du web en temps réel',
-                        'Filtrage des sources, extraction de données et vérification',
-                        `Synthèse analytique et rédaction soignée avec ${activeModelSpec.label}`,
-                      ]
-                    : [
-                        'Analyse contextuelle du prompt et de l’historique',
-                        `Raisonnement approfondi avec ${activeModelSpec.label}`,
-                        'Génération et structuration des tokens en temps réel',
-                      ]
-                }
+                steps={['Préparation & compactage', isWebSearch ? 'Recherche web & réponse' : 'Réponse du modèle']}
+                currentStepIndex={chatStage}
+                onCancel={() => abortControllerRef.current?.abort()}
               />
             </div>
           )}

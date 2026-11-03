@@ -1,4 +1,7 @@
+import { RecreateVideoPanel } from './videoAnalyzer/RecreateVideoPanel';
 import React, { useState, useRef, useEffect } from 'react';
+import { ProgressBar } from './ProgressBar';
+import { formatBytes, isAbortError, postWithUploadProgress, toFraction } from '../lib/progress';
 import {
   Video,
   Sparkles,
@@ -73,6 +76,7 @@ const PERSISTENT_ANALYZER_ERROR_CODES = [
   'MISSING_TRANSCRIPTION_KEY',
   'GEMINI_KEY_REQUIRED_FOR_VIDEO',
   'INVALID_API_KEY',
+  'VIDEO_CONTENT_UNAVAILABLE',
 ];
 
 // Preset Viral Video Benchmarks
@@ -408,6 +412,12 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   const [hasAnalysis, setHasAnalysis] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisProgress, setAnalysisProgress] = useState<string>('');
+  // Progression réelle : lecture du fichier (FileReader), envoi (XHR upload), puis étapes serveur.
+  const [fileReadFraction, setFileReadFraction] = useState<number | null>(null);
+  const [analysisStageIndex, setAnalysisStageIndex] = useState<number>(0);
+  const [uploadFraction, setUploadFraction] = useState<number | null>(null);
+  const [uploadDetail, setUploadDetail] = useState<string>('');
+  const analysisAbortRef = useRef<AbortController | null>(null);
   const [analyzerError, setAnalyzerError] = useState<AnalyzerErrorState | null>(null);
   const [analysisNotice, setAnalysisNotice] = useState<{ provider?: string; model?: string; warning?: string } | null>(null);
   const [savedSummaryToNotes, setSavedSummaryToNotes] = useState<boolean>(false);
@@ -519,10 +529,15 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
     setVideoPreviewUrl(url);
 
     const reader = new FileReader();
+    setVideoBase64(null);
+    setFileReadFraction(0);
+    reader.onprogress = (ev) => setFileReadFraction(ev.lengthComputable ? toFraction(ev.loaded, ev.total) : null);
     reader.onload = () => {
       const b64 = reader.result as string;
       setVideoBase64(b64);
+      setFileReadFraction(null);
     };
+    reader.onerror = () => setFileReadFraction(null);
     reader.readAsDataURL(file);
   };
 
@@ -548,6 +563,11 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
     setIsAnalyzing(true);
     setAnalyzerError(null);
     setAnalysisNotice(null);
+    setAnalysisStageIndex(0);
+    setUploadFraction(null);
+    setUploadDetail('');
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
 
     const isTikTok = effectiveMode === 'url' && /tiktok\.com/i.test(videoUrlInput);
     const isYouTube = effectiveMode === 'url' && /(?:youtu\.be\/|youtube\.com)/i.test(videoUrlInput);
@@ -625,14 +645,26 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
         bodyPayload.userEmail = effectiveEmail;
       }
 
-      const res = await fetch('/api/video/analyze-viral', {
-        method: 'POST',
+      // Étape 1 « Envoi… » : progression mesurée octet par octet (XHR), puis analyse côté serveur.
+      setAnalysisStageIndex(1);
+      const res = await postWithUploadProgress('/api/video/analyze-viral', {
         headers: reqHeaders,
         body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+        onUploadProgress: ({ loaded, total }) => {
+          setUploadFraction(toFraction(loaded, total));
+          setUploadDetail(total ? `${formatBytes(loaded)} / ${formatBytes(total)}` : formatBytes(loaded));
+        },
+        onUploadDone: () => {
+          setUploadFraction(null);
+          setUploadDetail('');
+          setAnalysisStageIndex(2);
+        },
       });
+      setAnalysisStageIndex(3);
 
       if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
+        const errJson = res.json();
         const structuredError = new Error(errJson?.error || 'Erreur lors de l’analyse vidéo.') as Error & {
           code?: string;
           hint?: string;
@@ -644,7 +676,7 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
         throw structuredError;
       }
 
-      const data = await res.json();
+      const data = res.json() || {};
       if (data.data) {
         setAnalysis(data.data);
         setHasAnalysis(true);
@@ -659,6 +691,11 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
         }
       }
     } catch (err: any) {
+      if (isAbortError(err)) {
+        setAnalyzerError({ message: 'Analyse annulée.', persistent: false });
+        setTimeout(() => setAnalyzerError(null), 4000);
+        return;
+      }
       console.error('Erreur analyse vidéo:', err);
       const code = typeof err?.code === 'string' ? err.code : undefined;
       const persistent = code ? PERSISTENT_ANALYZER_ERROR_CODES.includes(code) : false;
@@ -675,10 +712,27 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
         setTimeout(() => setAnalyzerError(null), 8000);
       }
     } finally {
+      analysisAbortRef.current = null;
       setIsAnalyzing(false);
       setAnalysisProgress('');
+      setUploadFraction(null);
+      setUploadDetail('');
     }
   };
+
+  const analysisStages = ['Préparation…', inputMode === 'upload' ? 'Envoi de la vidéo…' : 'Envoi…', 'Analyse IA…', 'Rédaction du rapport…'];
+  const analysisProgressBar = (
+    <ProgressBar
+      id="videoAnalysisProgress"
+      active={isAnalyzing}
+      stages={analysisStages}
+      stageIndex={analysisStageIndex}
+      value={analysisStageIndex === 1 ? uploadFraction : null}
+      detail={analysisStageIndex === 1 ? uploadDetail : undefined}
+      label={analysisStageIndex === 2 ? analysisProgress || undefined : undefined}
+      onCancel={() => analysisAbortRef.current?.abort()}
+    />
+  );
 
   // Send message in interactive Video Chat
   const handleSendChatMessage = async () => {
@@ -1321,6 +1375,19 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                     </p>
                   )}
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {analyzerError.code === 'VIDEO_CONTENT_UNAVAILABLE' && (
+                      <button
+                        type="button"
+                        id="videoUploadFallbackBtn"
+                        onClick={() => {
+                          setInputMode('upload');
+                          setAnalyzerError(null);
+                        }}
+                        className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:opacity-90 transition-all"
+                      >
+                        <Upload className="h-3 w-3" /> Importer le fichier MP4
+                      </button>
+                    )}
                     {analyzerError.actionUrl && (
                       <a
                         href={analyzerError.actionUrl}
@@ -1332,7 +1399,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                         {analyzerError.actionUrl.includes('groq') ? 'Clé Groq gratuite' : 'Clé gratuite AI Studio'}
                       </a>
                     )}
-                    {onNavigateTab && (
+                    {onNavigateTab && analyzerError.code !== 'VIDEO_CONTENT_UNAVAILABLE' && (
                       <button
                         type="button"
                         onClick={() => onNavigateTab('api_vault')}
@@ -1355,10 +1422,21 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                 </div>
               )}
 
+              {fileReadFraction !== null && (
+                <ProgressBar
+                  id="videoFileReadProgress"
+                  active
+                  compact
+                  label="Lecture du fichier vidéo…"
+                  value={fileReadFraction}
+                  detail={videoFile ? formatBytes(videoFile.size) : undefined}
+                />
+              )}
+
               {/* Launch Analysis Button */}
               <button
                 onClick={() => handleRunAnalysis()}
-                disabled={isAnalyzing}
+                disabled={isAnalyzing || fileReadFraction !== null}
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-violet-600 to-amber-500 py-3 text-xs font-bold text-white shadow-lg shadow-rose-600/30 hover:opacity-90 disabled:opacity-50 transition-all"
               >
                 {isAnalyzing ? (
@@ -1373,6 +1451,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                   </>
                 )}
               </button>
+              {analysisProgressBar}
             </div>
 
             {/* Video Preview Player if uploaded */}
@@ -1430,8 +1509,9 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                 }}
                 className="w-full rounded-xl bg-gradient-to-r from-rose-600 via-violet-600 to-amber-500 py-3 text-sm font-bold text-white disabled:opacity-60"
               >
-                {isAnalyzing ? analysisProgress || 'Analyse en cours…' : 'Analyser'}
+                {isAnalyzing ? 'Analyse en cours…' : 'Analyser'}
               </button>
+              {analysisProgressBar}
               <p className="text-xs text-zinc-500">Tu peux aussi envoyer un fichier, coller un script ou dicter au micro dans le panneau de gauche.</p>
             </div>
           </div>
@@ -1920,6 +2000,7 @@ Réponds en français avec un ton expert, percutant et soigné.`;
             {/* TAB 4: Remake Blueprint (Script Prêt à Tourner) */}
             {activeResultTab === 'remake' && (
               <div className="space-y-5">
+                <RecreateVideoPanel analysis={analysis} onNavigateTab={onNavigateTab} />
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
                   <div>
                     <span className="text-xs font-bold uppercase tracking-wider text-cyan-300 block">

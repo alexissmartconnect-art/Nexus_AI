@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProgressBar } from './ProgressBar';
 import { Wallet, RefreshCw, ExternalLink, Gauge } from 'lucide-react';
 
 interface Metric { label: string; value: number; unit: string; of?: number }
@@ -66,6 +67,7 @@ export const ByokCreditsCard: React.FC<{ uid?: string | null; fetchImpl?: typeof
           </button>
         </div>
       </div>
+      <ProgressBar id="creditsProgress" active={loading} compact label="Lecture des crédits auprès des fournisseurs…" />
       {!uid && <p className="text-xs text-zinc-400">Connectez-vous pour voir le crédit de vos propres clés.</p>}
       {error && <p className="text-xs text-rose-300">{error}</p>}
       {uid && rows && rows.length === 0 && <p className="text-xs text-zinc-400">Aucune clé personnelle enregistrée dans le Coffre.</p>}

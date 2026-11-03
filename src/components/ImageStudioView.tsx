@@ -1,3 +1,4 @@
+import { ProgressBar } from './ProgressBar';
 import React, { useState, useEffect } from 'react';
 import {
   Image as ImageIcon,
@@ -1254,6 +1255,7 @@ Directives de composition :
                   </>
                 )}
               </button>
+              <ProgressBar id="imageGenProgress" active={isGenerating} label="Génération de l’image…" />
             </div>
 
             {/* Last Created Showcase Quick Card */}

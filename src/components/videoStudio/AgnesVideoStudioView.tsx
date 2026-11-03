@@ -1,3 +1,5 @@
+import { ProgressBar } from '../ProgressBar';
+import { takeVideoStudioPrefill } from '../../lib/videoRemake';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Film,
@@ -41,7 +43,9 @@ export interface AgnesVideoTask {
   /** Contenu servi par notre proxy (OpenRouter) : récupéré avec la clé de l'utilisateur, jamais persisté en blob. */
   proxyPath?: string;
   videoUrl?: string;
+  /** Pourcentage RENVOYÉ par le fournisseur ; absent = inconnu (pas de valeur inventée). */
   progress?: number;
+  phase?: 'queued' | 'processing';
   error?: string;
   createdAt: string;
 }
@@ -80,7 +84,8 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
 
   // Mode & Prompt
   const [mode, setMode] = useState<'text' | 'keyframe' | 'reference'>('text');
-  const [prompt, setPrompt] = useState('');
+  // Prompt « Recréer cette vidéo » envoyé par l'Analyseur (lu une fois puis effacé).
+  const [prompt, setPrompt] = useState(() => takeVideoStudioPrefill() || '');
   const [seconds, setSeconds] = useState<string>('5');
   const [size, setSize] = useState<'720P' | '1080P' | '1K' | '2K'>('720P');
   const [aspectRatio, setAspectRatio] = useState<string>('16:9');
@@ -170,7 +175,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
             };
             if (d.status === 'done') patch({ status: 'completed', proxyPath: d.videoUrl, progress: 100, ...(d.cost?.text ? { costText: d.cost.text } : {}) });
             else if (d.status === 'failed' || (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 429)) patch({ status: 'failed', error: d.error || 'Génération échouée. Le coût réservé est une estimation : vérifiez votre compte OpenRouter.' });
-            else patch({ progress: d.status === 'processing' ? 60 : 25 });
+            else patch({ progress: typeof d.progress === 'number' ? d.progress : undefined, phase: d.status === 'processing' ? 'processing' : 'queued' });
             continue;
           }
           const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}${task.modelId ? `&model=${encodeURIComponent(task.modelId.replace(/^agnes:/, ''))}` : ''}`, {
@@ -203,7 +208,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               setTasks((prev) =>
                 prev.map((t) =>
                   t.videoId === task.videoId
-                    ? { ...t, progress: data.progress || 50 }
+                    ? { ...t, progress: typeof data.progress === 'number' ? data.progress : undefined, phase: 'processing' }
                     : t
                 )
               );
@@ -253,7 +258,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
         if (!orRes.ok || !orData.taskId) throw new Error(orData.error || `Erreur de génération OpenRouter (${orRes.status}). Rien n’a été facturé.`);
         const orTask: AgnesVideoTask = {
           id: `vid_${Date.now()}`, videoId: orData.taskId, prompt: prompt.trim(), mode, size: size as any, aspectRatio, seconds,
-          status: 'processing', progress: 15, modelId: tariff.id, modelLabel: tariff.label, costText: orData.cost?.text,
+          status: 'processing', progress: undefined, phase: 'queued', modelId: tariff.id, modelLabel: tariff.label, costText: orData.cost?.text,
           createdAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         };
         setTasks((prev) => [orTask, ...prev]);
@@ -322,7 +327,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
         modelLabel: tariff.label,
         costText: data.cost?.text,
         videoUrl: data.videoUrl || undefined,
-        progress: data.videoUrl ? 100 : 15,
+        progress: data.videoUrl ? 100 : undefined,
         createdAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
       };
 
@@ -644,7 +649,7 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               {isGenerating ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>Envoi de la tâche vidéo...</span>
+                  <span>Envoi de la tâche vidéo…</span>
                 </>
               ) : (
                 <>
@@ -688,8 +693,14 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
                   className="w-full h-full object-contain"
                 />
               ) : activeVideo?.status === 'processing' ? (
-                <div className="p-6 text-center space-y-3">
-                  <RefreshCw className="h-8 w-8 text-cyan-400 animate-spin mx-auto" />
+                <div className="w-full max-w-md p-6 text-center space-y-3">
+                  <ProgressBar
+                    id="videoGenProgress"
+                    active
+                    stages={['Envoi…', 'En file d’attente…', 'Génération…', 'Récupération…']}
+                    stageIndex={activeVideo.phase === 'processing' ? 2 : 1}
+                    value={typeof activeVideo.progress === 'number' ? activeVideo.progress / 100 : null}
+                  />
                   <div>
                     <p className="text-sm font-bold text-white">Génération vidéo asynchrone...</p>
                     <p className="text-xs text-zinc-400 mt-1">ID Tâche : {activeVideo.videoId}</p>

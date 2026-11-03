@@ -1,3 +1,4 @@
+import { ProgressBar } from './ProgressBar';
 import { useCallback, useEffect, useState } from 'react';
 // Liste statique (aucun secret) embarquée : les cartes « en un clic » s'affichent même si /api/mcp/servers échoue.
 import { MCP_PRESETS } from '../../server/mcp/presets';
@@ -89,6 +90,12 @@ export default function McpConnectorsPanel() {
         <p className="text-sm text-zinc-400">Branchez vos services pour que l’assistant puisse y lire des informations — et, avec votre accord à chaque fois, y agir.</p>
       </div>
 
+      <ProgressBar
+        id="mcpBusyProgress"
+        active={!!busy}
+        compact
+        label={busy && /:t$/.test(busy) ? 'Mise à jour des outils…' : 'Connexion et test du connecteur…'}
+      />
       {notice && <div role="status" className={`rounded-lg border p-3 text-sm ${notice.ok ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-red-500/40 bg-red-500/10'}`}>{notice.text}</div>}
 
       {servers.length > 0 && (
