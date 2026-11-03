@@ -13,7 +13,7 @@ import { sharedHfCatalog } from './huggingfaceCatalog';
 export type Tier = 'free' | 'paid';
 
 /** Modèles Mistral de la cascade gratuite (plan « Experiment »), par ordre de préférence. */
-export const MISTRAL_FREE_MODELS = ['open-mistral-nemo', 'ministral-8b-latest'] as const;
+export const MISTRAL_FREE_MODELS = ['ministral-14b-latest', 'ministral-8b-latest'] as const;
 export function isMistralFreeModel(model: string): boolean {
   const m = String(model || '').toLowerCase().replace(/^mistral\//, '');
   return MISTRAL_FREE_MODELS.some((f) => m === f || m.startsWith(`${f.replace(/-latest$/, '')}-`));

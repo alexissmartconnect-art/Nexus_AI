@@ -92,8 +92,8 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
-  // Palier gratuit Mistral (plan « Experiment ») : open-mistral-nemo d'abord (le plus fiable sur un projet long,
-  // testé le 03/11/2026), puis ministral-8b-latest. Débit bas : un 429 met CE modèle en pause et la cascade passe au suivant.
+  // Palier gratuit Mistral (plan « Experiment ») : ministral-14b-latest d'abord (open-mistral-nemo est désormais redirigé vers ministral-8b,
+  // constaté le 03/11/2026), puis ministral-8b-latest. Débit bas : un 429 met CE modèle en pause et la cascade passe au suivant.
   const mistralFree = (env.AI_MODEL_MISTRAL_FREE || MISTRAL_FREE_MODELS.join(','))
     .split(',').map((m) => m.trim()).filter(Boolean);
   const mistralFreeCandidates = mistralFree.map((model) => ({ provider: 'mistral' as ProviderId, model }));
