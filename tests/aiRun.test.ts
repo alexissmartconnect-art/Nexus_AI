@@ -325,6 +325,6 @@ describe('gratuit reste gratuit, inconnu reste inconnu', () => {
     const free = candidatesFor('FREE', {} as NodeJS.ProcessEnv);
     assert.ok(free.length > 0);
     assert.ok(free.every((c) => ['groq', 'gemini', 'mistral', 'cloudflare', 'openrouter'].includes(c.provider)));
-    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv)[4].model, 'openrouter/free', 'le dernier secours FREE reste le modèle gratuit OpenRouter');
+    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv).at(-1)?.model, 'openrouter/free', 'le dernier secours FREE reste le modèle gratuit OpenRouter');
   });
 });
