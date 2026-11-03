@@ -49,7 +49,7 @@ test('Cloud : « API Firestore désactivée » est reconnue et expliquée (pas u
   const h = hydrateWorkspace(local, { ok: false, reason: 'firestore_disabled' });
   assert.equal(h.canPushToCloud, false, 'jamais d’écriture après un échec de chargement');
   assert.deepEqual(h.status, { kind: 'load_failed', reason: 'firestore_disabled' });
-  assert.match(syncStatusMessage(h.status)!, /Firestore du projet n'est pas activée/);
+  assert.match(syncStatusMessage(h.status)!, /pas reliée à la bonne base Firestore/);
   assert.match(syncStatusMessage({ kind: 'load_failed' })!, /impossible de charger/);
 });
 
