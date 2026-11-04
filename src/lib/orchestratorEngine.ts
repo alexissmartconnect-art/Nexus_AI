@@ -1,4 +1,5 @@
 import { ApiKeyRecord, Attachment, Message, WebSource, AIProviderId, RequestTelemetry } from '../types';
+import { withPaidPromptDeferred, deferredPaidRefusalCount } from './costGuardClient';
 import { imageRequestExtras } from './studioFree';
 import {
   MASTER_MODELS_CATALOG,
@@ -2063,15 +2064,27 @@ export async function executeOrchestratedChat(
   const errors: string[] = [];
   let attemptIdx = 0;
 
-  for (const candidate of executionCandidates) {
+  // Gratuit d'abord, vraiment : un 402 « payant à confirmer » renvoyé pour un candidat n'ouvre pas l'alerte tant que
+  // d'autres candidats (gratuits, clés personnelles) restent à essayer. Ces candidats sont rejoués en fin de cascade,
+  // cette fois avec l'alerte de coût, seulement si rien de gratuit n'a répondu.
+  const queue: Array<{ candidate: Candidate; confirmPaid: boolean }> = executionCandidates.map((candidate) => ({ candidate, confirmPaid: false }));
+  const paidDeferred: Candidate[] = [];
+  for (let qi = 0; qi < queue.length || (paidDeferred.length > 0 && !externalSignal?.aborted); qi++) {
+    if (qi >= queue.length) {
+      for (const c of paidDeferred.splice(0)) queue.push({ candidate: c, confirmPaid: true });
+    }
+    const { candidate, confirmPaid } = queue[qi];
     if (externalSignal?.aborted) {
       throw createUserAbortError();
     }
     // Budget temps global : au-delà, on arrête d'empiler les tentatives lentes.
     const elapsedBeforeAttempt = Date.now() - t0;
-    if (attemptIdx > 0 && elapsedBeforeAttempt >= CHAT_GLOBAL_DEADLINE_MS) {
+    if (!confirmPaid && attemptIdx > 0 && elapsedBeforeAttempt >= CHAT_GLOBAL_DEADLINE_MS) {
       errors.push(`[budget] Budget temps global du chat atteint (${Math.round(CHAT_GLOBAL_DEADLINE_MS / 1000)} s) après ${attemptIdx} tentative(s).`);
-      break;
+      if (paidDeferred.length === 0) break;
+      queue.length = qi; // saute les candidats restants : seul le dernier recours payant (avec alerte) reste
+      qi -= 1;
+      continue;
     }
     const remainingBudgetMs = Math.max(1_000, CHAT_GLOBAL_DEADLINE_MS - elapsedBeforeAttempt);
     const attempt = createAttemptSignal(
@@ -2079,10 +2092,12 @@ export async function executeOrchestratedChat(
       Math.min(CHAT_ATTEMPT_TIMEOUT_MS, remainingBudgetMs),
       `Délai dépassé pour ${candidate.provider}/${candidate.model} — bascule automatique vers le fournisseur suivant.`
     );
-    signal = attempt.signal;
+    // Dernier recours payant : pas de délai court (l'utilisateur lit l'alerte de coût pendant l'appel).
+    signal = confirmPaid ? externalSignal : attempt.signal;
+    const refusalsBefore = deferredPaidRefusalCount();
 
     try {
-      const result = await candidate.executor();
+      const result = confirmPaid ? await candidate.executor() : await withPaidPromptDeferred(() => candidate.executor());
       attempt.cleanup();
       signal = externalSignal;
       const latency = Date.now() - t0;
@@ -2189,7 +2204,9 @@ export async function executeOrchestratedChat(
       // Circuit breaker: Enregistrer l'échec pour ce fournisseur
       markProviderHealth(String(candidate.provider), false, Date.now() - t0, msg);
 
-      errors.push(`[${candidate.provider}/${candidate.model}]: ${msg}`);
+      const paidOnly = !confirmPaid && deferredPaidRefusalCount() > refusalsBefore;
+      if (paidOnly) paidDeferred.push(candidate);
+      errors.push(`[${candidate.provider}/${candidate.model}]: ${paidOnly ? 'palier gratuit indisponible ici, option payante mise de côté (alerte seulement si rien de gratuit ne répond).' : msg}`);
       attemptIdx++;
       console.warn(`[Orchestrator Failover] Tentative ${attemptIdx} échouée sur ${candidate.provider}: ${msg}. Bascule vers le fournisseur suivant...`);
     }
