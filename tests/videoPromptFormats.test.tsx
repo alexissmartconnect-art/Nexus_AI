@@ -100,6 +100,38 @@ describe('calibreur : gabarits par modèle', () => {
     assert.equal(buildModelPrompt('agnes-video-2.5', { ...base, hasImage: true }).params.mode, 'keyframe');
     assert.match(buildModelPrompt('krea-video', base).prompt, /camera performs a smooth push in/);
   });
+  it('Pika : 5 s en texte seul, 5/10 s avec image (durées conditionnelles vérifiées)', () => {
+    const t2v = buildModelPrompt('pika-2.5', { ...base, durationSec: 10 });
+    assert.equal(t2v.params.duration, 5);
+    assert.ok(t2v.warnings.some((w) => /Durée 10 s/.test(w)));
+    const i2v = buildModelPrompt('pika-2.5', { ...base, durationSec: 10, hasImage: true });
+    assert.equal(i2v.params.duration, 10);
+    assert.ok(!i2v.warnings.some((w) => /Durée 10 s/.test(w)));
+  });
+  it('Agnes : seed supporté, paramètre seconds (chaîne), 6 formats, mode reference documenté', () => {
+    const r = buildModelPrompt('agnes-video-2.5', { ...base, seed: 1101, aspect: '21:9' });
+    assert.equal(r.params.seed, 1101);
+    assert.equal(r.params.seconds, '5');
+    assert.equal(r.params.duration, undefined);
+    assert.equal(r.params.aspect_ratio, '21:9');
+    const f = getVideoPromptFormat('agnes-video-2.5');
+    assert.deepEqual(f.aspects, ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
+    assert.ok(f.why.includes('<Picture N>'));
+  });
+  it('Krea : hub, durées 5–12 s, pas d’avertissement « muet » (audio selon le modèle sous-jacent)', () => {
+    const f = getVideoPromptFormat('krea-video');
+    assert.equal(f.audio, true);
+    const r = buildModelPrompt('krea-video', { ...base, durationSec: 12, dialogue: 'Hello' });
+    assert.equal(r.params.duration, 12);
+    assert.ok(!r.warnings.some((w) => /muette/.test(w)));
+    assert.ok(buildModelPrompt('krea-video', { ...base, durationSec: 4 }).warnings.some((w) => /Durée 4 s/.test(w)));
+  });
+  it('Runway : image→vidéo caméra en tête (guide Gen-4.5), texte seul sujet en tête (guide Gen-4)', () => {
+    const i2v = buildModelPrompt('runway-gen-4.5', { ...base, hasImage: true });
+    assert.match(i2v.prompt, /^Smooth push in/);
+    const t2v = buildModelPrompt('runway-gen-4.5', base);
+    assert.match(t2v.prompt, /The camera moves in a smooth push in/);
+  });
   it('format non supporté : avertit et retient le premier', () => {
     const r = buildModelPrompt('minimax-h3', { ...base, aspect: '3:2' });
     assert.equal(r.params.aspect_ratio, '21:9');

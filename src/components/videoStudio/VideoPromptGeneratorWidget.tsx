@@ -7,7 +7,7 @@ import { VIDEO_MODEL_LIMITS } from '../../lib/videoModelLimits';
 import { readReferenceImage } from '../../lib/readReferenceImage';
 import {
   CAMERA_MOVES, CameraMove, DEFAULT_FORMAT_ID, MotionStrength, VIDEO_PROMPT_FORMATS,
-  allowedDurations, buildModelPrompt, formatForCopy, getVideoPromptFormat,
+  allowedDurationsFor, buildModelPrompt, formatForCopy, getVideoPromptFormat,
 } from '../../lib/videoPromptFormats';
 
 interface VideoPromptGeneratorWidgetProps {
@@ -41,7 +41,6 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [idea, setIdea] = useState('');
   const [modelId, setModelId] = useState<string>(() => loadChoice(userKey));
   const fmt = getVideoPromptFormat(modelId);
-  const durations = allowedDurations(fmt);
   const [aspect, setAspect] = useState('16:9');
   const [duration, setDuration] = useState<number>(5);
   const [camera, setCamera] = useState<CameraMove>('none');
@@ -52,6 +51,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [dialogueLang, setDialogueLang] = useState('French');
   const [seed, setSeed] = useState('');
   const [image, setImage] = useState<string | null>(null);
+  const durations = allowedDurationsFor(fmt, !!image);
   const [ai, setAi] = useState<CinematicResult | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

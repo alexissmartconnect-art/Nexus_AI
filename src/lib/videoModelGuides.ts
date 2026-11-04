@@ -139,11 +139,11 @@ const RUNWAY: Omit<VideoModelGuide, 'id'> = {
   negative: 'none',
   negativeTip: 'Négations non supportées (effet inverse possible) : « Locked camera » plutôt que « no camera movement ».',
   dialogue: 'Modèle muet : aucun dialogue.',
-  imageToVideo: 'L’image est la première image : ne pas la redécrire, décrire uniquement le mouvement ; désigner les sujets par « the subject », « the woman on the left ».',
+  imageToVideo: 'L’image est la première image : ne pas la redécrire, décrire uniquement le mouvement. Le guide Gen-4.5 place la caméra en tête (« The camera [motion] as the subject [action] ») ; désigner les sujets par « the subject », « the woman on the left ».',
   multiShot: 'Un plan par génération ; pas de multi-scènes dans un prompt.',
   positiveOnly: true,
-  source: 'https://help.runwayml.com/hc/en-us/articles/39789879462419-Gen-4-Video-Prompting-Guide',
-  checkedAt: CHECKED,
+  source: 'https://help.runwayml.com/hc/en-us/articles/39789879462419-Gen-4-Video-Prompting-Guide ; https://help.runwayml.com/hc/en-us/articles/48324313115155-Image-to-Video-Prompting-Guide',
+  checkedAt: '2026-11-04',
 };
 
 const WAN22: Omit<VideoModelGuide, 'id'> = {
