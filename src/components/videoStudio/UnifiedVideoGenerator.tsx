@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import type { ApiKeyRecord, PromptItem } from '../../types';
 import { visibleVideoTabs, type VideoToolTab } from '../../lib/featureFlags';
 import { VideoPromptGeneratorWidget } from './VideoPromptGeneratorWidget';
+import { BuzzSketchPanel } from './BuzzSketchPanel';
 import { H3StoryPrefillPanel } from './H3StoryPrefillPanel';
 import { LtxTikTokPromptWidget } from './LtxTikTokPromptWidget';
 
 export const VIDEO_TAB_LABELS: Record<VideoToolTab, { label: string; help: string }> = {
-  simple: { label: 'Simple : idée → prompt', help: 'Une idée, un modèle (LTX-2, H3, Kling, Krea) : le prompt prêt à copier.' },
+  simple: { label: 'Simple : idée → prompt', help: 'Une idée, un modèle (LTX-2.5, H3, Kling, Krea) : le prompt prêt à copier au format officiel.' },
+  sketch: { label: '🎰 Roue à buzz · Sketch 9:16', help: 'Casting verrouillé, situation tirée au sort, scénario en plans de 5 s et un prompt natif par plan (LTX-2.5 / MiniMax H3).' },
   h3: { label: 'Histoire → cases Hailuo H3', help: 'Une histoire remplit automatiquement toutes les cases de l’éditeur H3.' },
   ltx: { label: 'LTX TikTok 15 s (WanGP)', help: 'Image → histoire → prompts pour WanGP.' },
 };
@@ -27,6 +29,7 @@ export function UnifiedVideoGenerator(props: { apiKeys?: ApiKeyRecord[]; userKey
       </div>
       <p className="text-xs text-zinc-400">{VIDEO_TAB_LABELS[tab].help}</p>
       {tab === 'simple' && <VideoPromptGeneratorWidget apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
+      {tab === 'sketch' && <BuzzSketchPanel apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
       {tab === 'h3' && <div className="rounded-2xl border border-violet-500/30 bg-[#0f111d] p-4"><H3StoryPrefillPanel apiKeys={props.apiKeys} /></div>}
       {tab === 'ltx' && <LtxTikTokPromptWidget apiKeys={props.apiKeys ?? []} />}
     </div>

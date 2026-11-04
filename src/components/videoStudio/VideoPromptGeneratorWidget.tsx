@@ -7,7 +7,7 @@ import { VIDEO_MODEL_LIMITS } from '../../lib/videoModelLimits';
 import { readReferenceImage } from '../../lib/readReferenceImage';
 import {
   CAMERA_MOVES, CameraMove, DEFAULT_FORMAT_ID, MotionStrength, VIDEO_PROMPT_FORMATS,
-  allowedDurations, buildModelPrompt, formatForCopy, getVideoPromptFormat,
+  allowedDurationsFor, buildModelPrompt, formatForCopy, getVideoPromptFormat,
 } from '../../lib/videoPromptFormats';
 
 interface VideoPromptGeneratorWidgetProps {
@@ -41,7 +41,6 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [idea, setIdea] = useState('');
   const [modelId, setModelId] = useState<string>(() => loadChoice(userKey));
   const fmt = getVideoPromptFormat(modelId);
-  const durations = allowedDurations(fmt);
   const [aspect, setAspect] = useState('16:9');
   const [duration, setDuration] = useState<number>(5);
   const [camera, setCamera] = useState<CameraMove>('none');
@@ -49,8 +48,10 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const [style, setStyle] = useState('');
   const [negative, setNegative] = useState('');
   const [dialogue, setDialogue] = useState('');
+  const [dialogueLang, setDialogueLang] = useState('French');
   const [seed, setSeed] = useState('');
   const [image, setImage] = useState<string | null>(null);
+  const durations = allowedDurationsFor(fmt, !!image);
   const [ai, setAi] = useState<CinematicResult | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,9 +62,9 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
   const pickModel = (id: string) => { setModelId(id); saveChoice(userKey, id); setAi(null); };
 
   const result = useMemo(() => buildModelPrompt(fmt.id, {
-    idea, aspect, durationSec: duration, camera, motion, style, negative, dialogue,
+    idea, aspect, durationSec: duration, camera, motion, style, negative, dialogue, dialogueLang,
     seed: seed.trim() === '' ? null : Number(seed), hasImage: !!image,
-  }), [fmt.id, idea, aspect, duration, camera, motion, style, negative, dialogue, seed, image]);
+  }), [fmt.id, idea, aspect, duration, camera, motion, style, negative, dialogue, dialogueLang, seed, image]);
 
   const output = ai ? { ...result, prompt: ai.text } : result;
   const text = idea.trim() ? formatForCopy(output) : '';
@@ -84,6 +85,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
         llm: makeClientLlm(apiKeys),
         models: modelChain(defaultModel),
         dialogue,
+        language: dialogueLang,
         image,
         mode: 'shot',
         target,
@@ -185,8 +187,13 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
           <label className="space-y-1 sm:col-span-2 lg:col-span-3"><span>Prompt négatif {fmt.maxNegativeChars ? `(≤ ${fmt.maxNegativeChars} caractères)` : '(non pris en charge par ce modèle)'}</span>
             <input data-testid="adv-negative" value={negative} onChange={(e) => setNegative(e.target.value)} placeholder="blur, watermark, distorted hands" className={field} />
           </label>
-          <label className="space-y-1 sm:col-span-2 lg:col-span-3"><span>Réplique exacte {fmt.audio ? '' : '(modèle muet)'}</span>
+          <label className="space-y-1 sm:col-span-2"><span>Réplique exacte {fmt.audio ? '' : '(modèle muet)'}</span>
             <input data-testid="adv-dialogue" value={dialogue} onChange={(e) => setDialogue(e.target.value)} placeholder="« La mer reviendra »" className={field} />
+          </label>
+          <label className="space-y-1"><span>Langue de la réplique {fmt.id === 'minimax-h3' ? '(balise <d>[Langue])' : ''}</span>
+            <select data-testid="adv-dialogue-lang" value={dialogueLang} onChange={(e) => setDialogueLang(e.target.value)} className={field}>
+              {['French', 'English', 'Spanish', 'Italian', 'German', 'Portuguese', 'Chinese', 'Japanese', 'Korean', 'Russian', 'Arabic'].map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
           </label>
         </div>
       </details>

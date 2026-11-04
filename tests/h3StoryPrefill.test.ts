@@ -61,5 +61,5 @@ test('aucune réplique dans l’histoire → pas de balise <d>, pas de « spoken
   const s = composeH3Sections({ ...spec, shots: [{ action: 'Kwark stares at the pan' , dialogue: [{ speaker: 'Kwark', line: 'Bonjour à tous' }] }] }, story).sections;
   assert.ok(!s.detailed_description.includes('<d>'));
   assert.ok(!/spoken line/.test(s.overall_soundscape));
-  assert.deepEqual(visibleVideoTabs(), ['simple', 'h3']);
+  assert.deepEqual(visibleVideoTabs(), ['simple', 'sketch', 'h3']);
 });
