@@ -252,9 +252,20 @@ export async function executeMultiAgentWebWorkflow(opts: {
   onStepUpdate?.(currentSteps, '👑 Le MOA analyse votre demande et prépare le plan de production...');
 
   // Format existing files
-  const filesFormatted = currentFiles
-    .map((f) => `=== FILE: ${f.path} ===\n${f.content}\n=== END FILE: ${f.path} ===`)
-    .join('\n\n');
+  const promptFiles = selectFilesForEdit(currentFiles, userInstruction, targetSelection?.source?.file);
+  const omitted = currentFiles.filter((f) => !promptFiles.includes(f));
+  const bigMode = currentFiles.reduce((n, f) => n + f.content.length, 0) > EDIT_PROMPT_BUDGET;
+  const perFile = Math.floor(EDIT_PROMPT_BUDGET / Math.max(1, promptFiles.length));
+  const filesFormatted = promptFiles
+    .map((f) =>
+      bigMode && f.content.length > perFile
+        ? `=== EXTRAIT: ${f.path} (${f.content.length} car., début seulement) ===\n${f.content.slice(0, perFile)}\n=== FIN EXTRAIT ===`
+        : `=== FILE: ${f.path} ===\n${f.content}\n=== END FILE: ${f.path} ===`,
+    )
+    .join('\n\n') +
+    (omitted.length
+      ? `\n\nAUTRES FICHIERS DU PROJET (non montrés, inchangés ; ne les renvoie pas sauf si indispensable) :\n${omitted.map((f) => `- ${f.path} (${f.content.length} car.)`).join('\n')}`
+      : '');
 
   const systemInstruction = `Tu es l'Orchestrateur Suprême MOA (Maître d'Ouvrage) et Directeur Technique d'un Studio Web d'élite (qualité Claude Sonnet 5.5 / Gemini 3.8 / Google AI Studio).
 Tu diriges une équipe d'agents experts hautement spécialisés :
@@ -303,9 +314,21 @@ L'utilisateur a cliqué PRÉCISÉMENT sur cet élément pour demander cette modi
 Modifie spécifiquement cet élément (styles, espacements, structure, contenu ou comportement responsive) dans le fichier source correspondant sans dégrader ou réécrire inutilement le reste de la page ! Conserve l'intégralité du code non concerné.`
     : '';
 
+  const bigModeRules = bigMode
+    ? `\n\nMODE GROS SITE (IMPORTANT) : le projet est trop gros pour être renvoyé en entier. Ne renvoie PAS les fichiers en entier. Renvoie uniquement des blocs de modification, avec un texte SEARCH copié EXACTEMENT depuis les extraits ci-dessus :
+=== EDIT: chemin/fichier ===
+<<<<<<< SEARCH
+(texte exact existant)
+=======
+(nouveau texte)
+>>>>>>> REPLACE
+=== END EDIT ===
+Pour du style, tu peux aussi ajouter des règles à la fin d'un CSS avec un SEARCH vide. Tu peux créer un petit fichier neuf avec === FILE: ... ===.`
+    : '';
+
   const userPrompt = `PROJET WEB ACTUEL :
 ${filesFormatted}
-${targetContext}
+${targetContext}${bigModeRules}
 
 ---
 DEMANDE UTILISATEUR HAUTE QUALITÉ :
@@ -342,6 +365,12 @@ Orchestre la production, intègre les modules haut de gamme demandés et génèr
   };
 
   let { filesMap: updatedFilesMap, modPaths: modifiedPaths } = parseFilesFromResponse(responseText);
+  {
+    const edited = applyEditBlocks(currentFiles, responseText);
+    for (const [p, c] of edited) {
+      if (!updatedFilesMap.has(p)) { updatedFilesMap.set(p, c); if (!modifiedPaths.includes(p)) modifiedPaths.push(p); }
+    }
+  }
 
   if (updatedFilesMap.size === 0) {
     // Charte Zero-Mock : jamais de "projet validé" sans modification réelle.
@@ -507,4 +536,63 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
     steps: currentSteps,
     moaPlan,
   };
+}
+
+/** Budget de caractères envoyé au modèle : les modèles gratuits refusent les gros contextes. */
+export const EDIT_PROMPT_BUDGET = 14000;
+
+/** Choisit les fichiers à montrer pour une modification : tout si petit, sinon les fichiers pertinents. */
+export function selectFilesForEdit(files: WebProjectFile[], instruction: string, targetFile?: string): WebProjectFile[] {
+  const total = files.reduce((n, f) => n + f.content.length, 0);
+  if (total <= EDIT_PROMPT_BUDGET) return files;
+  const q = instruction.toLowerCase();
+  const words = q.split(/[^a-z0-9à-ÿ]+/).filter((w) => w.length > 3);
+  const score = (f: WebProjectFile): number => {
+    const p = f.path.toLowerCase();
+    const name = p.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+    let s = 0;
+    if (targetFile && p === targetFile.toLowerCase().replace(/^\.?\//, '')) s += 100;
+    if (q.includes(name) && name.length > 2) s += 50;
+    if (p === 'index.html') s += 30;
+    if (/\.css$/.test(p) && /(fond|couleur|color|rose|rouge|bleu|vert|style|police|font|taille|th[eè]me|sombre|clair|marge|background)/.test(q)) s += 25;
+    if (/\.(m?js|ts)$/.test(p) && /(bouton|clic|click|script|anim|formulaire|form|menu|panier)/.test(q)) s += 10;
+    if (/\.css$/.test(p)) s += 5;
+    const c = f.content.toLowerCase();
+    for (const w of words) if (c.includes(w)) s += 2;
+    return s;
+  };
+  const ranked = [...files].sort((a, b) => score(b) - score(a));
+  const picked: WebProjectFile[] = [];
+  let used = 0;
+  for (const f of ranked) {
+    if (picked.length && used + f.content.length > EDIT_PROMPT_BUDGET) continue;
+    picked.push(f);
+    used += f.content.length;
+  }
+  return picked;
+}
+
+/** Applique les blocs « === EDIT: chemin === <<<<<<< SEARCH … ======= … >>>>>>> REPLACE » (SEARCH vide = ajout en fin). */
+export function applyEditBlocks(files: WebProjectFile[], text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const re = /===\s*EDIT:\s*([^\n=]+?)\s*===([\s\S]*?)(?:===\s*END EDIT[^\n]*===|(?====\s*EDIT:)|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const path = m[1].trim().replace(/^\.?\//, '');
+    const orig = files.find((f) => f.path === path);
+    if (!orig) continue;
+    let content = out.get(path) ?? orig.content;
+    const blocks = /<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE/g;
+    let b: RegExpExecArray | null;
+    let changed = false;
+    while ((b = blocks.exec(m[2]))) {
+      const [search, repl] = [b[1], b[2]];
+      if (!search.trim()) { content = content.replace(/\s*$/, '\n') + repl + '\n'; changed = true; continue; }
+      if (content.includes(search)) { content = content.replace(search, repl); changed = true; continue; }
+      const loose = search.trim();
+      if (loose && content.includes(loose)) { content = content.replace(loose, repl.trim()); changed = true; }
+    }
+    if (changed) out.set(path, content);
+  }
+  return out;
 }
