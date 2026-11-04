@@ -208,14 +208,16 @@ export function dedupePrompts<T extends PromptItem>(list: T[]): T[] {
 
 /** Ids des cartes retirées : anciennes cartes vidéo (fusionnées dans « p_video_unified ») et « p2 » Tests Unitaires (fusionnée dans « p1 »). */
 const LEGACY_VIDEO_IDS = new Set(['p2', 'p_video_cinematic_single_shot', 'p8_ltx2_cinematic', 'p9_minimax_h3', 'p_krea2_realtime', 'p_kling_cinematic', 'p_wangp_master_consolidated', 'p_ltx2_multimodal_audio', 'p_ltx_tiktok_15s']);
+/** Anciennes cartes musique (fusionnées dans « p_music_unified ») : pack complet, formule de style, voix récurrente. */
+const LEGACY_MUSIC_IDS = new Set(['p_suno_master', 'p_suno_style', 'p_suno_persona_v6']);
 const isVideoCat = (c?: string) => c === 'video' || c === 'wangp';
 
 /**
- * Migration des prompts persistés : les copies des anciennes cartes vidéo disparaissent (la carte unique les remplace),
- * et les prompts vidéo perso au même titre ne sont gardés qu'une fois (le plus récent).
+ * Migration des prompts persistés : les copies des anciennes cartes vidéo ET musique disparaissent
+ * (les cartes uniques les remplacent), et les prompts vidéo perso au même titre ne sont gardés qu'une fois (le plus récent).
  */
 export function migrateVideoPrompts<T extends PromptWithTime>(custom: T[]): T[] {
-  const kept = custom.filter((p) => !LEGACY_VIDEO_IDS.has(p.id));
+  const kept = custom.filter((p) => !LEGACY_VIDEO_IDS.has(p.id) && !LEGACY_MUSIC_IDS.has(p.id));
   const newest = new Map<string, T>();
   for (const p of kept) {
     if (!isVideoCat(p.cat)) continue;

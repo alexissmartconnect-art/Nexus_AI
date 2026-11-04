@@ -953,14 +953,14 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="mt-6 w-full max-w-lg p-5 rounded-3xl border border-white/10 bg-black/40 backdrop-blur-2xl text-left shadow-2xl overflow-hidden relative group"
+              className="mt-6 w-full max-w-2xl p-5 rounded-3xl border border-white/15 bg-black/60 backdrop-blur-2xl text-left shadow-2xl overflow-hidden relative group select-text"
             >
-              <div className="max-h-48 overflow-y-auto pr-2 custom-scrollbar text-sm text-zinc-300 leading-relaxed font-light">
+              <div className="max-h-[55vh] overflow-y-auto pr-2 custom-scrollbar text-[15px] text-zinc-100 leading-relaxed">
                 <MarkdownRenderer content={lastResponse} />
               </div>
 
-              {/* Discreet Action bar on hover */}
-              <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between gap-3 opacity-40 group-hover:opacity-100 transition-opacity">
+              {/* Barre d'actions toujours lisible (plus de opacity-40 qui la cachait) */}
+              <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-3 opacity-90 group-hover:opacity-100 transition-opacity">
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleCopyResponse}

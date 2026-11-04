@@ -15,7 +15,7 @@ import { VIDEO_MODEL_LIMITS } from '../lib/videoModelLimits';
 import { getVideoModelGuide } from '../lib/videoModelGuides';
 
 /**
- * Les cartes de la Bibliothèque de prompts « Vidéo IA » (1, tous modèles) et « Musique IA » (3).
+ * Les cartes de la Bibliothèque de prompts « Vidéo IA » (1, tous modèles) et « Musique IA » (1, Suno/Udio, mode au choix).
  * Chaque règle de format est importée de src/lib/promptStructures.ts : la même source sert aux validateurs
  * (tests/promptStructures.test.ts), au générateur vidéo et au studio Suno/LTX.
  * Les variables [EN MAJUSCULES] sont remplies par la fenêtre « Compléter les variables ».
@@ -33,6 +33,18 @@ export const LEGACY_VIDEO_PROMPT_IDS = [
 ] as const;
 
 export const VIDEO_UNIFIED_PROMPT_ID = 'p_video_unified';
+
+/** Anciennes cartes musique fusionnées dans la carte unique (les copies persistées sont migrées par workspaceSync). */
+export const LEGACY_MUSIC_PROMPT_IDS = ['p_suno_master', 'p_suno_style', 'p_suno_persona_v6'] as const;
+export const MUSIC_UNIFIED_PROMPT_ID = 'p_music_unified';
+/** Modes de la carte musique unique — proposés en liste déroulante à la place d'un champ libre. */
+export const MUSIC_MODES = ['Pack complet', 'Formule de style Suno + Udio', 'Voix récurrente + stems'] as const;
+/** Variables propres à un mode : masquées quand un autre mode est choisi (concept : un seul jeu de champs pertinent). */
+export const MUSIC_MODE_EXTRA_VARS: Record<string, string[]> = {
+  'Pack complet': ['TEMPO ET TONALITÉ', 'DURÉE EN MINUTES'],
+  'Formule de style Suno + Udio': [],
+  'Voix récurrente + stems': [],
+};
 
 const guideTable = VIDEO_MODEL_LIMITS.map((m) => {
   const g = getVideoModelGuide(m.id);
@@ -127,37 +139,35 @@ Par défaut : un seul prompt pour une vidéo complète de 15 s. Si je choisis Sl
   },
 ];
 
+/**
+ * Une seule carte « Musique IA » : les 3 anciennes cartes Suno/Udio (pack complet, formule de style,
+ * voix récurrente) sont fusionnées. Le mode se choisit dans une LISTE DÉROULANTE [MODE] ; seules les
+ * variables du mode choisi sont affichées. Les règles de format communes (Suno + Udio) sont en bas.
+ */
 export const MEDIA_MUSIC_CARDS: PromptItem[] = [
   {
-    id: 'p_suno_master',
+    id: MUSIC_UNIFIED_PROMPT_ID,
     cat: 'musique',
-    title: 'Suno v6 - Pack complet : Title, Style of Music, Exclude Styles, Lyrics',
-    model: 'Suno v6 (texte rédigé par le LLM choisi)',
+    title: 'Prompt musique IA - Suno v6 & Udio (pack complet, formule de style, voix récurrente)',
+    model: 'Suno v6 / Udio (texte rédigé par le LLM choisi)',
     color: 'amber',
-    text: `Tu es parolier et directeur artistique, spécialiste de la saisie en mode Custom de Suno v6.
+    text: `Tu es parolier, producteur et directeur artistique musical, spécialiste de Suno v6 (mode Custom) et d'Udio.
+Applique UNIQUEMENT le mode demandé (A, B ou C) ; les règles de format communes sont en bas.
 
-Thème / histoire du morceau : [THÈME DU MORCEAU]
+Mode : [MODE]
+Thème / histoire / idée du morceau : [THÈME DU MORCEAU]
 Genre et sous-genre : [GENRE]
 Ambiance et époque de référence (décris les traits sonores, sans nom d'artiste) : [AMBIANCE]
 Voix (genre, timbre) ou "instrumental" : [VOIX]
-Tempo en BPM et tonalité (facultatif) : [TEMPO ET TONALITÉ]
 Langue des paroles : [LANGUE DES PAROLES]
-Durée visée en minutes : [DURÉE EN MINUTES]
+Tempo en BPM et tonalité (facultatif) : [TEMPO ET TONALITÉ]
+Durée visée en minutes (facultatif) : [DURÉE EN MINUTES]
 
-${SUNO_FORMAT_RULES}`,
-  },
-  {
-    id: 'p_suno_style',
-    cat: 'musique',
-    title: 'Suno v6 & Udio - Formule de style, variantes et exclusions',
-    model: 'Suno v6 / Udio (texte rédigé par le LLM choisi)',
-    color: 'rose',
-    text: `Tu es directeur artistique musical. Je veux la bonne formule de style pour Suno v6 ET pour Udio, à partir de mon idée.
+## MODE A — Pack complet : Title, Style of Music, Exclude Styles, Lyrics
 
-Idée du morceau : [IDÉE DU MORCEAU]
-Genre principal : [GENRE PRINCIPAL]
-Ambiance : [AMBIANCE]
-Voix ou "instrumental" : [VOIX]
+Livre le titre, "Style of Music" (une ligne, 100–300 caractères, anglais, sans crochet ni nom d'artiste), "Exclude Styles" (une ligne), puis les paroles complètes dans la langue demandée : chaque balise ([Intro], [Verse 1], [Chorus]…) seule sur sa ligne. Tiens compte du tempo, de la tonalité et de la durée s'ils sont fournis.
+
+## MODE B — Formule de style Suno + Udio : variantes et exclusions
 
 Livre exactement :
 ### Suno - Style of Music
@@ -171,21 +181,9 @@ Livre exactement :
 
 Règles Suno : genre d'abord, puis ambiance, voix, 2–3 instruments, tempo ; le champ Style accepte 1 000 caractères mais 100–300 donnent les résultats les plus nets ; pas de promesse de qualité ni de matériel de studio.
 
-${UDIO_FORMAT_RULES}`,
-  },
-  {
-    id: 'p_suno_persona_v6',
-    cat: 'musique',
-    title: 'Suno v6 - Voix récurrente (Voices), stems et version instrumentale',
-    model: 'Suno v6 (texte rédigé par le LLM choisi)',
-    color: 'emerald',
-    text: `Tu es producteur musical. Je veux une identité vocale cohérente sur plusieurs morceaux Suno v6.
+## MODE C — Voix récurrente (Voices), stems et version instrumentale
 
-Description de la voix souhaitée (genre, âge apparent, timbre, énergie) : [DESCRIPTION DE LA VOIX]
-Genre musical : [GENRE]
-Thème du premier morceau : [THÈME DU PREMIER MORCEAU]
-
-Livre :
+À partir de la voix décrite dans [VOIX], livre :
 1. "Style of Music" (une ligne, 100–300 caractères, anglais, sans crochet ni nom d'artiste) qui décrit la voix de façon réutilisable.
 2. "Exclude Styles" (une ligne) pour écarter les voix non voulues.
 3. Les paroles du premier morceau : chaque balise ([Intro], [Verse 1], [Chorus]…) seule sur sa ligne.
@@ -194,7 +192,11 @@ Livre :
    - Stems : More Actions → Get Stems (comptes Pro et Premier ; Advanced Split réservé à Premier).
    - Version instrumentale : "instrumental" dans Style, "vocals" dans Exclude Styles, paroles réduites aux balises.
 
-${SUNO_FORMAT_RULES}`,
+## RÈGLES DE FORMAT COMMUNES
+
+${SUNO_FORMAT_RULES}
+
+${UDIO_FORMAT_RULES}`,
   },
 ];
 

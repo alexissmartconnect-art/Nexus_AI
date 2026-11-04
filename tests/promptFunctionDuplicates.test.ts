@@ -6,24 +6,26 @@ import {
   promptFunctionKey, promptTextSimilarity, migrateDuplicatePrompts, withDefaultPrompts, type PromptWithTime,
 } from '../src/lib/workspaceSync';
 
-const SUNO = new Set(['p_suno_master', 'p_suno_style', 'p_suno_persona_v6']);
+// La carte musique unique (Suno/Udio) : un seul preset, plus de doublons à exclure.
+const MUSIC = new Set(['p_music_unified']);
 
 describe('Bibliothèque : une seule carte par fonction', () => {
   it('aucun titre-fonction en double parmi les cartes par défaut', () => {
     const keys = DEFAULT_PROMPTS.map((p) => promptFunctionKey(p.title));
     assert.equal(new Set(keys).size, keys.length);
   });
-  it('aucune paire de cartes (hors presets Suno conservés) au texte proche', () => {
-    const list = DEFAULT_PROMPTS.filter((p) => !SUNO.has(p.id));
+  it('aucune paire de cartes (hors carte musique) au texte proche', () => {
+    const list = DEFAULT_PROMPTS.filter((p) => !MUSIC.has(p.id));
     for (let i = 0; i < list.length; i++)
       for (let j = i + 1; j < list.length; j++) {
         const s = promptTextSimilarity(list[i].text, list[j].text);
         assert.ok(s < 0.5, `${list[i].id} ~ ${list[j].id} (${s.toFixed(2)})`);
       }
   });
-  it('une seule carte vidéo, presets Suno intacts', () => {
+  it('une seule carte vidéo, une seule carte musique', () => {
     assert.deepEqual(DEFAULT_PROMPTS.filter((p) => p.cat === 'video' || p.cat === 'wangp').map((p) => p.id), ['p_video_unified']);
-    assert.deepEqual(MEDIA_MUSIC_CARDS.map((c) => c.id), [...SUNO]);
+    assert.deepEqual(MEDIA_MUSIC_CARDS.map((c) => c.id), ['p_music_unified']);
+    assert.deepEqual(DEFAULT_PROMPTS.filter((p) => p.cat === 'musique').map((p) => p.id), ['p_music_unified']);
   });
 });
 

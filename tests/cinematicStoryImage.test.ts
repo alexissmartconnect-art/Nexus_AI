@@ -76,9 +76,9 @@ describe('Dédoublonnage des prompts', () => {
     }
     assert.equal(dedupePrompts(DEFAULT_PROMPTS).length, DEFAULT_PROMPTS.length);
   });
-  it('les presets Suno restent présents', () => {
+  it('la carte musique unique (Suno/Udio) est présente', () => {
     for (const c of MEDIA_MUSIC_CARDS) assert.ok(DEFAULT_PROMPTS.some((d) => d.id === c.id), c.id);
-    assert.ok(DEFAULT_PROMPTS.some((d) => d.id === 'p_suno_master'));
+    assert.ok(DEFAULT_PROMPTS.some((d) => d.id === 'p_music_unified'));
   });
   it('copies identiques retirées (accents/espaces/ponctuation), prompts différents gardés', () => {
     const def = [p('d1', 'Écris un plan cinéma.')];
