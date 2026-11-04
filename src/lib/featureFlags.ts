@@ -17,3 +17,16 @@ export function resolvePromptCategory(id: string | null | undefined, flags: { wa
   if (id === 'wangp' && !flags.wangpDatabase) return 'all';
   return id;
 }
+
+/** Générateurs vidéo de la bibliothèque : un seul point d'entrée (« Générateur vidéo »). Les doublons restent restaurables. */
+export const VIDEO_TOOL_FLAGS = {
+  /** « LTX · TikTok 15 s » (export WanGP) : masqué avec WanGP ; passer à true pour le réafficher comme onglet. */
+  ltxTikTok: false,
+} as const;
+
+export type VideoToolTab = 'simple' | 'h3' | 'ltx';
+
+/** Onglets du générateur vidéo unifié, dans l'ordre d'affichage. Le mode simple est toujours le premier (défaut). */
+export function visibleVideoTabs(flags: { ltxTikTok: boolean } = VIDEO_TOOL_FLAGS): VideoToolTab[] {
+  return flags.ltxTikTok ? ['simple', 'h3', 'ltx'] : ['simple', 'h3'];
+}
