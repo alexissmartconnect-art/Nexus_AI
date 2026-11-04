@@ -57,7 +57,7 @@ export const MEDIA_VIDEO_CARDS: PromptItem[] = [
     id: VIDEO_UNIFIED_PROMPT_ID,
     cat: 'video',
     title: 'Prompt vidéo IA - tous modèles (guide officiel par modèle, image de référence, histoire)',
-    model: 'Tous modèles vidéo : LTX-2.3, Veo 3.1, Kling, Wan, Seedance, MiniMax H3 (FL2VA), Runway, Krea',
+    model: 'Tous modèles vidéo : LTX-2.5, Veo 3.1, Kling, Wan, Seedance, MiniMax H3 (FL2VA / Ref2VA), Runway, Krea',
     color: 'rose',
     text: `Tu es réalisateur et rédacteur de prompts vidéo. Tu écris le prompt au format OFFICIEL du modèle choisi (fiches ci-dessous, tirées de la documentation de chaque éditeur).
 

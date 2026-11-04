@@ -24,9 +24,9 @@ export const VIDEO_TOOL_FLAGS = {
   ltxTikTok: false,
 } as const;
 
-export type VideoToolTab = 'simple' | 'h3' | 'ltx';
+export type VideoToolTab = 'simple' | 'sketch' | 'h3' | 'ltx';
 
 /** Onglets du générateur vidéo unifié, dans l'ordre d'affichage. Le mode simple est toujours le premier (défaut). */
 export function visibleVideoTabs(flags: { ltxTikTok: boolean } = VIDEO_TOOL_FLAGS): VideoToolTab[] {
-  return flags.ltxTikTok ? ['simple', 'h3', 'ltx'] : ['simple', 'h3'];
+  return flags.ltxTikTok ? ['simple', 'sketch', 'h3', 'ltx'] : ['simple', 'sketch', 'h3'];
 }

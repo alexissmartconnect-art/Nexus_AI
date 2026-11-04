@@ -17,7 +17,7 @@ describe('limites des modèles vidéo', () => {
       assert.ok(m.minShotSec > 0 && m.minShotSec < m.maxShotSec && m.maxShots >= 2);
       if (!m.audio) assert.equal(m.dialogue, false);
     }
-    assert.equal(getVideoModelLimits('inconnu').id, 'ltx-2.3');
+    assert.equal(getVideoModelLimits('inconnu').id, 'ltx-2.5');
     assert.match(videoModelLimitsLine(getVideoModelLimits('veo-3.1')), /4–8 s\/plan/);
   });
   it('durée et nombre de plans bornés', () => {

@@ -45,6 +45,14 @@ const LTX: Omit<VideoModelGuide, 'id'> = {
   checkedAt: CHECKED,
 };
 
+const LTX25: Omit<VideoModelGuide, 'id'> = {
+  ...LTX,
+  length: '4 à 8 phrases pour un plan simple ; longueur adaptée à la complexité (pas de remplissage). Multi-plans : 2–4 plans dans un seul paragraphe chronologique.',
+  multiShot: 'Multi-plans natif (2.5) : 2–4 plans reliés par des coupes nommées en prose (« A hard cut transitions to… »), recadrage et ré-identification des sujets à chaque coupe, continuité audio précisée. Pas de liste de plans ni de sluglines.',
+  source: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide ; https://ltx.io/blog/ltx-2-5-prompt-guide',
+  checkedAt: '2026-11-04',
+};
+
 const VEO: Omit<VideoModelGuide, 'id'> = {
   structure: '[Cinématographie] + [Sujet] + [Action] + [Contexte] + [Style & ambiance], puis le son en phrases séparées.',
   length: 'Clair et précis, 3 à 6 phrases (≈ 100–150 mots).',
@@ -110,17 +118,17 @@ const SEEDANCE: Omit<VideoModelGuide, 'id'> = {
 };
 
 const MINIMAX: Omit<VideoModelGuide, 'id'> = {
-  structure: 'Sujet + action + décor + style, avec commandes de caméra entre crochets placées dans l’ordre de l’action (« A man picks up a book [Pedestal up], then reads [Static shot]. »).',
-  length: 'Concis à moyen (≤ 2 000 caractères) ; désactiver prompt_optimizer pour un contrôle exact.',
-  maxChars: 2000,
-  keywords: '[Truck left], [Pan left], [Push in], [Pull out], [Pedestal up], [Tilt up], [Zoom in], [Shake], [Tracking shot], [Static shot] — 3 max par crochet.',
+  structure: 'Trois champs dans cet ordre, séparés par une ligne vide : integrated_multimodal_description: [Shot 1] style + composition + action + caméra + locuteurs, puis overall_soundscape: ambiance et sons physiques, puis non_diegetic_music: musique d’accompagnement ou N/A. En I2VA/FL2VA/L2VA, une instruction d’alignement image en première ligne (durée à 2 décimales).',
+  length: 'Description le long de la timeline ; overall_soundscape 1–4 phrases ; non_diegetic_music 1–3 phrases. En Ref2VA, detailed_description ≈ 350–500 mots.',
+  maxChars: 7000,
+  keywords: 'Caméra = type + amplitude + vitesse (« The camera pushes in with small amplitude at slow speed ») ; types : Zoom In/Out, Push In/Pull Out, Pan Left/Right, Truck Left/Right, Tilt Up/Down, Pedestal Up/Down, Arc Shot, Tracking Shot, Static Shot, Shake Slightly/Strongly, POV, Roll Clockwise/Counterclockwise.',
   negative: 'none',
-  negativeTip: 'Pas de champ négatif : décrire ce qu’on veut voir.',
-  dialogue: 'Réplique entre guillemets attribuée au personnage, langue précisée.',
-  imageToVideo: 'first_frame_image = image de départ : décrire mouvement et caméra, garder sujet et style de l’image.',
-  multiShot: 'Un prompt par plan, en répétant personnage et décor pour la cohérence.',
-  source: 'https://platform.minimax.io/docs/api-reference/video-generation-t2v ; https://platform.minimax.io/docs/guides/video-generation',
-  checkedAt: CHECKED,
+  negativeTip: 'Pas de champ négatif : décrire ce qu’on veut voir (« no subtitles, no watermark » en fin de description si besoin).',
+  dialogue: 'Locuteur avec ID stable (S1), description de voix HORS des balises ; réplique exacte dans <d>[Langue] …</d> (verbatim, non traduite). Voix off : « says in an off-screen voiceover » + « lips remain completely closed ». Dialogue qui traverse une coupe : <scenetrans> ; parole coupée par la fin : <cutoff>.',
+  imageToVideo: 'I2VA : « For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced. » puis ancrer style/sujet/composition de l’image et décrire l’action qui suit ; garder identité, tenue, couleurs et relations spatiales.',
+  multiShot: '[Shot 1] sans horodatage ; [Shot N] At MM:SS.mmm, the camera cuts to… (temps croissant). Ref2VA : 6 sections — subject_definitions, summary ([type de tâche]), retention_analysis (fully_preserved…), detailed_description, overall_soundscape, non_diegetic_music.',
+  source: 'https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md ; https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md',
+  checkedAt: '2026-11-04',
 };
 
 const RUNWAY: Omit<VideoModelGuide, 'id'> = {
@@ -145,6 +153,7 @@ const WAN22: Omit<VideoModelGuide, 'id'> = {
 };
 
 export const VIDEO_MODEL_GUIDES: readonly VideoModelGuide[] = [
+  { id: 'ltx-2.5', ...LTX25 },
   { id: 'ltx-2.3', ...LTX },
   { id: 'veo-3.1', ...VEO },
   { id: 'gemini-omni-flash', ...GEMINI_OMNI },
