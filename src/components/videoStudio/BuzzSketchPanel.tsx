@@ -4,8 +4,8 @@ import type { ApiKeyRecord, PromptItem } from '../../types';
 import {
   BUZZ_CASTS, BUZZ_LIEUX, BUZZ_SITUATIONS, BUZZ_TWISTS, BUZZ_STYLES, BUZZ_TONES,
   type BuzzPitch, type BuzzSketch, type ShotPrompt,
-  drawPitch, buildSketch, buildShotPrompts, bangerScore, autoFix, validateShotPrompt,
-  exportSketchMarkdown, exportSketchJson, getCast, getOutfit, SCENE_SEC,
+  drawPitch, buildSketch, buildShotPrompts, buildLtxMultiShotPrompt, bangerScore, autoFix, validateShotPrompt,
+  exportSketchMarkdown, exportSketchJson, getCast, getOutfit, shotSecFor, SCENE_SEC,
 } from '../../lib/buzzSketch';
 import { VIDEO_PROMPT_FORMATS } from '../../lib/videoPromptFormats';
 
@@ -25,8 +25,9 @@ const WHEELS = [
 ] as const;
 
 /** Modèles proposés pour le sketch : formalisme vérifié pour le 9:16 sonorisé.
- *  H3 par défaut : il accepte pile 5 s/plan (4–15 s) avec son natif ; LTX-2.5 démarre à 6 s. */
-const SKETCH_MODELS = ['minimax-h3', 'ltx-2.5', 'veo-3.1', 'seedance-2.5', 'wan-3.0', 'kling-3.0'];
+ *  LTX-2.5 par défaut : son natif + multi-plans (un seul prompt à coller) ; plans de 6 s (min officiel).
+ *  H3 accepte pile 5 s/plan (4–15 s). La durée d'un plan s'adapte au moteur via shotSecFor(). */
+const SKETCH_MODELS = ['ltx-2.5', 'minimax-h3', 'veo-3.1', 'seedance-2.5', 'wan-3.0', 'kling-3.0'];
 
 const chip = 'rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-xs text-zinc-200';
 const btn = 'flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-bold text-zinc-200 cursor-pointer disabled:opacity-50';
@@ -37,8 +38,8 @@ export const BuzzSketchPanel: React.FC<BuzzSketchPanelProps> = ({ onSendToOrches
   const [locks, setLocks] = useState<Record<string, boolean>>({});
   const [n, setN] = useState<3 | 6>(3);
   const [chaos, setChaos] = useState(3);
-  const [modelId, setModelId] = useState('minimax-h3');
-  const [vo, setVo] = useState<'none' | 'punchline' | 'all'>('punchline');
+  const [modelId, setModelId] = useState('ltx-2.5');
+  const [vo, setVo] = useState<'none' | 'punchline' | 'all'>('all');
   const [fromFrame, setFromFrame] = useState(true);
   const [copied, setCopied] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -68,7 +69,15 @@ export const BuzzSketchPanel: React.FC<BuzzSketchPanelProps> = ({ onSendToOrches
   const cast = pitch ? getCast(pitch.castId) : null;
   const outfit = pitch && cast ? getOutfit(cast, pitch.outfitId) : null;
   const fmtLabel = VIDEO_PROMPT_FORMATS.find((f) => f.id === modelId)?.label ?? modelId;
-  const allPrompts = shots.map((s, i) => `### Plan ${i + 1} · ${s.beat} · ${s.startSec}–${s.startSec + SCENE_SEC} s\n${s.prompt}`).join('\n\n');
+  const shotSec = shotSecFor(modelId);
+  // « Tout copier » : texte brut (pas de markdown ###), un bloc par plan, prêt à lire/partager.
+  // Pour coller DANS le moteur : un plan à la fois (bouton copier par plan), ou le multi-plans LTX ci-dessous.
+  const allPrompts = shots.map((s, i) => `Plan ${i + 1} · ${s.beat} · ${s.startSec}–${s.startSec + shotSec} s\n${s.prompt}`).join('\n\n');
+  // LTX-2.5 : un SEUL prompt multi-plans (2–4 plans) à coller en une fois — formalisme officiel.
+  const multiShot = useMemo(
+    () => (sketch && pitch && modelId === 'ltx-2.5' ? buildLtxMultiShotPrompt(sketch, pitch, { vo }) : null),
+    [sketch, pitch, modelId, vo],
+  );
 
   const handleSave = () => {
     if (!onSavePrompt || !sketch || !pitch) return;
@@ -153,7 +162,7 @@ export const BuzzSketchPanel: React.FC<BuzzSketchPanelProps> = ({ onSendToOrches
             <div className="space-y-1.5">
               {sketch.scenes.map((sc, i) => (
                 <div key={i} className="rounded-lg border border-white/5 bg-black/30 p-2 space-y-1">
-                  <div className="flex items-center gap-2 text-zinc-400"><span className="font-bold text-zinc-300">Plan {i + 1}</span><span>{sc.beat}</span><span className="ml-auto">{i * SCENE_SEC}–{i * SCENE_SEC + SCENE_SEC} s</span></div>
+                  <div className="flex items-center gap-2 text-zinc-400"><span className="font-bold text-zinc-300">Plan {i + 1}</span><span>{sc.beat}</span><span className="ml-auto">{i * shotSec}–{i * shotSec + shotSec} s</span></div>
                   <input value={sc.action} onChange={(e) => { const scenes = [...sketch.scenes]; scenes[i] = { ...sc, action: e.target.value }; setSketch({ ...sketch, scenes }); }} className="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-zinc-200" />
                   <input value={sc.dialogue_fr} onChange={(e) => { const scenes = [...sketch.scenes]; scenes[i] = { ...sc, dialogue_fr: e.target.value }; setSketch({ ...sketch, scenes }); }} placeholder="Réplique (fr)" className="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-zinc-300" />
                 </div>
@@ -181,6 +190,7 @@ export const BuzzSketchPanel: React.FC<BuzzSketchPanelProps> = ({ onSendToOrches
                 <input type="checkbox" checked={fromFrame} onChange={(e) => setFromFrame(e.target.checked)} className="accent-rose-500" />Image de départ (I2V)
               </label>
             </div>
+            <p className="text-zinc-500">Copie <span className="text-zinc-300">un plan à la fois</span> dans le moteur (bouton copier par plan) : chaque prompt est au format officiel du moteur sélectionné, audio inclus. {modelId === 'ltx-2.5' ? 'Ou colle le prompt multi-plans ci-dessus en une seule fois.' : ''} Ne colle pas un prompt LTX dans un autre moteur (la syntaxe n’est pas portable).</p>
             <div className="space-y-2">
               {checks.map(({ shot, check }, i) => (
                 <div key={i} className="rounded-lg border border-white/10 bg-black/40 p-2 space-y-1">
@@ -196,8 +206,18 @@ export const BuzzSketchPanel: React.FC<BuzzSketchPanelProps> = ({ onSendToOrches
                 </div>
               ))}
             </div>
+            {multiShot && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-2 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-rose-300">LTX-2.5 multi-plans · 1 seul collage</span>
+                  <span className="text-zinc-500">{sketch.n} plans dans un prompt (coupes nommées, sujet ré-identifié, continuité audio)</span>
+                  <button type="button" onClick={() => copy(multiShot, 'multi')} className={`${btn} ml-auto`}>{copied === 'multi' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}<span>Copier le prompt unique</span></button>
+                </div>
+                <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-200 max-h-32 overflow-y-auto">{multiShot}</pre>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 pt-1">
-              <button type="button" onClick={() => copy(allPrompts, 'all')} className={btn}>{copied === 'all' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}<span>Tout copier</span></button>
+              <button type="button" onClick={() => copy(allPrompts, 'all')} className={btn}>{copied === 'all' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}<span>Tout copier (texte)</span></button>
               <button type="button" onClick={() => download(exportSketchMarkdown(sketch, pitch, shots), `${sketch.title.replace(/\s+/g, '-').toLowerCase()}.md`, 'text/markdown')} className={btn}><Download className="h-3.5 w-3.5" /><span>.md</span></button>
               <button type="button" onClick={() => download(exportSketchJson(sketch, pitch, shots), `${sketch.title.replace(/\s+/g, '-').toLowerCase()}.json`, 'application/json')} className={btn}><Download className="h-3.5 w-3.5" /><span>JSON</span></button>
               {onSavePrompt && <button type="button" onClick={handleSave} className={btn}><BookmarkPlus className="h-3.5 w-3.5" /><span>{saved ? 'Enregistré' : 'Sauvegarder'}</span></button>}

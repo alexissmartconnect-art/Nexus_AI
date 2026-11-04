@@ -39,6 +39,14 @@ export interface FormatInput {
   dialogueLang?: string;
   seed?: number | null;
   hasImage?: boolean;
+  /** Échelle de plan (« medium shot », « close-up »…) — LTX étape 1 « Establish the Shot ». */
+  shotScale?: string;
+  /** Lumière du décor — LTX étape 2 « Set the Scene » (une seule logique de lumière par plan). */
+  lighting?: string;
+  /** Ambiance sonore du lieu — LTX étape 6 « Describe the Audio » (toujours décrite). */
+  audioBed?: string;
+  /** Timbre / delivery de la voix pour la réplique (LTX : langue + accent/style de jeu). */
+  voice?: string;
 }
 
 export interface FormatResult {
@@ -105,6 +113,33 @@ function h3Dialogue(i: FormatInput): string {
   if (!line) return '';
   const lang = (i.dialogueLang ?? 'French').trim() || 'French';
   return ` The subject with a natural voice (S1) says: <d>[${lang}] ${line}</d>`;
+}
+
+/**
+ * LTX-2.x — paragraphe unique au présent suivant les 6 étapes du guide officiel
+ * (docs.ltx.io/api-documentation/implementation-guides/prompting-guide, vérifié 2026-11-04) :
+ * 1. Establish the Shot (échelle + genre) · 2. Set the Scene (lumière) · 3. Action chronologique
+ * 4. Character (indices physiques) · 5. Caméra relative au sujet · 6. Audio TOUJOURS décrit
+ * (ambiance + réplique entre guillemets, langue et delivery précisés). Pas de tags, pas de JSON,
+ * pas de saut de ligne. Le guide avertit explicitement de ne PAS coller un prompt écrit pour un
+ * autre moteur (Kling/Seedance) : la syntaxe à balises et les shot-lists ne passent pas.
+ */
+function ltxRender(i: FormatInput, cam: string): { prompt: string } {
+  const scale = i.shotScale?.trim();
+  const style = i.style?.trim();
+  const establish = scale && style ? `A ${scale} shot, ${style}` : scale ? `A ${scale} shot` : style ? `A ${style} shot` : '';
+  const light = i.lighting?.trim() ? `The scene is lit by ${i.lighting.trim()}` : '';
+  const camera = cam ? `The camera performs a ${cam}, keeping the subject in frame` : '';
+  // Étape 6 : l'audio est TOUJOURS présent (ambiance seule, ou ambiance + réplique).
+  const bed = i.audioBed?.trim() ? `The ambient sound is ${i.audioBed.trim()}` : 'Natural ambient sound accompanies the action';
+  const line = (i.dialogue ?? '').trim().replace(/^["«“\s]+|["»”\s]+$/g, '');
+  let audio = bed;
+  if (line) {
+    const lang = (i.dialogueLang ?? 'French').trim() || 'French';
+    const voice = i.voice?.trim();
+    audio = `${bed}. The character speaks in ${lang}${voice ? `, in a ${voice}` : ''}, saying: "${line}"`;
+  }
+  return { prompt: join(establish, light, i.idea, camera, audio) };
 }
 
 /** Kling camera_control (type simple, une seule valeur non nulle entre -10 et 10). */
@@ -239,24 +274,24 @@ export const VIDEO_PROMPT_FORMATS: readonly ModelFormat[] = [
     }),
   },
   {
-    id: 'ltx-2.5', label: 'LTX-2.5 (Lightricks)', order: 'Un seul paragraphe au présent : plan & genre → décor / lumière → action chronologique → personnage (indices physiques) → caméra relative au sujet → audio (réplique entre guillemets)',
-    why: 'LTX-2.5 lit un paragraphe fluide au présent (4–8 phrases pour un plan simple), dans l’ordre plan → scène → action → personnage → caméra → audio. Émotions par indices physiques, dialogue entre guillemets, pas de tags ni de JSON. Multi-plans natif : 2–4 plans, coupes nommées en prose.',
+    id: 'ltx-2.5', label: 'LTX-2.5 (Lightricks)', order: 'Un seul paragraphe au présent : échelle de plan & genre → lumière du décor → action chronologique + personnage (indices physiques) → caméra relative au sujet → audio TOUJOURS décrit (ambiance + réplique entre guillemets, langue et delivery)',
+    why: 'Guide officiel LTX (6 étapes) : Establish the Shot, Set the Scene (lumière), Describe the Action (verbes au présent), Define the Character (indices physiques), Identify Camera Movement (relative au sujet), Describe the Audio (ambiance + dialogue entre guillemets, langue/accent). 4–8 phrases, un paragraphe, pas de tags ni de JSON. Multi-plans natif 2–4 : coupes nommées en prose, sujet ré-identifié, continuité audio. Ne pas coller un prompt Kling/Seedance tel quel.',
     maxPromptChars: 5000, maxNegativeChars: 0, durations: [6, 8, 10, 12, 14, 16, 18, 20], aspects: ['16:9', '9:16', '1:1', '3:2', '2:3'], audio: true, seed: true, checkedAt: '2026-11-04',
     sources: [
-      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide (structure, multi-plans, audio)' },
+      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide (6 étapes, multi-plans, audio, « ne pas coller un prompt d’un autre moteur »)' },
       { url: 'https://docs.ltx.io/models/ltx-2-5/', title: 'LTX-2.5 – limites (durées 6–20 s, formats 16:9/9:16/1:1/3:2/2:3)' },
     ],
-    render: (i, cam) => ({ prompt: join(i.style && `A ${i.style} shot`, i.idea, cam && `The camera performs a ${cam}, keeping the subject in frame`, i.dialogue ? `The character says, "${i.dialogue.trim()}"` : 'Natural ambient sound accompanies the action') }),
+    render: (i, cam) => ltxRender(i, cam),
   },
   {
-    id: 'ltx-2.3', label: 'LTX-2.3 (Lightricks)', order: 'Un seul paragraphe au présent : plan & genre → lumière / palette → action chronologique → caméra → son',
-    why: 'LTX recommande un paragraphe fluide de 4 à 8 phrases au présent, l’action décrite dans l’ordre, la caméra relative au sujet et le son (ambiance, dialogue entre guillemets).',
+    id: 'ltx-2.3', label: 'LTX-2.3 (Lightricks)', order: 'Un seul paragraphe au présent : échelle de plan & genre → lumière → action chronologique + personnage → caméra relative au sujet → audio TOUJOURS décrit (ambiance + réplique entre guillemets)',
+    why: 'Même syntaxe officielle que LTX-2.5 (un paragraphe au présent, 4–8 phrases, les 6 étapes dont l’audio toujours décrit, dialogue entre guillemets avec langue et delivery). Pas de tags ni de shot-list d’un autre moteur.',
     maxPromptChars: 5000, maxNegativeChars: 0, durations: { min: 2, max: 20 }, aspects: ['16:9', '9:16'], audio: true, seed: true, checkedAt: CHECKED,
     sources: [
-      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide' },
+      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide (6 étapes, audio)' },
       { url: 'https://docs.ltx.io/models/ltx-2-3/', title: 'LTX-2.3 (limites)' },
     ],
-    render: (i, cam) => ({ prompt: join(i.style && `A ${i.style} shot`, i.idea, cam && `The camera performs a ${cam}`, i.dialogue ? `The character says, "${i.dialogue.trim()}"` : 'Natural ambient sound accompanies the action') }),
+    render: (i, cam) => ltxRender(i, cam),
   },
   {
     id: 'agnes-video-2.5', label: 'Agnes Video 2.5', order: 'Sujet / décor → Action / changement → Caméra → Style visuel → Son / rythme → Cohérence',

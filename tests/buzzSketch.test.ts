@@ -1,9 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUZZ_CASTS, BUZZ_LIEUX, drawPitch, buildSketch, buildShotPrompts, bangerScore, autoFix,
-  validateLtxPrompt, validateH3Prompt, validateShotPrompt, exportSketchMarkdown, exportSketchJson,
-  getCast, getOutfit, SCENE_SEC,
+  BUZZ_CASTS, BUZZ_LIEUX, BUZZ_SITUATIONS, BUZZ_SCRIPTS, drawPitch, buildSketch, buildShotPrompts, buildLtxMultiShotPrompt,
+  bangerScore, autoFix, validateLtxPrompt, validateH3Prompt, validateShotPrompt, exportSketchMarkdown, exportSketchJson,
+  getCast, getOutfit, getLieu, shotSecFor, LTX_MULTISHOT_MAX_WORDS, SCENE_SEC,
 } from '../src/lib/buzzSketch';
 
 // RNG déterministe pour des tests reproductibles.
@@ -44,17 +44,34 @@ describe('Roue à buzz : tirage & scénario', () => {
 describe('Roue à buzz : prompts natifs par plan (calibreur vérifié)', () => {
   const p = { ...drawPitch(null, {}, rng), castId: 'hotduck', outfitId: 'biker' };
   const s = buildSketch(p, 3, rng);
-  it('LTX-2.5 : un paragraphe par plan, identité + décor injectés, 9:16', () => {
+  it('LTX-2.5 : un paragraphe par plan, identité + décor injectés, 9:16, plans de 6 s (min officiel)', () => {
     const shots = buildShotPrompts(s, p, { modelId: 'ltx-2.5', fromFrame: true, vo: 'punchline' });
     assert.equal(shots.length, 3);
+    const sec = shotSecFor('ltx-2.5');
+    assert.equal(sec, 6); // LTX-2.5 démarre à 6 s : impossible de faire des plans de 5 s
     for (const sh of shots) {
       assert.doesNotMatch(sh.prompt, /\n/);
       assert.ok(sh.input.idea.includes('purple mohawk'));
       assert.equal(sh.input.aspect, '9:16');
-      assert.equal(sh.input.durationSec, SCENE_SEC);
+      assert.equal(sh.input.durationSec, sec);
+      // Formalisme LTX (6 étapes) : échelle de plan, lumière, ambiance sonore toujours présents.
+      assert.ok(sh.input.shotScale, 'shot scale');
+      assert.ok(sh.input.lighting, 'lumière');
+      assert.ok(sh.input.audioBed, 'ambiance sonore');
+      assert.match(sh.prompt, /ambient sound/i, 'la phrase audio est TOUJOURS présente');
+      assert.ok(validateLtxPrompt(sh.prompt).ok, validateLtxPrompt(sh.prompt).issues.join(' | '));
     }
     assert.equal(shots[0].startSec, 0);
-    assert.equal(shots[2].startSec, 10);
+    assert.equal(shots[2].startSec, 2 * sec);
+  });
+  it('LTX-2.5 : la réplique est entre guillemets, avec langue et delivery, et l’audio reste présent', () => {
+    const shots = buildShotPrompts(s, p, { modelId: 'ltx-2.5', fromFrame: true, vo: 'all' });
+    for (const sh of shots) {
+      assert.match(sh.prompt, /speaks in French/, 'langue précisée');
+      assert.match(sh.prompt, /saying: "/, 'réplique entre guillemets');
+      assert.match(sh.prompt, /ambient sound/i, 'ambiance + dialogue coexistent');
+      assert.ok(validateLtxPrompt(sh.prompt).ok, validateLtxPrompt(sh.prompt).issues.join(' | '));
+    }
   });
   it('MiniMax H3 : trois champs officiels par plan, réplique punchline en <d>[French]', () => {
     const shots = buildShotPrompts(s, p, { modelId: 'minimax-h3', fromFrame: true, vo: 'punchline' });
@@ -115,8 +132,90 @@ describe('Roue à buzz : lab (score, auto-fix) & export', () => {
     assert.match(md, /## Plan 1/);
     assert.match(md, /```text/);
     assert.match(md, /HASHTAGS :/);
+    assert.match(md, /6 s/, 'durée par plan adaptée au moteur (LTX = 6 s)');
     const json = JSON.parse(exportSketchJson(s, p, shots));
     assert.equal(json.prompts.length, 3);
     assert.equal(json.prompts[0].plan, 1);
+  });
+});
+
+describe('Roue à buzz : cohérence situation ↔ lieu', () => {
+  it('le lieu tiré est toujours compatible avec la situation (jamais de kettlebell en boulangerie)', () => {
+    for (let i = 0; i < 60; i++) {
+      const p = drawPitch(null, {}, rng);
+      assert.ok(p.situation.lieuIds.includes(p.lieu.id), `${p.situation.id} ne se joue pas dans ${p.lieu.id}`);
+    }
+  });
+  it('chaque lieu a au moins une situation qui s’y joue (roue lieu verrouillable)', () => {
+    for (const lieu of BUZZ_LIEUX) {
+      assert.ok(BUZZ_SITUATIONS.some((s) => s.lieuIds.includes(lieu.id)), `aucune situation pour ${lieu.id}`);
+    }
+  });
+  it('lieu verrouillé ⇒ on tire une situation compatible avec ce lieu', () => {
+    const first = drawPitch(null, {}, rng);
+    const locked = { ...first, lieu: getLieu('bakery') };
+    for (let i = 0; i < 20; i++) {
+      const p = drawPitch(locked, { lieu: true }, rng);
+      assert.equal(p.lieu.id, 'bakery');
+      assert.ok(p.situation.lieuIds.includes('bakery'));
+    }
+  });
+});
+
+describe('Roue à buzz : dialogues & écriture comédie', () => {
+  const p = { ...drawPitch(null, {}, rng), castId: 'hotduck', outfitId: 'biker' };
+  it('chaque plan a une réplique non vide et un locuteur (l’histoire EST dialogue)', () => {
+    const s6 = buildSketch(p, 6, rng);
+    for (const sc of s6.scenes) {
+      assert.ok(sc.dialogue_fr && sc.dialogue_fr.trim().length > 0, `plan ${sc.beat} muet`);
+      assert.ok(sc.speaker && sc.speaker.length > 0);
+    }
+  });
+  it('le button final est une catchphrase du personnage (signature comique)', () => {
+    const cast = getCast('hotduck');
+    for (let i = 0; i < 20; i++) {
+      const s = buildSketch(p, 6, rng);
+      const last = s.scenes[s.scenes.length - 1];
+      const buttons = [...(BUZZ_SCRIPTS[p.situation.id]?.end ?? []), ...cast.catchphrases];
+      assert.ok(buttons.includes(last.dialogue_fr), `button inattendu : ${last.dialogue_fr}`);
+    }
+  });
+  it('en 3 plans, le twist tiré est joué dans le plan final (jamais ignoré)', () => {
+    for (let i = 0; i < 20; i++) {
+      const pp = drawPitch(null, {}, rng);
+      const s3 = buildSketch(pp, 3, rng);
+      const last = s3.scenes[s3.scenes.length - 1];
+      assert.equal(last.beat, 'end');
+      // Le plan final combine le twist + le regard deadpan caméra.
+      assert.match(last.action, /deadpan|lens/i, 'button deadpan présent');
+      assert.ok(last.action.length > 20, 'le twist est décrit dans l’action');
+    }
+  });
+});
+
+describe('Roue à buzz : LTX-2.5 multi-plans natif (un seul collage)', () => {
+  const p = { ...drawPitch(null, {}, rng), castId: 'hotduck', outfitId: 'biker' };
+  it('3 plans ⇒ un paragraphe unique, coupes nommées, sujet ré-identifié, continuité audio', () => {
+    const s3 = buildSketch(p, 3, rng);
+    const prompt = buildLtxMultiShotPrompt(s3, p, { vo: 'all' });
+    assert.ok(prompt, 'prompt multi-plans généré');
+    assert.doesNotMatch(prompt!, /\n/, 'un seul paragraphe');
+    assert.match(prompt!, /hard cut transitions/i, 'coupes nommées en prose');
+    assert.match(prompt!, /the same /i, 'sujet ré-identifié après la coupe');
+    assert.match(prompt!, /continues across the cut/i, 'continuité audio');
+    assert.match(prompt!, /saying: "/, 'dialogue entre guillemets');
+    // Multi-plans : le guide officiel autorise un paragraphe plus long qu'un plan simple.
+    assert.ok(validateLtxPrompt(prompt!, LTX_MULTISHOT_MAX_WORDS).ok, validateLtxPrompt(prompt!, LTX_MULTISHOT_MAX_WORDS).issues.join(' | '));
+  });
+  it('6 plans ⇒ null (LTX-2.5 plafonne à 4 plans par génération)', () => {
+    const s6 = buildSketch(p, 6, rng);
+    assert.equal(buildLtxMultiShotPrompt(s6, p), null);
+  });
+  it('répliques coupées (vo none) ⇒ pas de dialogue mais audio présent', () => {
+    const s3 = buildSketch(p, 3, rng);
+    const prompt = buildLtxMultiShotPrompt(s3, p, { vo: 'none' });
+    assert.ok(prompt);
+    assert.doesNotMatch(prompt!, /saying: "/);
+    assert.match(prompt!, /ambient sound/i);
   });
 });
