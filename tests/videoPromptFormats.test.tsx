@@ -18,9 +18,13 @@ describe('calibreur : gabarits par modèle', () => {
       assert.ok(f!.why.length > 20);
     }
   });
-  it('les sorties diffèrent visiblement d’un modèle à l’autre', () => {
-    const outs = VIDEO_PROMPT_FORMATS.map((f) => buildModelPrompt(f.id, base).prompt);
+  it('les sorties diffèrent visiblement d’un modèle à l’autre (LTX-2.3 et 2.5 partagent la même syntaxe officielle)', () => {
+    // LTX-2.3 et LTX-2.5 utilisent le MÊME formalisme officiel (docs.ltx.io : « même syntaxe de
+    // prompt que LTX-2.5 ») : à entrée égale, leurs prompts sont identiques — on les exclut du
+    // contrôle d'unicité et on vérifie explicitement ce partage.
+    const outs = VIDEO_PROMPT_FORMATS.filter((f) => f.id !== 'ltx-2.3').map((f) => buildModelPrompt(f.id, base).prompt);
     assert.equal(new Set(outs).size, outs.length);
+    assert.equal(buildModelPrompt('ltx-2.3', base).prompt, buildModelPrompt('ltx-2.5', base).prompt);
   });
   it('Veo : caméra en tête, dialogue après « says: » sans guillemets, SFX / Ambient, durées 4/6/8', () => {
     const r = buildModelPrompt('veo-3.1', { ...base, dialogue: 'We have to leave now.' });

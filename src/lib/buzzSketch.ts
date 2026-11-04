@@ -21,6 +21,7 @@ export interface BuzzCast {
   id: string; name: string; emoji: string; tagline: string;
   /** Identité complète (H3 / images). */ lock: string;
   /** Identité courte (LTX, pour rester sous ~200 mots). */ lockShort: string;
+  /** Identité ultra-courte pour ré-identifier le sujet après une coupe (LTX multi-plans). */ lockTag: string;
   personality: string; catchphrases: string[]; voiceDesc: string;
   outfits: BuzzOutfit[];
 }
@@ -30,6 +31,7 @@ export const BUZZ_CASTS: BuzzCast[] = [
     id: 'hotduck', name: 'HOTDUCK', emoji: '🦆', tagline: 'Le canard qui n’a jamais tort.',
     lock: 'HOTDUCK, an adult anthropomorphic duck, stocky and broad-shouldered, pitch-black plumage, a tall spiky purple mohawk, a very wide flat orange bill whose corners turn down in a permanent scowl, a heavy black brow ridge overhanging large white eyeballs with small amber-brown irises, warm orange-brown feathers at the throat',
     lockShort: 'a black-feathered duck with a tall purple mohawk, a wide orange bill turned down at the corners, heavy brows over big white eyes',
+    lockTag: 'black duck with the purple mohawk',
     personality: 'Colérique, orgueilleux, refuse d’admettre la moindre erreur. Parle par phrases courtes. Ne sourit jamais.',
     catchphrases: ['C’est calculé.', 'Je gère.', 'Rien à signaler.', 'Ça s’est passé comme prévu.'],
     voiceDesc: 'deep, low-pitched, slightly raspy male voice with a dry, unimpressed delivery',
@@ -44,6 +46,7 @@ export const BUZZ_CASTS: BuzzCast[] = [
     id: 'curly', name: 'CURLY', emoji: '🦆', tagline: 'Il filme tout. Toujours au pire moment.',
     lock: 'CURLY, an adult anthropomorphic duck, slim build, a dense cloud of glossy brown curls swallowing his head, a smooth orange bill, dark amber eyes behind black rectangular sunglasses, a black sports headband with a small orange swoosh, light brown feathered cheeks',
     lockShort: 'a duck with a dense cloud of curly brown hair, a smooth orange bill, black sunglasses pushed into a sports headband, a slim build',
+    lockTag: 'curly-haired duck in sunglasses',
     personality: 'Surexcité, toujours de bonne humeur, filme tout et poste avant d’avoir réfléchi. Adore la gêne des autres.',
     catchphrases: ['Attends… attends, je filme.', 'C’est déjà en ligne.', 'Franchement, bravo.', 'On refait ?'],
     voiceDesc: 'bright, fast, enthusiastic young male voice, slightly breathy',
@@ -57,71 +60,85 @@ export const BUZZ_CASTS: BuzzCast[] = [
 /* ────────────────────────────────────────────────────────────────────────────
    ROUES — chaque option porte un nom FR (affichage) + une description EN (prompts).
    ──────────────────────────────────────────────────────────────────────────── */
-export interface WheelOption { id: string; name: string; emoji: string; desc: string; light?: string; where?: string; }
-export interface SituationOption extends WheelOption { act: string; poses: Record<string, string>; }
+export interface WheelOption { id: string; name: string; emoji: string; desc: string; light?: string; where?: string; sound?: string; }
+export interface SituationOption extends WheelOption { act: string; poses: Record<string, string>; lieuIds: string[]; }
 export interface TwistOption extends WheelOption { tw: string; beat: string; }
 export interface ToneOption extends WheelOption { tone: string; }
 
 export const BUZZ_LIEUX: WheelOption[] = [
-  { id: 'gym', name: 'Salle de sport', emoji: '🏋️', where: 'à la salle de sport', desc: 'a bare CrossFit box with black rubber flooring, stacked kettlebells, chalk dust hanging in the air and metal racks along the wall', light: 'cold white LED tubes overhead casting hard shadows' },
-  { id: 'gamer', name: 'Chambre gamer', emoji: '🎮', where: 'dans sa chambre', desc: 'a small bedroom lit by a purple LED strip, a big TV showing a football game, game posters taped to the wall, empty cans and crisp packets on the carpet', light: 'a cool purple LED strip plus the hard glow of the TV screen' },
-  { id: 'alley', name: 'Ruelle la nuit', emoji: '🌧️', where: 'dans une ruelle', desc: 'a narrow cobbled back alley at night with wet stone, a single flickering neon sign and steam rising from a grate', light: 'one flickering magenta neon and wet reflections on the cobbles' },
-  { id: 'garage', name: 'Garage moto', emoji: '🏍️', where: 'dans le garage', desc: 'a cluttered motorbike garage with a half-dismantled chopper, oil drums, a tool board and a single swinging bulb', light: 'a single warm swinging bulb with deep shadows' },
-  { id: 'studio', name: 'Studio photo', emoji: '📸', where: 'en studio photo', desc: 'a photo studio with a seamless black backdrop, a softbox, a c-stand and cables taped to the concrete floor', light: 'one large softbox from the left and black negative fill on the right' },
-  { id: 'bakery', name: 'Boulangerie', emoji: '🥖', where: 'à la boulangerie', desc: 'a small Parisian bakery with a zinc counter, stacked baguettes and a pastry case glowing under warm lamps', light: 'warm tungsten display lamps with a soft falloff' },
-  { id: 'laundry', name: 'Laverie', emoji: '🧺', where: 'à la laverie', desc: 'a 24-hour laundromat with rows of front-loading machines, a plastic chair and detergent boxes on a shelf', light: 'green-white fluorescent tubes giving flat, even light' },
-  { id: 'office', name: 'Open space', emoji: '💼', where: 'au bureau', desc: 'a sterile open-plan office with grey desks, a loud photocopier and a dying ficus', light: 'flat office ceiling panels with a greenish cast' },
+  { id: 'gym', name: 'Salle de sport', emoji: '🏋️', where: 'à la salle de sport', desc: 'a bare CrossFit box with black rubber flooring, stacked kettlebells, chalk dust hanging in the air and metal racks along the wall', light: 'cold white LED tubes overhead casting hard shadows', sound: 'the clank of iron plates, rubber soles squeaking on the floor and a distant grunt' },
+  { id: 'gamer', name: 'Chambre gamer', emoji: '🎮', where: 'dans sa chambre', desc: 'a small bedroom lit by a purple LED strip, a big TV showing a football game, game posters taped to the wall, empty cans and crisp packets on the carpet', light: 'a cool purple LED strip plus the hard glow of the TV screen', sound: 'the muffled crowd of a football game on TV, a controller clicking and the hum of a console' },
+  { id: 'alley', name: 'Ruelle la nuit', emoji: '🌧️', where: 'dans une ruelle', desc: 'a narrow cobbled back alley at night with wet stone, a single flickering neon sign and steam rising from a grate', light: 'one flickering magenta neon and wet reflections on the cobbles', sound: 'dripping water, a distant siren and the buzz of a neon sign' },
+  { id: 'garage', name: 'Garage moto', emoji: '🏍️', where: 'dans le garage', desc: 'a cluttered motorbike garage with a half-dismantled chopper, oil drums, a tool board and a single swinging bulb', light: 'a single warm swinging bulb with deep shadows', sound: 'a ticking engine, tools clinking and the drip of oil' },
+  { id: 'studio', name: 'Studio photo', emoji: '📸', where: 'en studio photo', desc: 'a photo studio with a seamless black backdrop, a softbox, a c-stand and cables taped to the concrete floor', light: 'one large softbox from the left and black negative fill on the right', sound: 'the soft click of a camera shutter, a softbox fan and quiet room tone' },
+  { id: 'bakery', name: 'Boulangerie', emoji: '🥖', where: 'à la boulangerie', desc: 'a small Parisian bakery with a zinc counter, stacked baguettes and a pastry case glowing under warm lamps', light: 'warm tungsten display lamps with a soft falloff', sound: 'the hum of display cases, a ticking oven timer and muffled street noise' },
+  { id: 'laundry', name: 'Laverie', emoji: '🧺', where: 'à la laverie', desc: 'a 24-hour laundromat with rows of front-loading machines, a plastic chair and detergent boxes on a shelf', light: 'green-white fluorescent tubes giving flat, even light', sound: 'the rumble of dryers, coins clinking and a fluorescent buzz' },
+  { id: 'office', name: 'Open space', emoji: '💼', where: 'au bureau', desc: 'a sterile open-plan office with grey desks, a loud photocopier and a dying ficus', light: 'flat office ceiling panels with a greenish cast', sound: 'a photocopier cycling, keyboards clicking and a low HVAC hum' },
+  { id: 'parking', name: 'Parking souterrain', emoji: '🅿️', where: 'dans le parking', desc: 'a dim underground car park with painted concrete pillars, puddles under the cars and a flickering strip light', light: 'one flickering fluorescent strip with cold reflections on the wet concrete', sound: 'dripping water, a distant car alarm and echoing footsteps' },
+  { id: 'radio', name: 'Studio radio', emoji: '🎙️', where: 'en studio radio', desc: 'a small radio booth with a live microphone on a boom arm, an ON AIR sign, acoustic foam and a mixing desk behind glass', light: 'a warm desk lamp and the red glow of the ON AIR sign', sound: 'dead-air room tone, a faint console hum and the click of a fader' },
 ];
 
 export const BUZZ_SITUATIONS: SituationOption[] = [
-  { id: 'kettlebell', name: 'Kettlebell trop lourde', emoji: '🏋️', act: 'soulève une kettlebell beaucoup trop lourde', desc: 'heaves a chrome kettlebell that is far too heavy and loses his grip on it', poses: {
+  { id: 'kettlebell', name: 'Kettlebell trop lourde', emoji: '🏋️', act: 'soulève une kettlebell beaucoup trop lourde', lieuIds: ['gym'], desc: 'heaves a chrome kettlebell that is far too heavy and loses his grip on it', poses: {
     calm: 'plants both boots in front of a row of kettlebells, rolls his shoulders and cracks his neck, chest out',
     doubt: 'grips the heaviest kettlebell, lifts it ten centimetres, and it sinks back to the floor with a dull clang while he checks whether anyone saw',
     panic: 'heaves again, boots skidding on the rubber floor, the kettlebell barely lifting, his mohawk trembling',
     crash: 'loses the handle and the kettlebell drops straight onto his own foot; he freezes, bill open, one eye twitching',
     twist: '', end: 'stares into the lens, deadpan, then very slowly raises one gloved finger to his own bill in a shushing gesture' } },
-  { id: 'phone', name: 'Le téléphone sonne', emoji: '📱', act: 'reçoit un appel en pleine séance photo', desc: 'answers a call on speaker in the middle of a photoshoot', poses: {
+  { id: 'phone', name: 'Le téléphone sonne', emoji: '📱', act: 'reçoit un appel en pleine séance photo', lieuIds: ['studio'], desc: 'answers a call on speaker in the middle of a photoshoot', poses: {
     calm: 'holds a cold pose under the softbox, chin down, eyes narrowed, while the photographer circles him',
     doubt: 'a ringtone buzzes from his jacket; he ignores it, it rings again, louder, and the photographer lowers the camera',
     panic: 'the phone keeps buzzing across the concrete floor while he tries to hold the pose, one eye twitching',
     crash: 'the call connects on speaker and an older woman’s voice asks whether he has eaten; the studio goes completely silent',
     twist: '', end: 'hangs up with one gloved finger, straightens his jacket and stares into the lens, deadpan' } },
-  { id: 'door', name: 'La porte qui grince', emoji: '🚪', act: 'ouvre une porte qui grince atrocement', desc: 'opens a shrieking door in a completely silent room', poses: {
+  { id: 'door', name: 'La porte qui grince', emoji: '🚪', act: 'ouvre une porte qui grince atrocement', lieuIds: ['laundry'], desc: 'opens a shrieking door in a completely silent room', poses: {
     calm: 'pushes the heavy glass door of the laundromat, chin high, ready to walk in',
     doubt: 'the hinge shrieks; he freezes with the door half open, eyes sliding toward the room',
     panic: 'tries to slip through the gap while the hinge shrieks louder with every centimetre and every customer turns',
     crash: 'the door slams shut behind him and the whole row of dryers beeps at once',
     twist: '', end: 'stands very still among the machines and stares into the lens, deadpan' } },
-  { id: 'puddle', name: 'La flaque', emoji: '💧', act: 'glisse sur une flaque dans le parking', desc: 'slips on a wet patch in an underground car park and lands flat on his back', poses: {
-    calm: 'crosses the underground car park in a three-piece suit, umbrella closed, steps confident',
+  { id: 'puddle', name: 'La flaque', emoji: '💧', act: 'glisse sur une flaque et finit sur le dos', lieuIds: ['parking', 'alley'], desc: 'slips on a wet patch and lands flat on his back, umbrella popping open', poses: {
+    calm: 'crosses the wet ground in a three-piece suit, umbrella closed, steps confident',
     doubt: 'notices a dark patch of water ahead, hesitates, and steps around it with exaggerated care',
     panic: 'his second step lands on an invisible slick and his legs shoot out from under him',
     crash: 'lands flat on his back and the umbrella pops open on impact like a flower',
     twist: '', end: 'lies there, umbrella open above him, and gives the lens a slow, dignified thumbs-up' } },
-  { id: 'sneeze', name: 'L’éternuement', emoji: '🤧', act: 'éternue sur le gâteau d’anniversaire', desc: 'sneezes violently over a birthday cake on a bakery counter', poses: {
+  { id: 'sneeze', name: 'L’éternuement', emoji: '🤧', act: 'éternue sur le gâteau d’anniversaire', lieuIds: ['bakery'], desc: 'sneezes violently over a birthday cake on a bakery counter', poses: {
     calm: 'stands at the bakery counter holding a small birthday cake, extremely serious',
     doubt: 'his bill twitches, his eyes water, one glove comes up as he tries to hold it in',
     panic: 'turns away too late, cheeks puffing, the cake tilting in his grip',
     crash: 'sneezes with full force and icing and candles fly across the shop window',
     twist: '', end: 'wipes his bill with one glove and stares into the lens, deadpan, candle smoke curling around him' } },
-  { id: 'paper', name: 'Le papier coincé', emoji: '🧻', act: 'traîne une bande de papier toilette au pied', desc: 'drags a long strip of toilet paper through a silent open-plan office', poses: {
+  { id: 'paper', name: 'Le papier coincé', emoji: '🧻', act: 'traîne une bande de papier toilette au pied', lieuIds: ['office'], desc: 'drags a long strip of toilet paper through a silent open-plan office', poses: {
     calm: 'strides down the office corridor, laptop under one arm, jacket perfect',
     doubt: 'feels a tug at his heel and glances down at nothing in particular',
     panic: 'the strip unrolls behind him past desk after desk and colleagues turn one by one',
     crash: 'it catches on a chair, snaps taut and yanks him into a full spin',
     twist: '', end: 'gathers the whole strip in one gloved hand and stares into the lens, deadpan' } },
-  { id: 'mic', name: 'Le micro ouvert', emoji: '🎤', act: 'parle dans un micro resté ouvert', desc: 'leans into a live radio microphone and says exactly the wrong thing', poses: {
+  { id: 'mic', name: 'Le micro ouvert', emoji: '🎤', act: 'parle dans un micro resté ouvert', lieuIds: ['radio'], desc: 'leans into a live radio microphone and says exactly the wrong thing', poses: {
     calm: 'leans into a studio microphone, headphones on, gesturing like a professional',
     doubt: 'checks the ON AIR sign, shrugs, leans back, and the interview wraps',
     panic: 'mutters a private opinion and hears his own voice boom out of the studio speakers',
     crash: 'the engineer’s hand hovers over the fader while the whole studio freezes',
     twist: '', end: 'slides the headphones off one ear and stares into the lens, deadpan' } },
-  { id: 'selfie', name: 'Le selfie au miroir', emoji: '🪞', act: 'pose devant le miroir pendant qu’un rack s’écroule', desc: 'poses for a mirror selfie while an entire plate rack collapses behind him', poses: {
+  { id: 'selfie', name: 'Le selfie au miroir', emoji: '🪞', act: 'pose devant le miroir pendant qu’un rack s’écroule', lieuIds: ['gym'], desc: 'poses for a mirror selfie while an entire plate rack collapses behind him', poses: {
     calm: 'poses in front of the gym mirror, flexing one arm, chin lifted',
     doubt: 'adjusts the phone angle, steps back, and his boot catches the base of a plate rack',
     panic: 'the rack wobbles, plates sliding, his reflection watching in horror',
     crash: 'every plate in the rack slams down in a cascade of iron while he holds the pose',
     twist: '', end: 'keeps the pose, looks into the lens and lowers his sunglasses very slowly' } },
+  { id: 'ragequit', name: 'Le rage quit', emoji: '🎮', act: 'perd sa partie et balance la manette dans l’écran', lieuIds: ['gamer'], desc: 'loses a video game and hurls the controller at the TV', poses: {
+    calm: 'sits cross-legged in front of the big TV, controller in hand, utterly relaxed, winning',
+    doubt: 'the score flips against him; he leans forward, thumbs hammering the buttons',
+    panic: 'mashes every button, shouting at the screen as the defeat screen flashes',
+    crash: 'hurls the controller straight into the TV, which cracks in a spiderweb of pixels',
+    twist: '', end: 'folds his arms, stares into the lens, deadpan, and shrugs once' } },
+  { id: 'moto', name: 'Le coup de kick', emoji: '🏍️', act: 'démarre la moto au kick et prend le retour de flamme', lieuIds: ['garage'], desc: 'kick-starts the chopper and takes the backfire full in the face', poses: {
+    calm: 'straddles the half-dismantled chopper, one boot on the kick-starter, confident',
+    doubt: 'the engine coughs and dies; he frowns and taps the fuel tank',
+    panic: 'stomps the kick-starter again and again, the engine sputtering louder',
+    crash: 'the exhaust backfires a tongue of flame that singes his mohawk and brows',
+    twist: '', end: 'pats out a small ember on his shoulder and stares into the lens, deadpan' } },
 ];
 
 export const BUZZ_TWISTS: TwistOption[] = [
@@ -180,6 +197,101 @@ export const BUZZ_HOOKS: Record<string, string[]> = {
 export const BUZZ_TAGS = ['#hotduck', '#curly', '#humour', '#drole', '#pourtoi', '#fyp', '#animation3d', '#ia'];
 
 /* ────────────────────────────────────────────────────────────────────────────
+   SCRIPTS — arcs de dialogue PAR SITUATION (écriture comédie, pas des phrases
+   génériques tirées au hasard). Règle « réalisateur type Simpsons » : le héros
+   est arrogant et sûr de lui (setup), nie l’évidence (faille), négocie (escalade),
+   prend le désastre (rupture), accuse le monde (twist), puis requalifie tout en
+   succès (button « C’est calculé. »). Chaque réplique est courte (≤ 6 mots),
+   spécifique à la situation, et le button rappelle le setup (callback).
+   Le ton module le DELIVERY (voix), pas le texte : le gag reste cohérent.
+   ──────────────────────────────────────────────────────────────────────────── */
+export const BUZZ_SCRIPTS: Record<string, Record<string, string[]>> = {
+  kettlebell: {
+    calm: ['Regarde bien. Une seule main.', 'C’est léger, comme d’habitude.'],
+    doubt: ['Elle est juste mal équilibrée.', 'C’est la poignée qui glisse.'],
+    panic: ['Je la lâche pas. Jamais.', 'Mes doigts négocient avec la fonte.'],
+    crash: ['Aïe. Mon pied. Mon beau pied.', 'Le sol a attaqué mon pied.'],
+    twist: ['C’est pas moi. C’est la gravité.', 'Quelqu’un a saboté la fonte.'],
+    end: ['C’est calculé. Échauffement.', 'Je gère. Toujours géré.'],
+  },
+  phone: {
+    calm: ['Silence. Je pose. Professionnel.', 'Pas un bruit. Je suis l’art.'],
+    doubt: ['C’est rien. Ça va s’arrêter.', 'Ignore. Ignore le bip.'],
+    panic: ['Décroche pas. Décroche pas…', 'Pourquoi ça sonne si fort ?'],
+    crash: ['Oui maman. Oui j’ai mangé.', 'Maman. Pas maintenant. Pitié.'],
+    twist: ['Elle a dit quoi sur mon poids ?', 'C’était pas en haut-parleur…'],
+    end: ['Rien à signaler. Séance pro.', 'C’est calculé. Pause famille.'],
+  },
+  door: {
+    calm: ['Entrée discrète. Féline.', 'Personne ne m’entendra.'],
+    doubt: ['C’est la porte. Pas moi.', 'Un petit grincement. Rien.'],
+    panic: ['Chut. Chut. CHUT.', 'Pourquoi elle hurle comme ça ?'],
+    crash: ['Tout le monde regarde. Super.', 'Les sèche-linges applaudissent.'],
+    twist: ['Je voulais juste du savon.', 'C’est un test acoustique.'],
+    end: ['Rien à signaler. Entrée normale.', 'Je gère. Discrétion totale.'],
+  },
+  puddle: {
+    calm: ['Costard neuf. Démarche parfaite.', 'Je marche. Je glisse pas.'],
+    doubt: ['C’est humide. Je contourne.', 'Un pas de côté. Élégant.'],
+    panic: ['Non. Non non non.', 'Mes jambes font n’importe quoi.'],
+    crash: ['Le plafond. Je vois le plafond.', 'Mon dos. Mon beau costard.'],
+    twist: ['Le parapluie s’est ouvert. Seul.', 'C’est le sol qui est mouillé.'],
+    end: ['C’est calculé. Je me repose.', 'Rien à signaler. Pause horizontale.'],
+  },
+  sneeze: {
+    calm: ['Un gâteau. Je le tiens. Stable.', 'Rien ne peut arriver au gâteau.'],
+    doubt: ['Mon nez prépare un truc.', 'Je retiens. Je retiens.'],
+    panic: ['Tourne-toi. TOURNE-TOI.', 'Pas sur le gâteau. Pitié.'],
+    crash: ['Atchoum. Oh non. Le glaçage.', 'Il y a des bougies partout.'],
+    twist: ['C’est la farine. Pas moi.', 'Quelqu’un a mis du poivre.'],
+    end: ['C’est calculé. Décoration moderne.', 'Je gère. Gâteau artistique.'],
+  },
+  paper: {
+    calm: ['Couloir. Laptop. Démarche de chef.', 'Personne ne remarque rien.'],
+    doubt: ['Ça tire sur ma chaussure. Bizarre.', 'C’est rien. Un courant d’air.'],
+    panic: ['C’est quoi derrière moi ?', 'Les collègues se retournent. Tous.'],
+    crash: ['Ça m’a fait tourner. Sur moi-même.', 'Le rouleau a gagné. Bravo.'],
+    twist: ['Je collecte. C’est écologique.', 'C’est une performance artistique.'],
+    end: ['Rien à signaler. Nettoyage prévu.', 'C’est calculé. Audit papier.'],
+  },
+  mic: {
+    calm: ['Micro. Pro. Je maîtrise l’antenne.', 'En direct. Rien ne dérape.'],
+    doubt: ['C’est fini ? On coupe ?', 'Le voyant rouge. Bof.'],
+    panic: ['C’était pas pour être diffusé.', 'Ma voix sort des enceintes. Pourquoi ?'],
+    crash: ['Tout le studio me fixe.', 'L’ingénieur baisse le fader. Lentement.'],
+    twist: ['C’est une opinion privée. Privée.', 'Qui a laissé le micro ouvert ?'],
+    end: ['Rien à signaler. Antenne maîtrisée.', 'C’est calculé. Buzz assuré.'],
+  },
+  selfie: {
+    calm: ['Miroir. Flex. Angle parfait.', 'Je suis photogénique. Évidemment.'],
+    doubt: ['Le rack bouge. C’est rien.', 'Mon pied a touché. Légèrement.'],
+    panic: ['Les poids glissent. Derrière moi.', 'Mon reflet panique. Pas moi.'],
+    crash: ['Boum. Tout le rack. Par terre.', 'Je tiens la pose. Je bouge pas.'],
+    twist: ['C’est le rack qui est fragile.', 'Quelqu’un l’a mal monté.'],
+    end: ['C’est calculé. Fond sonore.', 'Je gère. Photo réussie.'],
+  },
+  ragequit: {
+    calm: ['Une partie. Tranquille. Je gagne.', 'C’est facile. Regarde le score.'],
+    doubt: ['La manette répond mal.', 'C’est le jeu qui bug. Pas moi.'],
+    panic: ['Non. NON. C’est truqué.', 'Pourquoi je perds ? Impossible.'],
+    crash: ['La manette. Dans l’écran. Voilà.', 'GG. Je quitte. Définitivement.'],
+    twist: ['C’est déjà en ligne. Évidemment.', 'Quelqu’un a clipé ma honte.'],
+    end: ['C’est calculé. J’ai laissé gagner.', 'Je gère. Match nul volontaire.'],
+  },
+  moto: {
+    calm: ['La bécane. Un coup de pied. Démarre.', 'Je connais la machine. Par cœur.'],
+    doubt: ['Elle tousse. C’est normal.', 'Un peu de starter. Voilà.'],
+    panic: ['Elle veut pas. Pourquoi ?', 'Allez. ALLEZ. Démarre.'],
+    crash: ['Le retour de flamme. Mes sourcils.', 'Elle a craché. Sur moi.'],
+    twist: ['C’est le carburateur. Saboté.', 'Quelqu’un a touché au réglage.'],
+    end: ['C’est calculé. Rodage express.', 'Je gère. Chauffage normal.'],
+  },
+};
+
+/** Répliques de CURLY quand le twist le fait intervenir (foil enthousiaste). */
+export const CURLY_TWIST_LINES = ['Attends… attends, je filme.', 'C’est déjà en ligne.', 'Franchement, bravo.', 'On refait ?'];
+
+/* ────────────────────────────────────────────────────────────────────────────
    BEATS — structure narrative. 3 plans (15 s) ou 6 plans (30 s), 5 s chacun.
    ──────────────────────────────────────────────────────────────────────────── */
 export const SCENE_SEC = 5;
@@ -204,6 +316,21 @@ export const BEAT_CAMERA: Record<string, { camera: CameraMove; motion: MotionStr
   end: { camera: 'push_in', motion: 'low' },
 };
 
+/** Échelle de plan par beat — LTX étape 1 « Establish the Shot » (le guide demande un shot scale).
+ *  Setup large (on pose le décor) → resserrage sur la faille → large dans la panique → close-up final
+ *  pour le button deadpan. C'est la grammaire visuelle d'un sketch comique. */
+export const BEAT_SHOT_SCALE: Record<string, string> = {
+  calm: 'medium wide', doubt: 'medium', panic: 'wide', crash: 'medium', twist: 'wide', end: 'close-up',
+};
+
+/** Durée d'un plan selon le moteur : LTX-2.5 démarre à 6 s (impossible de faire 5 s), les autres 5 s.
+ *  Source : docs.ltx.io/models/ltx-2-5/ (durées 6–20 s), vérifié 2026-11-04. */
+export function shotSecFor(modelId: string): number {
+  return modelId === 'ltx-2.5' ? 6 : SCENE_SEC;
+}
+
+export function getLieu(id: string): WheelOption { return BUZZ_LIEUX.find((l) => l.id === id) ?? BUZZ_LIEUX[0]; }
+
 /* ────────────────────────────────────────────────────────────────────────────
    PITCH & SCÉNARIO
    ──────────────────────────────────────────────────────────────────────────── */
@@ -211,7 +338,7 @@ export interface BuzzPitch {
   castId: string; outfitId: string;
   lieu: WheelOption; situation: SituationOption; twist: TwistOption; style: WheelOption; tone: ToneOption;
 }
-export interface BuzzScene { scene_number: number; beat: string; action: string; dialogue_fr: string; caption_fr: string; }
+export interface BuzzScene { scene_number: number; beat: string; action: string; dialogue_fr: string; caption_fr: string; speaker: string; }
 export interface BuzzFrame { frame_number: number; prompt: string; }
 export interface BuzzSketch {
   n: number; title: string; logline: string; hook_fr: string;
@@ -223,19 +350,44 @@ export type Rng = () => number;
 const pick = <T,>(a: T[], rng: Rng): T => a[Math.floor(rng() * a.length)];
 const slug = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+/** Joint des fragments en phrases (point final ajouté si absent) — paragraphe LTX sans saut de ligne. */
+const joinSentences = (...parts: (string | false | undefined)[]) =>
+  parts.filter(Boolean).map((p) => { const t = (p as string).trim(); return !t ? '' : /[.!?…»"]$/.test(t) ? t : `${t}.`; }).filter(Boolean).join(' ');
 
 export function getCast(id: string): BuzzCast { return BUZZ_CASTS.find((c) => c.id === id) ?? BUZZ_CASTS[0]; }
 export function getOutfit(cast: BuzzCast, id: string): BuzzOutfit { return cast.outfits.find((o) => o.id === id) ?? cast.outfits[0]; }
 
-/** Tire un pitch ; `locks` conserve les roues verrouillées d'un tirage précédent. */
+/** Tire un pitch COHÉRENT ; `locks` conserve les roues verrouillées d'un tirage précédent.
+ *  Le lieu suit la situation (une kettlebell n'apparaît pas dans une boulangerie) : chaque situation
+ *  déclare ses lieux compatibles (`lieuIds`). Si le lieu est verrouillé, on tire une situation qui
+ *  s'y joue ; sinon on tire la situation puis un de ses lieux. */
 export function drawPitch(prev: Partial<BuzzPitch> | null, locks: Record<string, boolean>, rng: Rng = Math.random): BuzzPitch {
   const castId = locks.cast && prev?.castId ? prev.castId : pick(BUZZ_CASTS, rng).id;
   const cast = getCast(castId);
   const outfitId = locks.outfit && prev?.outfitId ? prev.outfitId : pick(cast.outfits, rng).id;
+
+  const lockedLieu = locks.lieu && prev?.lieu ? prev.lieu : null;
+  let situation: SituationOption;
+  if (locks.situation && prev?.situation) {
+    situation = prev.situation;
+  } else if (lockedLieu) {
+    // Lieu verrouillé : on ne tire que les situations qui s'y jouent (cohérence garantie).
+    const compatible = BUZZ_SITUATIONS.filter((s) => s.lieuIds.includes(lockedLieu.id));
+    situation = compatible.length ? pick(compatible, rng) : pick(BUZZ_SITUATIONS, rng);
+  } else {
+    situation = pick(BUZZ_SITUATIONS, rng);
+  }
+
+  let lieu: WheelOption;
+  if (lockedLieu && situation.lieuIds.includes(lockedLieu.id)) {
+    lieu = lockedLieu;
+  } else {
+    const options = situation.lieuIds.map(getLieu);
+    lieu = pick(options, rng);
+  }
+
   return {
-    castId, outfitId,
-    lieu: locks.lieu && prev?.lieu ? prev.lieu : pick(BUZZ_LIEUX, rng),
-    situation: locks.situation && prev?.situation ? prev.situation : pick(BUZZ_SITUATIONS, rng),
+    castId, outfitId, lieu, situation,
     twist: locks.twist && prev?.twist ? prev.twist : pick(BUZZ_TWISTS, rng),
     style: locks.style && prev?.style ? prev.style : pick(BUZZ_STYLES, rng),
     tone: locks.tone && prev?.tone ? prev.tone : pick(BUZZ_TONES, rng),
@@ -250,8 +402,16 @@ function person(t: string): string {
   return `He ${s}`;
 }
 function poseFor(sit: SituationOption, twist: TwistOption, beat: string, n: number): string {
-  if (beat === 'twist') return twist.beat ? person(twist.beat) : 'A surprise interrupts the scene';
-  if (beat === 'end') return sit.poses.end ? person(sit.poses.end) : 'He stares into the lens, deadpan, in total silence';
+  // Les beats de twist sont des phrases COMPLÈTES avec leur propre sujet (« everyone applauds »,
+  // « a phone crackles », « in the mirror… ») : on les capitalise, sans préfixer « He ».
+  if (beat === 'twist') return twist.beat ? cap(twist.beat) : 'A surprise interrupts the scene';
+  if (beat === 'end') {
+    // En 3 plans, le twist n'a pas son propre plan : on le joue DANS le plan final, suivi du button
+    // deadpan (close-up). Le twist tiré au sort n'est ainsi jamais ignoré (cohérence avec le logline).
+    // Pas de point final ici : buildSketch l'ajoute (évite le double point).
+    if (n === 3 && twist.beat) return `${cap(twist.beat)}. He stares into the lens, deadpan`;
+    return sit.poses.end ? person(sit.poses.end) : 'He stares into the lens, deadpan, in total silence';
+  }
   if (n === 3 && beat === 'crash') return sit.poses.crash ? person(sit.poses.crash) : 'The disaster happens';
   return sit.poses[beat] ? person(sit.poses[beat]) : 'He is going about his business';
 }
@@ -262,21 +422,33 @@ export function buildSketch(pitch: BuzzPitch, n: number, rng: Rng = Math.random)
   const cast = getCast(pitch.castId);
   const outfit = getOutfit(cast, pitch.outfitId);
   const lines = BUZZ_LINES[pitch.tone.tone] ?? BUZZ_LINES.iro;
+  const script = BUZZ_SCRIPTS[pitch.situation.id] ?? {};
+  const twistIsCurly = pitch.twist.id.startsWith('curly');
   const nScenes = beats.length;
 
   const scenes: BuzzScene[] = beats.map((b, i) => {
+    // Dialogue SPÉCIFIQUE à la situation (arc comédie), pas une phrase générique au hasard.
+    // Le button final est la catchphrase du personnage (signature comique, façon Simpsons).
+    const curlySpeaks = b.k === 'twist' && twistIsCurly && cast.id !== 'curly';
     let dlg: string;
-    if (b.k === 'end' && cast.catchphrases.length) dlg = pick(cast.catchphrases, rng);
-    else dlg = pick(lines[b.k] ?? lines.calm, rng);
+    if (b.k === 'end') {
+      const buttons = cast.id === 'hotduck' ? [...(script.end ?? []), ...cast.catchphrases] : cast.catchphrases;
+      dlg = pick(buttons.length ? buttons : cast.catchphrases, rng);
+    } else if (curlySpeaks) {
+      dlg = pick(CURLY_TWIST_LINES, rng);
+    } else {
+      dlg = pick(script[b.k] ?? lines[b.k] ?? lines.calm, rng);
+    }
+    const speaker = curlySpeaks ? 'CURLY' : cast.name;
     const caption = ({
       calm: `${cast.name}, ${pitch.lieu.where}.`,
       doubt: 'Vu quelque chose ?',
       panic: 'Ça part en vrille.',
       crash: `${cast.name} ${pitch.situation.act} !`,
       twist: `Et là… ${pitch.twist.tw}.`,
-      end: pick(['Fin.', 'Moralité : aucune.', 'On ne l’a plus jamais revu ici.', 'Épisode 2 ?'], rng),
+      end: n === 3 ? `Et là… ${pitch.twist.tw}. ${dlg}` : pick(['Fin.', 'Moralité : aucune.', 'On ne l’a plus jamais revu ici.', 'Épisode 2 ?'], rng),
     } as Record<string, string>)[b.k];
-    return { scene_number: i + 1, beat: b.k, dialogue_fr: dlg, caption_fr: caption, action: `${poseFor(pitch.situation, pitch.twist, b.k, n)}.` };
+    return { scene_number: i + 1, beat: b.k, dialogue_fr: dlg, caption_fr: caption, speaker, action: `${poseFor(pitch.situation, pitch.twist, b.k, n)}.` };
   });
 
   // Images clés : la dernière image d'un plan = la première du suivant (film continu).
@@ -317,18 +489,76 @@ export function buildShotPrompts(sketch: BuzzSketch, pitch: BuzzPitch, opts: Sho
   const isLtx = opts.modelId.startsWith('ltx');
   const identity = isLtx ? cast.lockShort : cast.lock;
   const wardrobe = isLtx ? outfit.lookShort : outfit.look;
+  const shotSec = shotSecFor(opts.modelId);
+  const vo = opts.vo ?? 'all'; // dialogues sur tous les plans par défaut (l'histoire EST dialogue)
   return sketch.scenes.map((sc, i) => {
     const cam = BEAT_CAMERA[sc.beat] ?? BEAT_CAMERA.calm;
-    const say = opts.vo === 'all' || (opts.vo !== 'none' && sc.beat === 'end');
+    const say = vo === 'all' || (vo !== 'none' && sc.beat === 'end');
     const idea = `${identity}, wearing ${wardrobe}, in ${pitch.lieu.desc}. ${sc.action}`;
+    // Voix du locuteur réel du plan (CURLY peut parler sur le twist).
+    const speakerCast = sc.speaker && sc.speaker !== cast.name ? getCast(sc.speaker.toLowerCase()) : cast;
     const input: FormatInput = {
-      idea, aspect: '9:16', durationSec: SCENE_SEC, camera: cam.camera, motion: cam.motion,
+      idea, aspect: '9:16', durationSec: shotSec, camera: cam.camera, motion: cam.motion,
       style: pitch.style.desc, dialogue: say ? sc.dialogue_fr : '', dialogueLang: 'French',
       hasImage: !!opts.fromFrame,
+      // Formalisme LTX (6 étapes) : échelle de plan, lumière du décor, ambiance sonore, timbre de voix.
+      shotScale: BEAT_SHOT_SCALE[sc.beat] ?? 'medium', lighting: pitch.lieu.light, audioBed: pitch.lieu.sound,
+      voice: speakerCast.voiceDesc,
     };
     const r = buildModelPrompt(opts.modelId, input);
-    return { index: i, beat: sc.beat, startSec: i * SCENE_SEC, input, prompt: r.prompt, warnings: r.warnings };
+    return { index: i, beat: sc.beat, startSec: i * shotSec, input, prompt: r.prompt, warnings: r.warnings };
   });
+}
+
+/**
+ * LTX-2.5 MULTI-PLANS NATIF — un SEUL prompt (un paragraphe chronologique) pour tout le sketch,
+ * à coller en une fois. Formalisme officiel (docs.ltx.io, Multi-Shot Prompts, vérifié 2026-11-04) :
+ *  - 2 à 4 plans dans une génération ;
+ *  - chaque coupe est NOMMÉE en prose (« A hard cut transitions to… »), pas de shot-list numérotée ;
+ *  - le sujet récurrent est RÉ-IDENTIFIÉ à chaque coupe (mêmes identifiants visuels) ;
+ *  - la continuité audio est précisée à chaque coupe ;
+ *  - présent, indices physiques, dialogue entre guillemets, langue précisée.
+ * Renvoie null si le moteur n'est pas LTX-2.5 ou si le sketch dépasse 4 plans.
+ */
+export function buildLtxMultiShotPrompt(sketch: BuzzSketch, pitch: BuzzPitch, opts: { vo?: 'none' | 'punchline' | 'all' } = {}): string | null {
+  if (sketch.n < 2 || sketch.n > 4) return null;
+  const cast = getCast(pitch.castId);
+  const outfit = getOutfit(cast, pitch.outfitId);
+  const vo = opts.vo ?? 'all';
+  const clean = (s: string) => s.trim().replace(/^["«“\s]+|["»”\s]+$/g, '');
+  const parts: string[] = [];
+  let voiceIntroduced = false; // le timbre n'est décrit qu'à la première réplique (les suivantes restent courtes)
+
+  sketch.scenes.forEach((sc, i) => {
+    const scale = BEAT_SHOT_SCALE[sc.beat] ?? 'medium';
+    const say = vo === 'all' || (vo !== 'none' && sc.beat === 'end');
+    const line = say ? clean(sc.dialogue_fr) : '';
+    const speakerCast = sc.speaker && sc.speaker !== cast.name ? getCast(sc.speaker.toLowerCase()) : cast;
+    const action = sc.action.replace(/[.\s]+$/, '');
+    if (i === 0) {
+      // Premier plan : échelle + genre, décor + lumière, identité complète + tenue, puis l'action
+      // (phrase autonome avec son propre sujet), puis l'ambiance. Ordre officiel LTX.
+      parts.push(`A ${scale} shot, ${pitch.style.desc}`);
+      parts.push(`${cap(pitch.lieu.desc)}, lit by ${pitch.lieu.light}`);
+      parts.push(`${cap(cast.lockShort)}, wearing ${outfit.lookShort}`);
+      parts.push(action);
+      parts.push(`The ambient sound is ${pitch.lieu.sound}`);
+    } else {
+      // Coupes suivantes : coupe NOMMÉE en prose + sujet RÉ-IDENTIFIÉ (tag court) + action + continuité audio.
+      parts.push(`A hard cut transitions to a ${scale} shot of the same ${cast.lockTag}`);
+      parts.push(action);
+      parts.push(`The ambient sound continues across the cut`);
+    }
+    if (line) {
+      if (!voiceIntroduced) {
+        parts.push(`${speakerCast.name} speaks in French, in a ${speakerCast.voiceDesc}, saying: "${line}"`);
+        voiceIntroduced = true;
+      } else {
+        parts.push(`${speakerCast.name} says: "${line}"`);
+      }
+    }
+  });
+  return joinSentences(...parts);
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -340,11 +570,14 @@ const sentences = (s: string) => (String(s).match(/[^.!?]+[.!?]+/g) || []).lengt
 export interface PromptCheck { ok: boolean; issues: string[]; stats: { words: number; sentences: number; chars: number }; }
 
 export const LTX_MAX_WORDS = 200;
-export function validateLtxPrompt(text: string): PromptCheck {
+/** Multi-plans / screenplay : le guide officiel autorise plus long (« a longer screenplay-style scene
+ *  can run longer, provided every sentence adds concrete visual or audio detail »). */
+export const LTX_MULTISHOT_MAX_WORDS = 340;
+export function validateLtxPrompt(text: string, maxWords = LTX_MAX_WORDS): PromptCheck {
   const issues: string[] = [];
   const w = words(text);
   if (w < 35) issues.push(`Trop court : vise 4 à 8 phrases (${w} mots).`);
-  if (w > LTX_MAX_WORDS) issues.push(`Trop long : ${w} mots (max ${LTX_MAX_WORDS}).`);
+  if (w > maxWords) issues.push(`Trop long : ${w} mots (max ${maxWords}).`);
   if (/[[\]]/.test(text)) issues.push('Crochets interdits en LTX (syntaxe d’un autre moteur).');
   if (/\n/.test(text)) issues.push('LTX attend un seul paragraphe, pas de sauts de ligne.');
   if (/\b(4k|8k|masterpiece|best quality|ultra detailed|trending on artstation)\b/i.test(text)) issues.push('Tags de qualité inutiles en LTX : supprime-les.');
@@ -419,7 +652,7 @@ export function bangerScore(sketch: BuzzSketch, pitch: BuzzPitch, chaos = 3): Ba
   else if (verbs.size <= 2) { score -= 4; notes.push({ p: -4, t: 'peu de variété de gestes' }); }
   if (chaos >= 3 && chaos <= 4) { score += 5; notes.push({ p: 5, t: 'chaos bien dosé' }); }
   if (sketch.hashtags.includes('#hotduck')) { score += 3; notes.push({ p: 3, t: 'identité de série (hashtag)' }); }
-  if (sketch.n === 3) { score += 4; notes.push({ p: 4, t: '15 s = meilleur taux de complétion' }); }
+  if (sketch.n === 3) { score += 4; notes.push({ p: 4, t: 'format court = meilleur taux de complétion' }); }
   const long = sketch.scenes.filter((sc) => (sc.action || '').length > 170).length;
   if (long) { score -= long * 3; notes.push({ p: -3 * long, t: `${long} action(s) trop longue(s)` }); }
   score = Math.max(5, Math.min(99, Math.round(score)));
@@ -446,7 +679,9 @@ export function autoFix(sketch: BuzzSketch, pitch: BuzzPitch): { sketch: BuzzSke
     if (!/^(He|CURLY|HOTDUCK|She|The|A|An|His|Her)\b/.test(a)) a = `${cast.name === 'CURLY' ? 'CURLY' : 'He'} ${a.charAt(0).toLowerCase()}${a.slice(1)}`;
     a = a.replace(/[.!?]+$/, '') + '.';
     const first = a.match(/^[^.?!]+[.?!]/);
-    if (first && first[0].length < a.length - 4) a = first[0];
+    // Ne tronque que les actions vraiment trop longues : le plan final 3 plans combine twist + button
+    // deadpan (deux phrases) et doit rester intact.
+    if (first && first[0].length < a.length - 4 && a.length > 220) a = first[0];
     if (a !== before) fixes++;
     sc.action = a;
   });
@@ -464,6 +699,7 @@ export function autoFix(sketch: BuzzSketch, pitch: BuzzPitch): { sketch: BuzzSke
 export function exportSketchMarkdown(sketch: BuzzSketch, pitch: BuzzPitch, shots: ShotPrompt[]): string {
   const cast = getCast(pitch.castId);
   const outfit = getOutfit(cast, pitch.outfitId);
+  const shotSec = shots[0]?.input.durationSec ?? SCENE_SEC;
   const out: string[] = [];
   out.push(`# ${sketch.title}`, sketch.logline, '');
   out.push(`CASTING VERROUILLÉ : ${cast.name} — ${outfit.name}`);
@@ -471,10 +707,9 @@ export function exportSketchMarkdown(sketch: BuzzSketch, pitch: BuzzPitch, shots
   out.push(`LIEU : ${pitch.lieu.name} — ${pitch.lieu.light}`);
   out.push(`STYLE : ${pitch.style.name} — ${pitch.style.desc}`);
   out.push(`HOOK (0–2 s) : ${sketch.hook_fr}`);
-  out.push(`FORMAT : 9:16 · ${sketch.n * SCENE_SEC} s · ${sketch.n} plans de ${SCENE_SEC} s`, '', '---', '');
+  out.push(`FORMAT : 9:16 · ${sketch.n * shotSec} s · ${sketch.n} plans de ${shotSec} s`, '', '---', '');
   shots.forEach((sh, i) => {
-    const sc = sketch.scenes[i];
-    out.push(`## Plan ${i + 1} · ${sh.beat} · ${sh.startSec}–${sh.startSec + SCENE_SEC} s`, '');
+    out.push(`## Plan ${i + 1} · ${sh.beat} · ${sh.startSec}–${sh.startSec + shotSec} s`, '');
     out.push(`**Image de départ :** ${sketch.frames[i].prompt}`, '');
     out.push('```text', sh.prompt, '```', '');
   });
