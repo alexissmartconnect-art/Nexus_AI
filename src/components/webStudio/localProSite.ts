@@ -10,6 +10,7 @@
  * Le même constructeur sert le modèle intégré « Service local pro » (plan par défaut, sans IA).
  */
 import type { WebProjectFile } from './webStudioTypes';
+import { parseLooseJson } from '../../lib/looseJson';
 
 import { EN_CHROME, LOT_B_CSS, LOT_B_JS, blogSection, bookingSection, fabs, normalizeBlog, parsePrice, quoteSection, rssFeed, safeAnalyticsSnippet, safeBookingUrl, serviceWorker, type BlogArticle, type SiteFeatures } from './localProLotB';
 export type { SiteFeatures } from './localProLotB';
@@ -1084,11 +1085,15 @@ Règles : français naturel et précis, aucun lorem ipsum, aucune promesse illé
 
 /** Extrait le premier objet JSON d'une réponse de modèle (tolère ```json …``` et le texte parasite). */
 export function parsePlanJson(text: string): any {
-  const t = String(text || '').replace(/```(?:json)?/gi, '');
-  const start = t.indexOf('{');
-  const end = t.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('Plan JSON introuvable dans la réponse du modèle.');
-  const raw = JSON.parse(t.slice(start, end + 1));
+  // Tolérant : les modèles gratuits renvoient souvent un JSON presque valide (« "label="98" », virgule finale, tronqué).
+  let raw: any;
+  try {
+    raw = parseLooseJson(text);
+  } catch {
+    throw new Error('Plan JSON introuvable dans la réponse du modèle.');
+  }
+  if (Array.isArray(raw)) raw = raw.find((x) => x && typeof x === 'object' && x.businessName) ?? raw[0];
+  if (raw && typeof raw === 'object' && !raw.businessName && raw.plan && typeof raw.plan === 'object') raw = raw.plan;
   if (!raw || typeof raw !== 'object' || !raw.businessName || !Array.isArray(raw.services)) throw new Error('Plan JSON incomplet.');
   return raw;
 }

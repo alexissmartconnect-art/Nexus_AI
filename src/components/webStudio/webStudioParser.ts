@@ -1,4 +1,6 @@
 import { WebProjectFile } from './webStudioTypes';
+import { decodeEscapedContent, extractWebFilesFromAgentPlan } from '../../lib/webArtifactExtractor';
+import { parseLooseJson } from '../../lib/looseJson';
 
 /**
  * Parseur partagé des réponses IA du Web Studio.
@@ -185,4 +187,90 @@ export function extractAiSummary(responseText: string, fallback: string): string
     return shortMatch[1].replace(/===\s*END\s*SUMMARY\s*===/i, '').trim().slice(0, 600);
   }
   return fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Lecture « tous formats » pour le créateur « Nouveau site » (modèles gratuits)
+// ---------------------------------------------------------------------------
+
+const FILE_PATH_RE = /\.(html?|css|m?jsx?|tsx?|json|svg|md|txt|xml|webmanifest|php)$/i;
+
+function filesFromJsonValue(v: unknown, out: Map<string, string>): void {
+  if (!v || typeof v !== 'object') return;
+  const o = v as Record<string, unknown>;
+  const list = Array.isArray(v) ? v : Array.isArray(o.files) ? o.files : null;
+  if (list) {
+    for (const f of list) {
+      if (!f || typeof f !== 'object') continue;
+      const r = f as Record<string, unknown>;
+      const path = [r.path, r.filename, r.fileName, r.name, r.file].find((x) => typeof x === 'string') as string | undefined;
+      const content = [r.content, r.code, r.html, r.source, r.body].find((x) => typeof x === 'string') as string | undefined;
+      if (path && content && FILE_PATH_RE.test(path)) out.set(normalizeProjectPath(path), content);
+    }
+    return;
+  }
+  const map = o.files && typeof o.files === 'object' ? (o.files as Record<string, unknown>) : o;
+  for (const [k, val] of Object.entries(map)) {
+    if (typeof val === 'string' && FILE_PATH_RE.test(k)) out.set(normalizeProjectPath(k), val);
+  }
+  if (!out.size && typeof o.html === 'string') out.set('index.html', o.html);
+  if (out.size && typeof o.css === 'string' && !out.has('style.css')) out.set('style.css', o.css);
+  if (out.size && typeof o.js === 'string' && !out.has('script.js')) out.set('script.js', o.js);
+}
+
+/**
+ * Extrait un site de N'IMPORTE QUEL format renvoyé par un modèle gratuit :
+ * `=== FILE ===`, ```html, JSON de fichiers ({files:[…]} ou {"index.html": "…"}), plan d'action agent,
+ * HTML échappé (« \n » littéraux, chaîne JSON-stringifiée) ou HTML brut (même sans DOCTYPE).
+ * Tous les contenus sont décodés : jamais de « \n » affiché en clair.
+ */
+export function parseSiteFilesAnyFormat(responseText: string): ParsedAiFiles {
+  const text = String(responseText ?? '');
+  const finish = (m: Map<string, string>): ParsedAiFiles => {
+    const files = new Map<string, string>();
+    for (const [p, c] of m) {
+      const clean = cleanFileContent(decodeEscapedContent(c));
+      if (p && clean) files.set(p, clean);
+    }
+    // Un fichier .html unique hors racine devient index.html.
+    if (!files.has('index.html')) {
+      const html = Array.from(files.keys()).find((p) => /\.html?$/i.test(p));
+      if (html) files.set('index.html', files.get(html)!);
+    }
+    return { files, paths: Array.from(files.keys()) };
+  };
+
+  // 1. Plan d'action agent (JSON avec steps) : même chemin que le Chat (#84).
+  const agent = extractWebFilesFromAgentPlan(text);
+  if (agent && agent.size) {
+    const r = finish(agent);
+    if (r.files.has('index.html')) return r;
+  }
+
+  // 2. Formats texte historiques (=== FILE ===, ```html, HTML brut avec DOCTYPE), sauf blocs JSON.
+  const legacy = parseFilesFromAiResponse(text.replace(/```json[\s\S]*?```/gi, ''));
+  if (legacy.files.has('index.html')) return finish(legacy.files);
+
+  // 3. JSON de fichiers.
+  if (/[{[]/.test(text)) {
+    try {
+      const m = new Map<string, string>();
+      filesFromJsonValue(parseLooseJson(text), m);
+      const r = finish(m);
+      if (r.files.has('index.html')) return r;
+    } catch { /* pas du JSON de fichiers */ }
+  }
+
+  // 4. HTML échappé ou brut, même sans DOCTYPE.
+  const decoded = decodeEscapedContent(text.replace(/^[\s\S]*?```(?:html)?\s*\n?/i, (m) => (/<html|<body|<!doctype/i.test(m) ? m : '')));
+  const startM = decoded.search(/<!doctype html|<html[\s>]|<body[\s>]/i);
+  if (startM >= 0) {
+    const endHtml = decoded.toLowerCase().lastIndexOf('</html>');
+    const endBody = decoded.toLowerCase().lastIndexOf('</body>');
+    const end = endHtml > startM ? endHtml + 7 : endBody > startM ? endBody + 7 : decoded.length;
+    let html = decoded.slice(startM, end).replace(/```\s*$/, '').trim();
+    if (!/<html/i.test(html)) html = `<!DOCTYPE html>\n<html lang="fr">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>\n${html}\n</html>`;
+    return finish(new Map([['index.html', html]]));
+  }
+  return finish(legacy.files);
 }
