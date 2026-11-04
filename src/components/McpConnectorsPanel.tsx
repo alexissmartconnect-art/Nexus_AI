@@ -1,5 +1,5 @@
 import { ProgressBar } from './ProgressBar';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 // Liste statique (aucun secret) embarquée : les cartes « en un clic » s'affichent même si /api/mcp/servers échoue.
 import { MCP_PRESETS } from '../../server/mcp/presets';
 import { accountHeaders, cacheMcpServersLocally, resolveActiveAccountUid, type McpServerConfig, type McpToolDefinition } from '../lib/mcpConnectors';
@@ -29,6 +29,18 @@ export default function McpConnectorsPanel() {
   const [token, setToken] = useState('');
   const [custom, setCustom] = useState({ open: false, name: '', url: '', token: '' });
   const [openTools, setOpenTools] = useState<string | null>(null);
+  // Retour visible à chaque clic : le formulaire de clé et les messages s'affichent hors de l'écran
+  // (sous/au-dessus de la grille) — on les amène à l'écran et on place le curseur dans la clé.
+  const tokenFormRef = useRef<HTMLFormElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!tokenFor) return;
+    tokenFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    tokenFormRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [tokenFor]);
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [notice]);
 
   const refresh = useCallback(async () => {
     try {
@@ -64,8 +76,9 @@ export default function McpConnectorsPanel() {
   const connectPreset = (p: Preset, tok?: string) => run(p.id, async () => {
     if (p.auth === 'oauth') {
       const d = await call('/api/mcp/oauth/start', { method: 'POST', body: JSON.stringify({ presetId: p.id }) });
+      if (!d?.authorizeUrl) throw new Error(`${p.name} : le serveur n'a pas renvoyé de page de connexion. Réessayez plus tard.`);
       window.location.href = d.authorizeUrl;
-      return;
+      return `Ouverture de la page de connexion ${p.name}…`;
     }
     const d = await call('/api/mcp/discover', { method: 'POST', body: JSON.stringify({ presetId: p.id, name: p.name, url: p.url, authToken: tok || undefined }) });
     setTokenFor(null); setToken('');
@@ -75,7 +88,9 @@ export default function McpConnectorsPanel() {
   const reconnect = (s: McpServerConfig) => {
     if (s.authKind === 'oauth') return run(s.id, async () => {
       const d = await call('/api/mcp/oauth/start', { method: 'POST', body: JSON.stringify({ serverId: s.id }) });
+      if (!d?.authorizeUrl) throw new Error(`${s.name} : le serveur n'a pas renvoyé de page de connexion.`);
       window.location.href = d.authorizeUrl;
+      return `Ouverture de la page de connexion ${s.name}…`;
     });
     const p = presets.find((x) => x.id === (s as any).presetId);
     setTokenFor(p || { id: s.id, name: s.name, description: '', url: s.url, auth: 'token' });
@@ -96,7 +111,7 @@ export default function McpConnectorsPanel() {
         compact
         label={busy && /:t$/.test(busy) ? 'Mise à jour des outils…' : 'Connexion et test du connecteur…'}
       />
-      {notice && <div role="status" className={`rounded-lg border p-3 text-sm ${notice.ok ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-red-500/40 bg-red-500/10'}`}>{notice.text}</div>}
+      {notice && <div ref={noticeRef} role="status" className={`rounded-lg border p-3 text-sm ${notice.ok ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-red-500/40 bg-red-500/10'}`}>{notice.text}</div>}
 
       {servers.length > 0 && (
         <ul className="space-y-3" aria-label="Connecteurs branchés">
@@ -174,7 +189,7 @@ export default function McpConnectorsPanel() {
       </div>
 
       {tokenFor && (
-        <form className="rounded-xl border border-indigo-500/40 bg-zinc-900 p-4 space-y-2" onSubmit={(e) => { e.preventDefault(); connectPreset(tokenFor, token.trim()); }}>
+        <form ref={tokenFormRef} className="rounded-xl border border-indigo-500/40 bg-zinc-900 p-4 space-y-2" onSubmit={(e) => { e.preventDefault(); connectPreset(tokenFor, token.trim()); }}>
           <h4 className="font-semibold">Connecter {tokenFor.name}</h4>
           <ol className="list-decimal pl-5 text-sm text-zinc-300 space-y-1">
             <li>Ouvrez la page {tokenFor.tokenUrl ? <a className="text-indigo-300 underline" href={tokenFor.tokenUrl} target="_blank" rel="noreferrer">de création de clé ↗</a> : 'de votre compte'} et créez une clé.{tokenFor.tokenHelp && <span className="block text-xs text-zinc-400">{tokenFor.tokenHelp}</span>}</li>
