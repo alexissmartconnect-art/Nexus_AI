@@ -142,7 +142,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
         <div>
           <div className="flex items-center gap-2.5 text-xl font-bold text-white font-['Plus_Jakarta_Sans']">
             <BookMarked className="h-6 w-6 text-violet-400" />
-            <span>Bloc-notes & Connaissances avec IA Assist</span>
+            <span>Mes notes</span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
             Éditeur Markdown instantané avec sauvegarde locale automatique et commandes d'enrichissement par l'IA.
@@ -273,7 +273,7 @@ export const NotesView: React.FC<NotesViewProps> = ({ notes, onSaveNotes, apiKey
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-semibold text-violet-300 flex items-center gap-1">
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>IA Assist :</span>
+                    <span>Aide IA (gratuite) :</span>
                   </span>
 
                   <button

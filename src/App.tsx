@@ -1786,7 +1786,7 @@ export default function App() {
                           : 'text-zinc-400 hover:text-white'
                       }`}
                     >
-                      Bibliothèque de Prompts
+                      Mes prompts
                     </button>
                     <button
                       onClick={() => setPromptsNotesSubTab('notes')}
@@ -1796,7 +1796,7 @@ export default function App() {
                           : 'text-zinc-400 hover:text-white'
                       }`}
                     >
-                      Notes &amp; Exports ({notes.length})
+                      Mes notes ({notes.length})
                     </button>
                   </div>
                 </div>

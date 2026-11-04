@@ -31,8 +31,7 @@ import {
 import { ApiKeyRecord, PromptItem } from '../types';
 import { FEATURE_FLAGS, visiblePromptCategories, resolvePromptCategory } from '../lib/featureFlags';
 const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
-const LtxTikTokPromptWidget = React.lazy(() => import('./videoStudio/LtxTikTokPromptWidget').then(m => ({ default: m.LtxTikTokPromptWidget })));
-const VideoPromptGeneratorWidget = React.lazy(() => import('./videoStudio/VideoPromptGeneratorWidget').then(m => ({ default: m.VideoPromptGeneratorWidget })));
+const UnifiedVideoGenerator = React.lazy(() => import('./videoStudio/UnifiedVideoGenerator').then(m => ({ default: m.UnifiedVideoGenerator })));
 
 interface PromptLibraryViewProps {
   prompts: PromptItem[];
@@ -65,7 +64,6 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showSunoGuide, setShowSunoGuide] = useState(true);
-  const [showLtxTikTok, setShowLtxTikTok] = useState(false);
   const [showVideoGenerator, setShowVideoGenerator] = useState(false);
   const [isWangpModalOpen, setIsWangpModalOpen] = useState(false);
 
@@ -338,20 +336,14 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                 <Sparkles className="h-5 w-5 text-violet-400" />
               </div>
             </div>
-            <span>Bibliothèque de Prompts d'Élite</span>
+            <span>Mes prompts</span>
           </div>
           <p className="text-xs sm:text-sm text-zinc-400 max-w-3xl">
-            Prompts haute fidélité avec injection dynamique de variables{' '}
-            <code className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-mono text-xs border border-amber-500/30">
-              [VARIABLES]
-            </code>{' '}
-            pour Suno / Udio, Vidéo (LTX-2 / MiniMax H3 / Kling / Krea), Code, Rédaction et Stratégie.
+            Choisis un prompt, remplis les mots entre crochets, copie. Pour une vidéo : « Générateur vidéo ».
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setShowLtxTikTok(v => !v)} aria-expanded={showLtxTikTok}
-            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-bold text-cyan-300">LTX · TikTok 15 s · Image → histoire</button>
           <button
             onClick={() => setShowVideoGenerator((prev) => !prev)}
             className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
@@ -361,15 +353,15 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
             }`}
           >
             <Film className="h-4 w-4 text-rose-400" />
-            <span>🎬 Générateur Vidéo (LTX-2 / MiniMax H3 / Kling / Krea)</span>
+            <span>🎬 Générateur vidéo</span>
           </button>
-          <button
+          {FEATURE_FLAGS.wangpDatabase && <button
             onClick={() => setIsWangpModalOpen(true)}
             className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-500 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-indigo-500/30 hover:opacity-90 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
           >
             <Film className="h-4 w-4" />
             <span>WanGP v12 Database</span>
-          </button>
+          </button>}
           <button
             onClick={() => setShowNewModal(true)}
             className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-violet-600/30 hover:opacity-90 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
@@ -382,20 +374,11 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
       </div>
 
       <React.Suspense fallback={<p role="status" className="p-4 text-sm text-zinc-400">Chargement du générateur vidéo…</p>}>
-      {(showLtxTikTok || activeCategory === 'video') && <LtxTikTokPromptWidget apiKeys={apiKeys} />}
-
-      {/* Interactive Video Prompt Generator Widget (When toggled or when category is video) */}
       {(showVideoGenerator || activeCategory === 'video') && (
         <div className="animate-in fade-in duration-200">
-          <VideoPromptGeneratorWidget
-            onSendToOrchestrator={onSendToOrchestrator}
-            onSavePrompt={onAddPrompt}
-            apiKeys={apiKeys}
-            userKey={userKey}
-          />
+          <UnifiedVideoGenerator onSendToOrchestrator={onSendToOrchestrator} onSavePrompt={onAddPrompt} apiKeys={apiKeys} userKey={userKey} />
         </div>
       )}
-
       </React.Suspense>
 
       {/* Suno AI Music Special Feature Banner (Visible if All or Musique selected) */}
