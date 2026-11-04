@@ -18,7 +18,7 @@ test('402 payant différé pendant la cascade gratuite : aucune alerte, compté 
   m.installPaidTextConfirmFetch();
   const f = (globalThis as any).window.fetch;
   const before = m.deferredPaidRefusalCount();
-  const r1 = await m.withPaidPromptDeferred(() => f('/api/ai/run', { method: 'POST', body: '{"a":1}' }));
+  const r1: Response = await m.withPaidPromptDeferred<Response>(() => f('/api/ai/run', { method: 'POST', body: '{"a":1}' }));
   assert.equal(r1.status, 402);
   assert.equal(prompts, 0);
   assert.equal(m.deferredPaidRefusalCount(), before + 1);
