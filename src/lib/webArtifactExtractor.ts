@@ -1,4 +1,71 @@
 import { WebProjectFile } from '../components/webStudio/webStudioTypes';
+import { parseAgentExecutionJson } from './cockpitAgentPrompt';
+import { SITE_BUILDER_FLAGS } from './featureFlags';
+
+/**
+ * Décode un contenu resté échappé (chaîne JSON non décodée : « \\n », « \\" », ou chaîne JSON-stringifiée entre guillemets).
+ * Ne touche pas un contenu qui contient déjà de vrais retours à la ligne.
+ */
+export function decodeEscapedContent(raw: string): string {
+  let s = raw;
+  for (let i = 0; i < 2; i++) {
+    const t = s.trim();
+    if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+      try {
+        const v = JSON.parse(t);
+        if (typeof v === 'string') { s = v; continue; }
+      } catch { /* pas une chaîne JSON valide */ }
+    }
+    break;
+  }
+  const escaped = (s.match(/\\n/g) || []).length;
+  const real = (s.match(/\n/g) || []).length;
+  // Contenu encore échappé : des « \n » littéraux et (presque) aucun vrai retour à la ligne.
+  if (escaped > 0 && escaped > real) {
+    return s
+      .replace(/\\r\\n|\\n|\\r/g, '\n')
+      .replace(/\\t/g, '\t')
+      .replace(/\\"/g, '"')
+      .replace(/\\\//g, '/')
+      .replace(/\\\\/g, '\\');
+  }
+  return s;
+}
+
+const AGENT_CONTENT_KEYS = ['content', 'code', 'html', 'css', 'js', 'javascript', 'file_content', 'fileContent', 'body', 'source'];
+const AGENT_PATH_KEYS = ['path', 'filePath', 'file_path', 'filename', 'fileName', 'file', 'target'];
+
+function inferPath(content: string): string | null {
+  if (/<!doctype html|<html/i.test(content)) return 'index.html';
+  if (/^[\s\S]*\{[\s\S]*:[\s\S]*;[\s\S]*\}/.test(content) && !/<[a-z]/i.test(content) && !/function|const |=>/.test(content)) return 'style.css';
+  if (/function|const |let |document\.|=>/.test(content) && !/<[a-z]/i.test(content)) return 'script.js';
+  return null;
+}
+
+/**
+ * Créateur de site « agent » (plan d'action JSON) : lit les fichiers dans params des étapes.
+ * JSON.parse décode déjà les « \\n » ; decodeEscapedContent rattrape les contenus double-échappés.
+ */
+export function extractWebFilesFromAgentPlan(text: string): Map<string, string> | null {
+  const task = parseAgentExecutionJson(text);
+  if (!task) return null;
+  const files = new Map<string, string>();
+  for (const step of task.steps) {
+    const params = (step && step.params) || {};
+    for (const key of AGENT_CONTENT_KEYS) {
+      const v = params[key];
+      if (typeof v !== 'string' || !v.trim()) continue;
+      const content = decodeEscapedContent(v).trim();
+      const rawPath = AGENT_PATH_KEYS.map((k) => params[k]).find((p) => typeof p === 'string' && p.trim()) as string | undefined;
+      const path = rawPath
+        ? rawPath.trim().replace(/\\/g, '/').replace(/^~?\/?\.cockpit\//, '').replace(/^.*\/\.cockpit\//, '').replace(/^\.?\//, '')
+        : key === 'css' ? 'style.css' : key === 'js' || key === 'javascript' ? 'script.js' : key === 'html' ? 'index.html' : inferPath(content);
+      if (path && /\.(html?|css|m?jsx?|tsx?|json|svg|md)$/i.test(path)) files.set(path, content);
+      break;
+    }
+  }
+  return files;
+}
 
 /**
  * Nettoie le contenu d'un bloc de code extrait
@@ -17,6 +84,13 @@ function cleanContent(code: string): string {
  */
 export function extractWebFilesFromMessage(text: string): WebProjectFile[] {
   if (!text || typeof text !== 'string') return [];
+
+  // Chemin unique : une réponse « Plan d'Action Agent » (JSON) passe uniquement par le créateur agent.
+  // L'ancien scan texte lisait le HTML brut à l'intérieur des chaînes JSON (« \\n » affichés en clair).
+  const agentFiles = extractWebFilesFromAgentPlan(text);
+  if (agentFiles && !SITE_BUILDER_FLAGS.legacyScanAgentJson) {
+    return finalizeFiles(agentFiles);
+  }
 
   const filesMap = new Map<string, string>();
 
@@ -37,6 +111,7 @@ export function extractWebFilesFromMessage(text: string): WebProjectFile[] {
     let mdMatch;
     while ((mdMatch = mdRegex.exec(text)) !== null) {
       const lang = (mdMatch[1] || '').toLowerCase().trim();
+      if (lang === 'json' && !SITE_BUILDER_FLAGS.legacyScanAgentJson) continue;
       let pathHint = (mdMatch[2] || '').trim().replace(/^['"`\s]+|['"`\s]+$/g, '');
       let content = cleanContent(mdMatch[3]);
 
@@ -69,11 +144,15 @@ export function extractWebFilesFromMessage(text: string): WebProjectFile[] {
     const startIdx = text.indexOf('<!DOCTYPE html>') !== -1 ? text.indexOf('<!DOCTYPE html>') : text.indexOf('<html');
     const endIdx = text.lastIndexOf('</html>');
     if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-      const rawHtml = text.substring(startIdx, endIdx + 7).trim();
+      const rawHtml = decodeEscapedContent(text.substring(startIdx, endIdx + 7).trim());
       filesMap.set('index.html', rawHtml);
     }
   }
 
+  return finalizeFiles(filesMap);
+}
+
+function finalizeFiles(filesMap: Map<string, string>): WebProjectFile[] {
   // Injection systématique de Tailwind CDN si absent dans index.html pour rendu parfait
   if (filesMap.has('index.html')) {
     let indexContent = filesMap.get('index.html')!;
