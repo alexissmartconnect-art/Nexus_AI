@@ -733,7 +733,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // 6a. Seul un palier payant non confirmé restait : on le dit, avec le montant (jamais de dépense silencieuse).
   if (paidRefusal && (paidRefusal.code === 'CONFIRMATION_REQUIRED' || paidRefusal.code === 'CONFIRMATION_INVALID' || paidRefusal.code === 'PAID_DISABLED' || paidRefusal.code === 'OVER_PER_GENERATION' || paidRefusal.code === 'OVER_PER_DAY' || paidRefusal.code === 'PRICE_CHANGED')) {
     const err = new AiOrchestratorError(
-      `${paidRefusal.quote?.message || paidRefusal.message} Aucun palier gratuit n'a pu répondre ; rien n'a été facturé.`,
+      `${paidRefusal.quote?.message || paidRefusal.message} Les paliers gratuits essayés pour cette requête n'ont pas répondu ; rien n'a été facturé.`,
       paidRefusal.status === 409 ? 409 : 402,
       'PAID_CONFIRMATION_REQUIRED',
       fallbacks

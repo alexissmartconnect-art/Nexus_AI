@@ -94,6 +94,21 @@ function isPaidTextRefusal(status: number, body: any): boolean {
   return (status === 402 || status === 409) && body?.code === 'PAID_CONFIRMATION_REQUIRED' && body?.paid?.quote;
 }
 
+/**
+ * Cascade gratuite d'abord : pendant qu'une cascade client essaie encore d'autres fournisseurs (souvent gratuits,
+ * avec les clés personnelles de l'utilisateur), un 402 « payant à confirmer » ne doit PAS ouvrir l'alerte de coût :
+ * il est seulement compté et remonte comme un échec ordinaire. La cascade ne redemande l'accord qu'en dernier
+ * recours, quand plus aucune option gratuite n'a répondu.
+ */
+let deferDepth = 0;
+let deferredRefusals = 0;
+export async function withPaidPromptDeferred<T>(fn: () => Promise<T>): Promise<T> {
+  deferDepth += 1;
+  try { return await fn(); } finally { deferDepth -= 1; }
+}
+/** Nombre total de 402 payants différés (comparer avant/après un appel pour savoir s'il en a reçu un). */
+export function deferredPaidRefusalCount(): number { return deferredRefusals; }
+
 const RUN_URL = /^(?:https?:\/\/[^/]+)?\/api\/ai\/run(?:\?|$)/;
 
 export function installPaidTextConfirmFetch(): void {
@@ -110,6 +125,7 @@ export function installPaidTextConfirmFetch(): void {
     let body: any;
     try { body = await res.clone().json(); } catch { return res; }
     if (!isPaidTextRefusal(res.status, body)) return res;
+    if (deferDepth > 0) { deferredRefusals += 1; return res; }
 
     let payload: any;
     try { payload = JSON.parse(init.body as string); } catch { return res; }
