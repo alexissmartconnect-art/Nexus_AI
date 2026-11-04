@@ -213,11 +213,11 @@ describe('Générateur vidéo (widget) : sorties valides pour chaque moteur', ()
 
 describe('Bibliothèque de prompts média', () => {
   const ids = ['p_video_unified'];
-  it('1 carte vidéo + 3 cartes musique, ids uniques, intégrées aux prompts par défaut', () => {
+  it('1 carte vidéo + 1 carte musique (Suno/Udio unifiés), ids uniques, intégrées aux prompts par défaut', () => {
     assert.equal(MEDIA_VIDEO_CARDS.length, 1);
-    assert.equal(MEDIA_MUSIC_CARDS.length, 3);
+    assert.equal(MEDIA_MUSIC_CARDS.length, 1);
     const all = new Set(MEDIA_PROMPT_CARDS.map((c) => c.id));
-    assert.equal(all.size, 4);
+    assert.equal(all.size, 2);
     for (const c of MEDIA_PROMPT_CARDS) {
       const inDefaults = DEFAULT_PROMPTS.filter((p) => p.id === c.id);
       assert.equal(inDefaults.length, 1, `${c.id} doit apparaître une seule fois`);
@@ -226,7 +226,7 @@ describe('Bibliothèque de prompts média', () => {
     void ids;
   });
 
-  it('aucune affirmation fausse ou obsolète dans les 8 cartes', () => {
+  it('aucune affirmation fausse ou obsolète dans les cartes média', () => {
     const forbidden: Array<[RegExp, string]> = [
       [/Neve|SSL|Grammy/, 'matériel de studio fictif'],
       [/100% ?ORGANIQUE|anti-robot/i, 'promesse fausse'],

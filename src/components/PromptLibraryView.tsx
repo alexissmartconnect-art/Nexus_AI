@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ApiKeyRecord, PromptItem } from '../types';
 import { FEATURE_FLAGS, visiblePromptCategories, resolvePromptCategory } from '../lib/featureFlags';
+import { MUSIC_UNIFIED_PROMPT_ID, MUSIC_MODES, MUSIC_MODE_EXTRA_VARS } from '../data/mediaPromptCards';
 const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
 const UnifiedVideoGenerator = React.lazy(() => import('./videoStudio/UnifiedVideoGenerator').then(m => ({ default: m.UnifiedVideoGenerator })));
 
@@ -123,6 +124,28 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
     if (!matches) return [];
     const rawList = Array.from(new Set(matches.map((m) => m.slice(1, -1))));
     return rawList.filter((item) => !isStructuralTag(item));
+  };
+
+  // Variables à choix fini → liste déroulante (au lieu d'un champ libre). Le mode de la carte
+  // musique unique se choisit ici ; oui/non pour l'image de référence de la carte vidéo.
+  const getVariableOptions = (key: string): string[] | null => {
+    if (key === 'MODE') return [...MUSIC_MODES];
+    if (key === 'IMAGE DE RÉFÉRENCE') return ['non', 'oui'];
+    return null;
+  };
+
+  // Carte musique unique : on n'affiche que les variables du mode choisi (les champs propres aux
+  // autres modes sont masqués). Les autres prompts affichent toutes leurs variables.
+  const getVisibleVariables = (prompt: PromptItem): string[] => {
+    const all = extractVariables(prompt.text);
+    if (prompt.id !== MUSIC_UNIFIED_PROMPT_ID) return all;
+    const mode = variableValues['MODE'] || MUSIC_MODES[0];
+    const hidden = new Set(
+      Object.entries(MUSIC_MODE_EXTRA_VARS)
+        .filter(([m]) => m !== mode)
+        .flatMap(([, vars]) => vars),
+    );
+    return all.filter((v) => !hidden.has(v));
   };
 
   // Styling by category
@@ -247,7 +270,8 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
     const vars = extractVariables(prompt.text);
     const initial: Record<string, string> = {};
     vars.forEach((v) => {
-      initial[v] = '';
+      const opts = getVariableOptions(v);
+      initial[v] = opts ? opts[0] : ''; // liste déroulante : premier choix par défaut
     });
     setVariableValues(initial);
   };
@@ -404,9 +428,9 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     onClick={() => {
-                      const sunoMasterPrompt = prompts.find((p) => p.id === 'p_suno_master') || prompts.find((p) => p.cat === 'musique');
-                      if (sunoMasterPrompt) {
-                        handleOpenFillModal(sunoMasterPrompt);
+                      const sunoPrompt = prompts.find((p) => p.id === MUSIC_UNIFIED_PROMPT_ID) || prompts.find((p) => p.cat === 'musique');
+                      if (sunoPrompt) {
+                        handleOpenFillModal(sunoPrompt);
                       }
                     }}
                     className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-3.5 py-1.5 text-xs font-bold text-black shadow-md shadow-amber-500/20 hover:from-amber-400 hover:to-amber-500 active:scale-95 transition-all cursor-pointer"
@@ -991,24 +1015,30 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                 Renseignez les champs ci-dessous pour injecter dynamiquement vos informations dans le prompt structuré.
               </p>
 
-              {extractVariables(selectedPrompt.text).map((variableKey) => {
+              {getVisibleVariables(selectedPrompt).map((variableKey) => {
+                const options = getVariableOptions(variableKey);
                 return (
                   <div key={variableKey} className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-1.5">
                     <label className="text-xs font-bold text-amber-300 flex items-center gap-1 font-mono">
                       <span>[{variableKey}]</span>
                     </label>
-                    <textarea
-                      rows={2}
-                      value={variableValues[variableKey] || ''}
-                      onChange={(e) =>
-                        setVariableValues({
-                          ...variableValues,
-                          [variableKey]: e.target.value,
-                        })
-                      }
-                      placeholder={`Exemple pour ${variableKey}...`}
-                      className="w-full rounded-lg border border-white/15 bg-black/50 p-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
-                    />
+                    {options ? (
+                      <select
+                        value={variableValues[variableKey] || options[0]}
+                        onChange={(e) => setVariableValues({ ...variableValues, [variableKey]: e.target.value })}
+                        className="w-full rounded-lg border border-white/15 bg-black/50 p-2.5 text-xs text-white focus:outline-none focus:border-amber-500 transition-colors cursor-pointer"
+                      >
+                        {options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                      </select>
+                    ) : (
+                      <textarea
+                        rows={2}
+                        value={variableValues[variableKey] || ''}
+                        onChange={(e) => setVariableValues({ ...variableValues, [variableKey]: e.target.value })}
+                        placeholder={`Exemple pour ${variableKey}...`}
+                        className="w-full rounded-lg border border-white/15 bg-black/50 p-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -1023,7 +1053,10 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                   <button
                     onClick={() => {
                       const empty: Record<string, string> = {};
-                      extractVariables(selectedPrompt.text).forEach((v) => (empty[v] = ''));
+                      extractVariables(selectedPrompt.text).forEach((v) => {
+                        const opts = getVariableOptions(v);
+                        empty[v] = opts ? opts[0] : ''; // listes déroulantes : premier choix, pas vide
+                      });
                       setVariableValues(empty);
                     }}
                     className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"

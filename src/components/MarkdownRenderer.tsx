@@ -352,8 +352,10 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
           />
         </div>
       ) : (
-        <div className="p-3.5 overflow-x-auto">
-          <pre className="text-zinc-200 leading-relaxed">
+        <div className="p-3.5">
+          {/* Les longues lignes (prompts, textes) passent à la ligne au lieu d'être coupées
+              horizontalement : tout le contenu est lisible sans défilement latéral. */}
+          <pre className="text-zinc-200 leading-relaxed whitespace-pre-wrap break-words text-[13px]">
             <code>{code}</code>
           </pre>
         </div>
