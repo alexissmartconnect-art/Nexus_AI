@@ -1,7 +1,7 @@
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
 import type { ApiKeyRecord } from '../../types';
 import type { WebProjectFile } from './webStudioTypes';
-import { extractAiSummary, parseFilesFromAiResponse } from './webStudioParser';
+import { extractAiSummary, parseSiteFilesAnyFormat } from './webStudioParser';
 import {
   CATEGORY_GUIDANCE,
   autoSiteCategory,
@@ -246,16 +246,23 @@ export async function generateSiteFromPrompt(opts: {
     async (model) => {
       opts.onStatus?.('Rédaction du site par l’IA…');
       const res = await opts.chat({ model, system, user: prompt, signal: opts.signal });
-      const parsed = parseFilesFromAiResponse(res.text);
-      if (!parsed.files.has('index.html')) {
+      const parsed = parseSiteFilesAnyFormat(res.text);
+      if (parsed.files.has('index.html')) return { res, files: toProjectFiles(parsed.files) };
+      // Le modèle a renvoyé un plan JSON au lieu de fichiers : on le construit quand même.
+      try {
+        const raw = parsePlanJson(res.text);
+        if (!raw.siteType) raw.siteType = siteType;
+        if (opts.userImages?.length) raw.userImages = opts.userImages;
+        const plan = groundContactDetails(normalizeLocalPlan(raw), `${opts.prompt}\n${opts.context ?? ''}`);
+        return { res, files: buildLocalProSite(plan, features) };
+      } catch {
         throw new Error('Aucun fichier index.html exploitable dans la réponse du modèle.');
       }
-      return { res, parsed };
     },
     opts.signal,
   );
 
-  const files = toProjectFiles(result.parsed.files);
+  const files = result.files;
   return {
     files,
     name: projectNameFromPrompt(prompt),
