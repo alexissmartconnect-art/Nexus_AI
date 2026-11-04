@@ -30,3 +30,9 @@ export type VideoToolTab = 'simple' | 'sketch' | 'h3' | 'ltx';
 export function visibleVideoTabs(flags: { ltxTikTok: boolean } = VIDEO_TOOL_FLAGS): VideoToolTab[] {
   return flags.ltxTikTok ? ['simple', 'sketch', 'h3', 'ltx'] : ['simple', 'sketch', 'h3'];
 }
+
+/** Créateur de site : un seul chemin. Les réponses « Plan d'Action Agent » (JSON) passent par le créateur agent. */
+export const SITE_BUILDER_FLAGS = {
+  /** Ancien scan texte des blocs JSON agent (affichait les « \\n » en clair dans l'Aperçu LIVE) : retiré, true pour le rétablir. */
+  legacyScanAgentJson: false,
+} as const;
