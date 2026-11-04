@@ -74,6 +74,7 @@ import {
   ClipboardPaste,
 } from 'lucide-react';
 import { MessageActions } from './chat/MessageActions';
+import { ChatConnectorsBar } from './chat/ChatConnectorsBar';
 import {
   addTextToNotes,
   chatShortcutFromKeyEvent,
@@ -4738,6 +4739,9 @@ ${transcript}`,
               )}
             </div>
           )}
+
+          {/* Connecteurs branchés à ce compte : visibles dans le chat pour travailler dessus en connaissance de cause. */}
+          <ChatConnectorsBar userId={userId} onNavigateTab={onNavigateTab} />
 
           {/* Main Input Capsule Bar */}
           <div className="flex items-end gap-1.5 sm:gap-2">
