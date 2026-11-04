@@ -14,6 +14,8 @@
  */
 import { getMcpServersStorageKey } from './userStorageKeys';
 import { syncAccountStateToServer } from './accountState';
+// Source unique du catalogue : les presets serveur vérifiés en direct (aucune URL inventée).
+import { MCP_PRESETS } from '../../server/mcp/presets';
 
 export interface McpToolDefinition {
   name: string;
@@ -71,6 +73,8 @@ export interface McpPreset {
   category: string;
   defaultUrl: string;
   authHint: string;
+  /** Mode de connexion vérifié : oauth = connexion par compte, token = clé à coller, none = public. */
+  auth: 'oauth' | 'token' | 'none';
   custom?: boolean;
 }
 
@@ -90,71 +94,28 @@ export interface McpToolCallOutcome {
   error?: string;
 }
 
-/** Catalogue de connecteurs MCP en 1 clic. */
+/**
+ * Catalogue de connecteurs MCP en 1 clic — DÉRIVÉ du catalogue serveur vérifié
+ * (`server/mcp/presets.ts`, testé en direct). Aucune URL inventée : les serveurs
+ * non joignables/officiels (Slack, Google Drive, Brave…) n'y figurent pas.
+ * Une entrée « custom » permet tout serveur MCP compatible (Streamable HTTP / SSE).
+ */
 export const MCP_PRESETS_CATALOG: McpPreset[] = [
-  {
-    id: 'github',
-    name: 'GitHub MCP',
-    description: 'Dépôts, issues, pull requests, actions et code GitHub en langage naturel.',
-    emoji: '🐙',
-    category: 'Développement',
-    defaultUrl: 'https://api.githubcopilot.com/mcp/',
-    authHint: 'Jeton d’accès personnel GitHub (PAT, scope repo).',
-  },
-  {
-    id: 'notion',
-    name: 'Notion MCP',
-    description: 'Lire, rechercher et rédiger dans vos bases de données et pages Notion.',
-    emoji: '📓',
-    category: 'Productivité',
-    defaultUrl: 'https://mcp.notion.com/mcp',
-    authHint: 'Jeton d’intégration Notion (Internal Integration Token).',
-  },
-  {
-    id: 'slack',
-    name: 'Slack MCP',
-    description: 'Canaux, messages, recherche et envoi de notifications Slack.',
-    emoji: '💬',
-    category: 'Communication',
-    defaultUrl: 'https://mcp.slack.com/mcp',
-    authHint: 'Jeton Slack (xoxp / xoxb) avec les scopes conversations.',
-  },
-  {
-    id: 'supabase',
-    name: 'Supabase / PostgreSQL MCP',
-    description: 'Requêtes SQL sécurisées, schémas et gestion de projets Supabase.',
-    emoji: '🗄️',
-    category: 'Base de données',
-    defaultUrl: 'https://mcp.supabase.com/mcp',
-    authHint: 'Jeton de projet Supabase (personal access token).',
-  },
-  {
-    id: 'gdrive',
-    name: 'Google Drive & Docs MCP',
-    description: 'Recherche Drive, lecture et rédaction de Google Docs depuis le cockpit.',
-    emoji: '📁',
-    category: 'Productivité',
-    defaultUrl: 'https://drive.mcp.google.com/mcp',
-    authHint: 'Jeton OAuth Google (Drive + Docs scopes).',
-  },
-  {
-    id: 'linear',
-    name: 'Linear MCP',
-    description: 'Issues, projets, cycles et suivi d’équipe Linear en temps réel.',
-    emoji: '📐',
-    category: 'Gestion de projet',
-    defaultUrl: 'https://mcp.linear.app/mcp',
-    authHint: 'Clé API personnelle Linear.',
-  },
-  {
-    id: 'brave',
-    name: 'Brave / Exa Web Search MCP',
-    description: 'Recherche web privée, actualités et extraction de contenus externes.',
-    emoji: '🔍',
-    category: 'Recherche',
-    defaultUrl: 'https://mcp.brave.com/mcp',
-    authHint: 'Clé API Brave Search (ou Exa).',
-  },
+  ...MCP_PRESETS.map((p): McpPreset => ({
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    emoji: p.emoji,
+    category: p.category,
+    defaultUrl: p.url,
+    auth: p.auth,
+    authHint:
+      p.auth === 'oauth'
+        ? 'Connexion sécurisée avec votre compte (OAuth) — aucun jeton à copier.'
+        : p.auth === 'none'
+        ? 'Serveur public — aucun compte ni jeton nécessaire.'
+        : p.tokenHelp || 'Jeton d’accès personnel à coller.',
+  })),
   {
     id: 'custom',
     name: 'Serveur MCP Personnalisé',
@@ -163,6 +124,7 @@ export const MCP_PRESETS_CATALOG: McpPreset[] = [
     category: 'Personnalisé',
     defaultUrl: '',
     authHint: 'URL publique du serveur MCP + jeton personnel.',
+    auth: 'token',
     custom: true,
   },
 ];

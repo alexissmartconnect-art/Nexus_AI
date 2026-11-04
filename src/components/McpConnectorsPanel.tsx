@@ -48,6 +48,8 @@ export default function McpConnectorsPanel() {
       setServers(d.servers || []);
       if (Array.isArray(d.presets) && d.presets.length) setPresets(d.presets);
       cacheMcpServersLocally(resolveActiveAccountUid(), d.servers || []);
+      // Previent le chat (ChatConnectorsBar) que la liste des connecteurs a changé.
+      window.dispatchEvent(new CustomEvent('cockpit_mcp_changed'));
     } catch (e: any) {
       const auth = /401|authentification/i.test(String(e?.message));
       setNotice({ ok: false, text: auth ? 'Session non reconnue par le serveur : reconnecte-toi (Google) puis réessaie. Les connecteurs restent listés ci-dessous.' : e.message });

@@ -138,6 +138,8 @@ export function validateMcpServerUrl(rawUrl: string): string {
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 const DEFAULT_TIMEOUT_MS = 20_000;
+/** Garde-fou pagination tools/list : assez pour des centaines d'outils, borne les serveurs fautifs. */
+const MAX_TOOL_PAGES = 50;
 
 interface JsonRpcResponse {
   jsonrpc?: string;
@@ -184,6 +186,8 @@ interface McpTransportOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   sessionId?: string;
+  /** Version négociée à l'initialize ; portée par l'en-tête MCP-Protocol-Version des requêtes suivantes. */
+  protocolVersion?: string;
 }
 
 interface McpTransportOutcome {
@@ -207,8 +211,12 @@ async function rpcCall(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
-    'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
   };
+  // Spec MCP « Protocol Version Header » : la version se négocie dans le corps d'initialize ;
+  // l'en-tête MCP-Protocol-Version ne porte que sur les requêtes SUIVANTES, avec la version négociée.
+  if (method !== 'initialize') {
+    headers['MCP-Protocol-Version'] = opts.protocolVersion || MCP_PROTOCOL_VERSION;
+  }
   const token = (opts.authToken || '').trim();
   if (token) {
     headers.Authorization = token.toLowerCase().startsWith('bearer ') ? token : `Bearer ${token}`;
@@ -219,6 +227,7 @@ async function rpcCall(
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
+  let rawBody: string;
   try {
     res = await fetchImpl(url, {
       method: 'POST',
@@ -226,6 +235,9 @@ async function rpcCall(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    // Le délai couvre aussi la lecture du corps : un serveur qui renvoie les en-têtes
+    // puis bloque le corps ne doit pas geler l'appel indéfiniment.
+    rawBody = await res.text();
   } catch (err: any) {
     throw new McpError(
       `Impossible de joindre le serveur MCP (${err?.name === 'AbortError' ? 'délai dépassé' : err?.message || 'erreur réseau'}).`,
@@ -235,7 +247,6 @@ async function rpcCall(
     clearTimeout(timer);
   }
 
-  const rawBody = await res.text();
   const sessionId = res.headers?.get?.('mcp-session-id') || opts.sessionId;
   if (!res.ok) {
     throw new McpError(
@@ -272,17 +283,22 @@ async function rpcNotify(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
-    'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+    'MCP-Protocol-Version': opts.protocolVersion || MCP_PROTOCOL_VERSION,
   };
   const token = (opts.authToken || '').trim();
   if (token) {
     headers.Authorization = token.toLowerCase().startsWith('bearer ') ? token : `Bearer ${token}`;
   }
   if (opts.sessionId) headers['Mcp-Session-Id'] = opts.sessionId;
+  // Notification bornée dans le temps : sans délai, un serveur muet gelait la découverte.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS);
   try {
-    await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
   } catch {
     // Notification best-effort : l'initialisation reste valide côté client.
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -290,6 +306,7 @@ async function rpcNotify(
 async function initializeSession(opts: McpTransportOptions): Promise<{
   serverInfo: McpServerInfo;
   sessionId?: string;
+  protocolVersion: string;
 }> {
   const init = await rpcCall(
     'initialize',
@@ -304,14 +321,20 @@ async function initializeSession(opts: McpTransportOptions): Promise<{
     serverInfo?: McpServerInfo;
     protocolVersion?: string;
   };
-  await rpcNotify('notifications/initialized', undefined, { ...opts, sessionId: init.sessionId });
+  // Le serveur peut négocié une autre version que celle demandée : on la retient pour la session.
+  const negotiated =
+    typeof result.protocolVersion === 'string' && result.protocolVersion.trim()
+      ? result.protocolVersion.trim()
+      : MCP_PROTOCOL_VERSION;
+  await rpcNotify('notifications/initialized', undefined, { ...opts, sessionId: init.sessionId, protocolVersion: negotiated });
   return {
     serverInfo: {
       name: result.serverInfo?.name,
       version: result.serverInfo?.version,
-      protocolVersion: result.protocolVersion || MCP_PROTOCOL_VERSION,
+      protocolVersion: negotiated,
     },
     sessionId: init.sessionId,
+    protocolVersion: negotiated,
   };
 }
 
@@ -357,13 +380,31 @@ export async function discoverMcpServer(opts: {
     fetchImpl: opts.fetchImpl,
     timeoutMs: opts.timeoutMs,
   };
-  const { serverInfo, sessionId } = await initializeSession(base);
-  const list = await rpcCall('tools/list', {}, { ...base, sessionId });
-  const result = (list.response?.result || {}) as { tools?: unknown };
-  return {
-    serverInfo,
-    tools: normalizeTools(result.tools),
-  };
+  const { serverInfo, sessionId, protocolVersion } = await initializeSession(base);
+  // Pagination MCP (tools/list) : le serveur peut découper la liste en pages (nextCursor).
+  // On suit le curseur jusqu'à épuisement — sinon seuls les outils de la 1re page étaient
+  // découverts (GitHub, Jira… paginent). Garde anti-boucle sur curseurs répétés.
+  const tools: McpToolDefinition[] = [];
+  const seenNames = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_TOOL_PAGES; page++) {
+    const params: Record<string, unknown> = {};
+    if (cursor !== undefined) params.cursor = cursor;
+    const list = await rpcCall('tools/list', params, { ...base, sessionId, protocolVersion });
+    const result = (list.response?.result || {}) as { tools?: unknown; nextCursor?: unknown };
+    for (const t of normalizeTools(result.tools)) {
+      if (!seenNames.has(t.name)) {
+        seenNames.add(t.name);
+        tools.push(t);
+      }
+    }
+    const next = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
+    if (next === undefined || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  }
+  return { serverInfo, tools };
 }
 
 /**
@@ -387,11 +428,11 @@ export async function callMcpTool(opts: {
     fetchImpl: opts.fetchImpl,
     timeoutMs: opts.timeoutMs,
   };
-  const { sessionId } = await initializeSession(base);
+  const { sessionId, protocolVersion } = await initializeSession(base);
   const call = await rpcCall(
     'tools/call',
     { name: toolName, arguments: opts.args && typeof opts.args === 'object' ? opts.args : {} },
-    { ...base, sessionId }
+    { ...base, sessionId, protocolVersion }
   );
   const result = (call.response?.result || {}) as { content?: unknown; isError?: unknown };
   return {

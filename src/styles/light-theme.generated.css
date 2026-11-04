@@ -1,5 +1,5 @@
 /* GÉNÉRÉ par scripts/gen-light-theme.mjs — ne pas éditer à la main. */
-/* 609 classes sombres remappées pour le thème clair. */
+/* 608 classes sombres remappées pour le thème clair. */
 html.light [class~="bg-[#030408]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]/70"] { background-color: rgba(248, 250, 252, 0.7); }
@@ -335,7 +335,6 @@ html.light [class~="from-rose-950/30"] { --tw-gradient-from: var(--color-rose-10
 html.light [class~="from-rose-950/40"] { --tw-gradient-from: var(--color-rose-100); }
 html.light [class~="from-sky-950/20"] { --tw-gradient-from: var(--color-sky-100); }
 html.light [class~="from-stone-900"] { --tw-gradient-from: #f8fafc; }
-html.light [class~="from-teal-950/20"] { --tw-gradient-from: var(--color-teal-100); }
 html.light [class~="from-violet-900/20"] { --tw-gradient-from: var(--color-violet-100); }
 html.light [class~="from-violet-950/20"] { --tw-gradient-from: var(--color-violet-100); }
 html.light [class~="from-violet-950/30"] { --tw-gradient-from: var(--color-violet-100); }
@@ -417,6 +416,7 @@ html.light [class~="hover:text-rose-400"]:hover { color: var(--color-rose-700); 
 html.light [class~="hover:text-sky-200"]:hover { color: var(--color-sky-700); }
 html.light [class~="hover:text-slate-200"]:hover { color: #1e293b; }
 html.light [class~="hover:text-slate-300"]:hover { color: #334155; }
+html.light [class~="hover:text-teal-300"]:hover { color: var(--color-teal-700); }
 html.light [class~="hover:text-violet-200"]:hover { color: var(--color-violet-700); }
 html.light [class~="hover:text-violet-300"]:hover { color: var(--color-violet-700); }
 html.light [class~="hover:text-white"]:not([class*="bg-red-"]):not([class*="bg-orange-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-lime-"]):not([class*="bg-green-"]):not([class*="bg-emerald-"]):not([class*="bg-teal-"]):not([class*="bg-cyan-"]):not([class*="bg-sky-"]):not([class*="bg-blue-"]):not([class*="bg-indigo-"]):not([class*="bg-violet-"]):not([class*="bg-purple-"]):not([class*="bg-fuchsia-"]):not([class*="bg-pink-"]):not([class*="bg-rose-"]):not([class*="bg-gradient"]):not([class*="bg-linear"]):not([class*="from-"]):hover { color: #0f172a; }
@@ -553,7 +553,6 @@ html.light [class~="to-blue-950/20"] { --tw-gradient-to: var(--color-blue-100); 
 html.light [class~="to-blue-950/30"] { --tw-gradient-to: var(--color-blue-100); }
 html.light [class~="to-blue-950/40"] { --tw-gradient-to: var(--color-blue-100); }
 html.light [class~="to-cyan-900"] { --tw-gradient-to: var(--color-cyan-100); }
-html.light [class~="to-emerald-950/20"] { --tw-gradient-to: var(--color-emerald-100); }
 html.light [class~="to-indigo-900"] { --tw-gradient-to: var(--color-indigo-100); }
 html.light [class~="to-indigo-900/20"] { --tw-gradient-to: var(--color-indigo-100); }
 html.light [class~="to-indigo-950/20"] { --tw-gradient-to: var(--color-indigo-100); }

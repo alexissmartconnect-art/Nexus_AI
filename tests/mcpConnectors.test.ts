@@ -21,6 +21,7 @@ import {
   McpSsrfError,
 } from '../server/mcp/client';
 import { registerMcpRoutes } from '../server/mcp/routes';
+import { MCP_PRESETS } from '../server/mcp/presets';
 import { clearAccountMemoryStoreForTests, getAccountState } from '../server/account/store';
 import {
   MCP_PRESETS_CATALOG,
@@ -240,6 +241,62 @@ describe('MCP — Découverte JSON-RPC 2.0 (application/json & SSE)', () => {
   });
 });
 
+describe('MCP — Pagination tools/list & version de protocole négociée (spec MCP)', () => {
+  const jsonRes = (id: unknown, result: unknown) =>
+    new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  it('suit nextCursor sur plusieurs pages et déduplique les outils', async () => {
+    const calls: any[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      calls.push(body);
+      if (body.method === 'initialize') return jsonRes(body.id, { protocolVersion: '2025-03-26', serverInfo: { name: 'Paginated' } });
+      if (body.method === 'tools/list') {
+        if (!body.params?.cursor) return jsonRes(body.id, { tools: [{ name: 'a' }, { name: 'b' }], nextCursor: 'page2' });
+        if (body.params.cursor === 'page2') return jsonRes(body.id, { tools: [{ name: 'c' }, { name: 'a' }] });
+      }
+      return new Response('', { status: 200 });
+    }) as typeof fetch;
+    const r = await discoverMcpServer({ url: 'https://mcp.example.com/mcp', fetchImpl });
+    assert.deepEqual(r.tools.map((t) => t.name), ['a', 'b', 'c']); // 'a' présent sur 2 pages : dédupliqué
+    const listCalls = calls.filter((c) => c.method === 'tools/list');
+    assert.equal(listCalls.length, 2);
+    assert.equal(listCalls[1].params.cursor, 'page2');
+  });
+
+  it('garde anti-boucle : un curseur répété ne boucle pas indéfiniment', async () => {
+    let n = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (body.method === 'initialize') return jsonRes(body.id, { protocolVersion: '2025-03-26', serverInfo: { name: 'Loop' } });
+      if (body.method === 'tools/list') { n++; return jsonRes(body.id, { tools: [{ name: `t${n}` }], nextCursor: 'same' }); }
+      return new Response('', { status: 200 });
+    }) as typeof fetch;
+    const r = await discoverMcpServer({ url: 'https://mcp.example.com/mcp', fetchImpl });
+    assert.equal(n, 2); // curseur 'same' vu une fois puis stoppé
+    assert.equal(r.tools.length, 2);
+  });
+
+  it('porte la version négociée sur les requêtes suivantes, pas sur initialize', async () => {
+    const headers: Record<string, any> = {};
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      headers[body.method] = init?.headers;
+      if (body.method === 'initialize') return jsonRes(body.id, { protocolVersion: '2025-06-18', serverInfo: { name: 'Negotiated' } });
+      if (body.method === 'tools/list') return jsonRes(body.id, { tools: [{ name: 'x' }] });
+      return new Response('', { status: 200 });
+    }) as typeof fetch;
+    const r = await discoverMcpServer({ url: 'https://mcp.example.com/mcp', fetchImpl });
+    assert.equal(r.serverInfo.protocolVersion, '2025-06-18');
+    assert.equal(headers['initialize']['MCP-Protocol-Version'], undefined);
+    assert.equal(headers['tools/list']['MCP-Protocol-Version'], '2025-06-18');
+    assert.equal(headers['notifications/initialized']['MCP-Protocol-Version'], '2025-06-18');
+  });
+});
+
 describe('MCP — Exécution tools/call', () => {
   it('appelle un outil avec ses arguments JSON et renvoie le contenu', async () => {
     let seenToolCall: MockCallRecord | null = null;
@@ -452,13 +509,25 @@ describe('MCP — Catalogue 1-clic & gestion isolée par compte (client)', () =>
     (globalThis as any).localStorage = new MemoryStorage();
   });
 
-  it('MCP_PRESETS_CATALOG contient les connecteurs attendus (GitHub, Notion, Slack, Supabase, Drive, Linear, Brave, Custom)', () => {
+  it('MCP_PRESETS_CATALOG est dérivé du catalogue serveur vérifié (aucune URL inventée) + custom', () => {
     const ids = MCP_PRESETS_CATALOG.map((p) => p.id);
-    for (const expected of ['github', 'notion', 'slack', 'supabase', 'gdrive', 'linear', 'brave', 'custom']) {
+    // Presets vérifiés en direct côté serveur : présents.
+    for (const expected of ['github', 'notion', 'supabase', 'linear', 'context7', 'deepwiki', 'custom']) {
       assert.ok(ids.includes(expected), `preset manquant: ${expected}`);
+    }
+    // Serveurs écartés car non joignables/officiels : NE doivent PAS être réintroduits (URLs inventées).
+    for (const gone of ['slack', 'gdrive', 'brave']) {
+      assert.ok(!ids.includes(gone), `preset inventé réintroduit: ${gone}`);
     }
     const custom = MCP_PRESETS_CATALOG.find((p) => p.id === 'custom');
     assert.equal(custom?.custom, true);
+    // Chaque preset non-custom reflète exactement l'URL + le mode d'auth du serveur (source unique).
+    for (const p of MCP_PRESETS_CATALOG.filter((x) => !x.custom)) {
+      const src = MCP_PRESETS.find((x) => x.id === p.id);
+      assert.ok(src, `preset serveur manquant: ${p.id}`);
+      assert.equal(p.defaultUrl, src!.url);
+      assert.equal(p.auth, src!.auth);
+    }
   });
 
   it('isole strictement les serveurs MCP par compte (Alice vs Bob)', () => {
