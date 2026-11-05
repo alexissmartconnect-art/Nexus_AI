@@ -12,6 +12,25 @@ export function hasTextKey(apiKeys: Record<string, string>): boolean {
   return TEXT_PROVIDERS.some((p) => typeof apiKeys[p] === 'string' && apiKeys[p].trim().length > 0);
 }
 
+/** Clés texte utilisables pour l’agent : coffre serveur + BYOK de la requête (même modèle que le Chat). */
+export function mergeAgentTextKeys(
+  vault: Record<string, string> | null | undefined,
+  fromClient: unknown,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of TEXT_PROVIDERS) {
+    const v = vault?.[p];
+    if (typeof v === 'string' && v.trim()) out[p] = v.trim();
+  }
+  if (!fromClient || typeof fromClient !== 'object' || Array.isArray(fromClient)) return out;
+  const body = fromClient as Record<string, unknown>;
+  for (const p of TEXT_PROVIDERS) {
+    const v = body[p];
+    if (typeof v === 'string' && v.trim().length >= 8) out[p] = v.trim();
+  }
+  return out;
+}
+
 export function createOrchestratorLlm(input: {
   uid: string;
   apiKeys: Record<string, string>;

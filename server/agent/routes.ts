@@ -17,7 +17,7 @@ import { redactDeep } from '../security/redact';
 import { AgentAudit } from './audit';
 import { PendingStore, type ClientResult, type ConfirmDecision } from './confirmations';
 import { DEFAULT_RUN_LIMITS, DEFAULT_USER_QUOTA, UserLimiter, paidCapsFromEnv, type RunLimits, type UserQuota } from './limits';
-import { createOrchestratorLlm, hasTextKey } from './llm';
+import { createOrchestratorLlm, hasTextKey, mergeAgentTextKeys } from './llm';
 import { runAgent } from './runner';
 import { FREE_RANKING } from './strategy';
 import { buildRegistry, selectEnabled } from './tools';
@@ -112,7 +112,9 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
     const optIn = body.options && typeof body.options === 'object' ? (body.options as Record<string, unknown>) : {};
     const options = { paidFallback: optIn.paidFallback === true, allowPublicImages: optIn.allowPublicImages === true };
 
-    if (!hasTextKey(ctx.apiKeys)) {
+    // Même modèle que /api/ai/run : coffre du compte + clés BYOK de la requête (jamais les clés serveur).
+    const apiKeys = mergeAgentTextKeys(ctx.apiKeys, body.apiKeys);
+    if (!hasTextKey(apiKeys)) {
       return void reject(res, 400, 'NO_KEYS', 'Aucune clé gratuite trouvée dans votre Coffre API (Gemini, OpenRouter, Groq, Mistral, Qwen ou Agnes). Ajoutez-en une pour utiliser l’agent.');
     }
 
@@ -130,24 +132,24 @@ export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: Age
       return void reject(res, slot.code === 'ACTIVE_RUN' ? 409 : 429, slot.code, msg, { retryAfterSec: slot.retryAfterSec });
     }
 
-    const img = resolveImageKeys({ accountKeys: ctx.apiKeys, accountSettings: ctx.settings, body: {}, serverKeys: {}, isAdmin: false, env });
+    const img = resolveImageKeys({ accountKeys: apiKeys, accountSettings: ctx.settings, body: {}, serverKeys: {}, isAdmin: false, env });
     const keys: ToolKeys = {
       agnesKey: img.agnesKey, geminiKey: img.geminiKey, cloudflareToken: img.cloudflareToken,
       cloudflareAccountId: img.cloudflareAccountId, openrouterKey: img.openrouterKey,
       githubToken: githubToken || undefined,
     };
-    const knownSecrets = [...Object.values(ctx.apiKeys), keys.cloudflareToken, keys.githubToken].filter((v): v is string => typeof v === 'string' && v.length >= 8);
+    const knownSecrets = [...Object.values(apiKeys), keys.cloudflareToken, keys.githubToken].filter((v): v is string => typeof v === 'string' && v.length >= 8);
     const llm = opts.llmFactory
-      ? opts.llmFactory({ uid, apiKeys: ctx.apiKeys, settings: ctx.settings })
+      ? opts.llmFactory({ uid, apiKeys, settings: ctx.settings })
       : createOrchestratorLlm({
           uid,
-          apiKeys: ctx.apiKeys,
+          apiKeys,
           deps: { quota: aiDeps.quota, fetchImpl: opts.fetchImpl ?? aiDeps.fetchImpl, timeoutMs: Math.min(aiDeps.timeoutMs || 30_000, 40_000), env, freeCatalog: aiDeps.freeCatalog, maxAttempts: 1 },
           cloudflareAccountId: keys.cloudflareAccountId,
         });
 
     const strategyOn = (opts.strategy ?? !opts.llmFactory) && String(env.AGENT_STRATEGY ?? '').toLowerCase() !== 'off';
-    const has = (k: string) => typeof ctx.apiKeys[k] === 'string' && ctx.apiKeys[k].trim().length > 0;
+    const has = (k: string) => typeof apiKeys[k] === 'string' && apiKeys[k].trim().length > 0;
     const strategy = strategyOn
       ? {
           available: FREE_RANKING.map((f) => f.provider).filter(has),
