@@ -1,3 +1,4 @@
+import { getServerIdToken, ID_TOKEN_HEADER } from './serverIdentity';
 import { applyCloudUserMemory, readUserMemory } from './userMemory';
 import { localThemeChoice } from './studioTheme';
 import type { AIProviderId, ApiKeyRecord } from '../types';
@@ -698,12 +699,15 @@ export async function loadAccountStateFromServer(
   if (!uid || typeof fetch === 'undefined') return null;
   try {
     // `reveal=1` : le serveur ne renvoie les clés en clair que pour une connexion de moins de 5 min (nouvel appareil).
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-account-uid': uid,
+    };
+    const idToken = await getServerIdToken();
+    if (idToken) headers[ID_TOKEN_HEADER] = idToken;
     const res = await fetch('/api/account/state?reveal=1', {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-account-uid': uid,
-      },
+      headers,
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -726,12 +730,15 @@ export async function syncAccountStateToServer(
 ): Promise<ServerAccountStateResponse | null> {
   if (!uid || typeof fetch === 'undefined') return null;
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-account-uid': uid,
+    };
+    const idToken = await getServerIdToken();
+    if (idToken) headers[ID_TOKEN_HEADER] = idToken;
     const res = await fetch('/api/account/state', {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-account-uid': uid,
-      },
+      headers,
       body: JSON.stringify({
         uid,
         ...payload,

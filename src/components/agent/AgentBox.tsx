@@ -74,7 +74,7 @@ const DeckCard: React.FC<{ d: AgentDeliverable }> = ({ d }) => {
 
 export const AgentBox: React.FC<Props> = ({ apiKeys, onCreateNote, controller, compact, speak, onClose }) => {
   const handlers = useAgentHandlers(apiKeys, onCreateNote);
-  const own = useAgentRun({ handlers, speak });
+  const own = useAgentRun({ handlers, speak, apiKeys });
   const agent = controller ?? own;
   const [goal, setGoal] = useState('');
   const { state } = agent;

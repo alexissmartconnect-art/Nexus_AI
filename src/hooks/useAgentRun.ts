@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { AgentHttpError, cancelAgentRun, confirmAgentAction, sendClientResult, startAgentRun } from '../lib/agent/client';
+import { buildProviderKeysMap } from '../lib/providerKeys';
 import { runClientTool, type ClientToolHandlers } from '../lib/agent/clientTools';
 import { agentReducer, INITIAL_AGENT_STATE, type AgentRunState } from '../lib/agent/state';
 import type { AgentStreamEvent } from '../lib/agent/types';
@@ -16,6 +17,8 @@ export interface UseAgentRunOptions {
   /** Prononce un texte (mode vocal). Absent = aucune voix. */
   speak?: (text: string, kind: SpeakKind) => void;
   tools?: string[];
+  /** Clés du Coffre UI (BYOK) : envoyées au serveur comme pour le Chat. */
+  apiKeys?: Array<{ provider?: string; id?: string; key?: string }>;
 }
 
 export interface AgentRunController {
@@ -25,6 +28,20 @@ export interface AgentRunController {
   confirm: (approve: boolean) => Promise<void>;
   cancel: () => void;
   reset: () => void;
+}
+
+
+const AGENT_FREE_PROVIDERS = ['openrouter', 'gemini', 'groq', 'mistral', 'qwen', 'agnes'] as const;
+
+/** Sous-ensemble gratuit envoyé au serveur (jamais anthropic/openai payants par défaut). */
+export function pickFreeTextKeys(records: Array<{ provider?: string; id?: string; key?: string }> | undefined): Record<string, string> | undefined {
+  const map = buildProviderKeysMap(records);
+  const out: Record<string, string> = {};
+  for (const p of AGENT_FREE_PROVIDERS) {
+    const v = map[p];
+    if (typeof v === 'string' && v.trim()) out[p] = v.trim();
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function friendlyStartError(e: unknown): string {
@@ -94,7 +111,7 @@ export function useAgentRun(options: UseAgentRunOptions): AgentRunController {
       endedRef.current = false;
       dispatch({ kind: 'start', goal: g });
       try {
-        await startAgentRun({ goal: g, tools: optRef.current.tools }, onEvent, ac.signal);
+        await startAgentRun({ goal: g, tools: optRef.current.tools, apiKeys: pickFreeTextKeys(optRef.current.apiKeys) }, onEvent, ac.signal);
         // Flux fermé sans évènement final (coupure réseau) : on le dit clairement.
         if (!ac.signal.aborted && !endedRef.current) {
           dispatch({ kind: 'fail', code: 'STREAM_CLOSED', message: 'La connexion avec l’agent s’est interrompue avant la fin.' });

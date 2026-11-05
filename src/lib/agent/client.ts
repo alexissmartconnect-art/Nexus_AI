@@ -23,6 +23,8 @@ export interface StartRunBody {
   tools?: string[];
   maxSteps?: number;
   options?: { paidFallback?: boolean; allowPublicImages?: boolean };
+  /** BYOK : carte fournisseur → clé (mêmes fournisseurs gratuits que le Chat). Jamais de clé serveur. */
+  apiKeys?: Record<string, string>;
 }
 
 async function toHttpError(res: Response): Promise<AgentHttpError> {

@@ -241,7 +241,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     speechSynthesizerRef.current?.speak(text, 'fr-FR', speechSpeed);
   };
   const agentHandlers = useAgentHandlers(apiKeys, onAgentCreateNote);
-  const agent = useAgentRun({ handlers: agentHandlers, speak: agentSpeak });
+  const agent = useAgentRun({ handlers: agentHandlers, speak: agentSpeak, apiKeys });
   const agentRef = useRef(agent);
   agentRef.current = agent;
   agentRunningRef.current = agent.running;
