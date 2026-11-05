@@ -159,7 +159,6 @@ import {
   extractWebFilesFromMessage,
   isWebBuildingQuery,
   mergeProjectFiles,
-  BANANA_STORE_PROJECT_FILES,
 } from '../lib/webArtifactExtractor';
 import { useTaskTracker } from '../context/TaskActivityContext';
 
@@ -1790,12 +1789,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       const isWebQuery = isWebBuildingQuery(userText);
       if (isWebQuery) {
         setIsLivePreviewOpen(true);
-        if (userText.toLowerCase().includes('banane')) {
-          setLivePreviewTitle('🍌 Boutique Bananes Bio Prime');
-          setLivePreviewFiles(BANANA_STORE_PROJECT_FILES);
-        } else {
-          setLivePreviewTitle('🌐 Site Web en Direct');
-        }
+        setLivePreviewTitle('Site Web en Direct');
+        // Ne plus injecter la démo Bananes : elle écrasait / se mélangeait au site généré
+        // (ex. « site vitrine de banane néon punk ») via mergeProjectFiles.
       }
 
       const webInstructionAddition = isWebQuery
@@ -4434,12 +4430,9 @@ ${transcript}`,
               <button
                 onClick={() => {
                   setIsLivePreviewOpen(true);
-                  if (livePreviewFiles.length === 0) {
-                    setLivePreviewFiles(BANANA_STORE_PROJECT_FILES);
-                  }
                 }}
                 className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300 hover:border-amber-400 hover:bg-amber-500/20 font-semibold transition-all shrink-0 cursor-pointer"
-                title="Ouvrir le Constructeur Web Pro & Studio Live"
+                title="Ouvrir l'aperçu web du chat"
                 id="openWebBuilderToolbarBtn"
               >
                 <Layout className="h-3 w-3 text-amber-400" />
@@ -4910,7 +4903,7 @@ ${transcript}`,
           {/* Pro Web Builder Studio Full Component */}
           <div className="flex-1 min-h-0 w-full overflow-hidden">
             <ProWebBuilderStudio
-              files={livePreviewFiles.length > 0 ? livePreviewFiles : BANANA_STORE_PROJECT_FILES}
+              files={livePreviewFiles}
               onFilesChange={(newFiles) => {
                 setLivePreviewFiles(newFiles);
               }}

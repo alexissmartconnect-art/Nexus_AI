@@ -44,7 +44,7 @@ import {
 import { WebProjectFile, ConsoleLogEntry } from './webStudioTypes';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
 import { SyntaxCodeEditor } from './SyntaxCodeEditor';
-import { BANANA_STORE_PROJECT_FILES } from '../../lib/webArtifactExtractor';
+import { DEFAULT_STARTER_FILES } from './webStarter';
 import JSZip from 'jszip';
 
 interface ProWebBuilderStudioProps {
@@ -281,7 +281,7 @@ export const ProWebBuilderStudio: React.FC<ProWebBuilderStudioProps> = ({
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
-  const effectiveFiles = files.length > 0 ? files : BANANA_STORE_PROJECT_FILES;
+  const effectiveFiles = files.length > 0 ? files : DEFAULT_STARTER_FILES;
   const currentFile = effectiveFiles.find((f) => f.path === selectedFilePath) || effectiveFiles[0];
 
   // Filtered components
