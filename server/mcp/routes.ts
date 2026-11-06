@@ -16,6 +16,7 @@ import {
   resolveAuthenticatedUid,
   getAccountState,
   saveAccountState,
+  sendVaultError,
 } from '../account/store';
 import {
   callMcpTool,
@@ -173,7 +174,13 @@ export function registerMcpRoutes(app: Express): void {
       res.status(401).json({ ok: false, error: 'Authentification du compte requise.' });
       return;
     }
-    const servers = readMcpServers(uid).map(toPublicRecord);
+    let servers;
+    try {
+      servers = readMcpServers(uid).map(toPublicRecord);
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
     res.json({ ok: true, uid, servers, presets: MCP_PRESETS });
   });
 
@@ -209,7 +216,13 @@ export function registerMcpRoutes(app: Express): void {
     }
 
     const now = Date.now();
-    const existing = readMcpServers(uid);
+    let existing: McpServerRecord[];
+    try {
+      existing = readMcpServers(uid);
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
     const requestedId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined;
     const previous =
       existing.find((s) => s.id === requestedId) ||
@@ -245,7 +258,12 @@ export function registerMcpRoutes(app: Express): void {
     const next = existing.some((s) => s.id === record.id)
       ? existing.map((s) => (s.id === record.id ? record : s))
       : [...existing, record];
-    writeMcpServers(uid, next);
+    try {
+      writeMcpServers(uid, next);
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
 
     res.json({
       ok: true,
