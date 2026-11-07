@@ -7,7 +7,7 @@ import { executeMultiAgentWebWorkflow } from './webStudioAgentOrchestrator';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
 import { SyntaxCodeEditor } from './SyntaxCodeEditor';
 import { WebZipImportModal } from './WebZipImportModal';
-import { clearSiteAssets, setSiteAssets } from './siteAssetStore';
+import { clearSiteAssets, getSiteAssets, setSiteAssets } from './siteAssetStore';
 import { WebExportPanel } from './WebExportPanel';
 import { WebCreateHero } from './WebCreateHero';
 import { WebEditChat } from './WebEditChat';
@@ -53,6 +53,8 @@ interface WebLiveSandboxChatProps {
   onFilesChange: (files: WebProjectFile[]) => void;
   projectName?: string;
   onProjectNameChange?: (name: string) => void;
+  revisions?: WebProjectRevision[];
+  onRevisionsChange?: React.Dispatch<React.SetStateAction<WebProjectRevision[]>>;
   apiKeys?: ApiKeyRecord[];
   onOpenAuditor?: () => void;
   onOpenCloner?: () => void;
@@ -76,6 +78,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   onFilesChange,
   projectName = 'Mon site',
   onProjectNameChange,
+  revisions: storedRevisions,
+  onRevisionsChange,
   apiKeys = [],
   onOpenAuditor,
   onOpenCloner,
@@ -104,9 +108,15 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [draft, setDraft] = useState('');
   const [isInspectorActive, setIsInspectorActive] = useState(false);
   const [activeVisualSelection, setActiveVisualSelection] = useState<VisualSelection | null>(null);
-  const [revisions, setRevisions] = useState<WebProjectRevision[]>([]);
+  const [localRevisions, setLocalRevisions] = useState<WebProjectRevision[]>([]);
+  const revisions = storedRevisions ?? localRevisions;
+  const setRevisions = onRevisionsChange ?? setLocalRevisions;
+  const filesRef = useRef(files);
+  filesRef.current = files;
 
   const hasProject = !isStarterProject(files);
+
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   useEffect(() => {
     setActiveVisualSelection(null);
@@ -127,7 +137,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     setChatMessages((prev) => [...prev, { ...m, id: uid(), timestamp: Date.now() }]);
 
   const addRevision = (prompt: string, model: string, newFiles: WebProjectFile[], summary: string, tokensUsed?: number) =>
-    setRevisions((prev) => [{ id: uid(), timestamp: Date.now(), prompt, model, files: clone(newFiles), summary, tokensUsed }, ...prev]);
+    setRevisions((prev) => [{ id: uid(), timestamp: Date.now(), prompt, model, files: clone(newFiles), summary, tokensUsed }, ...prev].slice(0, 5));
 
   /** Une erreur s'affiche là où l'utilisateur regarde : sous le champ (Créer) ou dans le chat (Modifier). */
   const reportError = (message: string, where: StudioTab) => {
@@ -151,9 +161,11 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
 
   // ---------------------------------------------------------------- Créer (texte → site réel)
   const handleCreateSite = async (prompt: string) => {
-    if (isProcessing) return;
+    if (isProcessing || (hasProject && !window.confirm('Remplacer le site actuel ? Exporte-le en ZIP pour le conserver.'))) return;
     const ac = beginRun();
     setStatus('Choix du modèle gratuit et rédaction du site…');
+    const previousAssets = getSiteAssets();
+    let assetsChanged = false;
     try {
       let prepared: Awaited<ReturnType<typeof prepareAttachments>> | null = null;
       if (attachments.length) {
@@ -170,20 +182,25 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         onStatus: setStatus,
         features,
       });
-      clearSiteAssets();
-      if (prepared?.images.length) await addSiteBinaryAssets(prepared.images.map((im) => ({ path: im.path, blob: im.blob })));
+      const newAssets = prepared?.images.map((im) => ({ path: im.path, blob: im.blob })) ?? [];
       if (site.files.some((f) => f.content.includes('data-illus='))) {
         const m = await materializeIllustrations(site.files, fetchIllustration, { onProgress: (d, t) => setStatus(`Illustrations ${d + 1}/${t}…`) });
         site.files = m.files;
-        await addSiteBinaryAssets(m.assets);
+        newAssets.push(...m.assets);
       }
+      if (ac.signal.aborted) throw new DOMException('Annulé', 'AbortError');
+      if (filesRef.current !== files) throw new Error('Le projet a changé pendant la création. Aucun remplacement n’a été appliqué.');
+      clearSiteAssets();
+      assetsChanged = true;
+      await addSiteBinaryAssets(newAssets);
+      if (ac.signal.aborted) throw new DOMException('Annulé', 'AbortError');
       if (prepared?.warnings.length) site.summary += `\n\n${prepared.warnings.join('\n')}`;
       setAttachments([]);
       onFilesChange(site.files);
       onProjectNameChange?.(site.name);
       const badge = modelBadge(site.provider, site.model);
       setUsed(badge);
-      addRevision(prompt, badge.label, site.files, site.summary);
+      setRevisions([{ id: uid(), timestamp: Date.now(), prompt, model: badge.label, files: clone(site.files), summary: site.summary }]);
       setChatMessages([
         { id: uid(), role: 'user', content: prompt, timestamp: Date.now() },
         {
@@ -201,6 +218,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       setShowHistory(false);
       setTab('edit');
     } catch (err) {
+      if (assetsChanged) setSiteAssets(previousAssets);
       reportError(err instanceof WebStudioAiError ? err.message : friendlyAiError(err), 'create');
     } finally {
       endRun();
@@ -209,7 +227,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
 
   // ---------------------------------------------------------------- Créer (adresse → copie réelle, sans IA)
   const handleDirectClone = async (targetUrl: string, customPrompt?: string) => {
-    if (isProcessing) return;
+    if (isProcessing || (hasProject && !window.confirm('Remplacer le site actuel par une copie ? Exporte-le en ZIP pour le conserver.'))) return;
     const from: StudioTab = tab === 'create' ? 'create' : 'edit';
     const ac = beginRun();
     setStatus(`Analyse de ${targetUrl}…`);
@@ -250,13 +268,15 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         size: new Blob([content]).size,
         isModified: true,
       }));
+      if (ac.signal.aborted) throw new DOMException('Annulé', 'AbortError');
+      if (filesRef.current !== files) throw new Error('Le projet a changé pendant la copie. Aucun remplacement n’a été appliqué.');
       const siteTitle = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : new URL(targetUrl).hostname;
       clearSiteAssets();
       onFilesChange(finalFiles);
       onProjectNameChange?.(`Copie de ${siteTitle}`);
       setUsed({ label: 'Copie directe, sans modèle IA', free: true, noModel: true });
       const summary = `J'ai analysé ${targetUrl} et reconstruit un site avec sa structure et son style (type : ${archetype}).`;
-      addRevision(`Copie de ${targetUrl}`, 'Copie directe', finalFiles, summary);
+      setRevisions([{ id: uid(), timestamp: Date.now(), prompt: `Copie de ${targetUrl}`, model: 'Copie directe', files: clone(finalFiles), summary }]);
       setChatMessages([
         { id: uid(), role: 'user', content: customPrompt ? `Copier ${targetUrl} — ${customPrompt}` : `Copier ${targetUrl}`, timestamp: Date.now() },
         { id: uid(), role: 'assistant', content: summary, timestamp: Date.now(), modifiedFiles: Object.keys(generated.files) },
@@ -316,6 +336,9 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
           }),
         ac.signal,
       );
+      if (ac.signal.aborted) throw new DOMException('Annulé', 'AbortError');
+      if (filesRef.current !== files) throw new Error('Le projet a changé pendant la modification. Aucune réponse IA n’a été appliquée ; réessaie.');
+      addRevision('Avant : ' + text, 'Sauvegarde avant modification', files, 'Version précédente');
       onFilesChange(result.updatedFiles);
       setActiveVisualSelection(null);
       const badge = modelBadge(result.providerUsed, result.modelUsed);
@@ -340,13 +363,13 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const handleLoadTemplate = (presetId: string) => {
     if (isProcessing) return;
     const tpl = TEMPLATE_PRESETS.find((p) => p.id === presetId);
-    if (!tpl) return;
+    if (!tpl || (hasProject && !window.confirm('Remplacer le site actuel par ce modèle ? Exporte-le en ZIP pour le conserver.'))) return;
     const title = tpl.title.split(' — ')[0];
     clearSiteAssets();
     onFilesChange(tpl.defaultFiles);
     onProjectNameChange?.(title);
     setUsed({ label: 'Modèle prêt à l\'emploi, sans IA', free: true, noModel: true });
-    addRevision(`Modèle : ${title}`, 'Modèle', tpl.defaultFiles, tpl.description);
+    setRevisions([{ id: uid(), timestamp: Date.now(), prompt: `Modèle : ${title}`, model: 'Modèle', files: clone(tpl.defaultFiles), summary: tpl.description }]);
     setChatMessages([{ id: uid(), role: 'assistant', content: `Modèle « ${title} » chargé. Dis-moi ce que tu veux changer.`, timestamp: Date.now() }]);
     setShowCode(false);
     setShowHistory(false);
@@ -354,6 +377,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   };
 
   const handleZipProjectLoaded = (newFiles: WebProjectFile[], newProjectName: string, analysis: ZipAnalysisResult) => {
+    if (isProcessing || (hasProject && !window.confirm('Remplacer le site actuel par le ZIP ? Exporte-le d’abord pour le conserver.'))) return;
     // Les binaires (images, polices, vidéos) vivent dans le magasin d'assets, pas dans les fichiers texte.
     if (analysis.assetStore) setSiteAssets(analysis.assetStore);
     else clearSiteAssets();
@@ -361,7 +385,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     onProjectNameChange?.(newProjectName);
     const entry = analysis.site.entryPath;
     setSelectedFilePath(entry && newFiles.some((f) => f.path === entry) ? entry : newFiles[0]?.path || 'index.html');
-    addRevision(`Import ZIP : ${newProjectName}`, 'Analyseur ZIP', newFiles, analysis.summary);
+    setRevisions([{ id: uid(), timestamp: Date.now(), prompt: `Import ZIP : ${newProjectName}`, model: 'Analyseur ZIP', files: clone(newFiles), summary: analysis.summary }]);
     setChatMessages([
       {
         id: uid(),
@@ -409,8 +433,9 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   };
 
   const handleRestoreRevision = (rev: WebProjectRevision) => {
-    if (!window.confirm(`Revenir à la version « ${rev.prompt} » ?`)) return;
-    onFilesChange(rev.files);
+    if (isProcessing || !window.confirm(`Revenir à la version « ${rev.prompt} » ?`)) return;
+    addRevision('Avant restauration', 'Sauvegarde', files, 'Version précédente');
+    onFilesChange(clone(rev.files));
     addMessage({ role: 'assistant', content: `Version restaurée : « ${rev.prompt} » (${new Date(rev.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}).` });
     setShowHistory(false);
   };
@@ -485,7 +510,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
                 </div>
               ))}
             </div>
-          ) : showCode ? (
+          ) : showCode && !isProcessing ? (
             <>
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10">
                 <SyntaxCodeEditor className="min-h-0 flex-1" files={files} onFilesChange={onFilesChange} selectedFilePath={selectedFilePath} onSelectFilePath={setSelectedFilePath} hideSidebar={false} />
@@ -523,15 +548,16 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
           <WebModelBadge used={used} />
           {tab === 'edit' && hasProject && (
             <button
-              onClick={() => { setShowCode((v) => !v); setShowHistory(false); }}
+              onClick={() => { if (!showCode) addRevision('Avant édition du code', 'Sauvegarde', files, 'Version précédente'); setShowCode((v) => !v); setShowHistory(false); }}
               aria-pressed={showCode}
+              disabled={isProcessing}
               className={`${BTN_SECONDARY} ${showCode ? '!border-violet-500/60 !bg-violet-500/20 !text-white' : ''}`}
               title="Afficher ou masquer le code du site"
             >
               <Code className="h-4 w-4" /> Code
             </button>
           )}
-          <WebToolsMenu actions={tools} />
+          <WebToolsMenu actions={tools.map((tool) => ({ ...tool, disabled: tool.disabled || isProcessing }))} />
         </div>
       </div>
 

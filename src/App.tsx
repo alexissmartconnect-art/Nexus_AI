@@ -1657,6 +1657,8 @@ export default function App() {
 
             {activeTab === 'project_auditor' && (
               <ProjectAuditorView
+                key={currentUser?.uid || 'guest'}
+                userId={currentUser?.uid}
                 apiKeys={apiKeys}
                 onLogExpense={handleLogExpense}
                 onSendToNotes={handleSendToNotes}

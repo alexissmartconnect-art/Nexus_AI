@@ -4,6 +4,7 @@ import { detectIntent } from '../../lib/webStudioFree';
 import { TEMPLATE_PRESETS } from './webTemplatesData';
 import { IMMERSIVE_3D_TEMPLATES } from './immersive3d';
 import { TINY_TRAILS_TEMPLATE } from './tinyTrailsTemplate';
+import { PREMIUM_WEBGL_TEMPLATE } from './premiumWebglTemplate';
 import { WebSiteFeatures } from './WebSiteFeatures';
 import type { SiteFeatures } from './localProLotB';
 import { WebAdvancedOptions, type RoleMode } from './WebAdvancedOptions';
@@ -146,6 +147,11 @@ export const WebCreateHero: React.FC<Props> = (p) => {
           </div>
         )}
 
+        <button type="button" onClick={() => p.onTemplate(PREMIUM_WEBGL_TEMPLATE.id)} disabled={p.busy} className="w-full rounded-2xl border border-lime-400/30 bg-lime-400/10 p-4 text-left transition hover:bg-lime-400/15 disabled:opacity-40">
+          <span className="block text-sm font-bold text-white">Forma · Studio premium WebGL</span>
+          <span className="mt-1 block text-xs text-zinc-400">Ouvrir un site original avec objet 3D interactif, sans dépendance externe.</span>
+        </button>
+
         <button type="button" onClick={() => p.onTemplate(TINY_TRAILS_TEMPLATE.id)} disabled={p.busy} className="w-full rounded-2xl border border-orange-400/30 bg-orange-400/10 p-4 text-left transition hover:bg-orange-400/15 disabled:opacity-40">
           <span className="block text-sm font-bold text-white">TinyTrails · Exemple de page 404 animée</span>
           <span className="mt-1 block text-xs text-zinc-400">Ouvrir le modèle React, avec vidéo distante et menu interactif, puis le modifier ou l’exporter.</span>
@@ -178,7 +184,7 @@ export const WebCreateHero: React.FC<Props> = (p) => {
             <div>
               <div className="mb-1.5 text-xs font-semibold text-zinc-300">Partir d’un modèle</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {TEMPLATE_PRESETS.filter((t) => !t.id.startsWith('3d_') && t.id !== TINY_TRAILS_TEMPLATE.id).map((t) => (
+                {TEMPLATE_PRESETS.filter((t) => !t.id.startsWith('3d_') && t.id !== TINY_TRAILS_TEMPLATE.id && t.id !== PREMIUM_WEBGL_TEMPLATE.id).map((t) => (
                   <button key={t.id} onClick={() => p.onTemplate(t.id)} disabled={p.busy} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10 disabled:opacity-40 cursor-pointer">
                     {t.title.split(' — ')[0]}
                   </button>
