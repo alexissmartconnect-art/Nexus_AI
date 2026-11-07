@@ -4,6 +4,7 @@
  * Les jetons partent au coffre chiffré du compte et ne reviennent jamais en clair.
  */
 import McpConnectorsPanel from './McpConnectorsPanel';
+import { GithubProjectsPanel } from './GithubProjectsPanel';
 import React, { useCallback, useEffect, useState } from 'react';
 import { OllamaLocalCard } from './OllamaLocalCard';
 import { Github, Plug, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -101,7 +102,7 @@ export function ConnectorsView() {
           </button>
         </div>
         <p style={{ fontSize: 12, opacity: 0.65, margin: '8px 0 0' }}>
-          Créez un jeton « fine-grained » sur <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">github.com/settings/tokens</a> (lecture : Contents, Issues, Pull requests ; écriture si vous voulez créer tickets et PR).
+          Créez un jeton « fine-grained » sur <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">github.com/settings/tokens</a> (lecture : Contents, Issues, Pull requests ; écriture Contents pour modifier des fichiers, Issues et Pull requests pour créer tickets et PR).
           {gh?.connected && <> · <button onClick={disconnectGithub} style={{ background: 'none', border: 0, color: '#ef4444', cursor: 'pointer', fontSize: 12, padding: 0 }}>Déconnecter</button></>}
         </p>
         {gh?.connected && (
@@ -110,6 +111,8 @@ export function ConnectorsView() {
           </p>
         )}
       </section>
+
+      {gh?.connected && <GithubProjectsPanel />}
 
       <section style={card} aria-label="Connecteurs MCP">
         <McpConnectorsPanel />

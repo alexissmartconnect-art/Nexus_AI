@@ -156,3 +156,59 @@ describe('MCP générique : durcissement', () => {
     assert.equal((getAccountState('alice').settings as any).mcpServers[0].authToken, 'secret-token-123456');
   });
 });
+
+describe('Gestion directe des projets GitHub', () => {
+  beforeEach(() => clearAccountMemoryStoreForTests());
+  const sha = 'a'.repeat(40);
+  const repo = 'kwark/nexus';
+  const args = { repo, path: 'src/test.txt', branch: 'feature/demo', sha, content: '  Bonjour\n\n', message: 'Modifier le fichier' };
+  function projectGithub(calls: any[], conflict = false): typeof fetch {
+    return (async (url: any, init: any) => {
+      const u = String(url); const method = init.method; const body = init.body ? JSON.parse(init.body) : undefined;
+      calls.push({ url: u, method, body, auth: init.headers.Authorization });
+      const json = (x: any, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
+      if (u.endsWith('/user')) return json({ login: 'kwark' });
+      if (u.includes('/branches?')) return json([{ name: 'feature/demo', protected: false }]);
+      if (method === 'PUT' && u.includes('/contents/')) return conflict ? json({ message: 'sha does not match' }, 409) : json({ content: { path: args.path, sha: 'b'.repeat(40) }, commit: { sha: 'c'.repeat(40) } });
+      if (u.includes('/contents/?')) return json([{ name: 'src', path: 'src', type: 'dir' }]);
+      if (u.includes('/contents/')) return json({ path: args.path, encoding: 'base64', sha, size: 11, content: Buffer.from(args.content).toString('base64') });
+      return json({ message: 'Not found' }, 404);
+    }) as typeof fetch;
+  }
+  it('liste les branches et la racine et conserve la branche encodée', async () => {
+    const calls: any[] = [];
+    const deps = { token: TOKEN, fetchImpl: projectGithub(calls) };
+    assert.equal((await runGithubTool('github_list_branches', { repo }, deps)).data instanceof Array, true);
+    const root = await runGithubTool('github_read_file', { repo, path: '.', ref: 'feature/demo' }, deps);
+    assert.equal((root.data as any[])[0].path, 'src');
+    assert.match(calls[1].url, /contents\/\?ref=feature%2Fdemo$/);
+    assert.ok(calls.every(c => c.url.startsWith('https://api.github.com/')));
+  });
+  it('écriture avec SHA : pas de PUT sans confirmation ; préserve exactement le contenu et la branche', async () => {
+    const calls: any[] = []; const { server, call } = await start(projectGithub(calls));
+    try {
+      await call('alice', 'POST', '/api/connectors/github', { token: TOKEN });
+      const pending = await call('alice', 'POST', '/api/connectors/github/call', { tool: 'github_update_file', args });
+      assert.equal(pending.status, 409);
+      assert.equal(calls.filter(c => c.method === 'PUT').length, 0);
+      const result = await call('alice', 'POST', '/api/connectors/github/call', { tool: 'github_update_file', args, confirmed: true });
+      assert.equal(result.status, 200);
+      const put = calls.find(c => c.method === 'PUT');
+      assert.equal(put.body.sha, sha); assert.equal(put.body.branch, 'feature/demo');
+      assert.equal(Buffer.from(put.body.content, 'base64').toString(), args.content);
+      assert.ok(!JSON.stringify(result.data).includes(TOKEN));
+    } finally { server.close(); }
+  });
+  it('refuse les chemins dangereux et SHA invalides, accepte un fichier vide et rapporte un conflit', async () => {
+    assert.throws(() => validateGithubArgs(GITHUB_TOOL_MAP.github_update_file, { ...args, path: '../secrets' }));
+    assert.throws(() => validateGithubArgs(GITHUB_TOOL_MAP.github_update_file, { ...args, sha: 'bad' }));
+    assert.equal(validateGithubArgs(GITHUB_TOOL_MAP.github_update_file, { ...args, content: '' }).content, '');
+    await assert.rejects(runGithubTool('github_update_file', args, { token: TOKEN, fetchImpl: projectGithub([], true) }), (e: any) => e.status === 409 && /rechargez/.test(e.message));
+  });
+  it('empêche la modification de fichiers binaires et signale les fichiers tronqués', async () => {
+    const response = (content: Buffer) => (async () => new Response(JSON.stringify({ encoding: 'base64', content: content.toString('base64'), path: 'a', size: content.length, sha }), { status: 200 })) as typeof fetch;
+    await assert.rejects(runGithubTool('github_read_file', { repo, path: 'a' }, { token: TOKEN, fetchImpl: response(Buffer.from([0xff, 0xfe])) }), /binaire/);
+    const data = await runGithubTool('github_read_file', { repo, path: 'a' }, { token: TOKEN, fetchImpl: response(Buffer.from('a'.repeat(60001))) });
+    assert.equal((data.data as any).truncated, true);
+  });
+});

@@ -6,14 +6,14 @@ import { api, decision, fakeTool, final, makeRunnerDeps, openRun, run, scriptedL
 /** Suite 2 — liste blanche d’outils. */
 describe('mini-agent : liste blanche d’outils', () => {
   it('le registre par défaut ne contient QUE les outils prévus (aucun outil de mail ; GitHub via connecteur)', () => {
-    assert.deepEqual(Object.keys(buildRegistry(DEFAULT_TOOLS)).sort(), ['address_lookup_fr', 'company_lookup_fr', 'create_note', 'create_presentation', 'exchange_rate', 'free_photos', 'generate_image', 'get_time', 'github_comment', 'github_create_issue', 'github_list_issues', 'github_list_prs', 'github_list_repos', 'github_open_pr', 'github_read_file', 'github_search_code', 'public_holidays', 'read_url', 'weather', 'web_search', 'wikipedia_summary', 'write_text']);
+    assert.deepEqual(Object.keys(buildRegistry(DEFAULT_TOOLS)).sort(), ['address_lookup_fr', 'company_lookup_fr', 'create_note', 'create_presentation', 'exchange_rate', 'free_photos', 'generate_image', 'get_time', 'github_comment', 'github_create_issue', 'github_list_branches', 'github_list_issues', 'github_list_prs', 'github_list_repos', 'github_open_pr', 'github_read_file', 'github_search_code', 'public_holidays', 'read_url', 'weather', 'web_search', 'wikipedia_summary', 'write_text']);
   });
 
   it('selectEnabled ignore les noms inconnus et les doublons ; vide => tous', () => {
     const reg = buildRegistry();
     assert.deepEqual(selectEnabled(reg, ['get_time', 'send_mail', 'get_time', 42]), ['get_time']);
     assert.deepEqual(selectEnabled(reg, ['rm -rf']), []);
-    assert.equal(selectEnabled(reg, undefined).length, 22);
+    assert.equal(selectEnabled(reg, undefined).length, 23);
   });
 
   it('un outil existant mais non activé est refusé comme inconnu', async () => {
