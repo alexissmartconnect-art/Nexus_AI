@@ -1,3 +1,5 @@
+import { REACT_SITE_SYSTEM_PROMPT, scaffoldReactSite } from './reactSiteScaffold';
+import { addImmersiveScene, wantsImmersive3d } from './immersive3d';
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
 import type { ApiKeyRecord } from '../../types';
 import type { WebProjectFile } from './webStudioTypes';
@@ -172,6 +174,21 @@ export async function generateSiteFromPrompt(opts: {
   const siteType = detectSiteType(prompt);
   const ctx = opts.context?.trim() ? `\n\nINFORMATIONS FOURNIES PAR LE CLIENT (documents joints, à utiliser en priorité, ne rien inventer qui les contredise) :\n${opts.context.trim().slice(0, 6000)}` : '';
   const userMsg = prompt + ctx;
+  // Les cahiers des charges React doivent être codés, pas condensés en plan de site vitrine.
+  if (/\breact(?:\.js)?\b/i.test(prompt)) {
+    const { result } = await runWithModelChain(webModelChain(opts.selectedModel), async (model) => {
+      opts.onStatus?.('Création du composant React à partir de votre cahier des charges…');
+      const res = await opts.chat({ model, system: REACT_SITE_SYSTEM_PROMPT, user: userMsg, signal: opts.signal });
+      const parsed = parseSiteFilesAnyFormat(res.text);
+      return { res, files: scaffoldReactSite(parsed.files) };
+    }, opts.signal);
+    return {
+      files: result.files,
+      name: projectNameFromPrompt(prompt),
+      summary: extractAiSummary(result.res.text, 'Projet React généré. Vérifiez le rendu et les ressources externes dans l’aperçu.'),
+      model: result.res.model, provider: result.res.provider, category, siteType,
+    };
+  }
   {
     try {
       const { result } = await runWithModelChain(
@@ -220,12 +237,13 @@ export async function generateSiteFromPrompt(opts: {
         }
       }
       opts.onStatus?.('Étape 2/2 : construction des pages, du SEO et du formulaire…');
-      const files = buildLocalProSite(result.plan, features, en);
+      const baseFiles = buildLocalProSite(result.plan, features, en);
+      const files = wantsImmersive3d(prompt) ? addImmersiveScene(baseFiles) : baseFiles;
       const audit = auditSite(files);
       return {
         files,
         name: result.plan.businessName,
-        summary: `Site « ${result.plan.businessName} » prêt (${SITE_PROFILES[siteType].label.toLowerCase()}) : accueil complet, galerie, 3 pages légales, formulaire PHP, schema.org et thème clair/sombre.${audit.ok ? '' : ` Contrôle qualité : ${audit.issues.slice(0, 3).join(' ; ')}.`}${/à compléter/.test(`${result.plan.phone}|${result.plan.email}|${result.plan.street}|${result.plan.siret}`) ? ' Coordonnées non fournies : complète les champs marqués « à compléter » (téléphone, e-mail, adresse, SIRET).' : ''}`,
+        summary: `${wantsImmersive3d(prompt) ? 'Scène géométrique en perspective Canvas ajoutée (sans WebGL ni modèle 3D importé). ' : ''}Site « ${result.plan.businessName} » prêt (${SITE_PROFILES[siteType].label.toLowerCase()}) : accueil complet, galerie, 3 pages légales, formulaire PHP, schema.org et thème clair/sombre.${audit.ok ? '' : ` Contrôle qualité : ${audit.issues.slice(0, 3).join(' ; ')}.`}${/à compléter/.test(`${result.plan.phone}|${result.plan.email}|${result.plan.street}|${result.plan.siret}`) ? ' Coordonnées non fournies : complète les champs marqués « à compléter » (téléphone, e-mail, adresse, SIRET).' : ''}`,
         model: result.res.model,
         provider: result.res.provider,
         category,
@@ -262,11 +280,11 @@ export async function generateSiteFromPrompt(opts: {
     opts.signal,
   );
 
-  const files = result.files;
+  const files = wantsImmersive3d(prompt) ? addImmersiveScene(result.files) : result.files;
   return {
     files,
     name: projectNameFromPrompt(prompt),
-    summary: extractAiSummary(result.res.text, 'Votre site est prêt. Demandez une modification dans le chat.'),
+    summary: (wantsImmersive3d(prompt) ? 'Scène géométrique en perspective Canvas ajoutée (sans WebGL ni modèle 3D importé). ' : '') + extractAiSummary(result.res.text, 'Votre site est prêt. Demandez une modification dans le chat.'),
     model: result.res.model,
     provider: result.res.provider,
     category,

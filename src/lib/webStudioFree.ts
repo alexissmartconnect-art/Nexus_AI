@@ -59,7 +59,8 @@ export function detectIntent(input: string): WebIntent {
 
   // 1) URL explicite n'importe où dans la phrase.
   const explicit = tokens.find((t) => /^https?:\/\//i.test(t));
-  if (explicit) {
+  const cloneRequested = /\b(?:clon(?:e|er|ez)?|cop(?:ie|ier|iez)|reprodu(?:is|ire|isez)|clone)\b/i.test(text);
+  if (explicit && (tokens.length === 1 || text.startsWith(explicit) || cloneRequested)) {
     const url = normalizeUrlToken(explicit);
     if (url) {
       const extra = tokens.filter((t) => t !== explicit).join(' ').replace(/^(?:cloner?|clone|copie|copier)\s+/i, '').trim();

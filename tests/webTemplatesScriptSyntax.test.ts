@@ -11,7 +11,7 @@ import { TEMPLATE_PRESETS } from '../src/components/webStudio/webTemplatesData';
 test('chaque fichier .js des modèles est du JavaScript navigateur valide', () => {
   let checked = 0;
   for (const tpl of TEMPLATE_PRESETS) {
-    for (const f of tpl.defaultFiles.filter((x) => /\.m?js$/.test(x.path))) {
+    for (const f of tpl.defaultFiles.filter((x) => /\.m?js$/.test(x.path) && !/(?:^|\/)(?:vite|tailwind|postcss)\.config\./.test(x.path))) {
       assert.doesNotThrow(() => new vm.Script(f.content, { filename: `${tpl.id}/${f.path}` }), `${tpl.id}/${f.path}`);
       checked++;
     }

@@ -218,6 +218,9 @@ jobs:
  * Generates a Complete React + Vite + TypeScript Scaffold from the project
  */
 export function generateReactViteBundle(files: WebProjectFile[], projectName = 'Projet Web'): WebProjectFile[] {
+  // Un projet React existant contient déjà son code et sa configuration : ne pas le réécrire en HTML encapsulé.
+  if (isBundlerReactProject(files)) return files.map((file) => ({ ...file }));
+
   const htmlFile = files.find((f) => f.path.endsWith('.html'));
   const cssFile = files.find((f) => f.path.endsWith('.css'));
   const jsFile = files.find((f) => f.path.endsWith('.js'));
