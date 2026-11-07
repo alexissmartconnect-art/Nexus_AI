@@ -1,7 +1,11 @@
 import { SiteTemplatePreset } from './webStudioTypes';
 import { buildLocalProSite } from './localProSite';
+import { IMMERSIVE_3D_TEMPLATES } from './immersive3d';
+import { TINY_TRAILS_TEMPLATE } from './tinyTrailsTemplate';
 
 export const TEMPLATE_PRESETS: SiteTemplatePreset[] = [
+  TINY_TRAILS_TEMPLATE,
+  ...IMMERSIVE_3D_TEMPLATES,
   // ==========================================
   // TEMPLATE 1: SIMPLE MAIS DESIGN (Épuré, Minimaliste & Typographie d'Art)
   // ==========================================

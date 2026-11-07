@@ -2,6 +2,8 @@ import React from 'react';
 import { ChevronDown, FileText, Globe, Image as ImageIcon, Loader2, Paperclip, Sparkles, X } from 'lucide-react';
 import { detectIntent } from '../../lib/webStudioFree';
 import { TEMPLATE_PRESETS } from './webTemplatesData';
+import { IMMERSIVE_3D_TEMPLATES } from './immersive3d';
+import { TINY_TRAILS_TEMPLATE } from './tinyTrailsTemplate';
 import { WebSiteFeatures } from './WebSiteFeatures';
 import type { SiteFeatures } from './localProLotB';
 import { WebAdvancedOptions, type RoleMode } from './WebAdvancedOptions';
@@ -37,6 +39,7 @@ const IDEAS = [
   'Site vitrine pour un restaurant italien à Lyon',
   'Portfolio d’une photographe indépendante',
   'Page de lancement pour une application mobile',
+  'Portfolio interactif avec une scène 3D',
 ];
 
 export const WebCreateHero: React.FC<Props> = (p) => {
@@ -143,6 +146,27 @@ export const WebCreateHero: React.FC<Props> = (p) => {
           </div>
         )}
 
+        <button type="button" onClick={() => p.onTemplate(TINY_TRAILS_TEMPLATE.id)} disabled={p.busy} className="w-full rounded-2xl border border-orange-400/30 bg-orange-400/10 p-4 text-left transition hover:bg-orange-400/15 disabled:opacity-40">
+          <span className="block text-sm font-bold text-white">TinyTrails · Exemple de page 404 animée</span>
+          <span className="mt-1 block text-xs text-zinc-400">Ouvrir le modèle React, avec vidéo distante et menu interactif, puis le modifier ou l’exporter.</span>
+        </button>
+
+        <section aria-labelledby="immersive-templates-title" className="space-y-3 rounded-2xl border border-teal-400/20 bg-gradient-to-br from-teal-400/10 to-indigo-400/5 p-4">
+          <div>
+            <h2 id="immersive-templates-title" className="text-sm font-bold text-white">Modèles 3D interactifs</h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">Des scènes géométriques originales à faire tourner, inspirées des sites immersifs. Prêtes à modifier et exporter, sans IA ni dépendance externe.</p>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {IMMERSIVE_3D_TEMPLATES.map((t) => (
+              <button key={t.id} type="button" onClick={() => p.onTemplate(t.id)} disabled={p.busy} className="rounded-xl border border-white/10 bg-black/20 p-3 text-left transition hover:border-teal-300/50 hover:bg-white/5 disabled:opacity-40">
+                <span className="block text-xs font-bold text-white">{t.title.split(' — ')[0]}</span>
+                <span className="mt-1 block text-xs text-zinc-400">{t.title.split(' — ')[1]}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-500">Pour un site personnalisé, décris ton projet en mentionnant « 3D ».</p>
+        </section>
+
         <details open={p.advancedOpen} onToggle={(e) => p.onAdvancedToggle((e.currentTarget as HTMLDetailsElement).open)} className="group rounded-xl border border-white/10 bg-black/20 p-3">
           <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-zinc-300">
             <span>Options <span className="font-normal text-zinc-500">(facultatif)</span></span>
@@ -154,7 +178,7 @@ export const WebCreateHero: React.FC<Props> = (p) => {
             <div>
               <div className="mb-1.5 text-xs font-semibold text-zinc-300">Partir d’un modèle</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {TEMPLATE_PRESETS.map((t) => (
+                {TEMPLATE_PRESETS.filter((t) => !t.id.startsWith('3d_') && t.id !== TINY_TRAILS_TEMPLATE.id).map((t) => (
                   <button key={t.id} onClick={() => p.onTemplate(t.id)} disabled={p.busy} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10 disabled:opacity-40 cursor-pointer">
                     {t.title.split(' — ')[0]}
                   </button>

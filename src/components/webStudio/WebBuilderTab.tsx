@@ -126,10 +126,11 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
     }
   };
 
-  const [templateFilter, setTemplateFilter] = useState<'all' | 'minimal' | 'interactive' | 'cyber'>('all');
+  const [templateFilter, setTemplateFilter] = useState<'all' | 'minimal' | 'interactive' | 'cyber' | '3d'>('all');
 
   const filteredTemplates = TEMPLATE_PRESETS.filter((tpl) => {
     if (templateFilter === 'all') return true;
+    if (templateFilter === '3d') return tpl.id.startsWith('3d_');
     if (templateFilter === 'minimal') return tpl.id.includes('minimal');
     if (templateFilter === 'interactive') return tpl.id.includes('interactive') || tpl.id.includes('spotlight');
     if (templateFilter === 'cyber') return tpl.id.includes('cyber');
@@ -179,6 +180,9 @@ export const WebBuilderTab: React.FC<WebBuilderTabProps> = ({
               }`}
             >
               Tous les Templates
+            </button>
+            <button onClick={() => setTemplateFilter('3d')} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${templateFilter === '3d' ? 'bg-amber-500 text-black border-amber-500' : 'bg-[#10131e] text-zinc-400 border-white/[0.08] hover:text-white'}`}>
+              3D interactive
             </button>
             <button
               onClick={() => setTemplateFilter('minimal')}
