@@ -1,9 +1,11 @@
 import { SiteTemplatePreset } from './webStudioTypes';
 import { buildLocalProSite } from './localProSite';
 import { IMMERSIVE_3D_TEMPLATES } from './immersive3d';
+import { PREMIUM_WEBGL_TEMPLATE } from './premiumWebglTemplate';
 import { TINY_TRAILS_TEMPLATE } from './tinyTrailsTemplate';
 
 export const TEMPLATE_PRESETS: SiteTemplatePreset[] = [
+  PREMIUM_WEBGL_TEMPLATE,
   TINY_TRAILS_TEMPLATE,
   ...IMMERSIVE_3D_TEMPLATES,
   // ==========================================

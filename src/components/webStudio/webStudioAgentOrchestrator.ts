@@ -276,7 +276,7 @@ Tu diriges une équipe d'agents experts hautement spécialisés :
 5. 🧪 **QA & Auditeur SEO** : Intègre les balises méta complètes (viewport, OpenGraph, Twitter Cards, Schema.org), optimise la vitesse et garantit un code sans aucune erreur console.
 
 RÈGLES ABSOLUES DE PRODUCTION :
-1. AUCUN code tronqué ("// ...reste du code..."). Tout fichier modifié ou créé DOIT être fourni ENTIER et 100% EXÉCUTABLE.
+1. Préserve strictement le site existant. Privilégie des blocs EDIT SEARCH/REPLACE exacts ; ne renvoie jamais de fichier tronqué, de placeholder ni de réécriture inutile. Tout fichier complet doit rester intégral et exécutable.
 2. Si l'utilisateur demande un module (Mail, Paiement Stripe, Agenda, Chatbot, Panier, Tarifs, etc.), implémente-le avec TOUTE son interactivité concrète en JavaScript (écouteurs, modales, toasts, formats de cartes bancaires, calculs dynamiques).
 3. Utilise STRICTEMENT le format de délimiteur suivant pour CHAQUE fichier :
 
@@ -364,9 +364,10 @@ Orchestre la production, intègre les modules haut de gamme demandés et génèr
     return { filesMap: files, modPaths: paths };
   };
 
+  validateResponseCompleteness(responseText);
   let { filesMap: updatedFilesMap, modPaths: modifiedPaths } = parseFilesFromResponse(responseText);
   {
-    const edited = applyEditBlocks(currentFiles, responseText);
+    const edited = applyEditBlocks(currentFiles, responseText, true);
     for (const [p, c] of edited) {
       if (!updatedFilesMap.has(p)) { updatedFilesMap.set(p, c); if (!modifiedPaths.includes(p)) modifiedPaths.push(p); }
     }
@@ -444,6 +445,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
       });
 
       if (fixResult.text) {
+        validateResponseCompleteness(fixResult.text);
         const { filesMap: fixedMap, modPaths: fixedPaths } = parseFilesFromResponse(fixResult.text);
         if (fixedMap.size > 0) {
           fixedMap.forEach((val, key) => updatedFilesMap.set(key, val));
@@ -471,6 +473,8 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
     }
   }
 
+  validateSafeEdit(currentFiles, candidateFiles, updatedFilesMap);
+
   // Transition to Validation step
   currentSteps = currentSteps.map((s) => {
     if (s.id === 'step_test') {
@@ -492,7 +496,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
     return s;
   });
 
-  onStepUpdate?.(currentSteps, '✨ Projet validé avec succès par le MOA et prêt dans l\'espace de travail.');
+  onStepUpdate?.(currentSteps, 'Vérification des modifications terminée.');
 
   // Parse MOA Plan
   let moaPlan: MultiAgentExecutionResult['moaPlan'] = undefined;
@@ -511,7 +515,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
   }
 
   // Extract Summary
-  let summary = 'Le MOA et l\'équipe d\'agents ont déployé les modules et validé le projet avec succès.';
+  let summary = 'Modification appliquée. Vérifie le résultat dans l’aperçu.';
   const summaryMatch = responseText.match(/=== SUMMARY ===([\s\S]*?)=== END SUMMARY ===/i);
   if (summaryMatch && summaryMatch[1].trim()) {
     summary = summaryMatch[1].trim();
@@ -572,27 +576,58 @@ export function selectFilesForEdit(files: WebProjectFile[], instruction: string,
   return picked;
 }
 
+/** Une réponse avec des blocs coupés ne doit jamais être appliquée partiellement. */
+export function validateResponseCompleteness(text: string): void {
+  const count = (re: RegExp) => (text.match(re) || []).length;
+  if (count(/===\s*FILE:/gi) !== count(/===\s*END\s*FILE(?:\s*:[^\n]*)?\s*===/gi)) throw new Error('Réponse IA incomplète : un fichier n’est pas fermé. Le site précédent est conservé.');
+  if (count(/===\s*EDIT:/gi) !== count(/===\s*END\s*EDIT\s*===/gi) || count(/<{5,}\s*SEARCH/g) !== count(/>{5,}\s*REPLACE/g)) throw new Error('Réponse IA incomplète : un bloc de modification n’est pas fermé. Le site précédent est conservé.');
+}
+
 /** Applique les blocs « === EDIT: chemin === <<<<<<< SEARCH … ======= … >>>>>>> REPLACE » (SEARCH vide = ajout en fin). */
-export function applyEditBlocks(files: WebProjectFile[], text: string): Map<string, string> {
+export function applyEditBlocks(files: WebProjectFile[], text: string, strict = false): Map<string, string> {
   const out = new Map<string, string>();
   const re = /===\s*EDIT:\s*([^\n=]+?)\s*===([\s\S]*?)(?:===\s*END EDIT[^\n]*===|(?====\s*EDIT:)|$)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const path = m[1].trim().replace(/^\.?\//, '');
     const orig = files.find((f) => f.path === path);
-    if (!orig) continue;
+    if (!orig) { if (strict) throw new Error(`Modification refusée : fichier ${path} introuvable.`); continue; }
     let content = out.get(path) ?? orig.content;
     const blocks = /<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE/g;
     let b: RegExpExecArray | null;
     let changed = false;
+    let count = 0;
     while ((b = blocks.exec(m[2]))) {
+      count++;
       const [search, repl] = [b[1], b[2]];
-      if (!search.trim()) { content = content.replace(/\s*$/, '\n') + repl + '\n'; changed = true; continue; }
-      if (content.includes(search)) { content = content.replace(search, repl); changed = true; continue; }
+      if (!search.trim()) { if (strict && !/\.css$/i.test(path)) throw new Error(`Modification refusée : ajout sans cible dans ${path}.`); content = content.replace(/\s*$/, '\n') + repl + '\n'; changed = true; continue; }
+      if (content.includes(search)) { if (strict && content.indexOf(search) !== content.lastIndexOf(search)) throw new Error(`Modification ambiguë dans ${path} : plusieurs correspondances.`); content = content.replace(search, repl); changed = true; continue; }
+      if (strict) throw new Error(`Modification refusée : texte cible introuvable dans ${path}.`);
       const loose = search.trim();
       if (loose && content.includes(loose)) { content = content.replace(loose, repl.trim()); changed = true; }
     }
+    if (strict && count === 0) throw new Error(`Modification illisible dans ${path}.`);
     if (changed) out.set(path, content);
   }
   return out;
+}
+
+/** Refuse les remplacements manifestement tronqués avant de toucher aux fichiers utilisateur. */
+export function validateSafeEdit(original: WebProjectFile[], candidate: WebProjectFile[], updates: Map<string, string>): void {
+  if (!updates.size) throw new Error('Aucune modification exploitable.');
+  let changed = false;
+  for (const [path, content] of updates) {
+    if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error(`Chemin de modification invalide : ${path}`);
+    const before = original.find(f => f.path === path)?.content;
+    if (before === content) continue;
+    changed = true;
+    if (!content.trim()) throw new Error(`Modification refusée : ${path} serait vide.`);
+    if (/(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(content) && !(before && /(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(before))) throw new Error(`Modification refusée : ${path} semble contenir du code tronqué.`);
+    if (before && before.length > 1500 && content.length < before.length * 0.4) throw new Error(`Modification refusée : ${path} perdrait plus de 60 % de son contenu. Le site précédent est conservé.`);
+    if (before && /<\/html\s*>/i.test(before) && !/<\/html\s*>/i.test(content)) throw new Error(`Modification refusée : ${path} est incomplet (HTML non fermé).`);
+  }
+  if (!changed) throw new Error('La réponse ne contient aucune modification. Le site est conservé.');
+  const oldErrors = new Set(runProjectAutomatedVerification(original).errors);
+  const introduced = runProjectAutomatedVerification(candidate).errors.filter(e => !oldErrors.has(e));
+  if (introduced.length) throw new Error(`Modification refusée : ${introduced.slice(0, 2).join(' ; ')}. Le site précédent est conservé.`);
 }
