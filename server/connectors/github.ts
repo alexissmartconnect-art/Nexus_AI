@@ -19,6 +19,8 @@ export interface GithubArgSpec {
   description: string;
   required?: boolean;
   max?: number;
+  /** Conserver les espaces et accepter un fichier vide. */
+  preserve?: boolean;
 }
 
 export interface GithubToolDef {
@@ -32,11 +34,13 @@ export interface GithubToolDef {
 const repo: GithubArgSpec = { type: 'string', description: 'Dépôt au format propriétaire/nom', required: true, max: 200 };
 
 export const GITHUB_TOOLS: GithubToolDef[] = [
-  { name: 'github_list_repos', write: false, description: 'Liste mes dépôts GitHub (les plus récents).', args: { query: { type: 'string', description: 'Filtre optionnel sur le nom', max: 100 } } },
+  { name: 'github_list_repos', write: false, description: 'Liste mes dépôts GitHub (les plus récents).', args: { query: { type: 'string', description: 'Filtre optionnel sur le nom de la page', max: 100 }, page: { type: 'number', description: 'Page de 50 dépôts (1 par défaut)' } } },
+  { name: 'github_list_branches', write: false, description: 'Liste les branches d’un dépôt.', args: { repo } },
   { name: 'github_read_file', write: false, description: "Lit un fichier d'un dépôt.", args: { repo, path: { type: 'string', description: 'Chemin du fichier', required: true, max: 500 }, ref: { type: 'string', description: 'Branche ou commit (optionnel)', max: 200 } } },
   { name: 'github_search_code', write: false, description: 'Cherche du code dans un dépôt.', args: { repo, query: { type: 'string', description: 'Texte à chercher', required: true, max: 200 } } },
   { name: 'github_list_issues', write: false, description: 'Liste les tickets ouverts.', args: { repo } },
   { name: 'github_list_prs', write: false, description: 'Liste les pull requests ouvertes.', args: { repo } },
+  { name: 'github_update_file', write: true, description: 'Modifie un fichier texte existant sur une branche avec son SHA (confirmation requise).', args: { repo, path: { type: 'string', description: 'Chemin du fichier', required: true, max: 500 }, branch: { type: 'string', description: 'Branche cible', required: true, max: 200 }, sha: { type: 'string', description: 'SHA du fichier lu', required: true, max: 40 }, content: { type: 'string', description: 'Contenu texte complet', required: true, max: 60000, preserve: true }, message: { type: 'string', description: 'Message de commit', required: true, max: 256 } } },
   { name: 'github_create_issue', write: true, description: 'Crée un ticket (confirmation requise).', args: { repo, title: { type: 'string', description: 'Titre', required: true, max: 256 }, body: { type: 'string', description: 'Description', max: 20_000 } } },
   { name: 'github_open_pr', write: true, description: 'Ouvre une pull request (confirmation requise).', args: { repo, title: { type: 'string', description: 'Titre', required: true, max: 256 }, head: { type: 'string', description: 'Branche source', required: true, max: 200 }, base: { type: 'string', description: 'Branche cible', required: true, max: 200 }, body: { type: 'string', description: 'Description', max: 20_000 } } },
   { name: 'github_comment', write: true, description: 'Commente un ticket ou une PR (confirmation requise).', args: { repo, number: { type: 'number', description: 'Numéro du ticket ou de la PR', required: true }, body: { type: 'string', description: 'Commentaire', required: true, max: 20_000 } } },
@@ -59,7 +63,7 @@ export function validateGithubArgs(tool: GithubToolDef, raw: unknown): Record<st
   const out: Record<string, string | number> = {};
   for (const [k, spec] of Object.entries(tool.args)) {
     const v = input[k];
-    if (v === undefined || v === null || v === '') {
+    if (v === undefined || v === null || (v === '' && !spec.preserve)) {
       if (spec.required) throw new GithubError(`Champ « ${k} » requis.`, 400, 'BAD_ARGS');
       continue;
     }
@@ -69,15 +73,19 @@ export function validateGithubArgs(tool: GithubToolDef, raw: unknown): Record<st
       out[k] = n;
     } else {
       if (typeof v !== 'string') throw new GithubError(`Champ « ${k} » : texte attendu.`, 400, 'BAD_ARGS');
-      const s = v.trim();
+      const s = spec.preserve ? v : v.trim();
+      if (spec.required && !spec.preserve && !s) throw new GithubError(`Champ « ${k} » requis.`, 400, 'BAD_ARGS');
       if (spec.max && s.length > spec.max) throw new GithubError(`Champ « ${k} » trop long.`, 400, 'BAD_ARGS');
       out[k] = s;
     }
   }
-  if (typeof out.repo === 'string' && !REPO_RE.test(out.repo)) throw new GithubError('Dépôt invalide (attendu : propriétaire/nom).', 400, 'BAD_ARGS');
-  if (typeof out.path === 'string' && (out.path.includes('..') || out.path.startsWith('/'))) throw new GithubError('Chemin de fichier invalide.', 400, 'BAD_ARGS');
+  if (typeof out.repo === 'string' && (!REPO_RE.test(out.repo) || ['.', '..'].includes(out.repo.split('/')[1]))) throw new GithubError('Dépôt invalide (attendu : propriétaire/nom).', 400, 'BAD_ARGS');
+  if (typeof out.path === 'string' && (out.path.startsWith('/') || /[\\\x00-\x1f]/.test(out.path) || (out.path !== '.' && out.path.split('/').some(p => !p || p === '.' || p === '..')))) throw new GithubError('Chemin de fichier invalide.', 400, 'BAD_ARGS');
+  if (nameIsUpdate(tool) && (out.path === '.' || !/^[a-f0-9]{40}$/i.test(String(out.sha || '')))) throw new GithubError('Chemin ou SHA de fichier invalide.', 400, 'BAD_ARGS');
   return out;
 }
+
+function nameIsUpdate(tool: GithubToolDef): boolean { return tool.name === 'github_update_file'; }
 
 export interface GithubDeps {
   token: string;
@@ -118,6 +126,7 @@ async function gh(deps: GithubDeps, method: string, path: string, body?: unknown
   if (!res.ok) {
     const msg = typeof json?.message === 'string' ? json.message.slice(0, 200) : `HTTP ${res.status}`;
     if (res.status === 401) throw new GithubError('Jeton GitHub refusé (expiré ou révoqué).', 401, 'BAD_TOKEN');
+    if (res.status === 409 || res.status === 422) throw new GithubError(`GitHub : ${msg}. Le fichier a peut-être changé ou la branche est protégée ; rechargez-le.`, res.status, 'GITHUB_CONFLICT');
     if (res.status === 403 || res.status === 404) throw new GithubError(`Accès refusé ou introuvable : ${msg}. Vérifiez les permissions du jeton.`, res.status, 'FORBIDDEN');
     throw new GithubError(`GitHub : ${msg}`, 502);
   }
@@ -140,18 +149,25 @@ export async function runGithubTool(name: string, rawArgs: unknown, deps: Github
   const r = typeof a.repo === 'string' ? enc(a.repo) : '';
   switch (name) {
     case 'github_list_repos': {
-      const list: any[] = await gh(deps, 'GET', '/user/repos?per_page=50&sort=updated');
+      const list: any[] = await gh(deps, 'GET', `/user/repos?per_page=50&sort=updated&page=${Number(a.page || 1)}`);
       const q = String(a.query || '').toLowerCase();
       const items = (list || []).filter((x) => !q || String(x.full_name).toLowerCase().includes(q))
-        .map((x) => ({ repo: x.full_name, private: !!x.private, description: x.description || '', updated: x.updated_at, url: x.html_url }));
+        .map((x) => ({ repo: x.full_name, private: !!x.private, description: x.description || '', updated: x.updated_at, url: x.html_url, default_branch: x.default_branch }));
       return { summary: `${items.length} dépôt(s)`, data: items };
+    }
+    case 'github_list_branches': {
+      const list: any[] = await gh(deps, 'GET', `/repos/${r}/branches?per_page=100`);
+      return { summary: `${list.length} branche(s) (100 maximum)`, data: list.map(x => ({ name: x.name, protected: !!x.protected })) };
     }
     case 'github_read_file': {
       const ref = a.ref ? `?ref=${encodeURIComponent(String(a.ref))}` : '';
-      const f = await gh(deps, 'GET', `/repos/${r}/contents/${enc(String(a.path))}${ref}`);
+      const f = await gh(deps, 'GET', `/repos/${r}/contents/${a.path === '.' ? '' : enc(String(a.path))}${ref}`);
       if (Array.isArray(f)) return { summary: `Dossier (${f.length} éléments)`, data: f.map((x: any) => ({ name: x.name, type: x.type, path: x.path })) };
       if (f?.encoding !== 'base64' || typeof f.content !== 'string') throw new GithubError('Fichier illisible (trop gros ou binaire).', 422, 'UNREADABLE');
-      const content = Buffer.from(f.content, 'base64').toString('utf8');
+      let content: string;
+      try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(f.content, 'base64')); }
+      catch { throw new GithubError('Fichier binaire ou non UTF-8 : modification indisponible.', 422, 'UNREADABLE'); }
+      if (content.includes('\0')) throw new GithubError('Fichier binaire : modification indisponible.', 422, 'UNREADABLE');
       return { summary: `${f.path} (${f.size} octets)`, data: { path: f.path, sha: f.sha, truncated: content.length > MAX_FILE_CHARS, content: content.slice(0, MAX_FILE_CHARS) } };
     }
     case 'github_search_code': {
@@ -169,6 +185,10 @@ export async function runGithubTool(name: string, rawArgs: unknown, deps: Github
       const list: any[] = await gh(deps, 'GET', `/repos/${r}/pulls?state=open&per_page=30`);
       const items = (list || []).map((x) => ({ number: x.number, title: x.title, head: x.head?.ref, base: x.base?.ref, author: x.user?.login, url: x.html_url }));
       return { summary: `${items.length} PR ouverte(s)`, data: items };
+    }
+    case 'github_update_file': {
+      const x = await gh(deps, 'PUT', `/repos/${r}/contents/${enc(String(a.path))}`, { message: a.message, content: Buffer.from(String(a.content), 'utf8').toString('base64'), sha: a.sha, branch: a.branch });
+      return { summary: `Fichier ${a.path} modifié sur ${a.branch}`, data: { path: x.content?.path, sha: x.content?.sha, commit: x.commit?.sha, url: x.commit?.html_url } };
     }
     case 'github_create_issue': {
       const x = await gh(deps, 'POST', `/repos/${r}/issues`, { title: a.title, body: a.body || '' });
@@ -188,6 +208,7 @@ export async function runGithubTool(name: string, rawArgs: unknown, deps: Github
 
 /** Résumé lisible d'une écriture pour la carte de confirmation. */
 export function describeGithubWrite(name: string, a: Record<string, unknown>): string {
+  if (name === 'github_update_file') return `Modifier ${a.path} sur ${a.repo} (branche ${a.branch}) — commit « ${a.message} »`;
   if (name === 'github_create_issue') return `Créer le ticket « ${a.title} » dans ${a.repo}`;
   if (name === 'github_open_pr') return `Ouvrir la PR « ${a.title} » (${a.head} → ${a.base}) dans ${a.repo}`;
   if (name === 'github_comment') return `Commenter #${a.number} dans ${a.repo}`;

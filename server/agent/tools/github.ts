@@ -37,5 +37,5 @@ function toAgentTool(def: GithubToolDef): AgentTool {
   };
 }
 
-export const GITHUB_AGENT_TOOLS: AgentTool[] = GITHUB_TOOLS.map(toAgentTool);
+export const GITHUB_AGENT_TOOLS: AgentTool[] = GITHUB_TOOLS.filter((tool) => tool.name !== 'github_update_file').map(toAgentTool);
 export const isGithubTool = (name: string) => name.startsWith('github_');
