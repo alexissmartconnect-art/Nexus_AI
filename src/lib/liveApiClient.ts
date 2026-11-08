@@ -58,6 +58,7 @@ export class LiveApiClient {
   private callbacks: LiveApiClientCallbacks;
   /** Vrai quand la fermeture vient de l'utilisateur (bouton Stop) : aucune alerte à afficher. */
   private intentionalClose = false;
+  private closeErrorReported = false;
 
   // Audio Capture (16kHz)
   private inputAudioCtx: AudioContext | null = null;
@@ -112,6 +113,7 @@ export class LiveApiClient {
     }
 
     this.intentionalClose = false;
+    this.closeErrorReported = false;
     this.setState('connecting');
 
     try {
@@ -238,13 +240,16 @@ export class LiveApiClient {
             // Google a fermé la session : sans ce traitement, le micro continuait d'émettre dans le vide.
             // Le message dépend du code/motif réels (quota, clé, modèle, durée), jamais d'une cause supposée.
             this.cleanupAudio();
-            this.setState('disconnected');
             if (!this.intentionalClose) {
+              this.closeErrorReported = true;
               this.callbacks.onError(describeLiveClose({ code: data.code, reason: data.reason }));
             }
+            this.setState('disconnected');
           } else if (data.type === 'error') {
-            this.setState('error');
+            this.cleanupAudio();
+            this.closeErrorReported = true;
             this.callbacks.onError(data.error || 'Erreur Live API');
+            this.setState('error');
           }
         } catch (parseErr) {
           console.warn('[LiveApiClient] WebSocket message error:', parseErr);
@@ -253,11 +258,11 @@ export class LiveApiClient {
 
       this.ws.onclose = (event: CloseEvent) => {
         const refused = event?.code === 4401 || event?.code === 4429 || event?.code === 1009;
-        const alreadyFailed = this.state === 'error';
-        this.setState(refused || alreadyFailed ? 'error' : 'disconnected');
+        const alreadyFailed = this.closeErrorReported;
         this.cleanupAudio();
         // Le serveur ferme avec un code applicatif quand il refuse la session : message clair, jamais un silence.
         if (refused && !alreadyFailed && !this.intentionalClose) {
+          this.closeErrorReported = true;
           this.callbacks.onError(
             event.code === 4401
               ? 'Connexion à votre compte requise pour la voix en direct : reconnectez-vous puis réessayez.'
@@ -265,13 +270,25 @@ export class LiveApiClient {
               ? 'Trop de sessions vocales ou de messages : patientez un instant puis réessayez.'
               : 'Message trop volumineux pour la voix en direct.'
           );
+          this.setState('error');
+          return;
         }
+        this.setState(alreadyFailed ? 'error' : 'disconnected');
       };
 
       this.ws.onerror = (err) => {
         console.error('[LiveApiClient] WebSocket connection error:', err);
-        this.setState('error');
-        this.callbacks.onError('Échec de connexion au serveur Live API WebSocket.');
+        this.cleanupAudio();
+        if (!this.intentionalClose && !this.closeErrorReported) {
+          // Defer generic error by a microtask so an accompanying CloseEvent (4401/4429/1009) or server frame wins.
+          queueMicrotask(() => {
+            if (!this.intentionalClose && !this.closeErrorReported) {
+              this.closeErrorReported = true;
+              this.callbacks.onError('Échec de connexion au serveur Live API WebSocket.');
+              this.setState('error');
+            }
+          });
+        }
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

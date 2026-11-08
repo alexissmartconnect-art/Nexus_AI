@@ -16,41 +16,66 @@ export interface CacheEntry {
   source: 'semantic_cache';
 }
 
+import { ACTIVE_USER_UID_STORAGE_KEY } from './userStorageKeys';
+
 const MEMORY_CACHE = new Map<string, CacheEntry>();
 let cacheHitsCount = 0;
 let cacheMissesCount = 0;
 
-/**
- * Fast SHA-256 hash generation using standard Web Crypto API (browser + node compatible)
- */
-export async function generatePromptHash(prompt: string, model: string): Promise<string> {
-  const normalized = `${model.trim().toLowerCase()}::${prompt.trim().toLowerCase()}`;
-  if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(normalized);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Simple fallback hash algorithm
-  let hash = 0;
-  for (let i = 0; i < normalized.length; i++) {
-    const char = normalized.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash |= 0;
-  }
-  return `hash_${Math.abs(hash)}`;
+function activeCacheAccountScope(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const uid = localStorage.getItem(ACTIVE_USER_UID_STORAGE_KEY);
+      if (uid && uid.trim()) return `uid:${uid.trim()}`;
+    }
+  } catch {}
+  return 'uid:guest';
 }
 
 /**
- * Checks for a cached response for the given prompt & model.
+ * Fast SHA-256 hash generation using standard Web Crypto API (browser + node compatible),
+ * scoped by active account UID and optional conversation/system context.
+ */
+export async function generatePromptHash(
+  prompt: string,
+  model: string,
+  contextKey = ''
+): Promise<string> {
+  const scope = activeCacheAccountScope();
+  const normalized = `${scope}::${model.trim().toLowerCase()}::${contextKey.trim()}::${prompt.trim().toLowerCase()}`;
+  const subtle =
+    (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) ||
+    (typeof window !== 'undefined' && window.crypto?.subtle);
+  if (subtle) {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(normalized);
+    const hashBuffer = await subtle.digest('SHA-256', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Dual-seed fallback hash algorithm
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `hash_${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Checks for a cached response for the given prompt & model (& optional contextKey).
  */
 export async function getCachedResponse(
   prompt: string,
   model: string,
-  ttlMs: number = 24 * 60 * 60 * 1000 // 24 hours
+  ttlMs: number = 24 * 60 * 60 * 1000, // 24 hours
+  contextKey = ''
 ): Promise<CacheEntry | null> {
-  const hash = await generatePromptHash(prompt, model);
+  const hash = await generatePromptHash(prompt, model, contextKey);
 
   // 1. Check in-memory RAM cache
   let entry = MEMORY_CACHE.get(hash);
@@ -93,11 +118,12 @@ export async function setCachedResponse(
   response: string,
   model: string,
   provider: string,
-  usage?: { promptTokens: number; candidatesTokens: number; totalTokens: number }
+  usage?: { promptTokens: number; candidatesTokens: number; totalTokens: number },
+  contextKey = ''
 ): Promise<void> {
   if (!prompt || !response || response.trim().length === 0) return;
 
-  const hash = await generatePromptHash(prompt, model);
+  const hash = await generatePromptHash(prompt, model, contextKey);
   const cacheEntry: CacheEntry = {
     text: response,
     model,

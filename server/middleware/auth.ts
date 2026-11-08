@@ -442,7 +442,7 @@ export function isSensitiveStaticPath(rawUrl: string): boolean {
   if (/\.(cjs|mjs|node)$/i.test(name)) return true; // bundles serveur
   if (/^server\.(js|ts)$/i.test(name)) return true;
   if (/^(package|package-lock|tsconfig)(\.json)?$/i.test(name)) return true;
-  if (/\.(tsbuildinfo|log|env|ini|toml|ya?ml|sql)$/i.test(name)) return true;
+  if (/\.(tsbuildinfo|log|env|ini|toml|ya?ml|sql|zip|tar|gz|tgz|7z|bak)$/i.test(name)) return true;
   return false;
 }
 

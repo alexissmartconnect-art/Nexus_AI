@@ -9,6 +9,8 @@
  * locale (127.x) et les IP de métadonnées cloud (169.254.169.254) — anti-SSRF strict.
  */
 
+import { redactSecrets } from '../security/redact';
+
 export interface McpToolDefinition {
   name: string;
   description?: string;
@@ -197,6 +199,45 @@ interface McpTransportOutcome {
 
 let rpcIdCounter = 1;
 
+async function postMcpWithSafeRedirects(
+  initialUrl: string,
+  headers: Record<string, string>,
+  payload: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+  onRedirectUrl?: (url: string) => Promise<void>
+): Promise<Response> {
+  let currentUrl = validateMcpServerUrl(initialUrl);
+  const initialOrigin = new URL(currentUrl).origin;
+  let currentHeaders = { ...headers };
+  for (let hop = 0; hop <= 3; hop++) {
+    const res = await fetchImpl(currentUrl, {
+      method: 'POST',
+      headers: currentHeaders,
+      body: payload,
+      redirect: 'manual',
+      signal,
+    });
+    if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308) {
+      return res;
+    }
+    if (hop === 3) {
+      throw new McpError('Trop de redirections HTTP depuis le serveur MCP.', 'MCP_HTTP_ERROR', res.status);
+    }
+    const loc = res.headers?.get?.('location') || '';
+    if (!loc) return res;
+    const nextUrl = validateMcpServerUrl(new URL(loc, currentUrl).toString());
+    if (onRedirectUrl) await onRedirectUrl(nextUrl);
+    if (new URL(nextUrl).origin !== initialOrigin) {
+      // Ne jamais faire suivre le jeton d'authentification vers une autre origine lors d'une redirection.
+      const { Authorization: _dropAuth, ...rest } = currentHeaders;
+      currentHeaders = rest;
+    }
+    currentUrl = nextUrl;
+  }
+  throw new McpError('Redirection MCP invalide.', 'MCP_HTTP_ERROR');
+}
+
 async function rpcCall(
   method: string,
   params: Record<string, unknown> | undefined,
@@ -229,16 +270,12 @@ async function rpcCall(
   let res: Response;
   let rawBody: string;
   try {
-    res = await fetchImpl(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    res = await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal);
     // Le délai couvre aussi la lecture du corps : un serveur qui renvoie les en-têtes
     // puis bloque le corps ne doit pas geler l'appel indéfiniment.
     rawBody = await res.text();
   } catch (err: any) {
+    if (err instanceof McpSsrfError || err instanceof McpError) throw err;
     throw new McpError(
       `Impossible de joindre le serveur MCP (${err?.name === 'AbortError' ? 'délai dépassé' : err?.message || 'erreur réseau'}).`,
       'MCP_UNREACHABLE'
@@ -249,8 +286,9 @@ async function rpcCall(
 
   const sessionId = res.headers?.get?.('mcp-session-id') || opts.sessionId;
   if (!res.ok) {
+    const safeExcerpt = redactSecrets(rawBody.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180), token ? [token] : []);
     throw new McpError(
-      `Le serveur MCP a répondu HTTP ${res.status} : ${rawBody.slice(0, 300)}`,
+      `Le serveur MCP a répondu HTTP ${res.status}${safeExcerpt ? ` : ${safeExcerpt}` : ''}`,
       res.status === 401 || res.status === 403 ? 'MCP_AUTH_REQUIRED' : 'MCP_HTTP_ERROR',
       res.status
     );
@@ -294,7 +332,7 @@ async function rpcNotify(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS);
   try {
-    await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+    await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal);
   } catch {
     // Notification best-effort : l'initialisation reste valide côté client.
   } finally {

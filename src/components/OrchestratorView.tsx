@@ -290,6 +290,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [isOrbBannerOpen, setIsOrbBannerOpen] = useState<boolean>(true);
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState<boolean>(false);
+  const [hasMountedAgentPanel, setHasMountedAgentPanel] = useState<boolean>(false);
   // Voix unique partagée avec l'orbe vocal (même clé, même défaut) : avant,
   // le chat démarrait sur « Puck » pendant que l'orbe/serveur utilisaient
   // « Zephyr » — la voix semblait changer toute seule d'un écran à l'autre.
@@ -4701,11 +4702,13 @@ ${transcript}`,
             <div className="pointer-events-auto"><React.Suspense fallback={null}><WeatherBubble /></React.Suspense></div>
           </div>
 
-          {/* Mini-agent (recherche, image, note, présentation) — panneau repliable */}
-          {isAgentPanelOpen && (
-            <React.Suspense fallback={null}>
-              <AgentBox apiKeys={apiKeys} onCreateNote={onAgentCreateNote} onClose={() => setIsAgentPanelOpen(false)} />
-            </React.Suspense>
+          {/* Mini-agent (recherche, image, note, présentation) — panneau repliable conservé en mémoire une fois ouvert */}
+          {(isAgentPanelOpen || hasMountedAgentPanel) && (
+            <div className={isAgentPanelOpen ? '' : 'hidden'}>
+              <React.Suspense fallback={null}>
+                <AgentBox apiKeys={apiKeys} onCreateNote={onAgentCreateNote} onClose={() => setIsAgentPanelOpen(false)} />
+              </React.Suspense>
+            </div>
           )}
 
           {chatToast && (
@@ -4822,7 +4825,10 @@ ${transcript}`,
             {/* Mini-agent : ouvre/ferme le panneau Agent */}
             <button
               type="button"
-              onClick={() => setIsAgentPanelOpen((v) => !v)}
+              onClick={() => {
+                setHasMountedAgentPanel(true);
+                setIsAgentPanelOpen((v) => !v);
+              }}
               aria-pressed={isAgentPanelOpen}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-all active:scale-95 cursor-pointer ${isAgentPanelOpen ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100' : 'border-white/15 bg-white/[0.06] text-zinc-300 hover:border-cyan-400/40'}`}
               title="Agent : recherche web, image, note, présentation (services gratuits)"

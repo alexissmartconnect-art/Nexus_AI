@@ -421,7 +421,7 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: shot.videoPrompt,
-          model: 'agnes-video-2.5',
+          model: 'agnes-video-2.5-flash',
           customApiKey: agnesApiKey,
           duration: shot.durationSec || 5,
           resolution: '720p',
@@ -431,16 +431,17 @@ Génère une réponse structurée au format JSON STRICT EXACT (sans aucun texte 
 
       const data = await res.json().catch(() => ({ ok: false, error: `Erreur HTTP (${res.status})` }));
       if (res.ok && data?.ok && (data?.task_id || data?.taskId || data?.videoId)) {
+        setFactoryError(null);
         shot.taskId = data.task_id || data.taskId || data.videoId;
         // Optionally switch to video tab to watch task live
         if (onNavigateToTab) {
           onNavigateToTab('video');
         }
       } else {
-        alert(`Échec du lancement vidéo : ${data?.error || 'Erreur de tâche'}`);
+        setFactoryError(`Échec du lancement vidéo : ${data?.error || 'Erreur de tâche'}`);
       }
     } catch (err: any) {
-      alert(`Erreur réseau : ${err?.message}`);
+      setFactoryError(`Erreur réseau : ${err?.message}`);
     } finally {
       shot.isGenerating = false;
       setProductionResult({ ...productionResult });

@@ -38,7 +38,7 @@ import {
   RevisionSourceManifest,
 } from '../../lib/visualInspectorTypes';
 import { instrumentProjectFilesForPreview } from '../../lib/previewSourceInstrumenter';
-import { stripLocalAssetRefs, buildReactLivePreviewHtml, isReactSourceEntryPage } from './webStudioPreviewBuilder';
+import { stripLocalAssetRefs, buildReactLivePreviewHtml, isReactSourceEntryPage, rewriteRelativeCssUrls } from './webStudioPreviewBuilder';
 import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
 import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim, isMessageFromFrame } from '../../lib/previewSandbox';
@@ -233,13 +233,13 @@ function buildTelemetryScript(knownPages: string): string {
           const formData = new FormData(form);
           const values = {};
           formData.forEach(function(val, key) { values[key] = val; });
-          sendLog('log', ['Formulaire soumis dans le bac à sable :', JSON.stringify(values)]);
-          showPreviewToast('Formulaire soumis avec succès dans la démo interactive !', '✅');
+          sendLog('log', ['Formulaire soumis dans le bac à sable (aucun envoi réseau) :', JSON.stringify(values)]);
+          showPreviewToast('Aperçu bac à sable : soumission interceptée (aucune donnée envoyée)', 'ℹ️');
           if (typeof form.reset === 'function') {
             form.reset();
           }
         } catch(err) {
-          showPreviewToast('Formulaire validé avec succès !', '✅');
+          showPreviewToast('Aperçu bac à sable : soumission interceptée (aucune donnée envoyée)', 'ℹ️');
         }
       }
     }, false);
@@ -442,9 +442,9 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
       ? currentTargetFile.content
       : '<!DOCTYPE html><html><body class="p-8 text-center font-sans bg-slate-900 text-white"><h1 class="text-2xl font-bold">Page introuvable</h1><p class="text-slate-400 mt-2">La page demandée n\'existe pas dans le projet.</p></body></html>';
 
-    // Extract all CSS files
+    // Extract all CSS files (rewriting relative url(../...) from subdirectories)
     const cssFiles = files.filter((f) => f.path.endsWith('.css'));
-    const cssBundle = cssFiles.map((f) => `/* --- ${f.path} --- */\n${f.content}`).join('\n\n');
+    const cssBundle = cssFiles.map((f) => `/* --- ${f.path} --- */\n${rewriteRelativeCssUrls(f.content, f.path)}`).join('\n\n');
 
     // Extract all JS files
     const jsFiles = files.filter((f) => f.path.endsWith('.js'));

@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { WebProjectFile, ConsoleLogEntry } from './webStudioTypes';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
+import { createExportZipBlob } from './webStudioExportEngine';
 import { SyntaxCodeEditor } from './SyntaxCodeEditor';
 import { DEFAULT_STARTER_FILES } from './webStarter';
 import JSZip from 'jszip';
@@ -321,60 +322,18 @@ export const ProWebBuilderStudio: React.FC<ProWebBuilderStudioProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
-  // Action: Download Complete ZIP package ready for Hostinger public_html/
+  // Action: Download Complete ZIP package ready for Hostinger public_html/ (with binary assets preserved)
   const handleDownloadZipPackage = async () => {
     try {
-      const zip = new JSZip();
-
-      // Add all project files
-      effectiveFiles.forEach((f) => {
-        zip.file(f.path, f.content);
+      const { blob: zipBlob, filename } = await createExportZipBlob({
+        files: effectiveFiles,
+        format: 'hostinger_cpanel',
+        projectName,
       });
-
-      // Add .htaccess for Hostinger / Apache security and fast compression
-      const htaccessContent = `# Hostinger Web Protection & Performance Configuration
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteBase /
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{REQUEST_FILENAME} !-d
-  RewriteRule ^ index.html [L]
-</IfModule>
-
-# Security Headers (Zero Exposure Protection)
-<IfModule mod_headers.c>
-  Header set X-Content-Type-Options "nosniff"
-  Header set X-Frame-Options "SAMEORIGIN"
-  Header set X-XSS-Protection "1; mode=block"
-  Header set Referrer-Policy "strict-origin-when-cross-origin"
-</IfModule>
-
-# Enable Gzip Compression
-<IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json
-</IfModule>
-`;
-      zip.file('.htaccess', htaccessContent);
-
-      // Add deployment README
-      const readmeContent = `# Déploiement Hostinger & Production Web — ${projectName}
-
-Ce dossier contient votre site web optimisé et prêt à être mis en ligne sur **Hostinger** :
-
-## 🌐 Déploiement en 3 étapes simples :
-1. Connectez-vous à votre **hPanel Hostinger**.
-2. Ouvrez le **Gestionnaire de fichiers (File Manager)** > dossier **public_html/**.
-3. Uploadez et extrayez le contenu de cette archive directement dans **public_html/**.
-
-🎉 **Votre site est instantanément en ligne, ultra-sécurisé et responsive !**
-`;
-      zip.file('README_HOSTINGER.txt', readmeContent);
-
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${projectName.toLowerCase().replace(/[^a-z0-9]/g, '-') || 'site-hostinger'}-complet.zip`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

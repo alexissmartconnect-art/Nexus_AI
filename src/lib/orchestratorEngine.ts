@@ -741,7 +741,7 @@ async function callMistral(
   signal?: AbortSignal
 ): Promise<OrchestratorResult> {
   const mistralModel =
-    model.includes('mistral') || model.includes('codestral')
+    /mistral|ministral|codestral|pixtral|magistral/i.test(model)
       ? model.replace('mistral/', '')
       : 'mistral-small-latest';
 
@@ -1111,6 +1111,50 @@ async function callAgnesAI(
 export interface StreamChatOptions {
   maxOutputTokens?: number;
   firstByteTimeoutMs?: number;
+  /** Garde-fou interne anti-récursion entre fournisseurs de secours. */
+  _visitedProviders?: Set<string>;
+}
+
+const STREAM_CHUNK_IDLE_TIMEOUT_MS = 30_000;
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleMs: number,
+  signal?: AbortSignal
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          void reader.cancel().catch(() => {});
+          reject(new Error(`Flux SSE interrompu : aucun segment reçu depuis ${Math.round(idleMs / 1000)} s.`));
+        }, idleMs);
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            void reader.cancel().catch(() => {});
+            reject(createUserAbortError());
+          },
+          { once: true }
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function buildCacheContextKey(messages: Message[], systemInstruction?: string, webSearch?: boolean): string {
+  const prior = messages
+    .slice(0, -1)
+    .slice(-8)
+    .map((m) => `${m.role}:${String(m.content || '').slice(0, 300)}`)
+    .join('|');
+  const sys = String(systemInstruction || '').slice(0, 400);
+  return `web=${Boolean(webSearch)}::sys=${sys}::hist=${prior}`;
 }
 
 /** Ollama local (navigateur → 127.0.0.1) : modèle explicite, ou gratuit-d'abord en mode auto. */
@@ -1272,8 +1316,10 @@ export async function streamOrchestratedChat(
         }
       }
 
-      // Automatic Fallback to OpenRouter or Groq if primary provider (e.g., Gemini) failed
-      if (normProv !== 'openrouter' && openRouterKey) {
+      // Automatic Fallback to OpenRouter or Groq if primary provider failed (with cycle detection & 402 guard)
+      const visited = new Set(options?._visitedProviders ?? []);
+      visited.add(normProv);
+      if (res.status !== 402 && !visited.has('openrouter') && openRouterKey) {
         console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers OpenRouter...`);
         firstByte.cleanup();
         return streamOrchestratedChat(
@@ -1287,9 +1333,9 @@ export async function streamOrchestratedChat(
           signal,
           userEmail,
           onTelemetry,
-          options
+          { ...options, _visitedProviders: visited }
         );
-      } else if (normProv !== 'groq' && findApiKey(apiKeys, 'groq')) {
+      } else if (res.status !== 402 && !visited.has('groq') && findApiKey(apiKeys, 'groq')) {
         console.warn(`[Streaming Fallback] Le fournisseur ${normProv} a échoué (${errDetail}). Bascule automatique vers Groq...`);
         firstByte.cleanup();
         return streamOrchestratedChat(
@@ -1303,7 +1349,7 @@ export async function streamOrchestratedChat(
           signal,
           userEmail,
           onTelemetry,
-          options
+          { ...options, _visitedProviders: visited }
         );
       }
 
@@ -1325,7 +1371,7 @@ export async function streamOrchestratedChat(
 
     while (true) {
       if (signal?.aborted) break;
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunkWithIdleTimeout(reader, STREAM_CHUNK_IDLE_TIMEOUT_MS, signal);
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
@@ -1360,7 +1406,9 @@ export async function streamOrchestratedChat(
     }
 
     if (receivedChunks === 0 && !signal?.aborted) {
-      if (normProv !== 'openrouter' && openRouterKey) {
+      const visited = new Set(options?._visitedProviders ?? []);
+      visited.add(normProv);
+      if (!visited.has('openrouter') && openRouterKey) {
         console.warn(`[Streaming Fallback 0 Chunks] Le fournisseur ${normProv} n'a produit aucun chunk. Bascule automatique vers OpenRouter...`);
         firstByte.cleanup();
         return streamOrchestratedChat(
@@ -1374,7 +1422,7 @@ export async function streamOrchestratedChat(
           signal,
           userEmail,
           onTelemetry,
-          options
+          { ...options, _visitedProviders: visited }
         );
       }
       const emptyErr = 'Aucun contenu textuel généré par le flux. Vérifiez la disponibilité du fournisseur ou la validité de vos clés.';
@@ -1495,8 +1543,9 @@ export async function executeOrchestratedChat(
 
   // ==== SEMANTIC CACHE CHECK (< 10ms) ====
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
-  if (lastUserPrompt && (!attachments || attachments.length === 0)) {
-    const cachedHit = await getCachedResponse(lastUserPrompt, targetModel);
+  const cacheContextKey = buildCacheContextKey(messages, baseSystemInstruction, webSearch);
+  if (lastUserPrompt && !webSearch && (!attachments || attachments.length === 0)) {
+    const cachedHit = await getCachedResponse(lastUserPrompt, targetModel, undefined, cacheContextKey);
     if (cachedHit) {
       return {
         text: cachedHit.text,
@@ -1851,15 +1900,15 @@ export async function executeOrchestratedChat(
     });
   }
 
-  // 2. ⚡ OpenRouter (Bascule prioritaire dès que clé OpenRouter configurée)
+  // 2. ⚡ OpenRouter (Bascule prioritaire gratuite dès que clé OpenRouter configurée)
   if (openRouterKey && !candidates.some((c) => c.provider === 'openrouter')) {
     candidates.push({
       provider: 'openrouter',
-      model: 'openrouter/auto',
+      model: 'openrouter/free',
       key: openRouterKey,
       executor: () =>
         callOpenRouter(
-          'openrouter/auto',
+          'openrouter/free',
           messages,
           openRouterKey,
           systemInstruction,
@@ -1890,15 +1939,15 @@ export async function executeOrchestratedChat(
     });
   }
 
-  // 4. 🥉 Mistral AI (Codestral & Mistral Small souverains)
+  // 4. 🥉 Mistral AI (Cascade gratuite Experiment : ministral-14b-latest)
   if (mistralKey && !candidates.some((c) => c.provider === 'mistral')) {
     candidates.push({
       provider: 'mistral',
-      model: 'codestral-latest',
+      model: 'ministral-14b-latest',
       key: mistralKey,
       executor: () =>
         callMistral(
-          'codestral-latest',
+          'ministral-14b-latest',
           messages,
           mistralKey || '',
           systemInstruction,
@@ -2109,13 +2158,14 @@ export async function executeOrchestratedChat(
       const wasSwitched = attemptIdx > 0 || candidate.model !== selectedModel;
 
       // Save to semantic cache for future instant queries
-      if (lastUserPrompt && result.text) {
+      if (lastUserPrompt && result.text && !webSearch) {
         setCachedResponse(
           lastUserPrompt,
           result.text,
           candidate.model,
           String(candidate.provider),
-          result.usage
+          result.usage,
+          cacheContextKey
         );
       }
 
@@ -2624,7 +2674,8 @@ export async function executeOrchestratedChatParallel(
   // 1. Check cache first (< 10ms) — jamais quand la recherche web est demandée :
   // l'utilisateur attend des informations fraîches, pas une réponse mémorisée.
   if (lastUserPrompt && !(opts.webSearch || opts.enableWebSearch) && (!attachments || attachments.length === 0)) {
-    const cachedHit = await getCachedResponse(lastUserPrompt, selectedModel);
+    const cacheContextKey = buildCacheContextKey(messages, opts.systemInstruction, false);
+    const cachedHit = await getCachedResponse(lastUserPrompt, selectedModel, undefined, cacheContextKey);
     if (cachedHit) {
       return {
         text: cachedHit.text,

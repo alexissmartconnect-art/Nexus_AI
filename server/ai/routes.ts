@@ -56,8 +56,14 @@ export interface AiRouteDeps {
 }
 
 /** In production, server-owned provider credentials require a verified admin or the application key. */
-export function aiDepsForRequest(req: Request, deps: AiRouteDeps): AiRouteDeps {
-  return isServerAdminUser(req) ? deps : { ...deps, serverKeys: {} };
+export function aiDepsForRequest(req: Request, deps: AiRouteDeps, signal?: AbortSignal): AiRouteDeps {
+  const base = isServerAdminUser(req) ? deps : { ...deps, serverKeys: {} };
+  if (!signal) return base;
+  const wrappedFetch: typeof fetch = (input, init) => {
+    const combinedSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
+    return base.fetchImpl(input, { ...init, signal: combinedSignal });
+  };
+  return { ...base, fetchImpl: wrappedFetch };
 }
 
 let freeCatalogSingleton: OpenRouterCatalog | null = null;
@@ -299,6 +305,11 @@ function sendError(res: Response, err: unknown): void {
 /** Exécute une requête normalisée et répond en JSON ou en SSE selon Accept. */
 export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, input: OrchestratorInput & { stream: boolean }): Promise<void> {
   const wantsSse = String(req.headers.accept || '').includes('text/event-stream') || input.stream;
+  const reqAbort = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) reqAbort.abort();
+  };
+  res.on('close', onClose);
   try {
     const [subject, accountCtx] = await Promise.all([
       quotaSubjectOf(req),
@@ -322,7 +333,7 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
         zeroRetentionPreference: effectiveZeroRetention,
         subject: effectiveSubject,
       },
-      aiDepsForRequest(req, deps)
+      aiDepsForRequest(req, deps, reqAbort.signal)
     );
     if (!wantsSse) {
       res.json(withCompat(out));
@@ -357,6 +368,8 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
       return;
     }
     sendError(res, err);
+  } finally {
+    res.off('close', onClose);
   }
 }
 
@@ -402,18 +415,29 @@ export function legacyStream(provider: ProviderId | null) {
     res.setHeader('X-Accel-Buffering', 'no');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Connection', 'keep-alive');
+    const reqAbort = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) reqAbort.abort();
+    };
+    res.on('close', onClose);
     try {
       const prepared = await withAccountKeys(req, input);
-      const out = await runOrchestrated(prepared, aiDepsForRequest(req, deps));
-      res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
-      res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, tier: out.tier, paidBudget: out.paidBudget, costNotice: out.costNotice, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
+      const out = await runOrchestrated(prepared, aiDepsForRequest(req, deps, reqAbort.signal));
+      if (!reqAbort.signal.aborted) {
+        res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true, model: out.model, provider: out.provider, usage: out.usage, costEur: out.costEur, tier: out.tier, paidBudget: out.paidBudget, costNotice: out.costNotice, privacy: out.privacy, fallbacks: out.fallbacks, quota: out.quota, webSearch: out.webSearch })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur interne.';
-      const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks, ...(err.paid ? { paid: err.paid } : {}) } : {};
-      res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
-      res.end();
+      if (!reqAbort.signal.aborted) {
+        const message = err instanceof Error ? err.message : 'Erreur interne.';
+        const extra = err instanceof AiOrchestratorError ? { code: err.code, status: err.status, fallbacks: err.fallbacks, ...(err.paid ? { paid: err.paid } : {}) } : {};
+        res.write(`data: ${JSON.stringify({ error: message, done: true, ...extra })}\n\n`);
+        res.end();
+      }
+    } finally {
+      res.off('close', onClose);
     }
   };
 }

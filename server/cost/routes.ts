@@ -223,7 +223,9 @@ export function registerCostRoutes(app: Express, deps: AiRouteDeps, guard: CostG
           ...(real !== undefined ? { cost: { eur: real, approx: false, text: `Coût réel : ${formatEur(real)}.` } } : {}),
         });
       }
-      if (['failed', 'cancelled', 'expired'].includes(st.status)) return res.status(502).json({ status: 'failed', error: st.error || `Vidéo ${st.status}.`, provider: 'openrouter' });
+      if (['failed', 'cancelled', 'expired'].includes(st.status)) {
+        return res.status(200).json({ status: 'failed', error: st.error || `Vidéo ${st.status}.`, provider: 'openrouter' });
+      }
       return res.json({ status: st.status === 'pending' ? 'queued' : 'processing', provider: 'openrouter' });
     } catch (err) {
       const e = err instanceof OpenRouterVideoError ? err : null;

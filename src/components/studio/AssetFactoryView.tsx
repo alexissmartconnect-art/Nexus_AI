@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { imageRequestExtras } from '../../lib/studioFree';
 import {
   FileText,
@@ -47,6 +47,12 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
   initialType = 'photo',
 }) => {
   const { isDark } = useLaptekTheme();
+  const pollAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      pollAbortRef.current?.abort();
+    };
+  }, []);
 
   // Active Output Type
   const [outputType, setOutputType] = useState<AssetOutputType>(initialType);
@@ -62,7 +68,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
   const [docTemperature, setDocTemperature] = useState<number>(0.7);
   const [docIncludeIllustrations, setDocIncludeIllustrations] = useState<boolean>(true);
 
-  // Clip-specific parameters (mapped to agnes-video-2.5)
+  // Clip-specific parameters (mapped to agnes-video-2.5-flash free-first)
   const [clipMode, setClipMode] = useState<'text' | 'keyframe' | 'reference'>('text');
   const [clipDuration, setClipDuration] = useState<string>('5');
   const [clipSize, setClipSize] = useState<'720P' | '1080P' | '1K' | '2K'>('720P');
@@ -147,7 +153,7 @@ export const AssetFactoryView: React.FC<AssetFactoryViewProps> = ({
           'X-Data-Collection': 'deny',
         },
         body: {
-          model: 'agnes-video-2.5',
+          model: 'agnes-video-2.5-flash',
           prompt: `${prompt}, ${clipCameraMotion}, cinematic 8k quality`,
           duration: Number(clipDuration),
           size: clipSize,
@@ -329,7 +335,7 @@ Rédige en français soigné, professionnel et percutant.`;
           imageUrl: illustUrl,
         });
       } else if (outputType === 'clip') {
-        setGenerationProgress('Création de la tâche vidéo sur Agnes Video 2.5...');
+        setGenerationProgress('Création de la tâche vidéo sur Agnes Video 2.5 Flash (gratuit d’abord)...');
         const agnesApiKey = apiKeys.find(
           (key) => (key.provider === 'agnes' || key.service.toLowerCase().includes('agnes')) && key.key?.trim(),
         )?.key?.trim();
@@ -338,7 +344,7 @@ Rédige en français soigné, professionnel et percutant.`;
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: mappedApiPayload.body.prompt,
-            model: 'agnes-video-2.5',
+            model: 'agnes-video-2.5-flash',
             customApiKey: agnesApiKey,
             duration: Number(clipDuration),
             resolution: clipSize,
@@ -352,10 +358,37 @@ Rédige en français soigné, professionnel et percutant.`;
         if (res.ok && data.ok) {
           if (data.videoUrl) {
             setGeneratedMediaUrl(data.videoUrl);
-          }
-          const tId = data.task_id || data.taskId || data.videoId;
-          if (tId) {
-            setGeneratedTaskId(tId);
+          } else {
+            const tId = data.task_id || data.taskId || data.videoId;
+            if (tId) {
+              setGeneratedTaskId(tId);
+              pollAbortRef.current?.abort();
+              const pollAc = new AbortController();
+              pollAbortRef.current = pollAc;
+              for (let poll = 0; poll < 25; poll++) {
+                if (pollAc.signal.aborted) break;
+                setGenerationProgress(`Rendu vidéo en cours (#${String(tId).slice(-6)}) · vérification ${poll + 1}/25…`);
+                await new Promise<void>((resolve) => {
+                  const t = setTimeout(resolve, 3000);
+                  pollAc.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+                });
+                if (pollAc.signal.aborted) break;
+                const stRes = await fetch(
+                  `/api/media/agnes-video/status?video_id=${encodeURIComponent(tId)}&model=agnes-video-2.5-flash`,
+                  { headers: agnesApiKey ? { 'x-api-key': agnesApiKey } : {}, signal: pollAc.signal }
+                ).catch(() => null);
+                if (pollAc.signal.aborted) break;
+                if (!stRes || !stRes.ok) continue;
+                const stData = await stRes.json().catch(() => ({} as any));
+                if (stData.status === 'completed' && stData.videoUrl) {
+                  setGeneratedMediaUrl(stData.videoUrl);
+                  break;
+                }
+                if (stData.status === 'failed') {
+                  throw new Error(stData.error || 'Échec du rendu vidéo Agnes.');
+                }
+              }
+            }
           }
         } else {
           throw new Error(data.error || 'Échec de création de la tâche vidéo Agnes');

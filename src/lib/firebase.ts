@@ -276,34 +276,17 @@ export const checkRedirectAuthResult = async (): Promise<User | null> => {
   }
 };
 
-export const signUpWithEmail = async (email: string, password: string, displayName: string): Promise<User> => {
+export const signUpWithEmail = async (email: string, password: string, displayName?: string): Promise<User> => {
   try {
     const result = await createUserWithEmailAndPassword(auth, email, password);
     const user = result.user;
-    const isAdmin = isUserAdmin(user.email);
+    const cleanName = typeof displayName === 'string' && displayName.trim() ? displayName.trim() : '';
 
-    if (displayName) {
-      await updateProfile(user, { displayName });
+    if (cleanName) {
+      await updateProfile(user, { displayName: cleanName });
     }
 
-    const now = new Date();
-    now.setDate(now.getDate() + (isAdmin ? 365 : 30));
-
-    await setDoc(
-      doc(db, 'users', user.uid),
-      {
-        userId: user.uid,
-        email: user.email || '',
-        displayName: displayName || user.email?.split('@')[0] || 'Utilisateur',
-        photoURL: '',
-        createdAt: new Date().toISOString(),
-        lastLogin: serverTimestamp(),
-        status: isAdmin ? 'active' : 'pending',
-        planName: isAdmin ? 'Admin Illimité' : 'Pro Mensuel',
-        validUntil: isAdmin ? now.toISOString() : null,
-      },
-      { merge: true }
-    );
+    await syncUserProfileAfterAuth(user);
 
     return user;
   } catch (error: any) {
@@ -870,23 +853,59 @@ export const deleteUserAccountAndData = async (
   try {
     const userId = user.uid;
 
-    // 1. Delete Firestore user workspace data
+    // 0. Wipe server-side encrypted account vault (/api/account/state)
     try {
-      await deleteDoc(doc(db, 'users', userId, 'data', 'workspace'));
+      const idToken = await user.getIdToken().catch(() => '');
+      await fetch('/api/account/state', {
+        method: 'DELETE',
+        headers: idToken ? { 'x-id-token': idToken } : undefined,
+      });
     } catch (e) {
-      console.warn('Workspace data deletion error:', e);
+      console.warn('Server vault deletion error:', e);
     }
 
-    // 2. Delete Firestore user profile document
-    try {
-      await deleteDoc(doc(db, 'users', userId));
-    } catch (e) {
-      console.warn('User doc deletion error:', e);
+    // 1. Delete all user-owned Firestore subcollections (allowed by `match /{allChildren=**}`)
+    for (const sub of ['data', 'apiKeys', 'conversations', 'notes', 'history']) {
+      try {
+        const snap = await getDocs(collection(db, 'users', userId, sub));
+        await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+      } catch (e) {
+        console.warn(`Subcollection ${sub} deletion error:`, e);
+      }
     }
 
-    // 3. Purge all client-side local cache & storage keys
+    // 2. Scrub PII on user profile doc without touching billing fields (complies with firestore.rules), then try deleteDoc
     try {
-      localStorage.clear();
+      await setDoc(
+        doc(db, 'users', userId),
+        {
+          email: '',
+          displayName: '[Compte supprimé]',
+          photoURL: '',
+          accountSettings: deleteField(),
+          apiKeys: deleteField(),
+          deletedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      await deleteDoc(doc(db, 'users', userId)).catch(() => {});
+    } catch (e) {
+      console.warn('User doc scrub/deletion error:', e);
+    }
+
+    // 3. Purge ONLY this user's client-side storage keys (never wipe other accounts on the device)
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const toDelete: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k) continue;
+          if (k.includes(userId) || k === 'cockpit_active_user_uid' || k === 'cockpit_last_active_uid' || k === 'cockpit_api_keys_unauth') {
+            toDelete.push(k);
+          }
+        }
+        toDelete.forEach((k) => localStorage.removeItem(k));
+      }
       sessionStorage.clear();
     } catch (e) {
       console.warn('Local storage clear error:', e);

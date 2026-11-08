@@ -359,7 +359,12 @@ export async function runAgent(
           messages.push({ role: 'user', content: `Ta réponse annonce avoir fait ${claim}, mais cet outil n'a pas réussi dans cette exécution. N'affirme rien d'inventé : appelle l'outil maintenant, ou dis honnêtement que ce n'est pas fait.` });
           continue;
         }
-        if (claim) return await finish('done', `${decision.text}\n\n(Attention : je n'ai pas pu confirmer ${claim} dans cette exécution.)`);
+        if (claim) {
+          return await finish(
+            'invalid_decision',
+            partialFinal(`Je n'ai pas pu confirmer ${claim} dans cette exécution : aucun appel réussi à l'outil correspondant.`, done, lastText)
+          );
+        }
 
         // Fraîcheur : une information évolutive ne se répond jamais de mémoire.
         const sources = memory.sources ?? [];

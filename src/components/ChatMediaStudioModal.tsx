@@ -251,9 +251,14 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
               setGeneratedVideoResult(mediaItem);
               return;
             }
+            setVideoError(
+              `La tâche MiniMax Video-01 (#${task.taskId}) est toujours en cours d’encodage côté serveur. Aucune seconde génération n’a été lancée pour éviter une double facturation.`
+            );
+            return;
           }
         } catch (mErr: any) {
-          console.warn('MiniMax direct task note:', mErr?.message);
+          setVideoError(mErr?.message || 'Échec de la génération MiniMax Video-01. Aucune relance payante automatique n’a été effectuée.');
+          return;
         }
       }
 

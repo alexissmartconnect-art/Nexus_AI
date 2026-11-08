@@ -64,9 +64,58 @@ export interface VerificationReport {
   correctionsApplied: number;
 }
 
+export class WebEditValidationError extends Error {
+  readonly candidateFiles: WebProjectFile[];
+  constructor(message: string, candidateFiles: WebProjectFile[]) {
+    super(message);
+    this.name = 'WebEditValidationError';
+    this.candidateFiles = candidateFiles;
+  }
+}
+
+function checkTsJsxStructuralSyntax(code: string): string | null {
+  // Strip block comments, line comments, and simple string literals before structural checks
+  const stripped = code
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, '""');
+
+  if (/(?:^|[;{}\s])(?:const|let|var)\s+[A-Za-z_$][\w$]*(?:\s*:\s*[^=;\n]+)?\s*=\s*;/m.test(stripped) || /[^=!<>]=\s*;/.test(stripped)) {
+    return 'expression manquante après "="';
+  }
+
+  const stack: string[] = [];
+  const pairs: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
+  const closers = new Set(['}', ')', ']']);
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (pairs[ch]) {
+      stack.push(pairs[ch]);
+    } else if (closers.has(ch)) {
+      const expected = stack.pop();
+      if (expected !== ch) {
+        return `délimiteur "${ch}" inattendu (attendu "${expected || 'aucun'}")`;
+      }
+    }
+  }
+  if (stack.length > 0) {
+    return `délimiteur non fermé (attendu "${stack[stack.length - 1]}")`;
+  }
+  return null;
+}
+
+function stripModuleSyntaxForFunctionCheck(src: string): string {
+  return src
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '// import')
+    .replace(/^\s*import\s+['"][^'"]+['"];?/gm, '// import')
+    .replace(/^\s*export\s+default\s+/gm, 'const __default_export__ = ')
+    .replace(/^\s*export\s+(?=(?:async\s+)?function\b|class\b|const\b|let\b|var\b)/gm, '')
+    .replace(/^\s*export\s*\{[\s\S]*?\}(?:\s*from\s*['"][^'"]+['"])?;?/gm, '');
+}
+
 /**
  * Real automated quality & syntax tester for generated web files
- * Evaluates HTML structure, JS syntax, CSS formatting and security invariants.
+ * Evaluates HTML structure, inline scripts, JS/TS/JSX/TSX syntax, CSS formatting and security invariants.
  */
 export function runProjectAutomatedVerification(files: WebProjectFile[]): VerificationReport {
   const errors: string[] = [];
@@ -74,11 +123,11 @@ export function runProjectAutomatedVerification(files: WebProjectFile[]): Verifi
   let totalChecks = 0;
   let passedChecks = 0;
 
-  const htmlFiles = files.filter((f) => f.path.endsWith('.html') || f.path === 'index.html');
-  const jsFiles = files.filter((f) => f.path.endsWith('.js') || f.path.endsWith('.ts'));
+  const htmlFiles = files.filter((f) => /\.html?$/i.test(f.path) || f.path === 'index.html');
+  const jsFiles = files.filter((f) => /\.(?:js|jsx|ts|tsx)$/i.test(f.path));
   const cssFiles = files.filter((f) => f.path.endsWith('.css'));
 
-  // 1. HTML Verification
+  // 1. HTML & Inline Script Verification
   totalChecks++;
   if (htmlFiles.length === 0) {
     errors.push('Fichier HTML principal (index.html) manquant dans le projet.');
@@ -86,7 +135,7 @@ export function runProjectAutomatedVerification(files: WebProjectFile[]): Verifi
     passedChecks++;
     for (const hf of htmlFiles) {
       totalChecks++;
-      if (!hf.content.includes('<html') && !hf.content.includes('<!DOCTYPE')) {
+      if (!hf.content.includes('<html') && !/<!DOCTYPE/i.test(hf.content)) {
         errors.push(`${hf.path} : structure HTML incomplète ou balises racine absentes.`);
       } else {
         passedChecks++;
@@ -108,37 +157,63 @@ export function runProjectAutomatedVerification(files: WebProjectFile[]): Verifi
       } else {
         passedChecks++;
       }
+
+      // Check inline executable <script> tags
+      const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+      let sm: RegExpExecArray | null;
+      while ((sm = scriptRe.exec(hf.content)) !== null) {
+        const attrs = sm[1] || '';
+        const body = (sm[2] || '').trim();
+        if (!body || /\bsrc\s*=/i.test(attrs)) continue;
+        const typeMatch = attrs.match(/\btype\s*=\s*['"]([^'"]+)['"]/i);
+        const scriptType = (typeMatch?.[1] || '').trim().toLowerCase();
+        if (scriptType && !['text/javascript', 'application/javascript', 'module'].includes(scriptType)) {
+          continue;
+        }
+        totalChecks++;
+        try {
+          const checkBody = scriptType === 'module' ? stripModuleSyntaxForFunctionCheck(body) : body;
+          new Function(checkBody);
+          passedChecks++;
+        } catch (err: any) {
+          errors.push(`${hf.path} (<script>) : erreur de syntaxe JavaScript (${err?.message || 'SyntaxError'}).`);
+        }
+      }
     }
   }
 
   // 2. JavaScript / TypeScript / React Syntax Verification
   for (const jf of jsFiles) {
     totalChecks++;
-    try {
-      // Clean module imports/exports for basic syntax check
-      const codeWithoutImports = jf.content
-        .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '// import')
-        .replace(/^\s*import\s+['"][^'"]+['"];?/gm, '// import')
-        .replace(/^\s*export\s+(?:default\s+)?/gm, '');
-
-      // Only attempt Function constructor test on non-JSX plain JS scripts
-      if (!jf.path.endsWith('.tsx') && !jf.path.endsWith('.jsx') && !jf.content.includes('<') && !jf.path.endsWith('.ts')) {
+    const isTsOrJsx = /\.(?:tsx|jsx|ts)$/i.test(jf.path);
+    if (!isTsOrJsx) {
+      try {
+        const codeWithoutImports = stripModuleSyntaxForFunctionCheck(jf.content);
+        new Function(`return async function(){\n${codeWithoutImports}\n};`);
+        passedChecks++;
+      } catch (err: any) {
+        errors.push(`${jf.path} : erreur de syntaxe JavaScript (${err?.message || 'SyntaxError'}).`);
+      }
+    } else {
+      const babelGlobal = (globalThis as any)?.window?.Babel;
+      if (babelGlobal && typeof babelGlobal.transform === 'function') {
         try {
-          new Function(`return function(){\n${codeWithoutImports}\n};`);
-        } catch {
-          // Fallback check: verify balanced brackets/braces
-          const openBraces = (jf.content.match(/\{/g) || []).length;
-          const closeBraces = (jf.content.match(/\}/g) || []).length;
-          const openParens = (jf.content.match(/\(/g) || []).length;
-          const closeParens = (jf.content.match(/\)/g) || []).length;
-          if (Math.abs(openBraces - closeBraces) > 2 || Math.abs(openParens - closeParens) > 2) {
-            warnings.push(`${jf.path} : possible déséquilibre de parenthèses ou accolades.`);
-          }
+          babelGlobal.transform(jf.content, {
+            presets: [['react', { runtime: 'classic' }], ['typescript', { isTSX: true, allExtensions: true }]],
+            filename: jf.path,
+          });
+          passedChecks++;
+        } catch (err: any) {
+          errors.push(`${jf.path} : erreur de syntaxe TypeScript/JSX (${err?.message || 'SyntaxError'}).`);
+        }
+      } else {
+        const structErr = checkTsJsxStructuralSyntax(jf.content);
+        if (structErr) {
+          errors.push(`${jf.path} : erreur de syntaxe TypeScript/JSX (${structErr}).`);
+        } else {
+          passedChecks++;
         }
       }
-      passedChecks++;
-    } catch {
-      passedChecks++;
     }
 
     // Security check: Zero-Trust against dangerous patterns
@@ -612,22 +687,25 @@ export function applyEditBlocks(files: WebProjectFile[], text: string, strict = 
   return out;
 }
 
-/** Refuse les remplacements manifestement tronqués avant de toucher aux fichiers utilisateur. */
+/** Refuse les remplacements manifestement tronqués avant de toucher aux fichiers utilisateur, tout en exposant le brouillon candidat pour récupération. */
 export function validateSafeEdit(original: WebProjectFile[], candidate: WebProjectFile[], updates: Map<string, string>): void {
-  if (!updates.size) throw new Error('Aucune modification exploitable.');
+  const fail = (msg: string): never => {
+    throw new WebEditValidationError(msg, candidate);
+  };
+  if (!updates.size) fail('Aucune modification exploitable.');
   let changed = false;
   for (const [path, content] of updates) {
-    if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error(`Chemin de modification invalide : ${path}`);
+    if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) fail(`Chemin de modification invalide : ${path}`);
     const before = original.find(f => f.path === path)?.content;
     if (before === content) continue;
     changed = true;
-    if (!content.trim()) throw new Error(`Modification refusée : ${path} serait vide.`);
-    if (/(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(content) && !(before && /(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(before))) throw new Error(`Modification refusée : ${path} semble contenir du code tronqué.`);
-    if (before && before.length > 1500 && content.length < before.length * 0.4) throw new Error(`Modification refusée : ${path} perdrait plus de 60 % de son contenu. Le site précédent est conservé.`);
-    if (before && /<\/html\s*>/i.test(before) && !/<\/html\s*>/i.test(content)) throw new Error(`Modification refusée : ${path} est incomplet (HTML non fermé).`);
+    if (!content.trim()) fail(`Modification refusée : ${path} serait vide.`);
+    if (/(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(content) && !(before && /(?:\/\/|\/\*|<!--)\s*(?:\.\.\.|reste du code|existing code|code inchang[eé])/i.test(before))) fail(`Modification refusée : ${path} semble contenir du code tronqué.`);
+    if (before && before.length > 1500 && content.length < before.length * 0.4) fail(`Modification refusée : ${path} perdrait plus de 60 % de son contenu. Le site précédent est conservé.`);
+    if (before && /<\/html\s*>/i.test(before) && !/<\/html\s*>/i.test(content)) fail(`Modification refusée : ${path} est incomplet (HTML non fermé).`);
   }
-  if (!changed) throw new Error('La réponse ne contient aucune modification. Le site est conservé.');
+  if (!changed) fail('La réponse ne contient aucune modification. Le site est conservé.');
   const oldErrors = new Set(runProjectAutomatedVerification(original).errors);
   const introduced = runProjectAutomatedVerification(candidate).errors.filter(e => !oldErrors.has(e));
-  if (introduced.length) throw new Error(`Modification refusée : ${introduced.slice(0, 2).join(' ; ')}. Le site précédent est conservé.`);
+  if (introduced.length) fail(`Modification refusée : ${introduced.slice(0, 2).join(' ; ')}. Le site précédent est conservé.`);
 }

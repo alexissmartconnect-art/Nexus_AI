@@ -75,7 +75,7 @@ export function buildPreviewHtml(files: WebProjectFile[]): string {
 
   const cssBundle = normalized
     .filter((f) => f.path.endsWith('.css'))
-    .map((f) => `/* --- ${f.path} --- */\n${f.content}`)
+    .map((f) => `/* --- ${f.path} --- */\n${rewriteRelativeCssUrls(f.content, f.path)}`)
     .join('\n\n');
   const jsBundle = normalized
     .filter((f) => f.path.endsWith('.js'))
@@ -229,12 +229,27 @@ function emitImportBindings(
     if (binding.namespaceName) bind('__lucideAll', binding.namespaceName);
   } else if (spec === 'motion/react' || spec === 'framer-motion' || spec === 'motion') {
     for (const { imported, local } of binding.named) {
-      if (imported === 'motion') bind('__motionShim', local);
-      else if (imported === 'AnimatePresence') bind('__animatePresenceShim', local);
-      else bind(`__stubExport(${JSON.stringify(imported)})`, local);
+      if (imported === 'motion' || imported === 'm') bind('__motionShim', local);
+      else if (imported === 'AnimatePresence' || imported === 'LazyMotion' || imported === 'MotionConfig') bind('__animatePresenceShim', local);
+      else bind(`__motionHook(${JSON.stringify(imported)})`, local);
     }
     if (binding.defaultName) bind('__motionShim', binding.defaultName);
     if (binding.namespaceName) bind('__motionShim', binding.namespaceName);
+  } else if (spec === 'gsap' || spec.startsWith('gsap/')) {
+    if (binding.defaultName) bind('__gsapShim', binding.defaultName);
+    if (binding.namespaceName) bind('__gsapShim', binding.namespaceName);
+    for (const { imported, local } of binding.named) {
+      if (imported === 'gsap') bind('__gsapShim', local);
+      else bind(`(__gsapShim[${JSON.stringify(imported)}] || __gsapShim)`, local);
+    }
+  } else if (spec === 'lenis' || spec === '@studio-freight/lenis' || spec === 'lenis/react') {
+    if (binding.defaultName) bind('__LenisShim', binding.defaultName);
+    if (binding.namespaceName) bind('({ default: __LenisShim, Lenis: __LenisShim, ReactLenis: __animatePresenceShim })', binding.namespaceName);
+    for (const { imported, local } of binding.named) {
+      if (imported === 'ReactLenis') bind('__animatePresenceShim', local);
+      else if (imported === 'useLenis') bind('(function(){ return null; })', local);
+      else bind('__LenisShim', local);
+    }
   } else if (spec === 'canvas-confetti') {
     if (binding.defaultName) bind('(window.confetti || function(){})', binding.defaultName);
     if (binding.namespaceName) bind('({ default: window.confetti || function(){} })', binding.namespaceName);
@@ -323,30 +338,38 @@ function rewriteModule(code: string, modulePath: string, modulePaths: Set<string
     return 'const __default_export = ';
   });
 
-  // 4. `export function/class NAME`
+  // 4. `export function/class/enum NAME`
   body = body.replace(/export\s+(async\s+)?function(\*?)\s+([A-Za-z0-9_$]+)/g, (_f, a: string, s: string, name: string) => {
     exportNames.push(name);
     return `${a || ''}function${s} ${name}`;
   });
-  body = body.replace(/export\s+class\s+([A-Za-z0-9_$]+)/g, (_f, name: string) => {
+  body = body.replace(/export\s+(abstract\s+)?class\s+([A-Za-z0-9_$]+)/g, (_f, abs: string, name: string) => {
     exportNames.push(name);
-    return `class ${name}`;
+    return `${abs || ''}class ${name}`;
+  });
+  body = body.replace(/export\s+(const\s+)?enum\s+([A-Za-z0-9_$]+)/g, (_f, c: string, name: string) => {
+    exportNames.push(name);
+    return `${c || ''}enum ${name}`;
   });
 
-  // 5. `export const/let/var NAME =`
-  body = body.replace(/export\s+(const|let|var)\s+([A-Za-z0-9_$]+)\s*=/g, (_f, kw: string, name: string) => {
-    exportNames.push(name);
-    return `${kw} ${name} =`;
-  });
+  // 5. `export const/let/var NAME (: TypeAnnotation)? =`
+  body = body.replace(
+    /export\s+(const|let|var)\s+([A-Za-z0-9_$]+)(\s*:\s*[^=;\n]+)?\s*=/g,
+    (_f, kw: string, name: string, typeAnn?: string) => {
+      exportNames.push(name);
+      return `${kw} ${name}${typeAnn || ''} =`;
+    }
+  );
 
-  // 6. `export { A, B as C };` et `export { A } from './x';`
+  // 6. `export type { ... }` (éliminé) + `export { A, type T, B as C }` et `export { A } from './x'`
+  body = body.replace(/export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*['"][^'"]+['"])?;?[^\S\n]*(?:\n|$)/g, '');
   body = body.replace(/export\s*\{([\s\S]*?)\}\s*from\s*['"]([^'"]+)['"];?[^\S\n]*(?:\n|$)/g, (_f, list: string, spec: string) => {
     const resolved = resolveModulePath(modulePath, spec, modulePaths);
     if (resolved && !deps.includes(resolved)) deps.push(resolved);
     const lines: string[] = [];
     for (const part of list.split(',')) {
       const p = part.trim();
-      if (!p) continue;
+      if (!p || /^type\s+/.test(p)) continue;
       const [imported, local] = p.split(/\s+as\s+/).map((s) => s.trim());
       const expName = local || imported;
       if (resolved) {
@@ -355,17 +378,17 @@ function rewriteModule(code: string, modulePath: string, modulePaths: Set<string
         lines.push(`__exports[${JSON.stringify(expName)}] = __missingExport(${JSON.stringify(spec)}, ${JSON.stringify(imported)});`);
       }
     }
-    return lines.join('\n') + '\n';
+    return lines.length ? lines.join('\n') + '\n' : '';
   });
   body = body.replace(/export\s*\{([\s\S]*?)\};?[^\S\n]*(?:\n|$)/g, (_f, list: string) => {
     const lines: string[] = [];
     for (const part of list.split(',')) {
       const p = part.trim();
-      if (!p) continue;
+      if (!p || /^type\s+/.test(p)) continue;
       const [local, exported] = p.split(/\s+as\s+/).map((s) => s.trim());
       lines.push(`__exports[${JSON.stringify(exported || local)}] = ${local};`);
     }
-    return lines.join('\n') + '\n';
+    return lines.length ? lines.join('\n') + '\n' : '';
   });
 
   // 7. `export * from './x';`
@@ -375,8 +398,9 @@ function rewriteModule(code: string, modulePath: string, modulePaths: Set<string
     return resolved ? `Object.assign(__exports, __mods[${JSON.stringify(resolved)}]);\n` : '';
   });
 
-  // 8. `export interface / export type` -> simple déclaration (Babel typescript l'élimine)
-  body = body.replace(/export\s+(interface|type)\s+/g, '$1 ');
+  // 8. `export interface / export type / export declare` -> simple déclaration (Babel typescript l'élimine)
+  body = body.replace(/export\s+(declare\s+)?(interface|type)\s+/g, '$1$2 ');
+  body = body.replace(/export\s+declare\s+/g, 'declare ');
 
   // Registrations de fin
   const tailLines: string[] = [];
@@ -492,18 +516,128 @@ var __motionShim = new Proxy({}, {
   }
 });
 function __animatePresenceShim(props) { return React.createElement(React.Fragment, null, props && props.children); }
+function __makeMotionValue(init) {
+  var v = init !== undefined ? init : 0;
+  return {
+    get: function () { return v; },
+    getVelocity: function () { return 0; },
+    set: function (nv) { v = nv; },
+    on: function () { return function () {}; },
+    onChange: function () { return function () {}; },
+    clearListeners: function () {},
+    destroy: function () {},
+    stop: function () {},
+    isAnimating: function () { return false; },
+    current: v
+  };
+}
+function __motionHook(name) {
+  if (name === 'useScroll' || name === 'useViewportScroll') {
+    return function () {
+      return {
+        scrollX: __makeMotionValue(0),
+        scrollY: __makeMotionValue(0),
+        scrollXProgress: __makeMotionValue(0),
+        scrollYProgress: __makeMotionValue(0)
+      };
+    };
+  }
+  if (name === 'useTransform' || name === 'useSpring' || name === 'useVelocity' || name === 'useMotionValue' || name === 'useMotionTemplate') {
+    return function (val) { return __makeMotionValue(typeof val === 'number' || typeof val === 'string' ? val : 0); };
+  }
+  if (name === 'useInView') return function () { return true; };
+  if (name === 'useReducedMotion') return function () { return false; };
+  if (name === 'useAnimation' || name === 'useAnimationControls') {
+    return function () { return { start: function () { return Promise.resolve(); }, stop: function () {}, set: function () {}, mount: function () { return function () {}; } }; };
+  }
+  if (name === 'useDragControls') {
+    return function () { return { start: function () {} }; };
+  }
+  if (name === 'useCycle') {
+    return function () {
+      var args = Array.prototype.slice.call(arguments);
+      return [args[0], function () {}];
+    };
+  }
+  return __stubExport(name);
+}
+var __gsapTimeline = function () {
+  var tl = {
+    to: function () { return tl; },
+    from: function () { return tl; },
+    fromTo: function () { return tl; },
+    set: function () { return tl; },
+    add: function () { return tl; },
+    play: function () { return tl; },
+    pause: function () { return tl; },
+    reverse: function () { return tl; },
+    kill: function () {},
+    revert: function () {}
+  };
+  return tl;
+};
+var __gsapShim = {
+  to: function () { return __gsapTimeline(); },
+  from: function () { return __gsapTimeline(); },
+  fromTo: function () { return __gsapTimeline(); },
+  set: function () { return __gsapTimeline(); },
+  timeline: __gsapTimeline,
+  registerPlugin: function () {},
+  context: function (fn) { if (typeof fn === 'function') { try { fn(); } catch (_e) {} } return { revert: function () {}, add: function () {} }; },
+  matchMedia: function () { return { add: function () {}, revert: function () {} }; },
+  quickTo: function () { return function () {}; },
+  quickSetter: function () { return function () {}; },
+  utils: { toArray: function (x) { return Array.isArray(x) ? x : []; }, clamp: function (min, max, v) { return Math.min(max, Math.max(min, v)); } }
+};
+function __LenisShim() {
+  this.raf = function () {};
+  this.on = function () { return function () {}; };
+  this.off = function () {};
+  this.scrollTo = function () {};
+  this.start = function () {};
+  this.stop = function () {};
+  this.destroy = function () {};
+}
 function __stubExport(name) {
   return function Stub() { return null; };
 }
 function __missingExport(spec, name) {
   console.warn('[Aperçu] Export non disponible dans l\\'aperçu : ' + name + ' (module ' + spec + ')');
-  var Missing = function Missing() { return null; };
-  Missing.displayName = 'Missing_' + name;
-  return Missing;
+  var fn = function Missing() { return null; };
+  fn.displayName = 'Missing_' + name;
+  return new Proxy(fn, {
+    get: function (target, prop) {
+      if (prop in target) return target[prop];
+      if (prop === '__esModule') return false;
+      if (typeof prop === 'symbol') return target[prop];
+      return function () { return fn; };
+    }
+  });
 }
 var React = window.React;
 var ReactDOM = window.ReactDOM;
 `;
+
+export function rewriteRelativeCssUrls(css: string, cssPath: string, rootDir = ''): string {
+  const slashIdx = cssPath.lastIndexOf('/');
+  const dir = slashIdx >= 0 ? cssPath.slice(0, slashIdx) : '';
+  if (!dir) return css;
+  return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, quote: string, rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /^(?:data:|https?:|blob:|#|\/)/i.test(trimmed)) return full;
+    const [cleanPart, suffix = ''] = trimmed.split(/(?=[?#])/);
+    const stack = dir.split('/').filter(Boolean);
+    for (const seg of cleanPart.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') stack.pop();
+      else stack.push(seg);
+    }
+    let resolved = stack.join('/');
+    if (rootDir && resolved.startsWith(rootDir)) resolved = resolved.slice(rootDir.length);
+    resolved = resolved.replace(/^public\//, '');
+    return `url(${quote}/${resolved}${suffix}${quote})`;
+  });
+}
 
 function composeShell(opts: {
   projectName: string;
@@ -518,11 +652,16 @@ function composeShell(opts: {
 (function () {
   var root = document.getElementById('root');
   function showError(title, detail) {
+    if (!root) return;
     root.innerHTML = '<div style="font-family:ui-sans-serif,system-ui,sans-serif;padding:2.5rem;max-width:720px;margin:0 auto">' +
       '<h1 style="font-size:1.25rem;font-weight:700;color:#b91c1c;margin:0 0 .75rem">' + title + '</h1>' +
       '<pre style="white-space:pre-wrap;background:#111827;color:#e5e7eb;padding:1rem;border-radius:.5rem;font-size:.8rem;line-height:1.6">' + detail + '</pre></div>';
   }
   try {
+    if (!window.React || !window.ReactDOM) {
+      showError('Runtime React indisponible', 'Les scripts CDN React / ReactDOM n\\'ont pas pu être chargés. Vérifiez votre connexion réseau.');
+      return;
+    }
     if (!window.Babel) { showError('Babel indisponible', 'Le CDN Babel standalone n\\'a pas pu être chargé (connexion requise pour l\\'aperçu React).'); return; }
     var src = new TextDecoder().decode(Uint8Array.from(atob(window.__PREVIEW_B64), function (c) { return c.charCodeAt(0); }));
     var out = Babel.transform(src, {
@@ -530,8 +669,11 @@ function composeShell(opts: {
       filename: 'preview-bundle.tsx'
     }).code;
     (0, eval)(out);
+    window.__PREVIEW_BOOTED = true;
+    try { window.parent && window.parent.postMessage({ type: 'STUDIO_PREVIEW_BOOTED', ok: true }, '*'); } catch (_e) {}
   } catch (err) {
     showError('Erreur de rendu du projet', (err && (err.message + (err.stack ? '\\n' + err.stack : ''))) || String(err));
+    try { window.parent && window.parent.postMessage({ type: 'STUDIO_PREVIEW_BOOTED', ok: false, error: String((err && err.message) || err) }, '*'); } catch (_e) {}
   }
 })();`;
 
@@ -548,7 +690,7 @@ function composeShell(opts: {
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.js"></script>
   <style>body { font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; margin: 0; }</style>
-  ${opts.customCss.trim() ? `<style type="${/@(tailwind|apply|theme)/.test(opts.customCss) ? 'text/tailwindcss' : 'text/css'}" data-injected-css="true">\n${opts.customCss}\n</style>` : ''}
+  ${opts.customCss.trim() ? `<style type="${/@(tailwind|apply|theme)/.test(opts.customCss) ? 'text/tailwindcss' : 'text/css'}" data-injected-css="true">\n${opts.customCss.replace(/<\/style/gi, '<\\/style')}\n</style>` : ''}
 </head>
 <body>
   <div id="root"></div>
@@ -603,7 +745,15 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
     const rootDir = indexHtml && indexHtml.path.includes('/') ? indexHtml.path.slice(0, indexHtml.path.lastIndexOf('/') + 1) : '';
     const registry = buildModuleRegistry(modules, entryInfo.entry, rootDir);
     const bootTail = entryInfo.selfBoot
-      ? `;(function(){ try { __mods[${JSON.stringify(entryInfo.entry)}]; } catch(e) { console.error(e); } })();`
+      ? `;(function(){
+          try {
+            __mods[${JSON.stringify(entryInfo.entry)}];
+          } catch (e) {
+            console.error(e);
+            var rootEl = document.getElementById('root');
+            if (rootEl) rootEl.innerHTML = '<pre style="padding:1.5rem;color:#fecaca;background:#1f2937;white-space:pre-wrap;font-size:12px">' + ((e && e.message) || String(e)) + '</pre>';
+          }
+        })();`
       : `;(function(){
           try {
             var App = __mdef(__mods[${JSON.stringify(entryInfo.entry)}]);
@@ -616,7 +766,7 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
 
     const customCss = normalized
       .filter((f) => f.path.endsWith('.css'))
-      .map((f) => `/* --- ${f.path} --- */\n${f.content}`)
+      .map((f) => `/* --- ${f.path} --- */\n${rewriteRelativeCssUrls(f.content, f.path, rootDir)}`)
       .join('\n\n');
 
     const fontLinks = normalized

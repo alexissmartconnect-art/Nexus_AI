@@ -302,6 +302,14 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
 
   const abortRef = useRef(false);
   const pauseRef = useRef(false);
+  const missionAbortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current = true;
+      missionAbortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Sync viewport default with active targetEnv
   useEffect(() => {
@@ -397,6 +405,9 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
   const handleLaunchAgent = async () => {
     if (!missionGoal.trim() || isRunning) return;
 
+    missionAbortControllerRef.current?.abort();
+    const missionAc = new AbortController();
+    missionAbortControllerRef.current = missionAc;
     setIsRunning(true);
     setIsPaused(false);
     abortRef.current = false;
@@ -448,6 +459,7 @@ Renvoie UNIQUEMENT un tableau JSON strict au format :
         messages: [{ id: 'plan_req', role: 'user', content: planningPrompt }],
         selectedModel,
         apiKeys,
+        signal: missionAc.signal,
       });
 
       let planSteps: { title: string; tool: string }[] = [];
@@ -523,6 +535,7 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
           selectedModel,
           apiKeys,
           webSearch: enabledTools.webSearch,
+          signal: missionAc.signal,
         });
 
         const elapsed = Date.now() - t0;
@@ -562,8 +575,8 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
           }
         }
 
-        if (onLogExpense) {
-          onLogExpense(0.001, `Agent Smith Étape ${i + 1}`, selectedModel, 600);
+        if (onLogExpense && stepRes.usage?.totalTokens) {
+          onLogExpense(0, `Agent Smith Étape ${i + 1}`, stepRes.model || selectedModel, stepRes.usage.totalTokens);
         }
 
         contextAccumulator += `### Étape ${i + 1} : ${currentStep.title}\n*Outil : ${currentStep.toolUsed}*\n\n${fullOutput}\n\n---\n\n`;
@@ -603,6 +616,8 @@ Fournis une réponse exhaustive, concrète et directement exploitable. Si du cod
   const handleStopAgent = () => {
     abortRef.current = true;
     pauseRef.current = false;
+    missionAbortControllerRef.current?.abort();
+    missionAbortControllerRef.current = null;
     setIsRunning(false);
     setIsPaused(false);
   };
