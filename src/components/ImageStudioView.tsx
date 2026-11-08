@@ -1,3 +1,4 @@
+import { accountCreation, useCreationDraft } from '../hooks/useCreationDraft';
 import { ProgressBar } from './ProgressBar';
 import React, { useState, useEffect } from 'react';
 import {
@@ -209,7 +210,7 @@ interface ImageStudioViewProps {
   onSendToArtefacts?: (title: string, html: string) => void;
 }
 
-export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
+const ImageStudioViewInner: React.FC<ImageStudioViewProps> = ({
   apiKeys = [],
   onSaveApiKey,
   onSendToNotes,
@@ -274,16 +275,7 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
 
   // Gallery
   const [hasLoadedCloud, setHasLoadedCloud] = useState(false);
-  const [gallery, setGallery] = useState<GeneratedImageItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return DEFAULT_GALLERY;
-  });
+  const [gallery, setGallery, storageError] = useCreationDraft<GeneratedImageItem[]>('image-gallery', DEFAULT_GALLERY);
 
   // Lightbox
   const [selectedImage, setSelectedImage] = useState<GeneratedImageItem | null>(null);
@@ -292,14 +284,6 @@ export const ImageStudioView: React.FC<ImageStudioViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [brightness, setBrightness] = useState<number>(100);
   const [contrast, setContrast] = useState<number>(100);
-
-  // Save gallery to local storage
-  useEffect(() => {
-    try {
-      // Les images en data: sont trop lourdes pour le stockage local : elles restent dans la session.
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(gallery.filter((g) => !g.url.startsWith('data:'))));
-    } catch {}
-  }, [gallery]);
 
   // Test Krea Connection
   const handleTestKrea = async () => {
@@ -1198,12 +1182,12 @@ Directives de composition :
               </div>
 
               {/* Error feedback banner if any */}
-              {genError && (
+              {(genError || storageError) && (
                 <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-300 flex items-start gap-2 animate-in fade-in">
                   <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="font-semibold">Échec de la génération :</p>
-                    <p className="text-[11px] opacity-90">{genError}</p>
+                    <p className="text-[11px] opacity-90">{genError || storageError}</p>
                     {selectedEngine === 'krea' && (
                       <button
                         onClick={() => {
@@ -1837,3 +1821,5 @@ Directives de composition :
     </div>
   );
 };
+
+export const ImageStudioView = accountCreation(ImageStudioViewInner);

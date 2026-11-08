@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { isExportableReactProject } from '../../lib/creationValidation';
+import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Sparkles,
@@ -89,12 +91,12 @@ const QUICK_PRESETS: {
   },
 ];
 
-export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabProps> = ({
+const WebPremiumReactGeneratorTabInner: React.FC<WebPremiumReactGeneratorTabProps> = ({
   apiKeys = [],
   onOpenLiveStudioWithFiles,
 }) => {
   // Main Configuration State
-  const [config, setConfig] = useState<PremiumSiteConfig>({
+  const [config, setConfig, configStorageError, configReady] = useCreationDraft<PremiumSiteConfig>('premium-config', {
     projectName: 'Apex Studio AI',
     tagline: 'Solutions logicielles de nouvelle génération propulsées par l’IA',
     sector: 'saas',
@@ -155,10 +157,13 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
   });
 
   // Generation state
+  const generationAbort = useRef<AbortController | null>(null);
+  const [generationError, setGenerationError] = useState('');
+  useEffect(() => () => generationAbort.current?.abort(), []);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationProgress, setGenerationProgress] = useState<string>('');
   const [generationLogs, setGenerationLogs] = useState<string[]>([]);
-  const [generatedFiles, setGeneratedFiles] = useState<WebProjectFile[]>([]);
+  const [generatedFiles, setGeneratedFiles, filesStorageError, filesReady] = useCreationDraft<WebProjectFile[]>('premium-files', []);
   const [activeTab, setActiveTab] = useState<'preview' | 'code'>('preview');
   const [selectedFilePath, setSelectedFilePath] = useState<string>('src/App.tsx');
   const [viewportMode, setViewportMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
@@ -178,6 +183,11 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
   // Launch Generation
   const handleStartGeneration = async () => {
+    if (generationAbort.current || !configReady || !filesReady) return;
+    const controller = new AbortController();
+    generationAbort.current = controller;
+    const timer = setTimeout(() => controller.abort(new Error('Délai de génération dépassé (90 s).')), 90000);
+    setGenerationError('');
     setIsGenerating(true);
     setGenerationLogs(['Initialisation de l’architecte React / Tailwind...', 'Configuration des modules Stripe, Calendly & Contact...']);
     setGenerationProgress('Analyse architecturale du projet...');
@@ -186,12 +196,15 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
       const result = await generatePremiumReactProject({
         config,
         apiKeys,
+        signal: controller.signal,
         onProgress: (status) => {
           setGenerationProgress(status);
           setGenerationLogs((prev) => [...prev.slice(-6), status]);
         },
       });
 
+      if (controller.signal.aborted) throw controller.signal.reason;
+      if (!isExportableReactProject(result.updatedFiles)) throw new Error('Projet React incomplet : export désactivé.');
       setGeneratedFiles(result.updatedFiles);
       if (result.updatedFiles.length > 0) {
         const entry =
@@ -202,19 +215,14 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
       }
       setGenerationLogs((prev) => [...prev, '✅ Squelette de site web premium généré avec succès !']);
     } catch (err: any) {
-      console.error('Error generating React site:', err);
+      setGenerationError(controller.signal.aborted ? 'Génération arrêtée ou délai dépassé. Tu peux réessayer.' : err?.message || 'Échec de génération');
       setGenerationLogs((prev) => [...prev, `❌ Erreur : ${err?.message || 'Échec de génération'}`]);
     } finally {
+      clearTimeout(timer);
+      generationAbort.current = null;
       setIsGenerating(false);
     }
   };
-
-  // Automatically trigger a generation on initial mount if files are empty
-  useEffect(() => {
-    if (generatedFiles.length === 0) {
-      handleStartGeneration();
-    }
-  }, []);
 
   // Compute live preview HTML
   const livePreviewHtml = useMemo(() => {
@@ -237,7 +245,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
   // Download complete ZIP package
   const handleDownloadZip = async () => {
-    if (generatedFiles.length === 0) return;
+    if (!isExportableReactProject(generatedFiles) || isGenerating) return;
     setIsDownloadingZip(true);
     try {
       const zip = new JSZip();
@@ -264,6 +272,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
   // Download production-ready Next.js 16 + PHP 8 bundle for Hostinger
   const handleDownloadHostingerZip = async () => {
+    if (!isExportableReactProject(generatedFiles) || isGenerating) return;
     setIsDownloadingHostingerZip(true);
     try {
       const hostingerFiles = generateHostingerNextPhpBundle(
@@ -312,7 +321,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
-              Générez un squelette modulaire complet avec Stripe, Calendly, Formulaire de Contact et export ZIP prêt pour la production.
+              Générez un squelette modulaire complet avec Stripe, Calendly, Formulaire de Contact et export ZIP local. Modules externes à configurer avant utilisation réelle.
             </p>
           </div>
         </div>
@@ -422,7 +431,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                       ✉️
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-white">Formulaire de Contact Sécurisé</h4>
+                      <h4 className="text-xs font-bold text-white">Contact — service à configurer</h4>
                       <p className="text-[10px] text-slate-400">Validation temps réel, regex et notifications toast</p>
                     </div>
                   </div>
@@ -484,7 +493,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                       📅
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-white">Intégration Agenda (Calendly)</h4>
+                      <h4 className="text-xs font-bold text-white">Agenda Calendly — URL à configurer</h4>
                       <p className="text-[10px] text-slate-400">Synchronisation calendrier &amp; planning dynamique</p>
                     </div>
                   </div>
@@ -543,7 +552,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
                       💳
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-white">Boutons &amp; Paiement (Stripe)</h4>
+                      <h4 className="text-xs font-bold text-white">Boutons &amp; Paiement (Stripe) — à configurer</h4>
                       <p className="text-[10px] text-slate-400">Carte bancaire, code promo &amp; reçu certifié</p>
                     </div>
                   </div>
@@ -680,7 +689,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
               <button
                 onClick={handleStartGeneration}
-                disabled={isGenerating}
+                disabled={isGenerating || !configReady || !filesReady}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-400 text-black font-black text-xs sm:text-sm shadow-xl shadow-amber-500/20 hover:scale-[1.01] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {isGenerating ? (
@@ -783,7 +792,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
             <div className="flex items-center gap-2">
               <button
                 onClick={handleDownloadHostingerZip}
-                disabled={isDownloadingHostingerZip}
+                disabled={isDownloadingHostingerZip || !isExportableReactProject(generatedFiles) || isGenerating}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-40"
                 title="Générer l'archive complète Next.js 16 + PHP 8 + scripts/assemble.mjs + Tailwind 4 pour Hostinger Apache/LiteSpeed"
               >
@@ -796,7 +805,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
               <button
                 onClick={handleDownloadZip}
-                disabled={isDownloadingZip || generatedFiles.length === 0}
+                disabled={isDownloadingZip || !isExportableReactProject(generatedFiles) || isGenerating}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500/15 border border-blue-500/35 text-blue-300 hover:bg-blue-500/25 text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-40"
                 title="Télécharger l'arborescence complète React & Tailwind (package.json, README, components)"
               >
@@ -807,7 +816,7 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
               {onOpenLiveStudioWithFiles && (
                 <button
                   onClick={() => onOpenLiveStudioWithFiles(generatedFiles, config.projectName)}
-                  disabled={generatedFiles.length === 0}
+                  disabled={!isExportableReactProject(generatedFiles) || isGenerating}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-black font-extrabold text-xs shadow-md shadow-amber-500/20 hover:scale-105 transition-all cursor-pointer disabled:opacity-40"
                   title="Ouvrir ce projet dans le Studio Live pour dialoguer avec l'agent MOA et affiner le design"
                 >
@@ -820,6 +829,8 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
 
           {/* MAIN CONTENT VIEW: PREVIEW OR CODE EXPLORER */}
           <div className="flex-1 min-h-0 flex overflow-hidden">
+            {(generationError || configStorageError || filesStorageError) && <div role="alert" className="p-3 text-sm text-red-300">{generationError || configStorageError || filesStorageError}</div>}
+            {isGenerating && <button className="p-2 text-amber-300" onClick={() => generationAbort.current?.abort()}>Annuler la génération</button>}
             {activeTab === 'preview' ? (
               /* LIVE PREVIEW IFRAME */
               <div className="flex-1 bg-[#030408] flex items-center justify-center p-2 sm:p-4 overflow-hidden">
@@ -922,3 +933,5 @@ export const WebPremiumReactGeneratorTab: React.FC<WebPremiumReactGeneratorTabPr
     </div>
   );
 };
+
+export const WebPremiumReactGeneratorTab = accountCreation(WebPremiumReactGeneratorTabInner);

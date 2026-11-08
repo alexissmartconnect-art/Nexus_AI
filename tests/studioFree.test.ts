@@ -93,8 +93,10 @@ describe('Studio créatif : câblage', () => {
     assert.doesNotMatch(v, /Flux\.1 Pro/);
   });
 
-  it('les images en data: ne sont pas écrites dans le stockage local (quota)', () => {
-    assert.match(src('src/components/ImageStudioView.tsx'), /filter\(\(g\) => !g\.url\.startsWith\('data:'\)\)/);
+  it('les images sont conservées dans IndexedDB plutôt que tronquées pour localStorage', () => {
+    const src = readFileSync('src/components/ImageStudioView.tsx', 'utf8');
+    assert.match(src, /useCreationDraft<GeneratedImageItem\[\]>/);
+    assert.doesNotMatch(src, /gallery\.filter\(\(g\) => !g\.url\.startsWith\('data:'\)\)/);
   });
 
   it('le serveur accepte le mode automatique et ne dépend d’aucun moteur payant par défaut', () => {

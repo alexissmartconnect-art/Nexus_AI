@@ -1,3 +1,4 @@
+import { loadWebProject, saveWebProject, webProjectStorageKey } from './webStudio/webProjectStorage';
 import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { appendSkillsToSystemPrompt, getChatSkillsPrompt } from '../lib/skillsStorage';
@@ -502,20 +503,24 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [livePreviewTitle, setLivePreviewTitle] = useState<string>('Site Web Live Sandbox');
   const [activeMobileWorkspaceTab, setActiveMobileWorkspaceTab] = useState<'chat' | 'preview'>('chat');
 
-  // Automatically find and sync web files from recent messages
+  // Restore locally edited files, otherwise rebuild the last artifact from conversation messages.
   useEffect(() => {
-    if (!currentConv?.messages || currentConv.messages.length === 0) return;
-    for (let i = currentConv.messages.length - 1; i >= 0; i--) {
-      const msg = currentConv.messages[i];
-      if (msg.role === 'assistant' && msg.content) {
-        const extracted = extractWebFilesFromMessage(msg.content);
-        if (extracted.length > 0) {
-          setLivePreviewFiles(extracted);
-          break;
-        }
+    let alive = true;
+    setLivePreviewFiles([]);
+    const fallback = () => {
+      for (const msg of [...(currentConv.messages || [])].reverse()) {
+        if (msg.role !== 'assistant') continue;
+        const files = extractWebFilesFromMessage(msg.content);
+        if (files.length) { setLivePreviewFiles(files); break; }
       }
-    }
-  }, [currentConv?.id, currentConv?.messages]);
+    };
+    loadWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`).then(saved => {
+      if (!alive) return;
+      if (saved) { setLivePreviewFiles(saved.files); setLivePreviewTitle(saved.name); }
+      else fallback();
+    }).catch(() => { if (alive) fallback(); });
+    return () => { alive = false; };
+  }, [userId, currentConv.id]);
 
   // Listen for external web code load events (e.g. from code blocks in chat)
   useEffect(() => {
@@ -4906,6 +4911,9 @@ ${transcript}`,
               files={livePreviewFiles}
               onFilesChange={(newFiles) => {
                 setLivePreviewFiles(newFiles);
+                void saveWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`, {
+                  files: newFiles, name: livePreviewTitle, revisions: [], assets: null,
+                }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
               }}
               projectName={livePreviewTitle}
               onProjectNameChange={setLivePreviewTitle}

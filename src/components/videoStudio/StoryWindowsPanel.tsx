@@ -1,3 +1,4 @@
+import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
 import React, { useRef, useState } from 'react';
 import { BookOpen, Check, Copy, RefreshCw, Scissors, Sparkles } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
@@ -28,17 +29,17 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export const StoryWindowsPanel: React.FC<StoryWindowsPanelProps> = ({ apiKeys = [], defaultModel = 'agnes/agnes-2.5-flash' }) => {
-  const [story, setStory] = useState('');
-  const [windowsCount, setWindowsCount] = useState(0); // 0 = auto
-  const [durationSec, setDurationSec] = useState(12);
-  const [language, setLanguage] = useState('French');
-  const [hasRef, setHasRef] = useState(true);
-  const [useEndFrame, setUseEndFrame] = useState(false);
-  const [kwarkAppearance, setKwarkAppearance] = useState('');
+const StoryWindowsPanelInner: React.FC<StoryWindowsPanelProps> = ({ apiKeys = [], defaultModel = 'agnes/agnes-2.5-flash' }) => {
+  const [story, setStory, storyStorageError] = useCreationDraft('story-windows-text', '');
+  const [windowsCount, setWindowsCount] = useCreationDraft('story-windows-windowsCount', 0); // 0 = auto
+  const [durationSec, setDurationSec] = useCreationDraft('story-windows-durationSec', 12);
+  const [language, setLanguage] = useCreationDraft('story-windows-language', 'French');
+  const [hasRef, setHasRef] = useCreationDraft('story-windows-hasRef', true);
+  const [useEndFrame, setUseEndFrame] = useCreationDraft('story-windows-useEndFrame', false);
+  const [kwarkAppearance, setKwarkAppearance] = useCreationDraft('story-windows-kwarkAppearance', '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<StoryWindowsResult | null>(null);
+  const [result, setResult, resultStorageError] = useCreationDraft<StoryWindowsResult | null>('story-windows-result', null);
   const [answer, setAnswer] = useState('');
   const [copied, setCopied] = useState<number | 'all' | null>(null);
   const lastOptions = useRef<StoryWindowsOptions | null>(null);
@@ -161,7 +162,7 @@ export const StoryWindowsPanel: React.FC<StoryWindowsPanelProps> = ({ apiKeys = 
         </div>
       </details>
 
-      {error && <p className="text-red-300">⛔ {error}</p>}
+      {(error || storyStorageError || resultStorageError) && <p className="text-red-300">⛔ {error || storyStorageError || resultStorageError}</p>}
 
       {result?.kind === 'question' && (
         <div className="space-y-1.5 rounded-lg border border-amber-500/40 bg-black/30 p-2.5">
@@ -217,3 +218,5 @@ export const StoryWindowsPanel: React.FC<StoryWindowsPanelProps> = ({ apiKeys = 
     </div>
   );
 };
+
+export const StoryWindowsPanel = accountCreation(StoryWindowsPanelInner);
