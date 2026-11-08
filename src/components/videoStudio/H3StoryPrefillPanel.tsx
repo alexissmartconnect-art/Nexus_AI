@@ -1,3 +1,4 @@
+import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ApiKeyRecord } from '../../types';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
@@ -8,17 +9,17 @@ import {
 const field = 'w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-violet-500/50';
 
 /** Histoire → cases de l'éditeur MiniMax Hailuo H3, remplies automatiquement et modifiables. */
-export function H3StoryPrefillPanel({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }) {
-  const [idea, setIdea] = useState('');
-  const [story, setStory] = useState('');
-  const [sections, setSections] = useState<H3Sections>(emptyH3Sections);
-  const [filled, setFilled] = useState(false);
+function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }) {
+  const [idea, setIdea] = useCreationDraft('h3-idea', '');
+  const [story, setStory, storageError] = useCreationDraft('h3-story', '');
+  const [sections, setSections] = useCreationDraft<H3Sections>('h3-sections', emptyH3Sections());
+  const [filled, setFilled] = useCreationDraft('h3-filled', false);
   const [busy, setBusy] = useState<'' | 'story' | 'fill'>('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [showTech, setShowTech] = useState(true);
-  const [language, setLanguage] = useState<string>('French');
+  const [language, setLanguage] = useCreationDraft<string>('h3-language', 'French');
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -81,7 +82,7 @@ export function H3StoryPrefillPanel({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[]
         <label className="flex items-center gap-1.5 text-zinc-400"><input type="checkbox" checked={showTech} onChange={(e) => setShowTech(e.target.checked)} />Afficher les noms Hailuo</label>
         {busy && <button type="button" onClick={() => abort.current?.abort()} className="text-zinc-400 underline cursor-pointer">Annuler</button>}
       </div>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {(error || storageError) && <p role="alert" className="text-red-400">{error || storageError}</p>}
       {busy === 'fill' && <p role="status" className="text-violet-300">Lecture de l’histoire et remplissage des 6 cases…</p>}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {H3_SECTIONS.map((s, i) => (
@@ -102,3 +103,5 @@ export function H3StoryPrefillPanel({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[]
     </section>
   );
 }
+
+export const H3StoryPrefillPanel = accountCreation(H3StoryPrefillPanelInner);

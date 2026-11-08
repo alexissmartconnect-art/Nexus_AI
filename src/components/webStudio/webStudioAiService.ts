@@ -307,6 +307,7 @@ export async function generatePremiumReactProject(opts: {
   config: PremiumSiteConfig;
   apiKeys?: ApiKeyRecord[];
   onProgress?: (status: string) => void;
+  signal?: AbortSignal;
 }): Promise<AiModificationResult> {
   const { config, apiKeys = [], onProgress } = opts;
 
@@ -335,7 +336,7 @@ EXIGENCES ARCHITECTURALES STRICTES :
    - 'src/components/Hero.tsx' : Hero à fort impact avec badges et boutons vers Calendly et Stripe.
    - 'src/components/ContactForm.tsx' : Formulaire de contact complet avec validation d'emails, téléphone, indicateur de chargement, toast notification et support Web3Forms/Formspree/EmailJS.
    - 'src/components/AgendaCalendly.tsx' : Intégration de l'agenda Calendly (script embed ou pop-up) avec planning de réservation de créneaux de consultation dynamique.
-   - 'src/components/StripeCheckout.tsx' : Module de paiement Stripe interactif avec détection de carte bancaire, calcul dynamique, code promo (-20%), et modale de reçu de paiement sécurisé.
+   - 'src/components/StripeCheckout.tsx' : Module de paiement Stripe interactif avec détection de carte bancaire, calcul dynamique, code promo (-20%), et lien vers Stripe Checkout hébergé à configurer, sans saisie de carte ni faux paiement réussi. Signale explicitement les services non configurés.
    - 'src/components/Pricing.tsx' : Grille tarifaire avec toggle Mensuel/Annuel (-20%) liée aux boutons Stripe.
    - 'src/components/FAQ.tsx' : Accordéons interactifs avec état React (open/close).
    - 'src/components/Footer.tsx' : Pied de page complet avec newsletter et mentions légales.
@@ -379,6 +380,7 @@ Génère tous les fichiers structurés de l'application React/Tailwind en respec
       selectedModel: config.selectedModel,
       apiKeys,
       suppressMcpTools: true,
+      signal: opts.signal,
     });
     responseText = aiResult.text || '';
     modelUsed = aiResult.model || config.selectedModel;

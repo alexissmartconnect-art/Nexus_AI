@@ -1,3 +1,4 @@
+import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
 import { ProgressBar } from '../ProgressBar';
 import { takeVideoStudioPrefill } from '../../lib/videoRemake';
 import React, { useState, useEffect, useRef } from 'react';
@@ -74,7 +75,7 @@ function keyOf(provider: string, keys: ApiKeyRecord[]): string {
   return keys.find((k) => (k.provider === provider || String(k.service || '').toLowerCase().includes(provider)) && k.key?.trim())?.key?.trim() || '';
 }
 
-export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
+const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
   apiKeys = [],
 }) => {
   const { isDark } = useLaptekTheme();
@@ -135,25 +136,18 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeVideo, setActiveVideo] = useState<AgnesVideoTask | null>(null);
-  const [tasks, setTasks] = useState<AgnesVideoTask[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [];
-  });
+  const [tasks, setTasks, storageError] = useCreationDraft<AgnesVideoTask[]>('video-gallery', []);
+  const [trackingPaused, setTrackingPaused] = useState(false);
+  const trackingStarted = useRef(Date.now());
+  const pollingBusy = useRef(false);
 
   // Polling ref
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks.map((t) => (t.videoUrl?.startsWith('blob:') ? { ...t, videoUrl: undefined } : t))));
-    } catch {}
-  }, [tasks]);
-
   // Check active tasks
   useEffect(() => {
+    if (trackingPaused) return;
+    let alive = true;
     const processingTasks = tasks.filter((t) => t.status === 'processing');
     if (processingTasks.length === 0) {
       if (pollingRef.current) clearInterval(pollingRef.current);
@@ -161,13 +155,23 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     }
 
     pollingRef.current = setInterval(async () => {
+      if (!alive || pollingBusy.current) return;
+      if (Date.now() - trackingStarted.current > 15 * 60 * 1000) {
+        setTrackingPaused(true);
+        setErrorMsg('Suivi en pause après 15 min. Reprends le suivi du même job : aucune nouvelle génération ne sera lancée.');
+        return;
+      }
+      pollingBusy.current = true;
+      try {
       for (const task of processingTasks) {
         try {
           if (task.modelId?.startsWith('openrouter:')) {
             const orKey = keyOf('openrouter', apiKeys);
             const r = await fetch(`/api/media/openrouter-video/status?id=${encodeURIComponent(task.videoId)}`, {
+              signal: AbortSignal.timeout(20000),
               headers: orKey ? { Authorization: `Bearer ${orKey}` } : {},
             });
+            if (!r.ok && r.status >= 500) throw new Error(`HTTP ${r.status}`);
             const d = await r.json().catch(() => ({} as any));
             const patch = (p: Partial<AgnesVideoTask>) => {
               setTasks((prev) => prev.map((t) => (t.videoId === task.videoId ? { ...t, ...p } : t)));
@@ -179,9 +183,12 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
             continue;
           }
           const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}${task.modelId ? `&model=${encodeURIComponent(task.modelId.replace(/^agnes:/, ''))}` : ''}`, {
+            signal: AbortSignal.timeout(20000),
             headers: agnesApiKey ? { 'x-api-key': agnesApiKey } : {},
           });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
+          if (!data.ok) throw new Error(data.error || 'Suivi vidéo indisponible');
           if (data.ok) {
             if (data.status === 'completed' && data.videoUrl) {
               setTasks((prev) =>
@@ -214,14 +221,21 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               );
             }
           }
-        } catch {}
+        } catch {
+          if (alive) {
+            setTrackingPaused(true);
+            setErrorMsg('Suivi vidéo interrompu (réseau ou service). Reprends le même job depuis ce bouton, sans repayer une génération.');
+          }
+        }
       }
+      } finally { pollingBusy.current = false; }
     }, 3000);
 
     return () => {
+      alive = false;
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
-  }, [tasks, activeVideo, agnesApiKey]);
+  }, [tasks, activeVideo, agnesApiKey, trackingPaused]);
 
   // Vidéo servie par notre proxy (OpenRouter) : téléchargée avec la clé de l'utilisateur puis lue en local.
   useEffect(() => {
@@ -632,10 +646,11 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
               </div>
             </div>
 
-            {errorMsg && (
+            {trackingPaused && <button className="p-2 text-amber-300" onClick={() => { trackingStarted.current = Date.now(); setErrorMsg(null); setTrackingPaused(false); }}>Reprendre le suivi (sans nouvelle génération)</button>}
+          {(errorMsg || storageError) && (
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
+                <span>{errorMsg || storageError}</span>
               </div>
             )}
 
@@ -788,3 +803,5 @@ export const AgnesVideoStudioView: React.FC<AgnesVideoStudioViewProps> = ({
     </div>
   );
 };
+
+export const AgnesVideoStudioView = accountCreation(AgnesVideoStudioViewInner);
