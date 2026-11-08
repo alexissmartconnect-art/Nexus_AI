@@ -28,7 +28,22 @@ import {
 } from './client';
 import { assertHostResolvesPublic, type HostLookup } from '../security/ssrf';
 import { MCP_PRESETS, findPreset, isReadOnlyTool, type McpAuthKind } from './presets';
-import { buildAuthorizeUrl, discoverAuthServer, exchangeCode, pkcePair, putPending, refreshTokens, registerClient, takePending, type OAuthClientInfo } from './oauth';
+import { buildAuthorizeUrl, discoverAuthServer, exchangeCode, makeBrowserNonce, pkcePair, putPending, refreshTokens, registerClient, takePending, type OAuthClientInfo } from './oauth';
+import { isProductionMode } from '../runtime/mode';
+
+const MCP_OAUTH_COOKIE = 'mcp_oauth_nonce';
+
+function readCookieValue(req: Request, name: string): string | null {
+  const raw = req.headers?.cookie;
+  if (typeof raw !== 'string' || !raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return null;
+}
 
 export interface McpServerRecord {
   id: string;
@@ -295,7 +310,13 @@ export function registerMcpRoutes(app: Express): void {
         : {};
 
     // Résolution automatique de l'URL et du jeton depuis le coffre du compte.
-    const servers = readMcpServers(uid);
+    let servers: McpServerRecord[];
+    try {
+      servers = readMcpServers(uid);
+    } catch (err) {
+      sendVaultError(res, err);
+      return;
+    }
     const resolved =
       (serverId ? servers.find((s) => s.id === serverId) : undefined) ||
       (typeof body.url === 'string' && body.url.trim()
@@ -375,7 +396,14 @@ export function registerMcpRoutes(app: Express): void {
     return uid;
   };
   const findOwned = (uid: string, id: string, res: Response): McpServerRecord | null => {
-    const rec = readMcpServers(uid).find((s) => s.id === id);
+    let list: McpServerRecord[];
+    try {
+      list = readMcpServers(uid);
+    } catch (err) {
+      sendVaultError(res, err);
+      return null;
+    }
+    const rec = list.find((s) => s.id === id);
     if (!rec) res.status(404).json({ ok: false, error: 'Connecteur introuvable.' });
     return rec || null;
   };
@@ -400,7 +428,13 @@ export function registerMcpRoutes(app: Express): void {
       res.json({ ok: true, status: 'ok', detail, newTools: d.tools.filter((t) => !known.has(t.name)).map((t) => t.name), server: updated && toPublicRecord(updated) });
     } catch (err) {
       const st = describeMcpError(err);
-      const updated = markStatus(uid, rec.id, st);
+      let updated: McpServerRecord | null = null;
+      try {
+        updated = markStatus(uid, rec.id, st);
+      } catch (vaultErr) {
+        sendVaultError(res, vaultErr);
+        return;
+      }
       res.json({ ok: false, ...st, server: updated && toPublicRecord(updated) });
     }
   });
@@ -419,8 +453,12 @@ export function registerMcpRoutes(app: Express): void {
       const names = new Set((rec.tools || []).map((t) => t.name));
       patch.allowedTools = (b.allowedTools as unknown[]).filter((x): x is string => typeof x === 'string' && names.has(x));
     }
-    const updated = updateRecord(uid, rec.id, { ...patch, updatedAt: Date.now() });
-    res.json({ ok: true, server: updated && toPublicRecord(updated) });
+    try {
+      const updated = updateRecord(uid, rec.id, { ...patch, updatedAt: Date.now() });
+      res.json({ ok: true, server: updated && toPublicRecord(updated) });
+    } catch (err) {
+      sendVaultError(res, err);
+    }
   });
 
   // ---- Déconnecter (supprime aussi les jetons du coffre) ----
@@ -429,8 +467,12 @@ export function registerMcpRoutes(app: Express): void {
     if (!uid) return;
     const rec = findOwned(uid, String(req.params.id), res);
     if (!rec) return;
-    writeMcpServers(uid, readMcpServers(uid).filter((s) => s.id !== rec.id));
-    res.json({ ok: true });
+    try {
+      writeMcpServers(uid, readMcpServers(uid).filter((s) => s.id !== rec.id));
+      res.json({ ok: true });
+    } catch (err) {
+      sendVaultError(res, err);
+    }
   });
 
   // ---- Connexion par compte (OAuth) ----
@@ -439,7 +481,15 @@ export function registerMcpRoutes(app: Express): void {
     if (!uid) return;
     const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const preset = findPreset(b.presetId);
-    const existing = typeof b.serverId === 'string' ? readMcpServers(uid).find((s) => s.id === b.serverId) : undefined;
+    let existing: McpServerRecord | undefined;
+    if (typeof b.serverId === 'string') {
+      try {
+        existing = readMcpServers(uid).find((s) => s.id === b.serverId);
+      } catch (err) {
+        sendVaultError(res, err);
+        return;
+      }
+    }
     let url: string;
     try {
       url = validateMcpServerUrl(String(preset?.url || existing?.url || b.url || ''));
@@ -449,7 +499,12 @@ export function registerMcpRoutes(app: Express): void {
       const redirectUri = callbackUrl(req);
       const reg = existing?.oauthClient && existing.url === url ? existing.oauthClient : { ...(await registerClient(meta, redirectUri, deps)), tokenEndpoint: meta.token_endpoint, resource };
       const { verifier, challenge } = pkcePair();
-      const state = putPending({ uid, verifier, redirectUri, client: reg, url, name: preset?.name || existing?.name || new URL(url).hostname, presetId: preset?.id || existing?.presetId, serverId: existing?.id, createdAt: Date.now() });
+      const browserNonce = makeBrowserNonce();
+      const state = putPending({ uid, verifier, redirectUri, client: reg, url, name: preset?.name || existing?.name || new URL(url).hostname, presetId: preset?.id || existing?.presetId, serverId: existing?.id, browserNonce, createdAt: Date.now() });
+      res.setHeader(
+        'Set-Cookie',
+        `${MCP_OAUTH_COOKIE}=${encodeURIComponent(browserNonce)}; Path=/api/mcp/oauth/callback; Max-Age=600; HttpOnly; SameSite=Lax${isProductionMode() ? '; Secure' : ''}`
+      );
       res.json({ ok: true, authorizeUrl: buildAuthorizeUrl(meta, { clientId: reg.clientId, redirectUri, state, challenge, resource, scopes }) });
     } catch (err) {
       sendMcpError(res, err);
@@ -457,9 +512,22 @@ export function registerMcpRoutes(app: Express): void {
   });
 
   app.get('/api/mcp/oauth/callback', async (req: Request, res: Response) => {
+    res.setHeader(
+      'Set-Cookie',
+      `${MCP_OAUTH_COOKIE}=; Path=/api/mcp/oauth/callback; Max-Age=0; HttpOnly; SameSite=Lax${isProductionMode() ? '; Secure' : ''}`
+    );
     const back = (ok: boolean, msg: string) => res.redirect(302, `/?tab=connecteurs&mcp_oauth=${ok ? 'ok' : 'error'}&mcp_msg=${encodeURIComponent(msg.slice(0, 200))}`);
     const p = takePending(String(req.query.state || ''));
     if (!p) return void back(false, 'Lien de connexion expiré. Recommencez depuis la page Connecteurs.');
+    const cookieNonce = readCookieValue(req, MCP_OAUTH_COOKIE);
+    if (p.browserNonce) {
+      if (cookieNonce && cookieNonce !== p.browserNonce) {
+        return void back(false, 'Session navigateur différente (protection CSRF). Recommencez depuis la page Connecteurs.');
+      }
+      if (!cookieNonce && isProductionMode()) {
+        return void back(false, 'Cookie de vérification absent (protection CSRF). Recommencez depuis la page Connecteurs.');
+      }
+    }
     // Le navigateur qui revient doit être celui du compte qui a lancé la connexion.
     const sessionUid = await resolveAuthenticatedUid(req).catch(() => null);
     if (sessionUid && sessionUid !== p.uid) return void back(false, 'Compte différent : reconnectez-vous puis recommencez.');

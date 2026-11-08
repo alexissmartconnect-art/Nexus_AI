@@ -171,15 +171,21 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
               signal: AbortSignal.timeout(20000),
               headers: orKey ? { Authorization: `Bearer ${orKey}` } : {},
             });
-            if (!r.ok && r.status >= 500) throw new Error(`HTTP ${r.status}`);
             const d = await r.json().catch(() => ({} as any));
             const patch = (p: Partial<AgnesVideoTask>) => {
               setTasks((prev) => prev.map((t) => (t.videoId === task.videoId ? { ...t, ...p } : t)));
               setActiveVideo((prev) => (prev && prev.videoId === task.videoId ? { ...prev, ...p } : prev));
             };
-            if (d.status === 'done') patch({ status: 'completed', proxyPath: d.videoUrl, progress: 100, ...(d.cost?.text ? { costText: d.cost.text } : {}) });
-            else if (d.status === 'failed' || (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 429)) patch({ status: 'failed', error: d.error || 'Génération échouée. Le coût réservé est une estimation : vérifiez votre compte OpenRouter.' });
-            else patch({ progress: typeof d.progress === 'number' ? d.progress : undefined, phase: d.status === 'processing' ? 'processing' : 'queued' });
+            if (d.status === 'done') {
+              patch({ status: 'completed', proxyPath: d.videoUrl, progress: 100, ...(d.cost?.text ? { costText: d.cost.text } : {}) });
+              continue;
+            }
+            if (d.status === 'failed' || (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 429)) {
+              patch({ status: 'failed', error: d.error || 'Génération échouée. Le coût réservé est une estimation : vérifiez votre compte OpenRouter.' });
+              continue;
+            }
+            if (!r.ok && r.status >= 500) throw new Error(`HTTP ${r.status}`);
+            patch({ progress: typeof d.progress === 'number' ? d.progress : undefined, phase: d.status === 'processing' ? 'processing' : 'queued' });
             continue;
           }
           const res = await fetch(`/api/media/agnes-video/status?video_id=${encodeURIComponent(task.videoId)}${task.modelId ? `&model=${encodeURIComponent(task.modelId.replace(/^agnes:/, ''))}` : ''}`, {
@@ -721,6 +727,17 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
                     <p className="text-xs text-zinc-400 mt-1">ID Tâche : {activeVideo.videoId}</p>
                     <p className="text-[11px] text-cyan-300 mt-2">Interrogation automatique toutes les 3s</p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const vid = activeVideo.videoId;
+                      setTasks((prev) => prev.map((t) => (t.videoId === vid ? { ...t, status: 'failed', error: 'Suivi arrêté par l’utilisateur.' } : t)));
+                      setActiveVideo((prev) => (prev && prev.videoId === vid ? { ...prev, status: 'failed', error: 'Suivi arrêté par l’utilisateur.' } : prev));
+                    }}
+                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    Arrêter le suivi
+                  </button>
                 </div>
               ) : (
                 <div className="text-center p-6 text-zinc-500 space-y-2">

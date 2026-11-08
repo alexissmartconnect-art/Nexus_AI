@@ -126,10 +126,12 @@ export function modelBadge(provider?: string, model?: string): ModelBadge {
 
 export class WebStudioAiError extends Error {
   readonly causeMessages: string[];
-  constructor(message: string, causeMessages: string[] = []) {
+  readonly candidateFiles?: unknown[];
+  constructor(message: string, causeMessages: string[] = [], candidateFiles?: unknown[]) {
     super(message);
     this.name = 'WebStudioAiError';
     this.causeMessages = causeMessages;
+    this.candidateFiles = candidateFiles;
   }
 }
 
@@ -178,18 +180,23 @@ export async function runWithModelChain<T>(
   signal?: AbortSignal,
 ): Promise<ChainRunOutcome<T>> {
   const failures: string[] = [];
+  let lastCandidateFiles: unknown[] | undefined;
   for (const model of chain) {
     if (signal?.aborted) throw new WebStudioAiError('Génération annulée.');
     try {
       const result = await run(model);
       return { result, modelTried: model, failures };
     } catch (err) {
-      if (isAbortError(err) || signal?.aborted) throw new WebStudioAiError('Génération annulée.', failures);
+      if (isAbortError(err) || signal?.aborted) throw new WebStudioAiError('Génération annulée.', failures, lastCandidateFiles);
+      const maybeCandidate = (err as { candidateFiles?: unknown[] } | null)?.candidateFiles;
+      if (Array.isArray(maybeCandidate) && maybeCandidate.length > 0) {
+        lastCandidateFiles = maybeCandidate;
+      }
       failures.push(String((err as { message?: string } | null)?.message ?? err));
     }
   }
   const last = failures[failures.length - 1] ?? 'erreur inconnue';
-  throw new WebStudioAiError(friendlyAiError(new Error(last)), failures);
+  throw new WebStudioAiError(friendlyAiError(new Error(last)), failures, lastCandidateFiles);
 }
 
 // ---------------------------------------------------------------------------

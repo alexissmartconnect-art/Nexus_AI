@@ -207,8 +207,8 @@ export function rewriteHtmlForVfs(
   return out;
 }
 
-/** Noms de fichiers médias cités dans un texte (HTML/CSS/JS) : sert à ne charger que les gros médias utiles. */
-const MEDIA_REF_RE = /[A-Za-z0-9_@%.\-/]+\.(?:mp4|webm|mov|ogv|mp3|wav|ogg|m4a|aac|flac|jpe?g|png|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|pdf|wasm|glb|gltf|json|bin)\b/gi;
+/** Noms de fichiers médias cités dans un texte (HTML/CSS/JS) : sert à ne charger que les gros médias utiles (accents, espaces et parenthèses inclus). */
+const MEDIA_REF_RE = /[\p{L}\p{N}_@%.\-()+/ ]+\.(?:mp4|webm|mov|ogv|mp3|wav|ogg|m4a|aac|flac|jpe?g|png|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|pdf|wasm|glb|gltf|json|bin)\b/giu;
 
 export function collectReferencedFileNames(text: string, into: Set<string>): void {
   const matches = text.match(MEDIA_REF_RE);

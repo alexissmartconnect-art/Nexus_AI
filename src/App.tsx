@@ -119,6 +119,7 @@ import {
 } from './lib/userStorageKeys';
 import {
   applyAccountSettingsToRuntime,
+  clearRuntimeAccountMirror,
   collectRuntimeAccountSettings,
   isPlaceholderSecret,
   loadAccountStateFromServer,
@@ -128,6 +129,7 @@ import {
   syncAccountStateToServer,
   upsertApiKeyRecord,
 } from './lib/accountState';
+import { clearCache } from './lib/semanticCache';
 
 /* ------------------------------------------------------------------
  * VUES D'ONGLET CHARGÉES À LA DEMANDE
@@ -713,6 +715,14 @@ export default function App() {
         if (localConvsAtLogin.length > 0) {
           setConversations(localConvsAtLogin);
           setActiveConvId(localConvsAtLogin[0].id);
+        } else {
+          setConversations([]);
+          setActiveConvId('');
+        }
+        setExpenses([]);
+        if (previousActiveUid && previousActiveUid !== user.uid) {
+          clearRuntimeAccountMirror();
+          clearCache();
         }
         let localWorkspace = readLocalWorkspace(localStorage, user.uid, profileIdAtLogin);
         try {
@@ -737,16 +747,23 @@ export default function App() {
         } catch {}
 
         let unauthLocalKeys: ApiKeyRecord[] = [];
-        try {
-          const savedUnauth = localStorage.getItem('cockpit_api_keys_unauth');
-          if (savedUnauth) unauthLocalKeys = JSON.parse(savedUnauth);
-        } catch {}
+        // Reprise unique des éventuelles clés saisies en mode invité avant la toute première connexion uniquement.
+        // Jamais de reprise si un autre compte était connecté auparavant.
+        if (!previousActiveUid || previousActiveUid === user.uid) {
+          try {
+            const savedUnauth = localStorage.getItem('cockpit_api_keys_unauth');
+            if (savedUnauth) unauthLocalKeys = JSON.parse(savedUnauth);
+          } catch {}
+        }
 
         const initialUserKeys = normalizeAndMergeApiKeys(
           INITIAL_API_KEYS,
           unauthLocalKeys,
           localUserKeys
         );
+        try {
+          localStorage.removeItem('cockpit_api_keys_unauth');
+        } catch {}
 
         // Anciennes méthodes IA (stockage global) : reprises par le PREMIER compte connecté uniquement, jamais écrasées.
         migrateLegacySkillsStorage(user.uid);
@@ -884,7 +901,7 @@ export default function App() {
 
           setApiKeys(finalKeys);
           localStorage.setItem(userStorageKey, JSON.stringify(finalKeys));
-          localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(finalKeys));
+          localStorage.removeItem('cockpit_api_keys_unauth');
 
           const hasAnyValid = finalKeys.some((k) => !isPlaceholderSecret(k.key));
           if (hasAnyValid && cloudOk) {
@@ -927,10 +944,13 @@ export default function App() {
         setCurrentUser(null);
         setUserSubscription(null);
         try {
-          const storedLocalKeys = getStoredApiKeysFromStorage();
-          const restored = normalizeAndMergeApiKeys(INITIAL_API_KEYS, storedLocalKeys);
+          localStorage.removeItem(ACTIVE_USER_UID_STORAGE_KEY);
+          localStorage.removeItem('cockpit_last_active_uid');
+          localStorage.removeItem('cockpit_api_keys_unauth');
+          clearRuntimeAccountMirror();
+          clearCache();
+          const restored = normalizeAndMergeApiKeys(INITIAL_API_KEYS);
           setApiKeys(restored);
-          localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(restored));
           conversationsHydratedKeyRef.current = conversationsScope(null);
           setConversations([]);
           setActiveConvId('');
@@ -1033,13 +1053,38 @@ export default function App() {
     if (hydratedAccountKeyRef.current && hydratedAccountKeyRef.current !== activeKey) return;
     const storageKey = getUserApiKeyStorageKey(currentUser?.uid);
     localStorage.setItem(storageKey, JSON.stringify(apiKeys));
-    localStorage.setItem('cockpit_api_keys_unauth', JSON.stringify(apiKeys));
     if (currentUser?.uid) {
+      localStorage.removeItem('cockpit_api_keys_unauth');
       localStorage.setItem(ACTIVE_USER_UID_STORAGE_KEY, currentUser.uid);
       localStorage.setItem('cockpit_last_active_uid', currentUser.uid);
     }
     window.dispatchEvent(new CustomEvent('cockpit-apikeys-updated', { detail: apiKeys }));
   }, [apiKeys, currentUser]);
+
+  // Synchronisation multi-onglets en temps réel (conversations, notes, clés du MÊME compte)
+  useEffect(() => {
+    const uid = currentUser?.uid || null;
+    const convKey = getStorageKey('conversations');
+    const notesKey = uid ? getStorageKey('notes') : null;
+    const apiStorageKey = getUserApiKeyStorageKey(uid);
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || !ev.newValue) return;
+      try {
+        if (ev.key === convKey) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setConversations(parsed);
+        } else if (notesKey && ev.key === notesKey) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setNotes(parsed);
+        } else if (ev.key === apiStorageKey) {
+          const parsed = JSON.parse(ev.newValue);
+          if (Array.isArray(parsed)) setApiKeys(normalizeAndMergeApiKeys(INITIAL_API_KEYS, parsed));
+        }
+      } catch {}
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [currentUser, getStorageKey]);
 
   useEffect(() => {
     const activeKey = currentUser?.uid || 'unauth';
@@ -1129,12 +1174,18 @@ export default function App() {
     }
   };
 
+  const liveUserUidRef = useRef<string | null>(currentUser?.uid ?? null);
+  liveUserUidRef.current = currentUser?.uid ?? null;
+  const renderAccountUid = currentUser?.uid ?? null;
+
   const handleUpdateConversation = (updated: Conversation) => {
+    // Garde-fou anti-réponse tardive : ignore toute écriture si le compte a changé pendant une requête asynchrone.
+    if (liveUserUidRef.current !== renderAccountUid) return;
     // Upsert : une conversation absente de la liste (session de secours) est ajoutée au lieu d'être perdue.
     setConversations((prev) => upsertConversation(prev, updated));
     setActiveConvId((id) => (id && id !== '' ? id : updated.id));
-    if (currentUser) {
-      saveConversationToCloud(currentUser.uid, updated).catch(console.warn);
+    if (renderAccountUid) {
+      saveConversationToCloud(renderAccountUid, updated).catch(console.warn);
     }
   };
 
@@ -1592,7 +1643,7 @@ export default function App() {
         <AiAtlasView visible={activeTab === 'ai_atlas'} onOpenChat={() => handleInjectToOrchestrator('/atlas aide')} />
         <AnimatePresence initial={false} mode="wait">
           <motion.div
-            key={activeTab}
+            key={`${currentUser?.uid || 'guest'}:${activeTab}`}
             initial={{ opacity: 0.96 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.12 }}
@@ -2070,6 +2121,7 @@ export default function App() {
 
       {/* NEXUS AI 3D Holographic Fullscreen Immersive Voice Orb (Mobile-First) */}
       <NexusVoiceOrbScreen
+        key={currentUser?.uid || 'guest'}
         isOpen={isJarvisVoiceOpen}
         onClose={() => setIsJarvisVoiceOpen(false)}
         conversation={conversations.find((c) => c.id === activeConvId) || conversations[0]}

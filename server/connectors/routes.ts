@@ -9,7 +9,7 @@
  * Hermétique : tout est résolu depuis le coffre du compte authentifié, jamais depuis le corps de requête.
  */
 import type { Express, Request, Response } from 'express';
-import { getAccountState, resolveAuthenticatedUid, saveAccountState, secretHint } from '../account/store';
+import { getAccountState, resolveAuthenticatedUid, saveAccountState, secretHint, sendVaultError, VaultSecretMissingError, VaultUnreadableError } from '../account/store';
 import { GITHUB_TOOLS, GITHUB_TOOL_MAP, GithubError, describeGithubWrite, runGithubTool, validateGithubArgs, verifyGithubToken } from './github';
 
 function fetchOf(req: Request): typeof fetch {
@@ -23,6 +23,10 @@ export function readGithubToken(uid: string): string {
 }
 
 function sendErr(res: Response, err: unknown): void {
+  if (err instanceof VaultSecretMissingError || err instanceof VaultUnreadableError) {
+    sendVaultError(res, err);
+    return;
+  }
   if (err instanceof GithubError) {
     res.status(err.status).json({ ok: false, code: err.code, error: err.message });
     return;
@@ -40,24 +44,28 @@ export function registerConnectorRoutes(app: Express): void {
   app.get('/api/connectors', async (req, res) => {
     const uid = await auth(req, res);
     if (!uid) return;
-    const s = getAccountState(uid).settings || {};
-    const token = readGithubToken(uid);
-    const mcp = Array.isArray(s.mcpServers) ? (s.mcpServers as any[]) : [];
-    res.json({
-      ok: true,
-      github: {
-        connected: !!token,
-        hint: token ? secretHint(token) : '',
-        login: typeof s.githubLogin === 'string' ? s.githubLogin : '',
-        tools: GITHUB_TOOLS.map((t) => ({ name: t.name, description: t.description, write: t.write })),
-      },
-      mcpServers: mcp.map((m) => ({
-        id: m?.id, name: m?.name, url: m?.url, enabled: m?.enabled !== false,
-        hasAuthToken: !!(m?.authToken && String(m.authToken).trim()),
-        tools: Array.isArray(m?.tools) ? m.tools.map((t: any) => t?.name).filter(Boolean) : [],
-        allowedTools: Array.isArray(m?.allowedTools) ? m.allowedTools : undefined,
-      })),
-    });
+    try {
+      const s = getAccountState(uid).settings || {};
+      const token = readGithubToken(uid);
+      const mcp = Array.isArray(s.mcpServers) ? (s.mcpServers as any[]) : [];
+      res.json({
+        ok: true,
+        github: {
+          connected: !!token,
+          hint: token ? secretHint(token) : '',
+          login: typeof s.githubLogin === 'string' ? s.githubLogin : '',
+          tools: GITHUB_TOOLS.map((t) => ({ name: t.name, description: t.description, write: t.write })),
+        },
+        mcpServers: mcp.map((m) => ({
+          id: m?.id, name: m?.name, url: m?.url, enabled: m?.enabled !== false,
+          hasAuthToken: !!(m?.authToken && String(m.authToken).trim()),
+          tools: Array.isArray(m?.tools) ? m.tools.map((t: any) => t?.name).filter(Boolean) : [],
+          allowedTools: Array.isArray(m?.allowedTools) ? m.allowedTools : undefined,
+        })),
+      });
+    } catch (err) {
+      sendErr(res, err);
+    }
   });
 
   app.post('/api/connectors/github', async (req, res) => {
@@ -80,8 +88,12 @@ export function registerConnectorRoutes(app: Express): void {
   app.delete('/api/connectors/github', async (req, res) => {
     const uid = await auth(req, res);
     if (!uid) return;
-    saveAccountState(uid, { settings: { githubLogin: '' }, clearSecretSettings: ['githubToken'] });
-    res.json({ ok: true, connected: false });
+    try {
+      saveAccountState(uid, { settings: { githubLogin: '' }, clearSecretSettings: ['githubToken'] });
+      res.json({ ok: true, connected: false });
+    } catch (err) {
+      sendErr(res, err);
+    }
   });
 
   app.post('/api/connectors/github/call', async (req, res) => {

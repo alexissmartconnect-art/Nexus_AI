@@ -166,11 +166,13 @@ export function buildSystemPrompt(registry: ToolRegistry, enabled: readonly stri
   ].join('\n');
 }
 
-const CLAIM_RE = /(?:a|ont|ai|avons|est|sont)\s+(?:bien\s+)?(?:été\s+)?(?:créé|créée|créés|créées|généré|générée|générés|générées|enregistré|enregistrée|ajouté|ajoutée|sauvegardé|sauvegardée)|(?:créé|créée|généré|générée|enregistré|enregistrée)\s+avec\s+succès|voici\s+(?:l['’]|la\s|le\s|les\s|votre\s|ton\s|ta\s)|(?:note|image|présentation|illustration|visuel)\s+(?:est\s+)?(?:bien\s+)?(?:générée|créée|enregistrée|ajoutée|prête)/i;
+const CLAIM_RE = /(?:a|ont|ai|avons|est|sont)\s+(?:bien\s+)?(?:été\s+)?(?:créé|créée|créés|créées|généré|générée|générés|générées|enregistré|enregistrée|ajouté|ajoutée|sauvegardé|sauvegardée|poussé|poussée|ouvert|ouverte)|(?:créé|créée|généré|générée|enregistré|enregistrée|poussé|poussée|ouvert|ouverte)\s+avec\s+succès|voici\s+(?:l['’]|la\s|le\s|les\s|votre\s|ton\s|ta\s)|(?:note|image|présentation|illustration|visuel|issue\s+github|ticket\s+github|commit)\s+(?:est\s+)?(?:bien\s+)?(?:générée|créée|enregistrée|ajoutée|prête|ouverte|poussé)/i;
 const CLAIM_TOOLS: Array<{ noun: RegExp; tool: string; label: string }> = [
   { noun: /\bnotes?\b/i, tool: 'create_note', label: 'une note' },
   { noun: /présentation|diaporama|slides?\b/i, tool: 'create_presentation', label: 'une présentation' },
   { noun: /\bimages?\b|illustration|visuel/i, tool: 'generate_image', label: 'une image' },
+  { noun: /\bissues?\b|\btickets?\s+github\b/i, tool: 'github_create_issue', label: 'une issue GitHub' },
+  { noun: /\bcommits?\b|fichier\s+poussé|enregistré\s+sur\s+github/i, tool: 'github_commit_file', label: 'un commit GitHub' },
 ];
 
 /** Détecte une « réussite » annoncée dans la réponse finale alors que l'outil correspondant n'a pas réussi : garde-fou contre les affirmations inventées. */

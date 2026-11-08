@@ -35,8 +35,14 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'gemini':
       // Le palier gratuit Gemini couvre flash / flash-lite ; les modèles « pro » sont payants.
       return /pro/.test(m) ? 'paid' : 'free';
+    case 'mistral': {
+      const bare = m.replace(/^mistral\//, '');
+      if (/^(mistral-large|mistral-medium|pixtral-large|magistral-medium)/i.test(bare)) {
+        return 'paid';
+      }
+      return 'free';
+    }
     case 'groq':
-    case 'mistral':
     case 'cloudflare':
     case 'pollinations':
       return 'free';

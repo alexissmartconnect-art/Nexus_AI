@@ -11,6 +11,11 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bxai-[A-Za-z0-9]{20,}/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\bAQ\.[A-Za-z0-9_-]{20,}/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bhf_[A-Za-z0-9]{20,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{16,}/g,
+  /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT / Firebase ID token
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
 ];
@@ -98,6 +103,14 @@ export function installLogRedaction(target: Pick<Console, 'log' | 'info' | 'warn
               a.message = redactSecrets(a.message);
               if (a.stack) a.stack = redactSecrets(a.stack);
             } catch { /* propriété non modifiable */ }
+            return a;
+          }
+          if (a && typeof a === 'object') {
+            try {
+              return redactDeep(a);
+            } catch {
+              return a;
+            }
           }
           return a;
         }),

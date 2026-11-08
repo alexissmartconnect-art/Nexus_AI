@@ -220,6 +220,13 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const animFrameIdRef = useRef<number | null>(null);
   const orbStateRef = useRef<NexusOrbState>(orbState);
   orbStateRef.current = orbState;
+  const continuousModeRef = useRef<boolean>(continuousMode);
+  continuousModeRef.current = continuousMode;
+  const conversationRef = useRef(conversation);
+  conversationRef.current = conversation;
+  const onUpdateConversationRef = useRef(onUpdateConversation);
+  onUpdateConversationRef.current = onUpdateConversation;
+  const liveSpecificErrorRef = useRef<string | null>(null);
   const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
 
   // ---- Mode Agent vocal : STT → exécution de l'agent → voix (progression, résultat, oui/non) ----
@@ -372,9 +379,10 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           // If continuous conversation is on and modal is still open, automatically re-listen after a polite breath pause
           // Mode Agent : pas de ré-écoute pendant que l'agent travaille, sauf pour une question oui/non.
           const agentBusy = agentActiveRef.current && agentRunningRef.current && !agentAwaitingRef.current;
-          if ((continuousMode || (agentActiveRef.current && agentAwaitingRef.current)) && isOpenRef.current && !agentBusy) {
+          if ((continuousModeRef.current || (agentActiveRef.current && agentAwaitingRef.current)) && isOpenRef.current && !agentBusy) {
             relistenTimeoutRef.current = setTimeout(() => {
               relistenTimeoutRef.current = null;
+              if (!continuousModeRef.current && !(agentActiveRef.current && agentAwaitingRef.current)) return;
               if (orbStateRef.current === 'idle' && isOpenRef.current) {
                 handleStartListening();
               }
@@ -832,40 +840,61 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       {
         onStateChange: (state) => {
           setLiveClientState(state);
-          if (state === 'listening') {
+          if (state === 'connecting') {
+            liveSpecificErrorRef.current = null;
+          } else if (state === 'listening') {
+            liveSpecificErrorRef.current = null;
             dispatchOrbAction({ type: 'START_LISTENING' });
           } else if (state === 'speaking') {
+            // Respect VALID_ORB_TRANSITIONS: listening/idle/ambient must pass through 'processing' before 'speaking'
+            const cur = orbStateRef.current;
+            if (cur === 'ambient') {
+              dispatchOrbAction({ type: 'SET_IDLE' });
+              dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
+            } else if (cur === 'listening' || cur === 'idle') {
+              dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
+            }
             dispatchOrbAction({ type: 'START_SPEAKING' });
           } else if (state === 'interrupted') {
             dispatchOrbAction({ type: 'START_LISTENING' });
           } else if (state === 'ready') {
+            liveSpecificErrorRef.current = null;
             dispatchOrbAction({ type: 'START_LISTENING' });
           } else if (state === 'disconnected') {
-            dispatchOrbAction({ type: 'SET_IDLE' });
+            if (!liveSpecificErrorRef.current) {
+              dispatchOrbAction({ type: 'SET_IDLE' });
+            }
             setAudioLevel(0);
           } else if (state === 'error') {
-            dispatchOrbAction({
-              type: 'FAIL',
-              errorMessage: 'Erreur session Live API (gemini-3.8-live)',
-              errorHint: 'Vérifiez la connexion réseau et votre clé API Gemini.',
-            });
+            setAudioLevel(0);
+            if (!liveSpecificErrorRef.current) {
+              dispatchOrbAction({
+                type: 'FAIL',
+                errorMessage: 'Erreur session Live API (gemini-3.8-live)',
+                errorHint: 'Vérifiez la connexion réseau et votre clé API Gemini.',
+              });
+            }
           }
         },
         onUserTranscript: (text) => {
           setLiveTranscript(text);
+          const currentConv = conversationRef.current;
           const userMsg: Message = {
             id: `msg_${Date.now()}_live_user`,
             role: 'user',
             content: text,
             time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
           };
-          onUpdateConversation({
-            ...conversation,
-            messages: [...(conversation.messages || []), userMsg],
-          });
+          const nextConv: Conversation = {
+            ...currentConv,
+            messages: [...(currentConv.messages || []), userMsg],
+          };
+          conversationRef.current = nextConv;
+          onUpdateConversationRef.current(nextConv);
         },
         onModelTranscript: (text) => {
           setLastAiResponseExcerpt(text);
+          const currentConv = conversationRef.current;
           const aiMsg: Message = {
             id: `msg_${Date.now()}_live_ai`,
             role: 'assistant',
@@ -874,10 +903,12 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
             provider: 'gemini',
             time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
           };
-          onUpdateConversation({
-            ...conversation,
-            messages: [...(conversation.messages || []), aiMsg],
-          });
+          const nextConv: Conversation = {
+            ...currentConv,
+            messages: [...(currentConv.messages || []), aiMsg],
+          };
+          conversationRef.current = nextConv;
+          onUpdateConversationRef.current(nextConv);
         },
         onAudioLevel: (userLvl, modelLvl) => {
           const activeLevel = Math.max(userLvl, modelLvl);
@@ -885,6 +916,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           diagnosticsMonitorRef.current?.updateSignalMetrics(activeLevel);
         },
         onError: (err) => {
+          liveSpecificErrorRef.current = err;
           dispatchOrbAction({
             type: 'FAIL',
             errorMessage: 'Erreur Live API (gemini-3.8-live)',

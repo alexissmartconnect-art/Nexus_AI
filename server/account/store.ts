@@ -584,8 +584,12 @@ export async function resolveRequestAccountContext(req: Request): Promise<{
     const state = getAccountState(uid);
     return { uid, apiKeys: getAccountApiKeysMap(uid), settings: state.settings || {} };
   } catch (err) {
-    if (err instanceof VaultSecretMissingError || err instanceof VaultUnreadableError) {
+    if (err instanceof VaultSecretMissingError) {
       return { uid, apiKeys: {}, settings: {} };
+    }
+    if (err instanceof VaultUnreadableError) {
+      // Échec fermé côté confidentialité : un coffre illisible ne doit jamais désactiver la rétention zéro.
+      return { uid, apiKeys: {}, settings: { zeroRetentionEnabled: true } };
     }
     throw err;
   }

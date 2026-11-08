@@ -488,18 +488,59 @@ export async function analyzeAndExtractZip(
     }
 
     details.push(`Framework : React / Node.js (${extractedFiles.filter((f) => f.path.endsWith('.tsx') || f.path.endsWith('.jsx')).length} composants JSX/TSX).`);
+    if (assetEntries.size > 0) {
+      details.push(`${assetEntries.size} fichier(s) binaire(s) conservé(s) pour l'aperçu (${(assetBytes / 1048576).toFixed(1)} Mo : images, polices, vidéos…).`);
+    }
     details.push(`Prêt pour édition de code, scripts de build et export vers Hostinger VPS / Docker / Vercel.`);
-    reproductionNotes = `L'arborescence Node.js a été scannée. Un conteneur de prévisualisation avec moteur Tailwind CSS a été initialisé pour tester l'interface en direct.`;
+    reproductionNotes = `L'arborescence Node.js a été scannée. Les composants sources et les ressources binaires d'origine sont conservés pour l'aperçu en direct.`;
 
-    const { indexHtml, styleCss, scriptJs } = buildNodeJsSandboxPreview(extractedFiles, projectName);
-    if (!extractedFiles.some((f) => f.path === 'index.html')) {
-      extractedFiles.unshift({ path: 'index.html', content: indexHtml });
-    }
-    if (!extractedFiles.some((f) => f.path === 'style.css')) {
-      extractedFiles.push({ path: 'style.css', content: styleCss });
-    }
-    if (!extractedFiles.some((f) => f.path === 'script.js')) {
-      extractedFiles.push({ path: 'script.js', content: scriptJs });
+    const hasJsxModules = extractedFiles.some((f) => /\.(tsx|jsx)$/i.test(f.path));
+    const reactEntryFile = extractedFiles.find((f) =>
+      /^(src\/)?(main|index)\.(tsx|jsx|ts|js)$/i.test(f.path) || /^(src\/)?App\.(tsx|jsx)$/i.test(f.path)
+    );
+    const existingIndex = extractedFiles.find((f) => /(^|\/)index\.html?$/i.test(f.path));
+
+    if (existingIndex && existingIndex.content.includes('window.__PREVIEW_B64') && reactEntryFile) {
+      // Ré-import d'une archive exportée par le Studio : restaurer un index.html source propre pointant sur le vrai module React
+      existingIndex.content = `<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${projectName}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/${reactEntryFile.path}"></script>
+  </body>
+</html>`;
+    } else if (!existingIndex) {
+      if (hasJsxModules && reactEntryFile) {
+        extractedFiles.unshift({
+          path: 'index.html',
+          content: `<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${projectName}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/${reactEntryFile.path}"></script>
+  </body>
+</html>`,
+        });
+      } else {
+        const { indexHtml, styleCss, scriptJs } = buildNodeJsSandboxPreview(extractedFiles, projectName);
+        extractedFiles.unshift({ path: 'index.html', content: indexHtml });
+        if (!extractedFiles.some((f) => f.path === 'style.css')) {
+          extractedFiles.push({ path: 'style.css', content: styleCss });
+        }
+        if (!extractedFiles.some((f) => f.path === 'script.js')) {
+          extractedFiles.push({ path: 'script.js', content: scriptJs });
+        }
+      }
     }
   }
   // 3. Static / Hostinger / cPanel
@@ -557,9 +598,10 @@ export async function analyzeAndExtractZip(
 
   const isStaticSite = projectType === 'static_website';
   const finalEntry = isStaticSite ? entryDetection : detectEntry(extractedFiles.map((f) => f.path));
-  const assetStore: SiteAssetState | null = isStaticSite
-    ? { entries: assetEntries, entryPath: finalEntry.entryPath, webRoot: finalEntry.webRoot, totalBytes: assetBytes }
-    : null;
+  const assetStore: SiteAssetState | null =
+    isStaticSite || assetEntries.size > 0
+      ? { entries: assetEntries, entryPath: finalEntry.entryPath, webRoot: finalEntry.webRoot, totalBytes: assetBytes }
+      : null;
   const textFileCount = extractedFiles.length;
   const summary = `Archive "${originalFilename}" analysée avec succès : ${textFileCount} fichiers de code${
     isStaticSite && assetEntries.size > 0 ? ` et ${assetEntries.size} ressources (images, polices, médias)` : ''

@@ -46,6 +46,10 @@ export function isFreeReliableModel(provider: string, model: string): boolean {
     // facturation rapide) : exclues de l'automatique, Flash/Lite uniquement.
     return !/(^|[-/])pro([-/:]|$)/i.test(m) && !m.includes('pro-preview');
   }
+  if (p === 'mistral') {
+    const bare = m.replace(/^mistral\//, '');
+    return !/^(mistral-large|mistral-medium|pixtral-large|magistral-medium)/i.test(bare);
+  }
   return (FREE_RELIABLE_PROVIDERS as readonly string[]).includes(p);
 }
 

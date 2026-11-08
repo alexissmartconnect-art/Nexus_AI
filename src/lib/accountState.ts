@@ -13,7 +13,48 @@ import {
   writeSkillsInChat,
   writeSkillsSilently,
 } from './skillsStorage';
-import { getMcpServersStorageKey, getUserApiKeyStorageKey, getUserStorageKey } from './userStorageKeys';
+import {
+  ACTIVE_USER_UID_STORAGE_KEY,
+  getMcpServersStorageKey,
+  getUserApiKeyStorageKey,
+  getUserStorageKey,
+} from './userStorageKeys';
+
+export const RUNTIME_SETTINGS_OWNER_KEY = 'cockpit_runtime_settings_owner_uid';
+
+const GLOBAL_RUNTIME_MIRROR_KEYS = [
+  'cockpit_orchestrator_lead_model',
+  'cockpit_chef_delegation_mode',
+  'cockpit_chef_fallback_model',
+  'cockpit_model_priority_order',
+  'cockpit_zero_retention_enabled',
+  'cockpit_dlp_scrubbing_enabled',
+  'cockpit_privacy_cloak_enabled',
+  'cockpit_monthly_budget',
+  'cockpit_budget_killswitch_active',
+  'cockpit_budget_hard_limit',
+  'laptek_studio_params',
+  'nexus_orb_engine_mode',
+  'nexus_orb_live_voice',
+  'nexus_orb_live_thinking',
+  'nexus_orb_voice_tts',
+  'nexus_orb_continuous',
+  'cockpit_brand_kit_v1',
+  'cockpit_laptek_knowledge_base',
+  'nexus_tools_favorites_v1',
+  'nexus_tools_layout_v1',
+] as const;
+
+/** Nettoie les clés de runtime globales afin qu'aucun réglage (ZDR, DLP, Brand Kit, Budget) ne fuie vers un autre compte. */
+export function clearRuntimeAccountMirror(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    for (const k of GLOBAL_RUNTIME_MIRROR_KEYS) {
+      localStorage.removeItem(k);
+    }
+    localStorage.removeItem(RUNTIME_SETTINGS_OWNER_KEY);
+  } catch {}
+}
 
 export const OFFICIAL_PROVIDER_IDS = [
   'gemini',
@@ -341,40 +382,47 @@ export function collectRuntimeAccountSettings(uid?: string | null): UserAccountS
   const existing = loadLocalAccountSettings(uid);
   try {
     if (typeof localStorage === 'undefined') return existing;
-    const lead = localStorage.getItem('cockpit_orchestrator_lead_model');
-    const delegation = localStorage.getItem('cockpit_chef_delegation_mode') as
+    const runtimeOwner =
+      localStorage.getItem(RUNTIME_SETTINGS_OWNER_KEY) ||
+      localStorage.getItem(ACTIVE_USER_UID_STORAGE_KEY);
+    const allowGlobalMirror = !uid || !runtimeOwner || runtimeOwner === uid;
+    const readMirror = (key: string): string | null =>
+      allowGlobalMirror ? localStorage.getItem(key) : null;
+
+    const lead = readMirror('cockpit_orchestrator_lead_model');
+    const delegation = readMirror('cockpit_chef_delegation_mode') as
       | 'economical_free'
       | 'balanced'
       | 'lead_only'
       | null;
-    const fallback = localStorage.getItem('cockpit_chef_fallback_model');
-    const priorityRaw = localStorage.getItem('cockpit_model_priority_order');
-    const zdrRaw = localStorage.getItem('cockpit_zero_retention_enabled');
-    const dlpRaw = localStorage.getItem('cockpit_dlp_scrubbing_enabled');
-    const cloakRaw = localStorage.getItem('cockpit_privacy_cloak_enabled');
+    const fallback = readMirror('cockpit_chef_fallback_model');
+    const priorityRaw = readMirror('cockpit_model_priority_order');
+    const zdrRaw = readMirror('cockpit_zero_retention_enabled');
+    const dlpRaw = readMirror('cockpit_dlp_scrubbing_enabled');
+    const cloakRaw = readMirror('cockpit_privacy_cloak_enabled');
     const monthlyRaw =
       localStorage.getItem(getUserStorageKey(uid, 'monthly_budget')) ||
-      localStorage.getItem('cockpit_monthly_budget');
+      readMirror('cockpit_monthly_budget');
     const dailyRaw = localStorage.getItem(getUserStorageKey(uid, 'daily_budget_eur'));
-    const killSwitchRaw = localStorage.getItem('cockpit_budget_killswitch_active');
-    const hardLimitRaw = localStorage.getItem('cockpit_budget_hard_limit');
-    const themeRaw = (localStorage.getItem('laptek_studio_theme') ||
-      localStorage.getItem('nexus_theme_mode')) as 'dark' | 'light' | null;
+    const killSwitchRaw = readMirror('cockpit_budget_killswitch_active');
+    const hardLimitRaw = readMirror('cockpit_budget_hard_limit');
+    const themeRaw = (readMirror('laptek_studio_theme') ||
+      readMirror('nexus_theme_mode')) as 'dark' | 'light' | null;
     // Méthodes IA : stockage PAR COMPTE (l'ancien contenu global n'est repris que par le premier compte connecté).
     if (uid) migrateLegacySkillsStorage(uid);
     const mainInternRaw = uid ? localStorage.getItem(internModelStorageKey(uid)) : null;
-    const studioParamsRaw = localStorage.getItem('laptek_studio_params');
-    const orbEngineRaw = localStorage.getItem('nexus_orb_engine_mode');
-    const orbVoiceRaw = localStorage.getItem('nexus_orb_live_voice');
-    const orbThinkingRaw = localStorage.getItem('nexus_orb_live_thinking');
-    const orbTtsRaw = localStorage.getItem('nexus_orb_voice_tts');
-    const orbContinuousRaw = localStorage.getItem('nexus_orb_continuous');
-    const brandKitRaw = localStorage.getItem('cockpit_brand_kit_v1');
-    const knowledgeRaw = localStorage.getItem('cockpit_laptek_knowledge_base');
+    const studioParamsRaw = readMirror('laptek_studio_params');
+    const orbEngineRaw = readMirror('nexus_orb_engine_mode');
+    const orbVoiceRaw = readMirror('nexus_orb_live_voice');
+    const orbThinkingRaw = readMirror('nexus_orb_live_thinking');
+    const orbTtsRaw = readMirror('nexus_orb_voice_tts');
+    const orbContinuousRaw = readMirror('nexus_orb_continuous');
+    const brandKitRaw = readMirror('cockpit_brand_kit_v1');
+    const knowledgeRaw = readMirror('cockpit_laptek_knowledge_base');
     const skillsRaw = uid ? localStorage.getItem(skillsStorageKey(uid)) : null;
     const skillsInChatRaw = uid ? localStorage.getItem(skillsInChatStorageKey(uid)) : null;
-    const favoritesRaw = localStorage.getItem('nexus_tools_favorites_v1');
-    const layoutRaw = localStorage.getItem('nexus_tools_layout_v1');
+    const favoritesRaw = readMirror('nexus_tools_favorites_v1');
+    const layoutRaw = readMirror('nexus_tools_layout_v1');
     const mcpRaw = localStorage.getItem(getMcpServersStorageKey(uid));
     // Le plus récent entre le choix local et celui déjà présent dans le cliché de réglages.
     const subscriptionPrefsLocal = mergePrefs(
@@ -483,6 +531,12 @@ export function applyAccountSettingsToRuntime(
   if (!settings || typeof settings !== 'object') return;
   try {
     if (typeof localStorage === 'undefined') return;
+    const targetOwner = uid || 'guest';
+    const prevOwner = localStorage.getItem(RUNTIME_SETTINGS_OWNER_KEY);
+    if (prevOwner && prevOwner !== targetOwner) {
+      clearRuntimeAccountMirror();
+    }
+    localStorage.setItem(RUNTIME_SETTINGS_OWNER_KEY, targetOwner);
 
     if (typeof settings.orchestratorLead === 'string' && settings.orchestratorLead) {
       localStorage.setItem('cockpit_orchestrator_lead_model', settings.orchestratorLead);

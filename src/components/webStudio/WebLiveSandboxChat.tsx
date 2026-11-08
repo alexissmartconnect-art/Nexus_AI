@@ -7,7 +7,8 @@ import { executeMultiAgentWebWorkflow } from './webStudioAgentOrchestrator';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
 import { SyntaxCodeEditor } from './SyntaxCodeEditor';
 import { WebZipImportModal } from './WebZipImportModal';
-import { clearSiteAssets, getSiteAssets, setSiteAssets } from './siteAssetStore';
+import { clearSiteAssets, getSiteAssets, setSiteAssets, type SiteAssetState } from './siteAssetStore';
+import { getUserStorageKey, ACTIVE_USER_UID_STORAGE_KEY } from '../../lib/userStorageKeys';
 import { WebExportPanel } from './WebExportPanel';
 import { WebCreateHero } from './WebCreateHero';
 import { WebEditChat } from './WebEditChat';
@@ -23,15 +24,22 @@ import { generateSiteFromPrompt, makeVisionDescriber, makeWebChat } from './webS
 import { addSiteBinaryAssets, materializeIllustrations, prepareAttachments, validateAttachments } from './siteMedia';
 import { fetchSignedProxyUrl } from '../../lib/imageProxy';
 
-/** Illustration générée → Blob via le proxy signé du serveur (une requête à la fois, une reprise si le service gratuit sature). */
-async function fetchIllustration(url: string): Promise<Blob | null> {
+/** Illustration générée → Blob via le proxy signé du serveur (annulable immédiatement par AbortSignal). */
+async function fetchIllustration(url: string, signal?: AbortSignal): Promise<Blob | null> {
   for (let t = 0; t < 2; t++) {
+    if (signal?.aborted) return null;
     const proxied = await fetchSignedProxyUrl(url);
+    if (signal?.aborted) return null;
     if (proxied) {
-      const r = await fetch(proxied).catch(() => null);
+      const r = await fetch(proxied, { signal }).catch(() => null);
       if (r?.ok) return r.blob();
     }
-    await new Promise((res) => setTimeout(res, 8000));
+    if (t === 0 && !signal?.aborted) {
+      await new Promise<void>((res) => {
+        const timer = setTimeout(res, 1500);
+        signal?.addEventListener('abort', () => { clearTimeout(timer); res(); }, { once: true });
+      });
+    }
   }
   return null;
 }
@@ -96,7 +104,13 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [selectedModel, setSelectedModel] = useState<string>(AUTO_MODEL);
   const [activeRoleMode, setActiveRoleMode] = useState<RoleMode>('moa_full');
 
-  const [heroInput, setHeroInput] = useState('');
+  const activeUid = typeof localStorage !== 'undefined' ? localStorage.getItem(ACTIVE_USER_UID_STORAGE_KEY) : null;
+  const heroDraftKey = getUserStorageKey(activeUid, 'web_studio_hero_draft');
+  const editDraftKey = getUserStorageKey(activeUid, 'web_studio_edit_draft');
+
+  const [heroInput, setHeroInput] = useState(() => {
+    try { return (typeof localStorage !== 'undefined' && localStorage.getItem(heroDraftKey)) || ''; } catch { return ''; }
+  });
   const [features, setFeatures] = useState<SiteFeatures>({});
   const [createError, setCreateError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -105,7 +119,19 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const abortRef = useRef<AbortController | null>(null);
 
   const [chatMessages, setChatMessages] = useState<WebChatMessage[]>([]);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => {
+    try { return (typeof localStorage !== 'undefined' && localStorage.getItem(editDraftKey)) || ''; } catch { return ''; }
+  });
+  const [failedCandidate, setFailedCandidate] = useState<{ files: WebProjectFile[]; prompt: string; reason: string } | null>(null);
+  const revisionAssetsRef = useRef<Map<string, SiteAssetState | null>>(new Map());
+
+  useEffect(() => {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(heroDraftKey, heroInput); } catch {}
+  }, [heroDraftKey, heroInput]);
+
+  useEffect(() => {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(editDraftKey, draft); } catch {}
+  }, [editDraftKey, draft]);
   const [isInspectorActive, setIsInspectorActive] = useState(false);
   const [activeVisualSelection, setActiveVisualSelection] = useState<VisualSelection | null>(null);
   const [localRevisions, setLocalRevisions] = useState<WebProjectRevision[]>([]);
@@ -136,8 +162,11 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const addMessage = (m: Omit<WebChatMessage, 'id' | 'timestamp'>) =>
     setChatMessages((prev) => [...prev, { ...m, id: uid(), timestamp: Date.now() }]);
 
-  const addRevision = (prompt: string, model: string, newFiles: WebProjectFile[], summary: string, tokensUsed?: number) =>
-    setRevisions((prev) => [{ id: uid(), timestamp: Date.now(), prompt, model, files: clone(newFiles), summary, tokensUsed }, ...prev].slice(0, 5));
+  const addRevision = (prompt: string, model: string, newFiles: WebProjectFile[], summary: string, tokensUsed?: number) => {
+    const revId = uid();
+    revisionAssetsRef.current.set(revId, getSiteAssets());
+    setRevisions((prev) => [{ id: revId, timestamp: Date.now(), prompt, model, files: clone(newFiles), summary, tokensUsed }, ...prev].slice(0, 5));
+  };
 
   /** Une erreur s'affiche là où l'utilisateur regarde : sous le champ (Créer) ou dans le chat (Modifier). */
   const reportError = (message: string, where: StudioTab) => {
@@ -184,7 +213,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       });
       const newAssets = prepared?.images.map((im) => ({ path: im.path, blob: im.blob })) ?? [];
       if (site.files.some((f) => f.content.includes('data-illus='))) {
-        const m = await materializeIllustrations(site.files, fetchIllustration, { onProgress: (d, t) => setStatus(`Illustrations ${d + 1}/${t}…`) });
+        const m = await materializeIllustrations(site.files, (url) => fetchIllustration(url, ac.signal), { onProgress: (d, t) => setStatus(`Illustrations ${d + 1}/${t}…`) });
         site.files = m.files;
         newAssets.push(...m.assets);
       }
@@ -339,6 +368,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       if (ac.signal.aborted) throw new DOMException('Annulé', 'AbortError');
       if (filesRef.current !== files) throw new Error('Le projet a changé pendant la modification. Aucune réponse IA n’a été appliquée ; réessaie.');
       addRevision('Avant : ' + text, 'Sauvegarde avant modification', files, 'Version précédente');
+      setFailedCandidate(null);
       onFilesChange(result.updatedFiles);
       setActiveVisualSelection(null);
       const badge = modelBadge(result.providerUsed, result.modelUsed);
@@ -353,6 +383,16 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         tokens: result.tokensUsed,
       });
     } catch (err) {
+      const candidateFiles =
+        (err instanceof WebStudioAiError ? (err.candidateFiles as WebProjectFile[] | undefined) : undefined) ??
+        ((err as { candidateFiles?: WebProjectFile[] } | null)?.candidateFiles);
+      if (Array.isArray(candidateFiles) && candidateFiles.length > 0) {
+        setFailedCandidate({
+          files: clone(candidateFiles),
+          prompt: text,
+          reason: err instanceof WebStudioAiError ? err.message : friendlyAiError(err),
+        });
+      }
       addMessage({ role: 'system', content: err instanceof WebStudioAiError ? err.message : friendlyAiError(err) });
     } finally {
       endRun();
@@ -435,6 +475,11 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const handleRestoreRevision = (rev: WebProjectRevision) => {
     if (isProcessing || !window.confirm(`Revenir à la version « ${rev.prompt} » ?`)) return;
     addRevision('Avant restauration', 'Sauvegarde', files, 'Version précédente');
+    if (revisionAssetsRef.current.has(rev.id)) {
+      const savedAssets = revisionAssetsRef.current.get(rev.id) ?? null;
+      if (savedAssets) setSiteAssets(savedAssets);
+      else clearSiteAssets();
+    }
     onFilesChange(clone(rev.files));
     addMessage({ role: 'assistant', content: `Version restaurée : « ${rev.prompt} » (${new Date(rev.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}).` });
     setShowHistory(false);
@@ -475,7 +520,34 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     );
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden">
-        <div className="flex h-72 shrink-0 flex-col lg:h-auto lg:w-[340px]">
+        <div className="flex h-72 shrink-0 flex-col gap-2 lg:h-auto lg:w-[340px]">
+          {failedCandidate && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-100 space-y-2">
+              <div className="font-semibold text-amber-200">Dernier site fonctionnel conservé</div>
+              <div className="text-[11px] text-amber-200/80 line-clamp-2">{failedCandidate.reason}</div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    addRevision('Avant récupération du brouillon échoué', 'Sauvegarde sécurité', files, 'Dernier site fonctionnel');
+                    onFilesChange(clone(failedCandidate.files));
+                    setShowCode(true);
+                    setFailedCandidate(null);
+                  }}
+                  className={BTN_SECONDARY}
+                >
+                  Inspecter / récupérer le code généré
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFailedCandidate(null)}
+                  className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Ignorer
+                </button>
+              </div>
+            </div>
+          )}
           <WebEditChat
             messages={chatMessages}
             onSend={(t) => void handleSendMessage(t)}

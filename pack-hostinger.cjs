@@ -57,8 +57,9 @@ console.log('\n[2/3] Création de l\'archive unique tout-en-un avec tous les fic
 async function createMasterZip() {
   const zip = new JSZip();
 
-  const excludeDirs = new Set(['node_modules', '.git', 'dev-dist', 'build']);
+  const excludeDirs = new Set(['node_modules', '.git', 'dev-dist', 'build', 'release', 'tests']);
   const excludeExts = new Set(['.zip', '.map']);
+  const excludeFiles = new Set(['cockpit_state.json']);
 
   function walk(currentDir, rootFolder = '') {
     const items = fs.readdirSync(currentDir);
@@ -66,6 +67,7 @@ async function createMasterZip() {
       if (item.startsWith('.') && item !== '.env.example' && item !== '.gitignore' && item !== '.htaccess') {
         continue;
       }
+      if (excludeFiles.has(item) || item.endsWith('.enc.json')) continue;
       const fullPath = path.join(currentDir, item);
       const relPath = path.relative(process.cwd(), fullPath).replace(/\\/g, '/');
       const stat = fs.statSync(fullPath);
@@ -113,11 +115,19 @@ async function createMasterZip() {
     compressionOptions: { level: 9 },
   });
 
-  // Sauvegarder sous les noms usuels pour satisfaire toutes les références
+  // Sauvegarder UNIQUEMENT hors de public/ et dist/ (jamais dans un dossier servi publiquement !)
   fs.writeFileSync('hostinger-complet.zip', data);
   fs.writeFileSync('hostinger-nodejs.zip', data);
-  fs.writeFileSync(path.join('public', 'hostinger-complet.zip'), data);
-  fs.writeFileSync(path.join('public', 'hostinger-nodejs.zip'), data);
+  for (const exposed of [
+    path.join('public', 'hostinger-complet.zip'),
+    path.join('public', 'hostinger-nodejs.zip'),
+    path.join('dist', 'hostinger-complet.zip'),
+    path.join('dist', 'hostinger-nodejs.zip'),
+  ]) {
+    if (fs.existsSync(exposed)) {
+      try { fs.rmSync(exposed, { force: true }); } catch {}
+    }
+  }
 
   const sizeMb = (data.length / 1024 / 1024).toFixed(2);
   console.log(` -> Archive créée : hostinger-complet.zip (${sizeMb} Mo)`);

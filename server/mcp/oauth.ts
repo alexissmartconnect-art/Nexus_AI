@@ -108,10 +108,25 @@ export const exchangeCode = (client: OAuthClientInfo, code: string, verifier: st
 export const refreshTokens = (client: OAuthClientInfo, refreshToken: string, deps: OAuthDeps, now = Date.now()) =>
   tokenRequest(client, { grant_type: 'refresh_token', refresh_token: refreshToken }, deps, now);
 
-// ---- Connexions en attente (état ↔ compte), 10 minutes, en mémoire ----
-export interface PendingOAuth { uid: string; verifier: string; redirectUri: string; client: OAuthClientInfo; url: string; name: string; presetId?: string; serverId?: string; createdAt: number }
+// ---- Connexions en attente (état ↔ compte + nonce cookie navigateur), 10 minutes, en mémoire ----
+export interface PendingOAuth {
+  uid: string;
+  verifier: string;
+  redirectUri: string;
+  client: OAuthClientInfo;
+  url: string;
+  name: string;
+  presetId?: string;
+  serverId?: string;
+  browserNonce?: string;
+  createdAt: number;
+}
 const pending = new Map<string, PendingOAuth>();
 const TTL = 10 * 60_000;
+
+export function makeBrowserNonce(): string {
+  return b64u(randomBytes(18));
+}
 
 export function putPending(p: PendingOAuth): string {
   for (const [k, v] of pending) if (p.createdAt - v.createdAt > TTL) pending.delete(k);
