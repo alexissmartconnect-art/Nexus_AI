@@ -1,3 +1,4 @@
+import type { PreviewOutcome } from '../../lib/previewLifecycle';
 import React, { useEffect, useRef, useState } from 'react';
 import { Code, History, RotateCcw, Sparkles } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
@@ -117,6 +118,37 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [status, setStatus] = useState('');
   const [used, setUsed] = useState<UsedModel | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [operationOutcome, setOperationOutcome] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = useRef(0);
+  const pendingRender = useRef<{files: WebProjectFile[]; resolve: () => void; reject: (error: Error) => void} | null>(null);
+  const lastHealthy = useRef<WebProjectFile[] | null>(null);
+  const previousHealthy = useRef<WebProjectFile[] | null>(null);
+  const [canRestoreHealthy, setCanRestoreHealthy] = useState(false);
+  useEffect(() => {
+    if (!isProcessing) return;
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now()-startedAt.current)/1000)),1000);
+    return () => clearInterval(timer);
+  },[isProcessing]);
+  const reportPreview = (outcome: PreviewOutcome) => {
+    if (outcome.state === 'ready') {
+      if(lastHealthy.current !== files) { previousHealthy.current=lastHealthy.current; lastHealthy.current=files; }
+      setCanRestoreHealthy(false);
+    } else if (outcome.state === 'error') {
+      if(lastHealthy.current === files) lastHealthy.current=previousHealthy.current;
+      setOperationOutcome('Aperçu en erreur : ' + (outcome.message || 'rendu impossible'));
+      setCanRestoreHealthy(!!lastHealthy.current && lastHealthy.current !== files);
+    }
+    const pending = pendingRender.current;
+    if (!pending || pending.files !== files) return;
+    if (outcome.state === 'preparing') { setStatus('Démarrage de l’aperçu…'); return; }
+    if (outcome.state === 'error') {
+      setCanRestoreHealthy(!!lastHealthy.current && lastHealthy.current !== files);
+      pending.reject(new Error('Aperçu en erreur : ' + (outcome.message || 'rendu impossible')));
+    } else pending.resolve();
+    pendingRender.current = null;
+  };
+
 
   const [chatMessages, setChatMessages] = useState<WebChatMessage[]>([]);
   const [draft, setDraft] = useState(() => {
@@ -142,10 +174,14 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
 
   const hasProject = !isStarterProject(files);
 
-  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => () => { abortRef.current?.abort(); pendingRender.current?.reject(new Error('Studio fermé')); pendingRender.current=null; }, []);
 
   useEffect(() => {
     setActiveVisualSelection(null);
+    if (pendingRender.current && pendingRender.current.files !== files) {
+      pendingRender.current.reject(new Error('Le projet a changé pendant le rendu.'));
+      pendingRender.current=null;
+    }
   }, [files]);
 
   useEffect(() => {
@@ -177,6 +213,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const beginRun = () => {
     const ac = new AbortController();
     abortRef.current = ac;
+    startedAt.current = Date.now(); setElapsed(0); setOperationOutcome('');
     setIsProcessing(true);
     setCreateError('');
     return ac;
@@ -186,7 +223,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     setIsProcessing(false);
     setStatus('');
   };
-  const cancelRun = () => abortRef.current?.abort();
+  const cancelRun = () => { abortRef.current?.abort(); pendingRender.current?.reject(new Error('Opération annulée. Le code reçu est conservé.')); pendingRender.current = null; };
 
   // ---------------------------------------------------------------- Créer (texte → site réel)
   const handleCreateSite = async (prompt: string) => {
@@ -348,7 +385,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     const target = activeVisualSelection;
     addMessage({ role: 'user', content: target ? `[Cible : <${target.tagName.toLowerCase()}>] ${text}` : text });
     const ac = beginRun();
-    setStatus(target ? `Modification ciblée de <${target.tagName.toLowerCase()}>…` : 'Je modifie ton site…');
+    setStatus('Requête IA : ' + (target ? `modification de <${target.tagName.toLowerCase()}>…` : 'modification du site…'));
     try {
       const { result } = await runWithModelChain(
         webModelChain(selectedModel),
@@ -369,7 +406,16 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       if (filesRef.current !== files) throw new Error('Le projet a changé pendant la modification. Aucune réponse IA n’a été appliquée ; réessaie.');
       addRevision('Avant : ' + text, 'Sauvegarde avant modification', files, 'Version précédente');
       setFailedCandidate(null);
+      setStatus('Validation statique terminée · préparation de l’aperçu…');
+      const rendered = new Promise<void>((resolve,reject) => { pendingRender.current = {files:result.updatedFiles,resolve,reject}; });
+      const timer = setTimeout(() => {
+        pendingRender.current?.reject(new Error('Délai de rendu dépassé (30 s). Le nouveau code est conservé, mais son rendu n’est pas confirmé.'));
+        pendingRender.current = null;
+      },30000);
       onFilesChange(result.updatedFiles);
+      try { await rendered; } finally { clearTimeout(timer); }
+      if(ac.signal.aborted) throw new Error('Opération annulée');
+      setOperationOutcome('Premier rendu reçu. Vérifie visuellement le résultat ; ce n’est pas une validation fonctionnelle complète.');
       setActiveVisualSelection(null);
       const badge = modelBadge(result.providerUsed, result.modelUsed);
       setUsed(badge);
@@ -383,6 +429,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         tokens: result.tokensUsed,
       });
     } catch (err) {
+      setOperationOutcome(err instanceof Error ? err.message : 'Modification échouée');
+      setCanRestoreHealthy(!!lastHealthy.current && lastHealthy.current !== filesRef.current);
       const candidateFiles =
         (err instanceof WebStudioAiError ? (err.candidateFiles as WebProjectFile[] | undefined) : undefined) ??
         ((err as { candidateFiles?: WebProjectFile[] } | null)?.candidateFiles);
@@ -509,6 +557,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     const preview = (
       <GoogleStudioLivePreview
         files={files}
+        onPreviewState={reportPreview}
         projectName={projectName}
         isInspectorActive={isInspectorActive}
         onToggleInspector={setIsInspectorActive}
@@ -634,6 +683,12 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {(isProcessing || operationOutcome) && <div role="status" className="shrink-0 border-b border-white/10 p-2 text-xs text-zinc-200">{isProcessing ? `${status || 'Traitement…'} · ${elapsed} s` : operationOutcome}</div>}
+        {canRestoreHealthy && <button className="p-2 text-xs text-amber-300" onClick={() => {
+          if (!lastHealthy.current) return;
+          addRevision('Code reçu avant restauration', 'Sauvegarde', files, 'Conservation de la tentative');
+          onFilesChange(lastHealthy.current); setCanRestoreHealthy(false);
+        }}>Restaurer le dernier projet ayant affiché un rendu (nouveau code conservé dans l’historique)</button>}
         {tab === 'create' && (
           <WebCreateHero
             value={heroInput}

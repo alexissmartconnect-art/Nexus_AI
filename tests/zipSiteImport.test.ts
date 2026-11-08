@@ -266,7 +266,8 @@ describe('aperçu — bac à sable', () => {
     const fnSource = src.slice(start, end);
     // Rejoue l'évaluation du gabarit : le script produit doit rester du JavaScript valide.
     const template = fnSource.slice(fnSource.indexOf('return `') + 'return '.length, fnSource.lastIndexOf('`;') + 1);
-    const evaluated = new Function('knownPages', `return ${template};`)('[]') as string;
+    const evaluated = new Function('knownPages', 'session', `return ${template};`)('[]', 'revision-test') as string;
+    assert.ok(evaluated.includes('session: "revision-test"'));
     const scriptBody = evaluated.replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '');
     assert.doesNotThrow(() => new Function(scriptBody));
   });

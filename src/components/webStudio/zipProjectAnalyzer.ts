@@ -604,7 +604,7 @@ export async function analyzeAndExtractZip(
       : null;
   const textFileCount = extractedFiles.length;
   const summary = `Archive "${originalFilename}" analysée avec succès : ${textFileCount} fichiers de code${
-    isStaticSite && assetEntries.size > 0 ? ` et ${assetEntries.size} ressources (images, polices, médias)` : ''
+    assetEntries.size > 0 ? ` et ${assetEntries.size} ressources (images, polices, médias)` : ''
   } importés (${(totalSize / 1024).toFixed(1)} Ko de texte). Type détecté : ${typeLabel}.`;
 
   return {

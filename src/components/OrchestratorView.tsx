@@ -1,3 +1,4 @@
+import { useAccountPreference } from '../hooks/useAccountPreference';
 import { loadWebProject, saveWebProject, webProjectStorageKey } from './webStudio/webProjectStorage';
 import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
@@ -102,7 +103,7 @@ import {
   RequestTelemetry,
   NoteItem,
 } from '../types';
-import { DEFAULT_CHAT_TEAM_PRESETS, migrateChatTeamMembers } from '../data/chatTeamPresets';
+import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
 import { MultiModelMessageCard } from './chat/MultiModelMessageCard';
 import { AnonymityTelemetryModal } from './chat/AnonymityTelemetryModal';
@@ -116,7 +117,7 @@ import { parseUploadedDocument } from '../lib/documentExtractor';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
 import { formatLatencyMs } from '../lib/formatLatency';
-import { GEMINI_VOICES, getStoredLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
+import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { AgentExecutionCard } from './AgentExecutionCard';
 import { ensureConversation } from '../lib/conversationFallback';
 import {
@@ -294,14 +295,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   // Voix unique partagée avec l'orbe vocal (même clé, même défaut) : avant,
   // le chat démarrait sur « Puck » pendant que l'orbe/serveur utilisaient
   // « Zephyr » — la voix semblait changer toute seule d'un écran à l'autre.
-  const [selectedVoice, setSelectedVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
-  const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_auto_tts') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [savedVoice, setSelectedVoice] = useAccountPreference<LiveVoiceName>(userId, 'voice', DEFAULT_LIVE_VOICE);
+  const selectedVoice = sanitizeLiveVoice(savedVoice);
+  const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useAccountPreference(userId, 'chat-auto-tts', false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const synthRef = useRef<NexusSpeechSynthesizer | null>(null);
 
@@ -360,7 +356,6 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
   const handleSelectVoice = (voice: LiveVoiceName) => {
     setSelectedVoice(voice);
-    storeLiveVoice(voice);
     // Applique immédiatement la nouvelle voix aux prochaines lectures.
     synthRef.current?.setOptions({ voiceName: voice });
   };
@@ -368,7 +363,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const handleToggleAutoTts = () => {
     const nextVal = !isAutoTtsEnabled;
     setIsAutoTtsEnabled(nextVal);
-    localStorage.setItem('nexus_auto_tts', String(nextVal));
+
   };
 
   // Synchronisation avec l'indicateur d'activité dans la barre de navigation
@@ -386,14 +381,12 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       'Tu es un assistant IA d’élite, précis, concis, bienveillant et expert en développement, analyse et rédaction. Réponds en français soigné.'
   );
   const [showSystemConfig, setShowSystemConfig] = useState(false);
-  const [isAgentMode, setIsAgentMode] = useState<boolean>(() => {
-    return localStorage.getItem('cockpit_agent_mode') === 'true';
-  });
+  const [isAgentMode, setIsAgentMode] = useAccountPreference(userId, 'chat-agent-mode', false);
 
   const toggleAgentMode = () => {
     const nextVal = !isAgentMode;
     setIsAgentMode(nextVal);
-    localStorage.setItem('cockpit_agent_mode', String(nextVal));
+
     if (nextVal) {
       setSystemPrompt(getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur'));
     }
@@ -424,26 +417,18 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   }, [isChatOptionsMenuOpen]);
 
   // Team Squad & Multi-API Collaboration State
-  const [chatExecutionMode, setChatExecutionMode] = useState<ChatExecutionMode>(() => {
-    return (localStorage.getItem('cockpit_chat_exec_mode') as ChatExecutionMode) || 'solo';
-  });
-  const [chatTeamMembers, setChatTeamMembers] = useState<ChatTeamMember[]>(() => {
-    try {
-      const saved = localStorage.getItem('cockpit_chat_team_members');
-      if (saved) return migrateChatTeamMembers(JSON.parse(saved));
-    } catch {}
-    return DEFAULT_CHAT_TEAM_PRESETS[0].members;
-  });
+  const [chatExecutionMode, setChatExecutionMode] = useAccountPreference<ChatExecutionMode>(userId, 'chat-exec-mode', 'solo');
+  const [chatTeamMembers, setChatTeamMembers] = useAccountPreference<ChatTeamMember[]>(userId, 'chat-team-members', DEFAULT_CHAT_TEAM_PRESETS[0].members);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
 
   const handleSelectTeamMode = (mode: ChatExecutionMode) => {
     setChatExecutionMode(mode);
-    localStorage.setItem('cockpit_chat_exec_mode', mode);
+
   };
 
   const handleUpdateTeamMembers = (members: ChatTeamMember[]) => {
     setChatTeamMembers(members);
-    localStorage.setItem('cockpit_chat_team_members', JSON.stringify(members));
+
   };
 
   // Dynamic Live Catalog & Modal State
@@ -640,6 +625,10 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setIsAgentPanelOpen(false);
+    return () => { abortControllerRef.current?.abort(); synthRef.current?.stop(); };
+  }, [userId]);
   const [isInputExpanded, setIsInputExpanded] = useState(false);
 
   // Composer status and voice input state
@@ -737,7 +726,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     if (!voiceRecorderRef.current) {
       voiceRecorderRef.current = new VoiceAudioRecorder({
         getApiKey: getGeminiKey,
-        getUserEmail: () => (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+        getUserEmail: () => userEmail,
         onStateChange: (st) => {
           setVoiceState(st);
           if (st.status === 'recording') {

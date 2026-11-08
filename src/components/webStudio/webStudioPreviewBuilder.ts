@@ -1,3 +1,4 @@
+import { validateWebSources } from '../../lib/webSourceValidation';
 import { WebProjectFile } from './webStudioTypes';
 import { normalizeProjectPath } from './webStudioParser';
 
@@ -504,6 +505,7 @@ var __motionShim = new Proxy({}, {
   get: function (_t, tag) {
     var C = React.forwardRef(function (props, ref) {
       props = props || {};
+      console.warn('[Aperçu limité] motion : rendu statique uniquement. Aucune vidéo MP4 générée.');
       var rest = {};
       for (var k in props) {
         if (['initial', 'animate', 'exit', 'transition', 'whileHover', 'whileTap', 'whileInView', 'whileFocus', 'whileDrag', 'viewport', 'variants', 'layout', 'layoutId', 'drag', 'dragConstraints', 'dragElastic', 'dragMomentum', 'onAnimationComplete', 'onDrag', 'onDragStart', 'onDragEnd'].indexOf(k) === -1) rest[k] = props[k];
@@ -599,21 +601,9 @@ function __LenisShim() {
   this.destroy = function () {};
 }
 function __stubExport(name) {
-  return function Stub() { return null; };
+  throw new Error('Animation non prise en charge dans cet aperçu : ' + name);
 }
-function __missingExport(spec, name) {
-  console.warn('[Aperçu] Export non disponible dans l\\'aperçu : ' + name + ' (module ' + spec + ')');
-  var fn = function Missing() { return null; };
-  fn.displayName = 'Missing_' + name;
-  return new Proxy(fn, {
-    get: function (target, prop) {
-      if (prop in target) return target[prop];
-      if (prop === '__esModule') return false;
-      if (typeof prop === 'symbol') return target[prop];
-      return function () { return fn; };
-    }
-  });
-}
+function __missingExport(spec, name) { throw new Error('Import non pris en charge dans cet aperçu : ' + spec + ' / ' + name); }
 var React = window.React;
 var ReactDOM = window.ReactDOM;
 `;
@@ -652,6 +642,7 @@ function composeShell(opts: {
 (function () {
   var root = document.getElementById('root');
   function showError(title, detail) {
+    console.error(title + ': ' + detail);
     if (!root) return;
     root.innerHTML = '<div style="font-family:ui-sans-serif,system-ui,sans-serif;padding:2.5rem;max-width:720px;margin:0 auto">' +
       '<h1 style="font-size:1.25rem;font-weight:700;color:#b91c1c;margin:0 0 .75rem">' + title + '</h1>' +
@@ -741,6 +732,8 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
   }
 
   try {
+    const errors = validateWebSources(files);
+    if (errors.length) throw new Error(errors.join(' ; '));
     const indexHtml = normalized.find((f) => /(^|\/)index\.html?$/i.test(f.path));
     const rootDir = indexHtml && indexHtml.path.includes('/') ? indexHtml.path.slice(0, indexHtml.path.lastIndexOf('/') + 1) : '';
     const registry = buildModuleRegistry(modules, entryInfo.entry, rootDir);
