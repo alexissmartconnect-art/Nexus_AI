@@ -153,9 +153,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatMediaStudioModal } from './ChatMediaStudioModal';
 import { ChatMediaCard } from './ChatMediaCard';
 import { AiActivityProgress } from './AiActivityProgress';
-import { GoogleStudioLivePreview } from './webStudio/GoogleStudioLivePreview';
-import { ProWebBuilderStudio } from './webStudio/ProWebBuilderStudio';
-import { WebProjectFile } from './webStudio/webStudioTypes';
+import { WebLiveSandboxChat } from './webStudio/WebLiveSandboxChat';
+import { WebProjectFile, type WebProjectRevision } from './webStudio/webStudioTypes';
 import { VoiceAudioRecorder, VoiceRecorderState } from '../lib/voiceAudioRecorder';
 import {
   extractWebFilesFromMessage,
@@ -487,12 +486,23 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [isLivePreviewOpen, setIsLivePreviewOpen] = useState<boolean>(false);
   const [livePreviewFiles, setLivePreviewFiles] = useState<WebProjectFile[]>([]);
   const [livePreviewTitle, setLivePreviewTitle] = useState<string>('Site Web Live Sandbox');
+  const [livePreviewRevisions, setLivePreviewRevisions] = useState<WebProjectRevision[]>([]);
   const [activeMobileWorkspaceTab, setActiveMobileWorkspaceTab] = useState<'chat' | 'preview'>('chat');
+  const chatStudioStorageKey = `chat:${webProjectStorageKey(userId)}:${currentConv.id}`;
+  const persistChatStudio = (files: WebProjectFile[], name: string, revisions: WebProjectRevision[]) => {
+    void saveWebProject(chatStudioStorageKey, {
+      files,
+      name,
+      revisions,
+      assets: null,
+    }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
+  };
 
   // Restore locally edited files, otherwise rebuild the last artifact from conversation messages.
   useEffect(() => {
     let alive = true;
     setLivePreviewFiles([]);
+    setLivePreviewRevisions([]);
     const fallback = () => {
       for (const msg of [...(currentConv.messages || [])].reverse()) {
         if (msg.role !== 'assistant') continue;
@@ -500,9 +510,13 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         if (files.length) { setLivePreviewFiles(files); break; }
       }
     };
-    loadWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`).then(saved => {
+    loadWebProject(chatStudioStorageKey).then(saved => {
       if (!alive) return;
-      if (saved) { setLivePreviewFiles(saved.files); setLivePreviewTitle(saved.name); }
+      if (saved) {
+        setLivePreviewFiles(saved.files);
+        setLivePreviewTitle(saved.name);
+        setLivePreviewRevisions(Array.isArray(saved.revisions) ? saved.revisions : []);
+      }
       else fallback();
     }).catch(() => { if (alive) fallback(); });
     return () => { alive = false; };
@@ -519,6 +533,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         } else {
           setLivePreviewFiles([{ path: 'index.html', content: customEvt.detail.code }]);
         }
+        setLivePreviewRevisions([]);
         if (customEvt.detail.title) {
           setLivePreviewTitle(customEvt.detail.title);
         }
@@ -4125,6 +4140,7 @@ ${transcript}`,
                               <button
                                 onClick={() => {
                                   setLivePreviewFiles(webFiles);
+                                  setLivePreviewRevisions([]);
                                   setIsLivePreviewOpen(true);
                                   setActiveMobileWorkspaceTab('preview');
                                 }}
@@ -4133,15 +4149,16 @@ ${transcript}`,
                                     ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-emerald-500/20'
                                     : 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:scale-105 text-black shadow-amber-500/20'
                                 }`}
-                                title="Charger cette version exacte dans le Bac à Sable Live"
+                                title="Ouvrir cette version exacte dans Nouveau site"
                               >
                                 <Eye className="h-3.5 w-3.5" />
-                                <span>{isCurrentActiveVersion ? 'Voir dans le Live' : 'Charger dans le Live'}</span>
+                                <span>{isCurrentActiveVersion ? 'Voir dans Nouveau site' : 'Ouvrir dans Nouveau site'}</span>
                               </button>
 
                               <button
                                 onClick={() => {
                                   setLivePreviewFiles(webFiles);
+                                  setLivePreviewRevisions([]);
                                   setIsLivePreviewOpen(true);
                                   setActiveMobileWorkspaceTab('preview');
                                 }}
@@ -4893,46 +4910,45 @@ ${transcript}`,
         </div>
       </div>
 
-      {/* Column 2: Live Web Sandbox & Pro Web Builder Studio Workspace */}
+      {/* Column 2: Nouveau site (WebLiveSandboxChat) — remplace l'ancien studio Chat */}
       {isLivePreviewOpen && (
         <div
           className={`flex flex-col min-h-0 w-full md:w-1/2 lg:w-7/12 bg-[#090b14] relative ${
             activeMobileWorkspaceTab === 'chat' ? 'hidden md:flex' : 'flex'
           }`}
         >
-          {/* Pro Web Builder Studio Full Component */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0d101c] px-3 py-2">
+            <span className="truncate text-xs font-semibold text-zinc-200">Nouveau site · studio actuel</span>
+            <button
+              type="button"
+              onClick={() => setIsLivePreviewOpen(false)}
+              className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-white/5"
+            >
+              Fermer
+            </button>
+          </div>
           <div className="flex-1 min-h-0 w-full overflow-hidden">
-            <ProWebBuilderStudio
+            <WebLiveSandboxChat
+              key={chatStudioStorageKey}
               files={livePreviewFiles}
               onFilesChange={(newFiles) => {
                 setLivePreviewFiles(newFiles);
-                void saveWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`, {
-                  files: newFiles, name: livePreviewTitle, revisions: [], assets: null,
-                }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
+                persistChatStudio(newFiles, livePreviewTitle, livePreviewRevisions);
               }}
               projectName={livePreviewTitle}
-              onProjectNameChange={setLivePreviewTitle}
-              onInjectPromptToChat={(prompt) => {
-                setInputMessage(prompt);
-                setTimeout(() => {
-                  if (textareaRef.current) {
-                    textareaRef.current.focus();
-                    textareaRef.current.selectionStart = textareaRef.current.value.length;
-                    textareaRef.current.selectionEnd = textareaRef.current.value.length;
-                  }
-                }, 100);
+              onProjectNameChange={(name) => {
+                setLivePreviewTitle(name);
+                persistChatStudio(livePreviewFiles, name, livePreviewRevisions);
               }}
-              onTriggerVisualSelfCorrection={(prompt, attachment) => {
-                setAttachments([attachment]);
-                setInputMessage(prompt);
-                setIsLivePreviewOpen(true);
-                setActiveMobileWorkspaceTab('chat');
-                setTimeout(() => {
-                  handleSendMessage(prompt, { openPreview: true });
-                }, 120);
+              revisions={livePreviewRevisions}
+              onRevisionsChange={(next) => {
+                setLivePreviewRevisions((prev) => {
+                  const revisions = typeof next === 'function' ? next(prev) : next;
+                  persistChatStudio(livePreviewFiles, livePreviewTitle, revisions);
+                  return revisions;
+                });
               }}
-              onClose={() => setIsLivePreviewOpen(false)}
-              isGenerating={isGenerating}
+              apiKeys={apiKeys}
             />
           </div>
         </div>
