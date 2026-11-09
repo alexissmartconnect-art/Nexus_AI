@@ -35,6 +35,7 @@
     "@vitejs/plugin-react": "^5.0.4",
     "autoprefixer": "^10.4.21",
     "canvas-confetti": "^1.9.4",
+    "compression": "^1.8.2",
     "dotenv": "^17.2.3",
     "esbuild": "^0.28.1",
     "express": "^4.21.2",
@@ -64,6 +65,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
     "@types/prismjs": "^1.26.6",
     "fake-indexeddb": "^6.2.7",
     "jsdom": "^30.1.2"

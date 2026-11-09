@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { trustProxySetting } from './server/runtime/trustProxy';
 import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
 import express from 'express';
+import compression from 'compression';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -155,6 +156,22 @@ app.disable('x-powered-by');
 app.use(createSecurityHeadersMiddleware());
 app.use(createCorsMiddleware());
 app.use(createErrorResponseRedactor());
+
+// Compression gzip des réponses texte (HTML, JS, CSS, JSON, SVG) au-delà de 1 Ko.
+// Le filtre exclut les flux SSE (text/event-stream) : les compresser bufferise les
+// événements et casse le temps réel. Une réponse déjà encodée n'est jamais recompressée.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    // Désactivation explicite pour un déploiement où un CDN/proxy compresse déjà à l'edge.
+    if (process.env.DISABLE_COMPRESSION === '1') return false;
+    const type = String(res.getHeader('Content-Type') || '');
+    if (String(req.headers.accept || '').includes('text/event-stream')) return false;
+    if (/^text\/event-stream/i.test(type)) return false;
+    if (res.getHeader('Content-Encoding')) return false;
+    return /^(?:text\/|application\/(?:json|javascript|xml|xhtml\+xml|svg\+xml)|image\/svg\+xml)/i.test(type);
+  },
+}));
 
 // Vérification asynchrone des ID Tokens Firebase (signature RS256) : elle doit
 // précéder toute lecture de isServerAdminUser(), y compris la gate /api/* ci-dessous.
@@ -7191,8 +7208,26 @@ async function startServer() {
     // Le dossier servi ne doit jamais exposer le bundle serveur ni ses source maps
     // (`server.cjs`, `server.cjs.map` contiendraient le code source complet).
     app.use(createStaticShieldMiddleware());
-    app.use(express.static(distPath, { dotfiles: 'deny', index: 'index.html' }));
+    // Cache HTTP : seuls les fichiers réellement hashés par Vite (dist/assets/*) sont immuables.
+    // HTML, service worker, manifeste et robots restent revalidés pour qu'une mise à jour soit
+    // visible immédiatement ; les images/polices non hashées ont un cache court.
+    const hashedAssetsDir = path.resolve(distPath, 'assets') + path.sep;
+    const isHashedAsset = (filePath: string) => path.resolve(filePath).startsWith(hashedAssetsDir);
+    app.use(express.static(distPath, {
+      dotfiles: 'deny',
+      index: 'index.html',
+      setHeaders: (res, filePath) => {
+        if (isHashedAsset(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (/\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }));
     app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
