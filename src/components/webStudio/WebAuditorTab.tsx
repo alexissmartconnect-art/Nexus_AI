@@ -1,3 +1,5 @@
+import { analyzeAndExtractZip } from './zipProjectAnalyzer';
+import type { SiteAssetState } from './siteAssetStore';
 import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import JSZip from 'jszip';
@@ -47,7 +49,7 @@ import { SyntaxCodeEditor } from './SyntaxCodeEditor';
 import { GoogleStudioLivePreview } from './GoogleStudioLivePreview';
 
 interface WebAuditorTabProps {
-  onOpenLiveStudioWithFiles: (files: WebProjectFile[], name: string) => void;
+  onOpenLiveStudioWithFiles: (files: WebProjectFile[], name: string, assets?: SiteAssetState | null) => void;
   apiKeys?: ApiKeyRecord[];
   onOpenPremiumGenerator?: () => void;
 }
@@ -158,6 +160,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
 }) => {
   const [activeStep, setActiveStep] = useState<'1_preanalysis' | '2_report' | '3_validation'>('1_preanalysis');
   const [files, setFiles] = useState<WebProjectFile[]>([]);
+  const [assets, setAssets] = useState<SiteAssetState | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
   const [isFixingAll, setIsFixingAll] = useState(false);
@@ -173,6 +176,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
   const handleDownloadRepairedZip = async () => {
     try {
       const zip = new JSZip();
+      if (assets) for (const asset of assets.entries.values()) zip.file(asset.path, await asset.zipObject.async('uint8array'));
       files.forEach((f) => {
         zip.file(f.path, f.content);
       });
@@ -438,6 +442,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
       size: new Blob([f.content]).size,
       isModified: false,
     }));
+    setAssets(null);
     setFiles(demoFiles);
     setSelectedFilePath(demoFiles[0].path);
     setActiveStep('1_preanalysis');
@@ -450,22 +455,10 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
 
     setProjectName(file.name.replace(/\.zip$/i, ''));
     try {
-      const zip = await JSZip.loadAsync(file);
-      const loaded: WebProjectFile[] = [];
-
-      for (const [relativePath, zipEntry] of Object.entries(zip.files)) {
-        if (!zipEntry.dir && !relativePath.includes('__MACOSX') && !relativePath.includes('.DS_Store')) {
-          const content = await zipEntry.async('string');
-          loaded.push({
-            path: relativePath,
-            content,
-            size: content.length,
-          });
-        }
-      }
-
-      setFiles(loaded);
-      if (loaded.length > 0) setSelectedFilePath(loaded[0].path);
+      const analysis = await analyzeAndExtractZip(file, file.name);
+      setAssets(analysis.assetStore);
+      setFiles(analysis.files);
+      if (analysis.files.length) setSelectedFilePath(analysis.files[0].path);
       setActiveStep('1_preanalysis');
     } catch (err: any) {
       alert(`Erreur lors de la lecture du fichier ZIP : ${err?.message}`);
@@ -564,7 +557,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
               </button>
 
               <button
-                onClick={() => onOpenLiveStudioWithFiles(files, projectName)}
+                onClick={() => onOpenLiveStudioWithFiles(files, projectName, assets)}
                 className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-black font-extrabold text-xs shadow-lg hover:scale-105 active:scale-95 transition-all flex items-center gap-2"
               >
                 <Sparkles className="h-3.5 w-3.5" />
@@ -711,7 +704,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
 
                   {/* Open in All-in-One Studio Chat */}
                   <button
-                    onClick={() => onOpenLiveStudioWithFiles(files, `${projectName} (Réparé)`)}
+                    onClick={() => onOpenLiveStudioWithFiles(files, `${projectName} (Réparé)`, assets)}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-black text-xs font-black shadow-lg shadow-amber-500/20 hover:scale-105 active:scale-95 transition-all cursor-pointer"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -738,6 +731,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
                   <div className="w-full xl:w-1/2 h-1/2 xl:h-full min-h-0 flex flex-col bg-[#090b14] border-t xl:border-t-0 xl:border-l border-white/10">
                     <GoogleStudioLivePreview
                       files={files}
+                      assets={assets}
                       projectName={projectName}
                       onRefresh={() => {}}
                     />
@@ -761,6 +755,7 @@ export const WebAuditorTab: React.FC<WebAuditorTabProps> = ({
                 <div className="h-[650px] w-full rounded-2xl overflow-hidden border border-white/10 bg-[#090b14] shadow-2xl">
                   <GoogleStudioLivePreview
                     files={files}
+                    assets={assets}
                     projectName={projectName}
                     onRefresh={() => {}}
                   />

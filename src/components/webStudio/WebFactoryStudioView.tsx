@@ -1,3 +1,4 @@
+import type { SiteAssetState } from './siteAssetStore';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
@@ -106,9 +107,9 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
     return () => { window.removeEventListener('pagehide', flush); window.removeEventListener('beforeunload', warn); flush(); };
   }, [storageKey, storageDisabled]);
 
-  const handleLoadProject = (newFiles: WebProjectFile[], name: string) => {
+  const handleLoadProject = (newFiles: WebProjectFile[], name: string, assets: SiteAssetState | null = null) => {
     if (!isStarterProject(projectFiles) && !window.confirm('Remplacer le site actuel par ce projet ? Exporte d’abord un ZIP si tu veux le conserver.')) return;
-    setSiteAssets(null);
+    setSiteAssets(assets);
     setRevisions([]);
     setProjectFiles(newFiles);
     setProjectName(name);
@@ -132,6 +133,7 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
 
       <div className={inStudio ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
         <WebLiveSandboxChat
+          key={storageKey}
           files={projectFiles}
           onFilesChange={setProjectFiles}
           projectName={projectName}

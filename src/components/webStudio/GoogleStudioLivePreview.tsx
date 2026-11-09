@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { previewLifecycleScript, previewOutcomeFromMessage, type PreviewOutcome } from '../../lib/previewLifecycle';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Monitor,
@@ -43,13 +44,13 @@ import { normalizeProjectPath } from './webStudioParser';
 import { generatePreviewInspectorBridgeScript } from '../../lib/previewInspectorBridge';
 import { PREVIEW_SANDBOX_STUDIO, withPreviewStorageShim, isMessageFromFrame } from '../../lib/previewSandbox';
 import { detectEntry, dirnameOf, isBackupPath } from './zipPaths';
-import { getSiteAssets, getSiteAssetsVersion } from './siteAssetStore';
+import { type SiteAssetState, getSiteAssets, getSiteAssetsVersion } from './siteAssetStore';
 import { rewriteHtmlForVfs } from './siteAssetResolver';
 import { buildSiteIndex, buildVfsPayload } from './siteVfsPayload';
 import { buildVfsBootstrapSrcdoc } from './siteVfsRuntime';
 
 /** Script de télémétrie injecté dans chaque page d'aperçu (console, liens, formulaires, navigation multi-pages). */
-function buildTelemetryScript(knownPages: string): string {
+function buildTelemetryScript(knownPages: string, session: string): string {
   return `
 <script>
   (function() {
@@ -75,7 +76,7 @@ function buildTelemetryScript(knownPages: string): string {
           }
           return String(a);
         }).join(' ');
-        window.parent.postMessage({ type: 'STUDIO_CONSOLE_LOG', logType: type, message }, '*');
+        window.parent.postMessage({ type: 'STUDIO_CONSOLE_LOG', session: ${JSON.stringify(session)}, logType: type, message }, '*');
       } catch(err) {}
     };
 
@@ -249,6 +250,8 @@ function buildTelemetryScript(knownPages: string): string {
 
 interface GoogleStudioLivePreviewProps {
   files: WebProjectFile[];
+  assets?: SiteAssetState | null;
+  onPreviewState?: (outcome: PreviewOutcome) => void;
   projectName?: string;
   onRefresh?: () => void;
   onRequestEditInChat?: (elementDesc: string) => void;
@@ -272,6 +275,8 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
   onToggleInspector,
   selectedElement: selectedElementProp,
   onSelectElement,
+  onPreviewState,
+  assets: suppliedAssets,
 }) => {
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'laptop' | 'tablet' | 'mobile'>('desktop');
   const [zoomLevel, setZoomLevel] = useState<number>(100);
@@ -319,7 +324,7 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
   const htmlFiles = files.filter(
     (f) => (f.path.toLowerCase().endsWith('.html') || f.path.toLowerCase().endsWith('.htm')) && !isBackupPath(f.path),
   );
-  const siteAssets = getSiteAssets();
+  const siteAssets = suppliedAssets === undefined ? getSiteAssets() : suppliedAssets;
   const siteAssetsVersion = getSiteAssetsVersion();
   // Le magasin d'assets ne s'applique que si le projet courant est bien celui de l'archive (point d'entrée présent).
   const vfsActive = siteAssets !== null && (!siteAssets.entryPath || files.some((f) => f.path === siteAssets.entryPath));
@@ -330,6 +335,22 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
   };
   const initialPage = pickEntryPage();
   const [currentPagePath, setCurrentPagePath] = useState<string>(initialPage);
+  const runtimeSession = useMemo(() => crypto.randomUUID(), [files, currentPagePath]);
+  const reportRef = useRef(onPreviewState);
+  reportRef.current = onPreviewState;
+  const [runtimeOutcome, setRuntimeOutcome] = useState<PreviewOutcome>({state:'preparing'});
+  const runtimeOutcomeRef = useRef(runtimeOutcome); runtimeOutcomeRef.current = runtimeOutcome;
+  useEffect(() => {
+    const initial: PreviewOutcome = {state:'preparing',message:'Préparation et démarrage de l’aperçu…'};
+    runtimeOutcomeRef.current = initial; setRuntimeOutcome(initial); reportRef.current?.(initial); setConsoleLogs([]);
+    const timer = setTimeout(() => {
+      if (runtimeOutcomeRef.current.state !== 'preparing') return;
+      const next: PreviewOutcome = {state:'error',message:'Aucun rendu confirmé après 30 s. Le nouveau code est conservé.'};
+      setRuntimeOutcome(next); reportRef.current?.(next);
+    },30000);
+    return () => clearTimeout(timer);
+  },[runtimeSession]);
+
   const [navHistory, setNavHistory] = useState<string[]>([initialPage]);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
 
@@ -454,7 +475,7 @@ export const GoogleStudioLivePreview: React.FC<GoogleStudioLivePreviewProps> = (
     const knownPages = JSON.stringify(htmlFiles.map((f) => f.path));
 
     // Inject console log interceptor, interactive DOM link stabilizer, anchor smoother, and multi-page router
-    const telemetryScript = buildTelemetryScript(knownPages);
+    const telemetryScript = buildTelemetryScript(knownPages, runtimeSession) + previewLifecycleScript(runtimeSession, isReactSourceEntryPage(files, currentTargetFile?.path));
 
     let mergedHtml = htmlContent;
 
@@ -518,7 +539,7 @@ html, body {
       return withPreviewStorageShim(mergedHtml.replace('<head>', `<head>${telemetryScript}`));
     }
     return withPreviewStorageShim(`${telemetryScript}${mergedHtml}`);
-  }, [files, currentPagePath, htmlFiles, instrumentedFiles, vfsActive]);
+  }, [files, currentPagePath, htmlFiles, instrumentedFiles, vfsActive, runtimeSession]);
 
   // ---------------------------------------------------------------------------
   // Aperçu d'un site importé (ZIP) : documents + assets servis par le runtime VFS de l'iframe.
@@ -544,7 +565,7 @@ html, body {
     const index = buildSiteIndex(files, siteAssets);
     const source = isReactSourceEntryPage(files, target.path) ? buildReactLivePreviewHtml(files, 'Aperçu') : target.content;
     let html = rewriteHtmlForVfs(source, target.path, index);
-    const telemetry = buildTelemetryScript(JSON.stringify(htmlFiles.map((f) => f.path)));
+    const telemetry = buildTelemetryScript(JSON.stringify(htmlFiles.map((f) => f.path)), runtimeSession) + previewLifecycleScript(runtimeSession, isReactSourceEntryPage(files,target.path));
     const bridge = generatePreviewInspectorBridgeScript(previewSessionIdRef.current);
     if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => `${m}${telemetry}`);
     else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, (m) => `${m}<head>${telemetry}</head>`);
@@ -552,7 +573,7 @@ html, body {
     html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, () => `${bridge}\n</body>`) : `${html}\n${bridge}`;
     return { html: withPreviewStorageShim(html), pagePath: target.path, webRoot: siteAssets.webRoot };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vfsActive, siteAssetsVersion, files, currentPagePath, instrumentedFiles, htmlPathsKey]);
+  }, [vfsActive, siteAssets, siteAssetsVersion, files, currentPagePath, instrumentedFiles, htmlPathsKey, runtimeSession]);
 
   useEffect(() => {
     if (!vfsPageHtml || !siteAssets) {
@@ -608,6 +629,8 @@ html, body {
         if (cancelled) return;
         console.error('[GoogleStudioLivePreview] Chargement des ressources du site:', err);
         setVfsStatus('error');
+        const outcome: PreviewOutcome = {state:'error',message:'Impossible de charger les ressources du site.'};
+        runtimeOutcomeRef.current=outcome; setRuntimeOutcome(outcome); reportRef.current?.(outcome);
         setVfsError(`Impossible de charger les ressources du site (${String(err?.message || err).slice(0, 140)}). Le navigateur manque peut-être de mémoire : retire les vidéos les plus lourdes de l'archive.`);
       });
     return () => {
@@ -625,7 +648,7 @@ html, body {
     setNavHistory([entry]);
     setHistoryIndex(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteAssetsVersion]);
+  }, [siteAssets, siteAssetsVersion]);
 
   // Keep iframe srcdoc synchronized in real-time whenever generatedHtml changes
   useEffect(() => {
@@ -639,6 +662,14 @@ html, body {
     const handleMessage = (event: MessageEvent) => {
       // L'aperçu est sandboxé (origine opaque « null ») : on n'accepte que les messages de CETTE iframe.
       if (!isMessageFromFrame(event, iframeRef.current)) return;
+      const outcome = previewOutcomeFromMessage(event, iframeRef.current?.contentWindow, runtimeSession, window.location.origin);
+      if (outcome) {
+        if (runtimeOutcomeRef.current.state === 'error' && outcome.state === 'ready') return;
+        runtimeOutcomeRef.current = outcome;
+        setRuntimeOutcome(outcome); reportRef.current?.(outcome);
+        return;
+      }
+
       if (event.data && typeof event.data === 'object') {
         const { type } = event.data;
 
@@ -649,12 +680,15 @@ html, body {
           else if (type === 'NX_VFS_LOADED') setVfsStatus('ready');
           else if (type === 'NX_VFS_ERROR') {
             setVfsStatus('error');
+            const result: PreviewOutcome = {state:'error',message:String(event.data.message || 'Erreur du site importé')};
+            runtimeOutcomeRef.current = result; setRuntimeOutcome(result); reportRef.current?.(result);
             setVfsError(`Le site n'a pas pu démarrer dans l'aperçu : ${String(event.data.message || 'erreur inconnue').slice(0, 200)}`);
           }
           return;
         }
 
         if (type === 'STUDIO_CONSOLE_LOG') {
+          if(event.data.session !== runtimeSession || (event.origin !== 'null' && event.origin !== window.location.origin) || typeof event.data.message !== 'string' || !['log','info','warn','error'].includes(event.data.logType)) return;
           const newEntry: ConsoleLogEntry = {
             id: Math.random().toString(36).substring(2, 9),
             type: event.data.logType || 'log',
@@ -662,6 +696,7 @@ html, body {
             timestamp: Date.now(),
           };
           setConsoleLogs((prev) => [...prev.slice(-99), newEntry]);
+          if (newEntry.type === 'error') { const result: PreviewOutcome = {state:'error',message:newEntry.message.slice(0,400)}; runtimeOutcomeRef.current = result; setRuntimeOutcome(result); reportRef.current?.(result); }
         } else if (type === 'STUDIO_NAVIGATE_PAGE' && event.data.targetPage) {
           navigateToPage(event.data.targetPage);
         } else if (type === 'NEXUS_ELEMENT_SELECTED') {
@@ -721,7 +756,7 @@ html, body {
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [htmlFiles, navHistory, historyIndex, effectiveInspectorActive, projectName]);
+  }, [htmlFiles, navHistory, historyIndex, effectiveInspectorActive, projectName, runtimeSession]);
 
   // Synchronize inspector mode when user toggles it
   useEffect(() => {
@@ -911,7 +946,7 @@ html, body {
                   </button>
                   <button role="menuitem" onClick={() => { setIsConsoleOpen((v) => !v); setIsToolsMenuOpen(false); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
                     <Terminal className="mt-0.5 h-4 w-4 text-violet-300" />
-                    <span><span className="block text-xs font-semibold text-white">Messages d'erreur (console){consoleLogs.length > 0 ? ` · ${consoleLogs.length}` : ''}</span><span className="block text-[11px] text-zinc-400">Voir ce que le navigateur signale sur la page.</span></span>
+                    <span><span className="block text-xs font-semibold text-white">Messages d'erreur (console){consoleLogs.length > 0 ? ` · ${consoleLogs.filter(l => l.type === 'error').length} erreur(s) / ${consoleLogs.length} message(s)` : ''}</span><span className="block text-[11px] text-zinc-400">Voir ce que le navigateur signale sur la page.</span></span>
                   </button>
                   <button role="menuitem" onClick={() => { setIsToolsMenuOpen(false); handleOpenNewTab(); }} className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 cursor-pointer">
                     <ExternalLink className="mt-0.5 h-4 w-4 text-violet-300" />
@@ -972,10 +1007,14 @@ html, body {
               : 'absolute left-0 top-0'
           }`}
         >
+          <div role={runtimeOutcome.state === 'error' ? 'alert' : 'status'} className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-zinc-200">
+            {runtimeOutcome.state === 'error' ? 'Aperçu en erreur : ' : runtimeOutcome.state === 'preparing' ? 'En cours : ' : 'Premier rendu reçu : '}{runtimeOutcome.message}
+            {files.some(f => /(?:motion\/react|framer-motion)/.test(f.content)) && <span className="ml-2 text-amber-300">Animations motion : aperçu statique limité, pas de vidéo MP4.</span>}
+          </div>
           {/* Iframe Screen */}
           <iframe
             ref={iframeRef}
-            key={vfsActive ? `vfs-${vfsSession}` : currentPagePath + '-' + generatedHtml.length}
+            key={vfsActive ? `vfs-${vfsSession}` : runtimeSession}
             srcDoc={vfsActive ? (vfsSession ? buildVfsBootstrapSrcdoc(vfsSession) : '') : generatedHtml}
             title="Google Studio Live Sandbox Preview"
             className="block min-h-0 w-full flex-1 border-0 bg-[#090b14]"

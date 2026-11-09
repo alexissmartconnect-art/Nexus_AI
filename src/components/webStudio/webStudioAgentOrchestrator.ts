@@ -1,3 +1,4 @@
+import { validateWebSources } from '../../lib/webSourceValidation';
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
 import { ApiKeyRecord } from '../../types';
 import {
@@ -114,17 +115,17 @@ function stripModuleSyntaxForFunctionCheck(src: string): string {
 }
 
 /**
- * Real automated quality & syntax tester for generated web files
- * Evaluates HTML structure, inline scripts, JS/TS/JSX/TSX syntax, CSS formatting and security invariants.
+ * Static source checks (Babel AST + HTML/CSS) first; browser mounting is verified separately by the preview lifecycle.
  */
 export function runProjectAutomatedVerification(files: WebProjectFile[]): VerificationReport {
-  const errors: string[] = [];
+  const errors: string[] = validateWebSources(files);
+  const sourceCheckPassed = errors.length === 0;
   const warnings: string[] = [];
-  let totalChecks = 0;
-  let passedChecks = 0;
+  let totalChecks = 1;
+  let passedChecks = sourceCheckPassed ? 1 : 0;
 
   const htmlFiles = files.filter((f) => /\.html?$/i.test(f.path) || f.path === 'index.html');
-  const jsFiles = files.filter((f) => /\.(?:js|jsx|ts|tsx)$/i.test(f.path));
+  const jsFiles = files.filter((f) => /\.(?:m?js|jsx|ts|tsx)$/i.test(f.path));
   const cssFiles = files.filter((f) => f.path.endsWith('.css'));
 
   // 1. HTML & Inline Script Verification
@@ -549,6 +550,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
   }
 
   validateSafeEdit(currentFiles, candidateFiles, updatedFilesMap);
+  if (!testReport.passed) throw new Error('Validation statique : ' + testReport.errors.join(' ; '));
 
   // Transition to Validation step
   currentSteps = currentSteps.map((s) => {
@@ -558,8 +560,8 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
         status: 'completed',
         endTime: Date.now(),
         logs: [
-          `Tests exécutés : ${testReport.totalChecks}`,
-          `Tests validés : ${testReport.passedChecks}`,
+          `Contrôles statiques : ${testReport.totalChecks}`,
+          `Contrôles validés : ${testReport.passedChecks}`,
           testReport.errors.length > 0 ? `Erreurs : ${testReport.errors.join(', ')}` : 'Zéro anomalie critique.',
           testReport.correctionsApplied > 0 ? `Passe corrective appliquée avec succès.` : 'Code conforme du premier coup.',
         ],
@@ -571,7 +573,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
     return s;
   });
 
-  onStepUpdate?.(currentSteps, 'Vérification des modifications terminée.');
+  onStepUpdate?.(currentSteps, 'Contrôles statiques terminés. Rendu navigateur encore à vérifier.');
 
   // Parse MOA Plan
   let moaPlan: MultiAgentExecutionResult['moaPlan'] = undefined;
@@ -584,7 +586,7 @@ Corrige immédiatement ces erreurs en fournissant les fichiers corrigés ENTIERS
       tasks: [
         { agent: 'UI/UX Designer', action: 'Système de style responsive Tailwind, dégradés & typographies de luxe' },
         { agent: 'Frontend Dev', action: 'Modules interactifs (Paiement, Agenda, Contact, Chatbot) & événements' },
-        { agent: 'QA Auditor & Testeur', action: `${testReport.passedChecks}/${testReport.totalChecks} tests validés avec succès` },
+        { agent: 'QA Auditor & Testeur', action: `${testReport.passedChecks}/${testReport.totalChecks} contrôles statiques validés (rendu non vérifié)` },
       ],
     };
   }

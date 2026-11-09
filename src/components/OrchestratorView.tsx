@@ -1,3 +1,4 @@
+import { useAccountPreference } from '../hooks/useAccountPreference';
 import { loadWebProject, saveWebProject, webProjectStorageKey } from './webStudio/webProjectStorage';
 import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
@@ -102,7 +103,7 @@ import {
   RequestTelemetry,
   NoteItem,
 } from '../types';
-import { DEFAULT_CHAT_TEAM_PRESETS, migrateChatTeamMembers } from '../data/chatTeamPresets';
+import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
 import { MultiModelMessageCard } from './chat/MultiModelMessageCard';
 import { AnonymityTelemetryModal } from './chat/AnonymityTelemetryModal';
@@ -116,7 +117,7 @@ import { parseUploadedDocument } from '../lib/documentExtractor';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
 import { formatLatencyMs } from '../lib/formatLatency';
-import { GEMINI_VOICES, getStoredLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
+import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { AgentExecutionCard } from './AgentExecutionCard';
 import { ensureConversation } from '../lib/conversationFallback';
 import {
@@ -152,9 +153,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatMediaStudioModal } from './ChatMediaStudioModal';
 import { ChatMediaCard } from './ChatMediaCard';
 import { AiActivityProgress } from './AiActivityProgress';
-import { GoogleStudioLivePreview } from './webStudio/GoogleStudioLivePreview';
-import { ProWebBuilderStudio } from './webStudio/ProWebBuilderStudio';
-import { WebProjectFile } from './webStudio/webStudioTypes';
+import { WebLiveSandboxChat } from './webStudio/WebLiveSandboxChat';
+import { WebProjectFile, type WebProjectRevision } from './webStudio/webStudioTypes';
 import { VoiceAudioRecorder, VoiceRecorderState } from '../lib/voiceAudioRecorder';
 import {
   extractWebFilesFromMessage,
@@ -294,14 +294,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   // Voix unique partagée avec l'orbe vocal (même clé, même défaut) : avant,
   // le chat démarrait sur « Puck » pendant que l'orbe/serveur utilisaient
   // « Zephyr » — la voix semblait changer toute seule d'un écran à l'autre.
-  const [selectedVoice, setSelectedVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
-  const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_auto_tts') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [savedVoice, setSelectedVoice] = useAccountPreference<LiveVoiceName>(userId, 'voice', DEFAULT_LIVE_VOICE);
+  const selectedVoice = sanitizeLiveVoice(savedVoice);
+  const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useAccountPreference(userId, 'chat-auto-tts', false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const synthRef = useRef<NexusSpeechSynthesizer | null>(null);
 
@@ -360,7 +355,6 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
   const handleSelectVoice = (voice: LiveVoiceName) => {
     setSelectedVoice(voice);
-    storeLiveVoice(voice);
     // Applique immédiatement la nouvelle voix aux prochaines lectures.
     synthRef.current?.setOptions({ voiceName: voice });
   };
@@ -368,7 +362,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const handleToggleAutoTts = () => {
     const nextVal = !isAutoTtsEnabled;
     setIsAutoTtsEnabled(nextVal);
-    localStorage.setItem('nexus_auto_tts', String(nextVal));
+
   };
 
   // Synchronisation avec l'indicateur d'activité dans la barre de navigation
@@ -386,14 +380,12 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       'Tu es un assistant IA d’élite, précis, concis, bienveillant et expert en développement, analyse et rédaction. Réponds en français soigné.'
   );
   const [showSystemConfig, setShowSystemConfig] = useState(false);
-  const [isAgentMode, setIsAgentMode] = useState<boolean>(() => {
-    return localStorage.getItem('cockpit_agent_mode') === 'true';
-  });
+  const [isAgentMode, setIsAgentMode] = useAccountPreference(userId, 'chat-agent-mode', false);
 
   const toggleAgentMode = () => {
     const nextVal = !isAgentMode;
     setIsAgentMode(nextVal);
-    localStorage.setItem('cockpit_agent_mode', String(nextVal));
+
     if (nextVal) {
       setSystemPrompt(getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur'));
     }
@@ -424,26 +416,18 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   }, [isChatOptionsMenuOpen]);
 
   // Team Squad & Multi-API Collaboration State
-  const [chatExecutionMode, setChatExecutionMode] = useState<ChatExecutionMode>(() => {
-    return (localStorage.getItem('cockpit_chat_exec_mode') as ChatExecutionMode) || 'solo';
-  });
-  const [chatTeamMembers, setChatTeamMembers] = useState<ChatTeamMember[]>(() => {
-    try {
-      const saved = localStorage.getItem('cockpit_chat_team_members');
-      if (saved) return migrateChatTeamMembers(JSON.parse(saved));
-    } catch {}
-    return DEFAULT_CHAT_TEAM_PRESETS[0].members;
-  });
+  const [chatExecutionMode, setChatExecutionMode] = useAccountPreference<ChatExecutionMode>(userId, 'chat-exec-mode', 'solo');
+  const [chatTeamMembers, setChatTeamMembers] = useAccountPreference<ChatTeamMember[]>(userId, 'chat-team-members', DEFAULT_CHAT_TEAM_PRESETS[0].members);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
 
   const handleSelectTeamMode = (mode: ChatExecutionMode) => {
     setChatExecutionMode(mode);
-    localStorage.setItem('cockpit_chat_exec_mode', mode);
+
   };
 
   const handleUpdateTeamMembers = (members: ChatTeamMember[]) => {
     setChatTeamMembers(members);
-    localStorage.setItem('cockpit_chat_team_members', JSON.stringify(members));
+
   };
 
   // Dynamic Live Catalog & Modal State
@@ -502,12 +486,23 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const [isLivePreviewOpen, setIsLivePreviewOpen] = useState<boolean>(false);
   const [livePreviewFiles, setLivePreviewFiles] = useState<WebProjectFile[]>([]);
   const [livePreviewTitle, setLivePreviewTitle] = useState<string>('Site Web Live Sandbox');
+  const [livePreviewRevisions, setLivePreviewRevisions] = useState<WebProjectRevision[]>([]);
   const [activeMobileWorkspaceTab, setActiveMobileWorkspaceTab] = useState<'chat' | 'preview'>('chat');
+  const chatStudioStorageKey = `chat:${webProjectStorageKey(userId)}:${currentConv.id}`;
+  const persistChatStudio = (files: WebProjectFile[], name: string, revisions: WebProjectRevision[]) => {
+    void saveWebProject(chatStudioStorageKey, {
+      files,
+      name,
+      revisions,
+      assets: null,
+    }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
+  };
 
   // Restore locally edited files, otherwise rebuild the last artifact from conversation messages.
   useEffect(() => {
     let alive = true;
     setLivePreviewFiles([]);
+    setLivePreviewRevisions([]);
     const fallback = () => {
       for (const msg of [...(currentConv.messages || [])].reverse()) {
         if (msg.role !== 'assistant') continue;
@@ -515,9 +510,13 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         if (files.length) { setLivePreviewFiles(files); break; }
       }
     };
-    loadWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`).then(saved => {
+    loadWebProject(chatStudioStorageKey).then(saved => {
       if (!alive) return;
-      if (saved) { setLivePreviewFiles(saved.files); setLivePreviewTitle(saved.name); }
+      if (saved) {
+        setLivePreviewFiles(saved.files);
+        setLivePreviewTitle(saved.name);
+        setLivePreviewRevisions(Array.isArray(saved.revisions) ? saved.revisions : []);
+      }
       else fallback();
     }).catch(() => { if (alive) fallback(); });
     return () => { alive = false; };
@@ -534,6 +533,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         } else {
           setLivePreviewFiles([{ path: 'index.html', content: customEvt.detail.code }]);
         }
+        setLivePreviewRevisions([]);
         if (customEvt.detail.title) {
           setLivePreviewTitle(customEvt.detail.title);
         }
@@ -640,6 +640,10 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setIsAgentPanelOpen(false);
+    return () => { abortControllerRef.current?.abort(); synthRef.current?.stop(); };
+  }, [userId]);
   const [isInputExpanded, setIsInputExpanded] = useState(false);
 
   // Composer status and voice input state
@@ -737,7 +741,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     if (!voiceRecorderRef.current) {
       voiceRecorderRef.current = new VoiceAudioRecorder({
         getApiKey: getGeminiKey,
-        getUserEmail: () => (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+        getUserEmail: () => userEmail,
         onStateChange: (st) => {
           setVoiceState(st);
           if (st.status === 'recording') {
@@ -4136,6 +4140,7 @@ ${transcript}`,
                               <button
                                 onClick={() => {
                                   setLivePreviewFiles(webFiles);
+                                  setLivePreviewRevisions([]);
                                   setIsLivePreviewOpen(true);
                                   setActiveMobileWorkspaceTab('preview');
                                 }}
@@ -4144,15 +4149,16 @@ ${transcript}`,
                                     ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-emerald-500/20'
                                     : 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:scale-105 text-black shadow-amber-500/20'
                                 }`}
-                                title="Charger cette version exacte dans le Bac à Sable Live"
+                                title="Ouvrir cette version exacte dans Nouveau site"
                               >
                                 <Eye className="h-3.5 w-3.5" />
-                                <span>{isCurrentActiveVersion ? 'Voir dans le Live' : 'Charger dans le Live'}</span>
+                                <span>{isCurrentActiveVersion ? 'Voir dans Nouveau site' : 'Ouvrir dans Nouveau site'}</span>
                               </button>
 
                               <button
                                 onClick={() => {
                                   setLivePreviewFiles(webFiles);
+                                  setLivePreviewRevisions([]);
                                   setIsLivePreviewOpen(true);
                                   setActiveMobileWorkspaceTab('preview');
                                 }}
@@ -4904,46 +4910,45 @@ ${transcript}`,
         </div>
       </div>
 
-      {/* Column 2: Live Web Sandbox & Pro Web Builder Studio Workspace */}
+      {/* Column 2: Nouveau site (WebLiveSandboxChat) — remplace l'ancien studio Chat */}
       {isLivePreviewOpen && (
         <div
           className={`flex flex-col min-h-0 w-full md:w-1/2 lg:w-7/12 bg-[#090b14] relative ${
             activeMobileWorkspaceTab === 'chat' ? 'hidden md:flex' : 'flex'
           }`}
         >
-          {/* Pro Web Builder Studio Full Component */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0d101c] px-3 py-2">
+            <span className="truncate text-xs font-semibold text-zinc-200">Nouveau site · studio actuel</span>
+            <button
+              type="button"
+              onClick={() => setIsLivePreviewOpen(false)}
+              className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-white/5"
+            >
+              Fermer
+            </button>
+          </div>
           <div className="flex-1 min-h-0 w-full overflow-hidden">
-            <ProWebBuilderStudio
+            <WebLiveSandboxChat
+              key={chatStudioStorageKey}
               files={livePreviewFiles}
               onFilesChange={(newFiles) => {
                 setLivePreviewFiles(newFiles);
-                void saveWebProject(`chat:${webProjectStorageKey(userId)}:${currentConv.id}`, {
-                  files: newFiles, name: livePreviewTitle, revisions: [], assets: null,
-                }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
+                persistChatStudio(newFiles, livePreviewTitle, livePreviewRevisions);
               }}
               projectName={livePreviewTitle}
-              onProjectNameChange={setLivePreviewTitle}
-              onInjectPromptToChat={(prompt) => {
-                setInputMessage(prompt);
-                setTimeout(() => {
-                  if (textareaRef.current) {
-                    textareaRef.current.focus();
-                    textareaRef.current.selectionStart = textareaRef.current.value.length;
-                    textareaRef.current.selectionEnd = textareaRef.current.value.length;
-                  }
-                }, 100);
+              onProjectNameChange={(name) => {
+                setLivePreviewTitle(name);
+                persistChatStudio(livePreviewFiles, name, livePreviewRevisions);
               }}
-              onTriggerVisualSelfCorrection={(prompt, attachment) => {
-                setAttachments([attachment]);
-                setInputMessage(prompt);
-                setIsLivePreviewOpen(true);
-                setActiveMobileWorkspaceTab('chat');
-                setTimeout(() => {
-                  handleSendMessage(prompt, { openPreview: true });
-                }, 120);
+              revisions={livePreviewRevisions}
+              onRevisionsChange={(next) => {
+                setLivePreviewRevisions((prev) => {
+                  const revisions = typeof next === 'function' ? next(prev) : next;
+                  persistChatStudio(livePreviewFiles, livePreviewTitle, revisions);
+                  return revisions;
+                });
               }}
-              onClose={() => setIsLivePreviewOpen(false)}
-              isGenerating={isGenerating}
+              apiKeys={apiKeys}
             />
           </div>
         </div>

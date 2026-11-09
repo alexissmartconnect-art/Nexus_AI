@@ -260,10 +260,10 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
                   );
                 }}
                 className="flex items-center gap-1 rounded px-2.5 py-0.5 text-[10px] font-sans font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 hover:text-white transition-all cursor-pointer"
-                title="Ouvrir et charger ce code dans le Studio Web Live (split-screen)"
+                title="Ouvrir ce code dans Nouveau site (studio actuel)"
               >
                 <Eye className="h-3 w-3 text-amber-400" />
-                <span>Charger dans le Live</span>
+                <span>Ouvrir dans Nouveau site</span>
               </button>
 
               <button

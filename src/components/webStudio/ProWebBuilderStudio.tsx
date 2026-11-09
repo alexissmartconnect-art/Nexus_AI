@@ -240,7 +240,15 @@ const QUICK_OPTIMIZERS = [
   },
 ];
 
-export const ProWebBuilderStudio: React.FC<ProWebBuilderStudioProps> = ({
+/** Chat/ORB utilisent WebLiveSandboxChat. Ce flag reste false : le composant n'est plus monté. */
+export const USE_LEGACY_PRO_WEB_BUILDER = false as const;
+
+export const ProWebBuilderStudio: React.FC<ProWebBuilderStudioProps> = (props) => {
+  if (!USE_LEGACY_PRO_WEB_BUILDER) return null;
+  return <ProWebBuilderStudioLegacy {...props} />;
+};
+
+const ProWebBuilderStudioLegacy: React.FC<ProWebBuilderStudioProps> = ({
   files,
   onFilesChange,
   projectName = 'Mon Projet Web',

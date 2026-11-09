@@ -1,3 +1,4 @@
+import { useAccountPreference, usePreferenceUid } from '../hooks/useAccountPreference';
 import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory } from '../lib/voiceLatency';
 import { VoiceStageTimer } from '../lib/voiceAudioCore';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -48,7 +49,7 @@ import { useAgentRun, type SpeakKind } from '../hooks/useAgentRun';
 import { useAgentHandlers } from '../hooks/useAgentHandlers';
 import { parseSpokenConfirmation } from '../lib/agent/voice';
 import { createUserAbortError, executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
-import { GEMINI_VOICES, getStoredLiveVoice, sanitizeLiveVoice, storeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
+import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
 import {
   analyzeAssistantIntent,
@@ -90,25 +91,14 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   onAgentCreateNote,
   onOpenToolsHub,
 }) => {
+  const preferenceUid = usePreferenceUid();
   // Engine Mode
-  const [engineMode, setEngineMode] = useState<VoiceEngineMode>(() => {
-    try {
-      const saved = localStorage.getItem('nexus_orb_engine_mode');
-      return (saved as VoiceEngineMode) || 'live_api';
-    } catch {
-      return 'live_api';
-    }
-  });
+  const [engineMode, setEngineMode] = useAccountPreference<VoiceEngineMode>(preferenceUid, 'orb-engine', 'live_api');
 
-  const [liveVoice, setLiveVoice] = useState<LiveVoiceName>(() => getStoredLiveVoice());
+  const [savedVoice, setLiveVoice] = useAccountPreference<LiveVoiceName>(preferenceUid, 'voice', DEFAULT_LIVE_VOICE);
+  const liveVoice = sanitizeLiveVoice(savedVoice);
 
-  const [liveExtendedThinking, setLiveExtendedThinking] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_orb_live_thinking') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [liveExtendedThinking, setLiveExtendedThinking] = useAccountPreference<boolean>(preferenceUid, 'orb-thinking', false);
 
   // Centralized State Machine (Ambient | Idle | Listening | Processing | Thinking | Speaking | Error | Disconnected)
   const [orbMachine, dispatchOrbAction] = React.useReducer(orbMachineReducer, INITIAL_ORB_MACHINE_STATE);
@@ -175,20 +165,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const thinkingStartRef = useRef<number>(0);
 
   // Settings & Preferences
-  const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_orb_voice_tts') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  const [continuousMode, setContinuousMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_orb_continuous') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useAccountPreference<boolean>(preferenceUid, 'orb-tts', true);
+  const [continuousMode, setContinuousMode] = useAccountPreference<boolean>(preferenceUid, 'orb-continuous', false);
   const [speechSpeed, setSpeechSpeed] = useState<number>(1.05);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
@@ -230,13 +208,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
 
   // ---- Mode Agent vocal : STT → exécution de l'agent → voix (progression, résultat, oui/non) ----
-  const [agentMode, setAgentMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('nexus_orb_agent_mode') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [agentMode, setAgentMode] = useAccountPreference<boolean>(preferenceUid, 'orb-agent', false);
   const agentActive = agentMode && engineMode === 'orchestrated';
   const agentActiveRef = useRef<boolean>(agentActive);
   agentActiveRef.current = agentActive;
@@ -288,9 +260,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const handleToggleVoiceOutput = () => {
     setIsVoiceOutputEnabled((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem('nexus_orb_voice_tts', String(next));
-      } catch {}
       if (!next && speechSynthesizerRef.current) {
         speechSynthesizerRef.current.stop();
       }
@@ -301,9 +270,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const handleToggleContinuous = () => {
     setContinuousMode((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem('nexus_orb_continuous', String(next));
-      } catch {}
       return next;
     });
   };
@@ -401,7 +367,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       {
         voiceName: liveVoice,
         apiKey: geminiKey,
-        userEmail: userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+        userEmail: userEmail,
       }
     );
 
@@ -517,7 +483,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
         const k = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim());
         return k?.key;
       },
-      getUserEmail: () => userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+      getUserEmail: () => userEmail,
     };
 
     if (!voiceRecorderRef.current) {
@@ -835,7 +801,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           conversation.systemPrompt ||
           "Tu es l'assistant vocal holographique Nexus IA en temps réel. Tu es ultra-réactif, naturel, concis et empathique. Réponds en français direct et fluide.",
         apiKey: geminiKey,
-        userEmail: userEmail || (typeof localStorage !== 'undefined' ? localStorage.getItem('cockpit_last_user_email') || undefined : undefined),
+        userEmail: userEmail,
       },
       {
         onStateChange: (state) => {
@@ -1078,6 +1044,14 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     };
   }, []);
 
+  // Account switch: do not keep a previous account's microphone, live session or agent running.
+  useEffect(() => () => {
+    liveClientRef.current?.disconnect();
+    liveClientRef.current=null;
+    agent.cancel();
+    speechSynthesizerRef.current?.stop();
+  }, [preferenceUid]);
+
   // Render Status Badge Copy & Styling
   const getStatusBadgeInfo = () => {
     switch (orbState) {
@@ -1239,7 +1213,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               onClick={() => {
                 if (engineMode === 'live_api') stopLiveApiSession();
                 setEngineMode('live_api');
-                try { localStorage.setItem('nexus_orb_engine_mode', 'live_api'); } catch {}
               }}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 engineMode === 'live_api'
@@ -1255,7 +1228,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               onClick={() => {
                 if (engineMode === 'live_api') stopLiveApiSession();
                 setEngineMode('transcribe');
-                try { localStorage.setItem('nexus_orb_engine_mode', 'transcribe'); } catch {}
               }}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 engineMode === 'transcribe'
@@ -1271,7 +1243,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               onClick={() => {
                 if (engineMode === 'live_api') stopLiveApiSession();
                 setEngineMode('orchestrated');
-                try { localStorage.setItem('nexus_orb_engine_mode', 'orchestrated'); } catch {}
               }}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 engineMode === 'orchestrated'
@@ -1295,13 +1266,11 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               if (next) {
                 if (engineMode === 'live_api') stopLiveApiSession();
                 setEngineMode('orchestrated');
-                try { localStorage.setItem('nexus_orb_engine_mode', 'orchestrated'); } catch {}
               } else {
                 agentRef.current.cancel();
                 agentRef.current.reset();
               }
               setAgentMode(next);
-              try { localStorage.setItem('nexus_orb_agent_mode', String(next)); } catch {}
             }}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
               agentActive ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100' : 'border-white/10 bg-black/60 text-zinc-400 hover:text-zinc-200'
@@ -1351,7 +1320,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
                       key={voice.name}
                       onClick={() => {
                         setLiveVoice(voice.name);
-                        storeLiveVoice(voice.name);
                         speechSynthesizerRef.current?.setOptions({ voiceName: voice.name });
                         // Session Live en cours : la voix est figée à l'ouverture,
                         // on relance la session pour appliquer la nouvelle voix.
@@ -1382,7 +1350,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
                   onClick={() => {
                     setLiveExtendedThinking((prev) => {
                       const next = !prev;
-                      try { localStorage.setItem('nexus_orb_live_thinking', String(next)); } catch {}
                       return next;
                     });
                   }}

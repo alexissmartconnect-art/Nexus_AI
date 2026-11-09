@@ -23,3 +23,12 @@ test('Le studio Outils (Nouveau site) reste WebLiveSandboxChat', () => {
   assert.match(factory, /WebLiveSandboxChat/);
   assert.equal(factory.includes('ProWebBuilderStudio'), false);
 });
+
+test('Chat/ORB : panneau Live monte WebLiveSandboxChat, pas ProWebBuilderStudio', () => {
+  assert.match(orch, /import \{ WebLiveSandboxChat \}/);
+  assert.equal(orch.includes('ProWebBuilderStudio'), false);
+  assert.match(orch, /<WebLiveSandboxChat/);
+  assert.match(orch, /chat:\$\{webProjectStorageKey\(userId\)\}:\$\{currentConv\.id\}/);
+  assert.match(orch, /USE_LEGACY_PRO_WEB_BUILDER|Nouveau site · studio actuel/);
+  assert.match(studio, /USE_LEGACY_PRO_WEB_BUILDER = false/);
+});
