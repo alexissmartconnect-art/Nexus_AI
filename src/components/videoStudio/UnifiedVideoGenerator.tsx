@@ -9,7 +9,7 @@ import { LtxTikTokPromptWidget } from './LtxTikTokPromptWidget';
 export const VIDEO_TAB_LABELS: Record<VideoToolTab, { label: string; help: string }> = {
   simple: { label: 'Simple : idée → prompt', help: 'Une idée, un modèle (LTX-2.5, H3, Kling, Krea) : le prompt prêt à copier au format officiel.' },
   sketch: { label: '🎰 Roue à buzz · Sketch 9:16', help: 'Casting verrouillé, situation tirée au sort, scénario en plans de 5 s et un prompt natif par plan (LTX-2.5 / MiniMax H3).' },
-  h3: { label: 'Histoire → cases Hailuo H3', help: 'Une histoire remplit automatiquement toutes les cases de l’éditeur H3.' },
+  h3: { label: 'Histoire → prompt Maestro + Hailuo H3', help: 'Une histoire, tes noms et tes images de référence remplissent un prompt Maestro (plans minutés) prêt à copier. Les cases officielles Hailuo restent disponibles.' },
   ltx: { label: 'LTX TikTok 15 s (WanGP)', help: 'Image → histoire → prompts pour WanGP.' },
 };
 
