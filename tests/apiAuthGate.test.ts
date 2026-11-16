@@ -47,7 +47,7 @@ const call = (path: string, init: { method?: string; headers?: Record<string, st
 const asUser = (t = 'tok.user.A') => ({ 'x-id-token': t });
 
 const REAL_LOOKING = 'sk-or-v1-0123456789abcdef0123456789abcdef';
-const USER_ROUTES = ['/api/ai/run', '/api/chat', '/api/stream/openrouter', '/api/proxy/chat', '/api/gemini/chat', '/api/media/generate-image', '/api/videos/generate', '/api/models/live-catalog', '/api/mcp/call', '/api/browser-operator/fetch-page', '/api/web-clone/inspect', '/api/credits/status', '/api/health/provider', '/api/health/privacy'];
+const USER_ROUTES = ['/api/ai/run', '/api/chat', '/api/stream/openrouter', '/api/proxy/chat', '/api/gemini/chat', '/api/media/generate-image', '/api/videos/generate', '/api/models/live-catalog', '/api/mcp/call', '/api/browser-operator/fetch-page', '/api/browser/sessions', '/api/web-clone/inspect', '/api/credits/status', '/api/health/provider', '/api/health/privacy'];
 const ADMIN_ROUTES = ['/api/python/render-video', '/api/proton/send', '/api/agent/cockpit/sync', '/api/export/hostinger-zip', '/api/download/hostinger-zip', '/api/health/system', '/api/health/providers'];
 
 describe('isPlausibleUserKey (filtre de forme, pas un facteur d’autorisation)', () => {

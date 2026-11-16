@@ -93,6 +93,50 @@
 
 ---
 
+## 🕹️ Navigateur interne (Chromium réel)
+
+L'onglet **Navigateur Chromium** (raccourci `Alt + M`) ouvre un vrai Chrome/Chromium headless piloté par le serveur
+via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est **pas** un lecteur HTTP déguisé :
+
+- **Barre d'adresse intelligente** : `exemple.fr` navigue, « prix du café à Lyon » lance une **vraie recherche** dans Chromium.
+- **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), **repères numérotés
+  cliquables** dessinés sur l'image, retour/avance/rechargement, onglets.
+- **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
+- **Extraction exploitable** : liens absolus, tableaux, formulaires (sans jamais lire les valeurs saisies), titres et texte,
+  exportables en Markdown vers les notes et en **CSV** (un tableau ou tous). `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.
+- **Formulaires assistés** : la page est décrite champ par champ (libellé, type, requis, options) ; les valeurs
+  saisies dans le panneau remplissent réellement les champs et restent dans un **brouillon** pour les étapes
+  suivantes. Remplir n'envoie **jamais** : tout bouton d'envoi (ou Entrée dans un formulaire) devient une
+  **demande de confirmation** affichée avec le récapitulatif — l'envoi n'a lieu qu'après approbation explicite.
+  Les champs mot de passe, paiement et fichier ne sont jamais remplis. Chaque décision est tracée dans un
+  **journal d'envoi** (confirmé / annulé / expiré, sans aucune valeur saisie) et le brouillon s'efface après
+  une action engageante.
+- **Missions Agent Smith** : « cherche X, compare deux boutiques, remplis ce formulaire » → boucle bornée
+  observation → action → observation, en streaming SSE, avec arrêt manuel et détection de boucle
+  (une action répétée sans changement de page est signalée puis arrêtée). L'agent voit les vrais résultats.
+- **Reprise** : après un rechargement, la session active du compte est retrouvée automatiquement.
+- **Outils du mini-agent** : `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`,
+  `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract`, `browser_fill_form` — proposés au
+  modèle **uniquement** si un moteur est branché.
+
+**Isolation et sécurité** : un profil Chromium temporaire **par compte** (jamais les cookies de l'utilisateur),
+aucun mot de passe saisi, aucun paiement, téléchargements refusés, dialogues `confirm` refusés, et surtout un
+contrôle réseau à chaque requête (SSRF) : adresses internes, IP privées, métadonnées cloud, `file:`/`ftp:`
+et domaines résolvant vers une adresse non publique sont bloqués.
+
+**Mise en service** (facultative : sans moteur, l'interface l'indique honnêtement et le Lecteur de page reste disponible) :
+
+```bash
+# Debian / Ubuntu
+sudo apt-get install -y chromium
+# Alpine (image Docker : build avec --build-arg INSTALL_CHROMIUM=1)
+apk add --no-cache chromium
+# ou un Chromium déjà lancé (poste Windows, conteneur dédié, Browserless)
+BROWSER_CDP_URL=http://127.0.0.1:9222
+```
+
+Guide complet (variables, API, dépannage, Docker, CDP distant) : [`docs/NAVIGATEUR_CHROMIUM.md`](docs/NAVIGATEUR_CHROMIUM.md).
+
 ## ⌨️ Raccourcis Clavier & Disposition des Outils
 
 Toute l'ergonomie de lancement repose sur **une source de vérité unique** : `src/lib/toolsCatalog.ts`.
@@ -106,7 +150,7 @@ supérieure affichent exactement les mêmes outils, les mêmes badges et les mê
 | `Alt + R` | **Roue radiale des studios** | Navigation globale | Grille de lancement rapide filtrable, orientée mobile. |
 | `Alt + T` | **Basculer le thème clair / sombre** | Navigation globale | Bascule instantanée du thème visuel Laptek. |
 | `Alt + W` | Usine Web 360 & Bac à Sable Live | Web & Code | Générer & Créer |
-| `Alt + M` | Navigateur Autonome (Manus Operator) | Web & Code | Exécuter & Automatiser |
+| `Alt + M` | Navigateur Chromium (Agent Smith) | Web & Code | Exécuter & Automatiser |
 | `Alt + A` | Auditeur Technique, SecOps & Santé | Web & Code | Analyser & Auditer |
 | `Alt + V` | Studio Visuel & Asset Factory | Média & Audio | Générer & Créer |
 | `Alt + S` | Studio Audio Suno & Découpe LTX | Média & Audio | Générer & Créer |
