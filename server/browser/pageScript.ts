@@ -16,6 +16,8 @@ export interface BrowserElement {
   value?: string;
   disabled?: boolean;
   checked?: boolean;
+  /** Boîte englobante dans le viewport (px) : sert aux repères dessinés sur la capture. */
+  box?: { x: number; y: number; w: number; h: number };
 }
 
 export interface BrowserSnapshot {
@@ -97,24 +99,39 @@ export function pageSnapshotFn(): string {
       el.setAttribute('data-nexus-ref', String(ref));
       const tag = el.tagName.toLowerCase();
       const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'input' ? (el.getAttribute('type') || 'input') : tag);
+      // Jamais la valeur d'un champ protégé (mot de passe, fichier, paiement, code à usage unique),
+      // ni comme libellé de repli : le libellé vient alors du nom du champ.
+      const inputType = String(el.getAttribute('type') || '').toLowerCase();
+      const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase();
+      const identity = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''}`.toLowerCase();
+      const protectedField = inputType === 'password'
+        || inputType === 'file'
+        || autocomplete.indexOf('cc-') === 0
+        || autocomplete === 'one-time-code'
+        || /cvv|cvc|iban|bic|otp|2fa|code de securite/.test(identity);
+      const rawValue = protectedField ? '' : ((el as HTMLInputElement).value || '');
       const name = clean(
         el.getAttribute('aria-label') ||
           el.getAttribute('placeholder') ||
           textOf(el) ||
           el.getAttribute('title') ||
-          (el as HTMLInputElement).value ||
+          rawValue ||
           el.getAttribute('name') ||
           el.getAttribute('alt') ||
           '',
       );
       const item: BrowserElement = { ref, tag, role, name };
+      const rect = el.getBoundingClientRect();
+      if (rect && Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0) {
+        item.box = { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) };
+      }
       if (el instanceof HTMLAnchorElement && el.href) item.href = el.href.slice(0, 400);
       if (el instanceof HTMLInputElement) {
         item.type = el.type;
         if (el.type === 'checkbox' || el.type === 'radio') item.checked = el.checked;
-        if (el.value) item.value = el.value.slice(0, 100);
+        if (el.value && !protectedField) item.value = el.value.slice(0, 100);
       }
-      if (el instanceof HTMLTextAreaElement && el.value) item.value = el.value.slice(0, 100);
+      if (el instanceof HTMLTextAreaElement && el.value && !protectedField) item.value = el.value.slice(0, 100);
       if ((el as HTMLButtonElement).disabled) item.disabled = true;
       elements.push(item);
     }

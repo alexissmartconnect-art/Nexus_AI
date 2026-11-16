@@ -99,7 +99,8 @@ L'onglet **Navigateur Chromium** (raccourci `Alt + M`) ouvre un vrai Chrome/Chro
 via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est **pas** un lecteur HTTP déguisé :
 
 - **Barre d'adresse intelligente** : `exemple.fr` navigue, « prix du café à Lyon » lance une **vraie recherche** dans Chromium.
-- **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), retour/avance/rechargement, onglets.
+- **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), **repères numérotés
+  cliquables** dessinés sur l'image, retour/avance/rechargement, onglets.
 - **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
 - **Extraction exploitable** : liens absolus, tableaux, formulaires (sans jamais lire les valeurs saisies), titres et texte,
   exportables en Markdown vers les notes et en **CSV** (un tableau ou tous). `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.

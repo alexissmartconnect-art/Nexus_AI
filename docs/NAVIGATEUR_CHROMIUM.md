@@ -11,7 +11,7 @@ et utilise `ws`, déjà présent dans le projet.
 |---|---|
 | Navigation | `https://exemple.fr`, `exemple.fr`, `www.exemple.fr/page` ; le texte libre devient une recherche web. |
 | Recherche | Page de résultats réelle (DuckDuckGo par défaut, configurable) dans Chromium. |
-| Observation | Titre, adresse, texte visible (8 000 car.), éléments interactifs numérotés (`ref`), position de défilement. |
+| Observation | Titre, adresse, texte visible (8 000 car.), éléments interactifs numérotés (`ref`) avec leur **boîte** (position/taille), position de défilement. La case « repères » dessine ces numéros **sur la capture** : un clic sur un numéro clique réellement dans la page. |
 | Interactions | Clic (par `ref` ou par coordonnées sur la capture), saisie de texte, touche Entrée, listes `<select>`, défilement. |
 | Onglets | Ouverture, sélection, fermeture (6 maximum). |
 | Capture | Image réelle au format JPEG/PNG, téléchargeable, à la demande ou après chaque action. |
@@ -131,6 +131,9 @@ Codes d'erreur notables : `401` (non connecté), `403` (adresse interne), `409 S
 - **Pas d'identifiants** : la mission autonome reçoit l'interdiction explicite de saisir un identifiant,
   un mot de passe, un numéro de carte ou un code de sécurité, et de valider un paiement ou une installation.
 - **Téléchargements refusés**, dialogues `confirm`/`prompt` refusés, `alert` accepté pour ne pas bloquer la page.
+- **Aucun secret dans l'observation** : la valeur d'un champ protégé (mot de passe, fichier, `cc-*`, CVV, IBAN, OTP)
+  n'apparaît ni comme valeur ni comme libellé de repli dans l'instantané ; une saisie ordinaire reste observable
+  pour que l'agent comprenne où il en est.
 - **Isolation mémoire/CPU** : sessions plafonnées, fermeture après inactivité, 60 actions/minute/session,
   12 missions/heure/compte, capture et observation bornées, extraction bornée (liens/tables/champs) et
   **aucune valeur de champ** (mot de passe, carte, saisie) n'est jamais extraite.

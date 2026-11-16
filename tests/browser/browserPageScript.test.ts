@@ -97,6 +97,32 @@ describe('scripts de page : comportement réel sur un DOM', () => {
     assert.ok(!labels.includes('Caché'), 'un bouton display:none ne doit pas être proposé');
     assert.equal(dom.window.document.querySelector('#q')?.getAttribute('data-nexus-ref'), '1');
     assert.deepEqual(snap.scroll, { y: 0, maxY: 0 });
+    assert.deepEqual(snap.elements[0].box, { x: 10, y: 20, w: 100, h: 30 }, 'la boîte sert aux repères sur la capture');
+  });
+
+  it('n’expose jamais la valeur d’un champ protégé (mot de passe, paiement)', () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <label>Identifiant <input name="user" value="ada" /></label>
+        <input type="password" name="secret-code" value="MotDePasse123!" />
+        <input type="text" name="cvv" value="123" />
+        <input type="text" name="libre" value="visible" />
+      </body></html>`,
+      { url: 'https://exemple.fr/connexion' },
+    );
+    dom.window.Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return { left: 10, top: 20, width: 100, height: 30, right: 110, bottom: 50, x: 10, y: 20, toJSON: () => ({}) } as DOMRect;
+    };
+    dom.window.Element.prototype.scrollIntoView = function scrollIntoView() { /* no-op jsdom */ };
+    const raw = runInPage(pageSnapshotFn, dom) as string;
+    assert.ok(!raw.includes('MotDePasse123!'), 'un mot de passe ne doit jamais apparaître dans l’instantané');
+    assert.ok(!raw.includes('123'), 'un code de carte ne doit pas être renvoyé comme valeur');
+    const snap = JSON.parse(raw);
+    const names = snap.elements.map((e: { name: string }) => e.name);
+    assert.ok(names.includes('ada'), 'l’identifiant ordinaire reste observable');
+    assert.ok(!snap.elements.some((e: { value?: string }) => e.value === 'MotDePasse123!'));
+    assert.ok(!snap.elements.some((e: { value?: string }) => e.value === '123'));
+    assert.ok(snap.elements.some((e: { value?: string }) => e.value === 'visible'), 'une saisie ordinaire reste observable');
   });
 
   it('le centre de clic correspond à la géométrie de l’élément', () => {

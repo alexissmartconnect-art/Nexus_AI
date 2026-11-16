@@ -43,6 +43,7 @@ interface ManusBrowserOperatorViewProps {
 
 interface BrowserElement {
   ref: number;
+  box?: { x: number; y: number; w: number; h: number };
   tag: string;
   role: string;
   name: string;
@@ -303,6 +304,7 @@ const ChromiumPanel: React.FC<{
   const [pendingSubmit, setPendingSubmit] = useState<PendingSubmitView | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmNotice, setConfirmNotice] = useState('');
+  const [showMarks, setShowMarks] = useState(false);
   const missionAbort = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
@@ -832,6 +834,10 @@ const ChromiumPanel: React.FC<{
                     <p className="truncate text-[10px] text-slate-500">{state.url}</p>
                   </div>
                   <div className="flex items-center gap-2">
+                    <label className="flex cursor-pointer items-center gap-1 text-[10px] text-slate-400" title="Affiche les numéros d’éléments sur la capture">
+                      <input type="checkbox" checked={showMarks} onChange={(event) => setShowMarks(event.target.checked)} />
+                      repères
+                    </label>
                     <label className="flex cursor-pointer items-center gap-1 text-[10px] text-slate-400">
                       <input type="checkbox" checked={live} onChange={(event) => setLive(event.target.checked)} />
                       direct
@@ -843,16 +849,41 @@ const ChromiumPanel: React.FC<{
                 </div>
                 {state.screenshot ? (
                   <>
-                  <img
-                    src={state.screenshot}
-                    alt={`Capture de ${state.snapshot.title || state.url}`}
-                    onClick={onShotClick}
-                    className="block w-full cursor-crosshair select-none"
-                    title="Cliquer ici clique réellement dans la page"
-                    draggable={false}
-                  />
+                  <div className="relative">
+                    <img
+                      src={state.screenshot}
+                      alt={`Capture de ${state.snapshot.title || state.url}`}
+                      onClick={onShotClick}
+                      className="block w-full cursor-crosshair select-none"
+                      title="Cliquer ici clique réellement dans la page"
+                      draggable={false}
+                    />
+                    {showMarks && (
+                      <div className="pointer-events-none absolute inset-0">
+                        {state.snapshot.elements.filter((element) => element.box).map((element) => {
+                          const box = element.box!;
+                          const viewport = state.snapshot.viewport || { width: 1280, height: 900 };
+                          const left = ((box.x + box.w / 2) / Math.max(1, viewport.width)) * 100;
+                          const top = ((box.y + box.h / 2) / Math.max(1, viewport.height)) * 100;
+                          return (
+                            <button
+                              key={element.ref}
+                              type="button"
+                              onClick={(event) => { event.stopPropagation(); setTargetRef(element.ref); void act({ type: 'click', ref: element.ref }); }}
+                              disabled={Boolean(busy)}
+                              title={`${element.ref} · ${element.role} « ${element.name || '(sans libellé)'} »`}
+                              style={{ left: `${left}%`, top: `${top}%` }}
+                              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded bg-cyan-400/90 px-1 text-[9px] font-semibold leading-4 text-black shadow hover:bg-cyan-300 disabled:opacity-50"
+                            >
+                              {element.ref}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-white/[0.02] px-3 py-1.5 text-[10px] text-slate-500">
-                    <span>Clique sur l’image pour cliquer dans la page · Ctrl/Cmd + L : barre d’adresse</span>
+                    <span>Clique sur l’image pour cliquer dans la page · repères = numéros cliquables · Ctrl/Cmd + L : barre d’adresse</span>
                     <a href={state.screenshot} download={`capture-${state.sessionId}.jpg`} className="inline-flex items-center gap-1 text-slate-300 hover:text-white">
                       <Camera className="h-3 w-3" /> Télécharger
                     </a>
