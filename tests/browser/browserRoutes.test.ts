@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { registerBrowserRoutes, type BrowserContext } from '../../server/browser/routes';
 import type { AgentLlm } from '../../server/agent/types';
-import { makeFakeManager, makeFakeSession } from './fakeBrowser';
+import { CONFIRM_REF, FORM_SURVEY, makeFakeManager, makeFakeSession } from './fakeBrowser';
 
 interface TestApp {
   base: string;
@@ -203,6 +203,110 @@ describe('navigateur interne : missions autonomes', () => {
       assert.match(text, /event: final/);
       assert.match(text, /"status":"done"/);
       assert.ok(srv.calls.some((c) => c.startsWith('navigate:https://duckduckgo.com/?')));
+    } finally { await srv.close(); }
+  });
+});
+
+describe('navigateur interne : formulaires et confirmation d’envoi', () => {
+  it('sans identité, les routes de formulaire sont aussi refusées (401)', async () => {
+    const srv = await startBrowserServer();
+    try {
+      assert.equal((await call(srv.base, null, '/api/browser/sessions/br_fake_session/forms', { method: 'GET' })).status, 401);
+      assert.equal((await call(srv.base, null, '/api/browser/sessions/br_fake_session/fill', { body: { values: { nom: 'Ada' } } })).status, 401);
+      assert.equal((await call(srv.base, null, '/api/browser/sessions/br_fake_session/submit-confirmation', { method: 'GET' })).status, 401);
+      assert.equal((await call(srv.base, null, '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'approve', id: 'pf_fake' } })).status, 401);
+    } finally { await srv.close(); }
+  });
+
+  it('décrit les formulaires de la page sans exposer de valeur', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const res = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/forms', { method: 'GET' });
+      assert.equal(res.status, 200);
+      const body = await res.json() as Record<string, any>;
+      assert.equal(body.ok, true);
+      assert.equal(body.survey.forms.length, FORM_SURVEY.forms.length);
+      assert.equal(body.survey.forms[0].fields[0].label, 'Nom complet');
+      assert.equal(body.survey.forms[0].fields[2].sensitive, 'password');
+      assert.deepEqual(body.draft, []);
+      assert.equal(body.pending, null);
+    } finally { await srv.close(); }
+  });
+
+  it('remplit les champs demandés et renvoie le plan', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const res = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/fill', { body: { values: { nom: 'Ada', email: 'ada@exemple.fr' } } });
+      assert.equal(res.status, 200);
+      const body = await res.json() as Record<string, any>;
+      assert.equal(body.ok, true);
+      assert.equal(body.applied, 2);
+      assert.equal(body.plan.assignments.length, 2);
+      assert.equal(body.plan.skipped[0].label, 'Mot de passe');
+      assert.equal(body.draft.length, 2);
+      assert.ok(srv.calls.some((c) => c.startsWith('fill:nom')));
+    } finally { await srv.close(); }
+  });
+
+  it('refuse un remplissage vide (400) et les valeurs non structurées', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const empty = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/fill', { body: { values: {} } });
+      assert.equal(empty.status, 400);
+      assert.equal((await empty.json() as Record<string, any>).code, 'BAD_VALUES');
+      const list = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/fill', { body: { values: ['Ada'] } });
+      assert.equal(list.status, 400);
+    } finally { await srv.close(); }
+  });
+
+  it('un clic sur un contrôle d’envoi demande une confirmation (409) sans rien envoyer', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const res = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/act', { body: { action: { type: 'click', ref: CONFIRM_REF } } });
+      assert.equal(res.status, 409);
+      const body = await res.json() as Record<string, any>;
+      assert.equal(body.code, 'SUBMIT_CONFIRMATION_REQUIRED');
+      assert.equal(body.pending.targetLabel, 'Envoyer');
+      assert.equal(body.pending.risky, true);
+
+      const pendingRes = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { method: 'GET' });
+      assert.equal((await pendingRes.json() as Record<string, any>).pending.id, 'pf_fake');
+    } finally { await srv.close(); }
+  });
+
+  it('approbation puis exécution, annulation sans exécution', async () => {
+    const srv = await startBrowserServer();
+    try {
+      await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/act', { body: { action: { type: 'click', ref: CONFIRM_REF } } });
+      const cancel = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'cancel' } });
+      assert.equal(cancel.status, 200);
+      const cancelBody = await cancel.json() as Record<string, any>;
+      assert.equal(cancelBody.cancelled, true);
+      assert.equal(cancelBody.pending, null);
+      assert.ok(!srv.calls.some((c) => c.includes('"allowSubmit"')), 'aucune action rejouée après annulation');
+
+      await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/act', { body: { action: { type: 'click', ref: CONFIRM_REF } } });
+      const approve = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'approve', id: 'pf_fake' } });
+      assert.equal(approve.status, 200);
+      const approveBody = await approve.json() as Record<string, any>;
+      assert.equal(approveBody.confirmed, true);
+      assert.match(approveBody.summary, /^Confirmé : /);
+      assert.equal(approveBody.pending, null);
+    } finally { await srv.close(); }
+  });
+
+  it('valide la décision et l’identifiant de confirmation', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const bad = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'peut-être' } });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json() as Record<string, any>).code, 'BAD_DECISION');
+      const noId = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'approve' } });
+      assert.equal(noId.status, 400);
+      await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/act', { body: { action: { type: 'click', ref: CONFIRM_REF } } });
+      const wrong = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'approve', id: 'pf_inconnu' } });
+      assert.equal(wrong.status, 400);
+      assert.equal((await wrong.json() as Record<string, any>).code, 'BAD_CONFIRMATION');
     } finally { await srv.close(); }
   });
 });

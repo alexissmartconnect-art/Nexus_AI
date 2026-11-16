@@ -8,6 +8,10 @@
  *   POST   /api/browser/sessions/:id/act       clic, saisie, touche, défilement, onglets…
  *   GET    /api/browser/sessions               sessions actives du compte (reprise après rechargement)
  *   POST   /api/browser/sessions/:id/extract   extraction structurée (liens, tableaux, formulaires, titres)
+ *   GET    /api/browser/sessions/:id/forms     description des formulaires de la page (jamais les valeurs)
+ *   POST   /api/browser/sessions/:id/fill      remplissage assisté (n'envoie jamais le formulaire)
+ *   GET    /api/browser/sessions/:id/submit-confirmation  envoi en attente de confirmation
+ *   POST   /api/browser/sessions/:id/submit-confirmation  approbation ou abandon explicite
  *   POST   /api/browser/sessions/:id/task      mission autonome (flux SSE d'étapes réelles)
  *   DELETE /api/browser/sessions/:id           ferme la session
  *
@@ -25,7 +29,7 @@ import { BrowserManager } from './manager';
 import { interpretAddress, resolveSearchEngine, type SearchEngine } from './policy';
 import { isExtractionKind, type ExtractionKind } from './pageScript';
 import { DEFAULT_TASK_STEPS, MAX_TASK_STEPS, runBrowserTask, type BrowserTaskEvent } from './task';
-import { parseBrowserAction, type BrowserState } from './session';
+import { SubmitConfirmationRequired, parseBrowserAction, type BrowserState } from './session';
 import type { HostLookup } from '../security/ssrf';
 
 export interface BrowserContext {
@@ -217,6 +221,112 @@ export function registerBrowserRoutes(app: Express, aiDeps: AiRouteDeps, opts: B
       const outcome = await session.act(parsed.action);
       res.json({ ...statePayload(outcome.state, session.recentActions()), summary: outcome.summary });
     } catch (err) {
+      if (err instanceof SubmitConfirmationRequired) {
+        return void jsonError(res, 409, 'SUBMIT_CONFIRMATION_REQUIRED', err.message, { pending: session.pendingSubmit() });
+      }
+      browserErrorResponse(res, err, 400);
+    }
+  });
+
+  // ---- Formulaires de la page : structure seulement, jamais les valeurs saisies ----
+  app.get('/api/browser/sessions/:id/forms', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    try {
+      const survey = await session.surveyForms();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, survey, draft: session.draftEntries(), pending: session.pendingSubmit() });
+    } catch (err) {
+      browserErrorResponse(res, err, 400);
+    }
+  });
+
+  // ---- Remplissage assisté : remplit les champs, n'envoie rien ----
+  app.post('/api/browser/sessions/:id/fill', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rawValues = body.values && typeof body.values === 'object' && !Array.isArray(body.values)
+      ? (body.values as Record<string, unknown>)
+      : null;
+    if (!rawValues || Object.keys(rawValues).length === 0) {
+      return void jsonError(res, 400, 'BAD_VALUES', 'Fournissez au moins une valeur : { "values": { "email": "…" } }.');
+    }
+    if (Object.keys(rawValues).length > 40) {
+      return void jsonError(res, 400, 'BAD_VALUES', 'Trop de valeurs en une seule fois (40 maximum).');
+    }
+    const formIndex = typeof body.formIndex === 'number' && Number.isFinite(body.formIndex)
+      ? Math.max(0, Math.min(9, Math.trunc(body.formIndex)))
+      : undefined;
+    try {
+      const outcome = await session.fillForm(rawValues, { ...(formIndex === undefined ? {} : { formIndex }), dryRun: body.dryRun === true });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        summary: outcome.summary,
+        applied: outcome.applied,
+        failures: outcome.failures,
+        plan: {
+          assignments: outcome.plan.assignments.map((assignment) => ({
+            ref: assignment.field.ref,
+            label: assignment.field.label || assignment.field.name || `champ ${assignment.field.ref}`,
+            action: assignment.action,
+            value: assignment.applied,
+          })),
+          skipped: outcome.plan.skipped,
+          unmatchedKeys: outcome.plan.unmatchedKeys,
+        },
+        survey: outcome.survey,
+        draft: outcome.draft,
+      });
+    } catch (err) {
+      browserErrorResponse(res, err, 400);
+    }
+  });
+
+  // ---- Envoi : lecture de la confirmation en attente ----
+  app.get('/api/browser/sessions/:id/submit-confirmation', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, pending: session.pendingSubmit() });
+  });
+
+  // ---- Envoi : approbation ou abandon explicite de l'utilisateur ----
+  app.post('/api/browser/sessions/:id/submit-confirmation', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const decision = String(body.decision || '').toLowerCase();
+    const id = typeof body.id === 'string' ? body.id.slice(0, 80) : '';
+    if (decision === 'cancel') {
+      const cancelled = session.cancelSubmit(id || undefined);
+      return void res.json({ ok: true, cancelled, pending: null });
+    }
+    if (decision !== 'approve') {
+      return void jsonError(res, 400, 'BAD_DECISION', 'Décision attendue : « approve » ou « cancel ».');
+    }
+    if (!id) return void jsonError(res, 400, 'BAD_DECISION', 'Identifiant de confirmation requis.');
+    try {
+      const outcome = await session.confirmSubmit(id);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ...statePayload(outcome.state, session.recentActions()), summary: outcome.summary, confirmed: true, pending: null });
+    } catch (err) {
+      if (err instanceof SubmitConfirmationRequired) {
+        return void jsonError(res, 409, 'SUBMIT_CONFIRMATION_REQUIRED', err.message, { pending: session.pendingSubmit() });
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      if (/Confirmation|Aucune action en attente/.test(message)) {
+        return void jsonError(res, 400, 'BAD_CONFIRMATION', message);
+      }
       browserErrorResponse(res, err, 400);
     }
   });

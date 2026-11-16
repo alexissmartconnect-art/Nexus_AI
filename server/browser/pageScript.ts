@@ -134,6 +134,8 @@ export function pageSnapshotFn(): string {
       viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
       capturedAt: new Date().toISOString(),
     };
+    // Séquences de références partagées avec les scripts de formulaire (jamais de collision).
+    (window as unknown as { __nexusRefSeq?: number }).__nexusRefSeq = ref;
     return JSON.stringify(result);
   } catch (err) {
     return JSON.stringify({ error: String(err && (err as Error).message ? (err as Error).message : err).slice(0, 200) });
@@ -388,4 +390,338 @@ export function extractPageFn(kind: string, limit: number): string {
   } catch (err) {
     return JSON.stringify({ error: String(err && (err as Error).message ? (err as Error).message : err).slice(0, 200) });
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Formulaires : description, remplissage et détection d'envoi               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Décrit les formulaires visibles : champs (référence, libellé, type, obligatoire, déjà rempli),
+ * options des listes et contrôles d'envoi. Ne lit JAMAIS la valeur d'un champ : seulement sa
+ * longueur et l'état coché. Les champs sensibles sont signalés, pas exploités.
+ */
+export function surveyFormsFn(): string {
+  const MAX_FORMS = 10;
+  const MAX_FIELDS = 40;
+  const MAX_SUBMITS = 6;
+  const book = window as unknown as { __nexusRefSeq?: number };
+  let seq = Number(book.__nexusRefSeq) || 0;
+
+  const visible = (el: Element): boolean => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    let node: Element | null = el;
+    for (let depth = 0; node && depth < 8; depth += 1) {
+      if ((node as HTMLElement).hidden) return false;
+      const style = window.getComputedStyle(node);
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) return false;
+      node = node.parentElement;
+    }
+    return true;
+  };
+  const flat = (el: Element | null): string => {
+    if (!el) return '';
+    const rendered = (el as HTMLElement).innerText;
+    const raw = typeof rendered === 'string' && rendered.trim() ? rendered : el.textContent || '';
+    return raw.replace(/\s+/g, ' ').trim();
+  };
+  const ensureRef = (el: Element): number => {
+    const existing = el.getAttribute('data-nexus-ref');
+    if (existing && Number(existing) > 0) return Number(existing);
+    seq += 1;
+    el.setAttribute('data-nexus-ref', String(seq));
+    return seq;
+  };
+  const labelOf = (el: Element): string => {
+    const wrapper = el.closest('label');
+    const labelledBy = el.getAttribute('aria-labelledby');
+    const explicit = labelledBy ? document.getElementById(labelledBy) : null;
+    const forId = el.getAttribute('id');
+    const explicitFor = forId ? document.querySelector('label[for="' + forId.replace(/"/g, '') + '"]') : null;
+    return (flat(wrapper) || flat(explicit) || flat(explicitFor) || el.getAttribute('aria-label') || '').slice(0, 120);
+  };
+  const sensitiveOf = (el: Element, label: string): 'password' | 'payment' | 'file' | '' => {
+    const type = String(el.getAttribute('type') || '').toLowerCase();
+    if (type === 'password') return 'password';
+    if (type === 'file') return 'file';
+    const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase();
+    if (autocomplete.indexOf('cc-') === 0 || autocomplete === 'one-time-code') return 'payment';
+    const name = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${label}`.toLowerCase();
+    if (/cvv|cvc|card|credit|iban|bic|sepa|expir|otp|2fa|code de securite|mot de passe|password/.test(name)) return 'payment';
+    return '';
+  };
+  const kindOf = (el: Element): string => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'textarea') return 'textarea';
+    if (tag === 'select') return 'select';
+    const type = String(el.getAttribute('type') || 'text').toLowerCase();
+    if (type === 'checkbox' || type === 'radio') return type;
+    if (type === 'password' || type === 'file') return type;
+    if (['email', 'tel', 'url', 'number', 'date', 'search'].indexOf(type) >= 0) return type;
+    return 'text';
+  };
+  const describeField = (el: Element): Record<string, unknown> => {
+    const input = el as HTMLInputElement;
+    const label = labelOf(el);
+    const kind = kindOf(el);
+    const sensitive = sensitiveOf(el, label);
+    const out: Record<string, unknown> = {
+      ref: ensureRef(el),
+      kind,
+      type: String(el.getAttribute('type') || el.tagName.toLowerCase()).slice(0, 20),
+      label,
+      required: input.required === true || el.getAttribute('aria-required') === 'true',
+      filled: kind === 'checkbox' || kind === 'radio' ? input.checked === true : String(input.value || '').length > 0,
+    };
+    if (el.getAttribute('name')) out.name = String(el.getAttribute('name')).slice(0, 80);
+    if (el.getAttribute('id')) out.id = String(el.getAttribute('id')).slice(0, 80);
+    if (el.getAttribute('placeholder')) out.placeholder = String(el.getAttribute('placeholder')).slice(0, 120);
+    if (el.getAttribute('autocomplete')) out.autocomplete = String(el.getAttribute('autocomplete')).slice(0, 40);
+    if (String(input.value || '').length > 0) out.valueLength = String(input.value).length;
+    if (sensitive) out.sensitive = sensitive;
+    if (kind === 'select') {
+      const select = el as HTMLSelectElement;
+      const options: string[] = [];
+      for (let i = 0; i < select.options.length && options.length < 50; i += 1) {
+        const option = select.options[i];
+        const text = (option.text || '').trim();
+        if (text) options.push(text.slice(0, 60));
+      }
+      out.options = options;
+    }
+    return out;
+  };
+  const submitLabel = (el: Element): string => {
+    const value = el.getAttribute('value');
+    return (flat(el) || el.getAttribute('aria-label') || (value && value !== 'Submit' ? value : '') || '').slice(0, 120);
+  };
+  const isRisky = (label: string): boolean => /envoyer|envoyez|valider|soumettre|submit|send|payer|paiement|commander|acheter|reserver|réserver|confirmer|confirm|pay|buy|order|checkout|inscrire|postuler/i.test(label);
+  const isStep = (label: string): boolean => /suivant|suivante|continuer|continue|next|etape|étape/i.test(label);
+
+  const forms: Array<Record<string, unknown>> = [];
+  const formNodes = document.querySelectorAll('form');
+  for (let i = 0; i < formNodes.length && forms.length < MAX_FORMS; i += 1) {
+    const form = formNodes[i] as HTMLFormElement;
+    const fields: Array<Record<string, unknown>> = [];
+    const nodes = form.querySelectorAll('input,select,textarea');
+    for (let n = 0; n < nodes.length && fields.length < MAX_FIELDS; n += 1) {
+      const el = nodes[n];
+      const type = String(el.getAttribute('type') || '').toLowerCase();
+      if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset' || type === 'image') continue;
+      if (!visible(el)) continue;
+      fields.push(describeField(el));
+    }
+    const submits: Array<Record<string, unknown>> = [];
+    const controls = form.querySelectorAll('button, [role="button"], input[type="submit"], input[type="image"]');
+    for (let c = 0; c < controls.length && submits.length < MAX_SUBMITS; c += 1) {
+      const el = controls[c];
+      if (!visible(el)) continue;
+      const type = String(el.getAttribute('type') || '').toLowerCase();
+      if (el.tagName.toLowerCase() === 'button' && type && type !== 'submit') continue;
+      const label = submitLabel(el);
+      submits.push({ ref: ensureRef(el), label, risky: isRisky(label), step: isStep(label) });
+    }
+    if (fields.length === 0 && submits.length === 0) continue;
+    forms.push({
+      index: forms.length,
+      ...(form.getAttribute('name') ? { name: String(form.getAttribute('name')).slice(0, 80) } : {}),
+      ...(form.getAttribute('action') ? { action: String(form.getAttribute('action')).slice(0, 300) } : {}),
+      method: String(form.getAttribute('method') || 'get').toUpperCase().slice(0, 10),
+      fields,
+      submit: submits,
+      hasFileInput: fields.some((field) => field.sensitive === 'file' || field.kind === 'file'),
+    });
+  }
+
+  // Champs hors formulaire (interfaces SPA) : regroupés dans un formulaire implicite.
+  const orphans: Array<Record<string, unknown>> = [];
+  const allFields = document.querySelectorAll('input,select,textarea');
+  for (let n = 0; n < allFields.length && orphans.length < MAX_FIELDS; n += 1) {
+    const el = allFields[n];
+    if (el.closest('form')) continue;
+    const type = String(el.getAttribute('type') || '').toLowerCase();
+    if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset' || type === 'image') continue;
+    if (!visible(el)) continue;
+    orphans.push(describeField(el));
+  }
+  if (orphans.length > 0) {
+    const submits: Array<Record<string, unknown>> = [];
+    const buttons = document.querySelectorAll('button, [role="button"], input[type="submit"]');
+    for (let b = 0; b < buttons.length && submits.length < MAX_SUBMITS; b += 1) {
+      const el = buttons[b];
+      if (el.closest('form') || !visible(el)) continue;
+      const label = submitLabel(el);
+      if (!isRisky(label) && !isStep(label)) continue;
+      submits.push({ ref: ensureRef(el), label, risky: isRisky(label), step: isStep(label) });
+    }
+    forms.push({ index: forms.length, orphan: true, method: 'GET', fields: orphans, submit: submits, hasFileInput: orphans.some((field) => field.sensitive === 'file') });
+  }
+
+  book.__nexusRefSeq = seq;
+  return JSON.stringify({ url: location.href, title: document.title || '', forms, capturedAt: new Date().toISOString() });
+}
+
+/**
+ * Analyse d'un contrôle d'envoi. Fonction sérialisée dans la page : elle ne doit dépendre
+ * d'aucune variable du serveur, uniquement du DOM.
+ */
+export function submitElementInfo(el: Element | null): Record<string, unknown> {
+  if (!el) return { submit: false };
+  const tag = el.tagName.toLowerCase();
+  const type = String(el.getAttribute('type') || '').toLowerCase();
+  const form = el.closest('form');
+  const renderedLabel = (el as HTMLElement).innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('value') || '';
+  const labelText = String(renderedLabel).replace(/\s+/g, ' ').trim().slice(0, 120);
+  const isSubmitControl = (tag === 'button' && (type === '' || type === 'submit')) || (tag === 'input' && (type === 'submit' || type === 'image'));
+  const risky = /envoyer|envoyez|valider|soumettre|submit|send|payer|paiement|commander|acheter|reserver|réserver|confirmer|confirm|pay|buy|order|checkout|inscrire|postuler/i.test(labelText);
+  const step = /suivant|suivante|continuer|continue|next|etape|étape/i.test(labelText);
+  const formIndex = form ? Array.prototype.indexOf.call(document.querySelectorAll('form'), form) : -1;
+  // Hors formulaire (SPA) : seul un libellé explicitement engageant est considéré comme un envoi.
+  const submit = form ? isSubmitControl : risky;
+  return {
+    submit,
+    label: labelText || (form ? 'contrôle du formulaire' : 'élément de la page'),
+    formIndex,
+    ...(form && form.getAttribute('action') ? { formAction: String(form.getAttribute('action')).slice(0, 300) } : {}),
+    risky,
+    step,
+  };
+}
+
+/** Expression : contrôle référencé → analyse d'envoi. */
+export function submitTargetExpression(ref: number): string {
+  return pageExpression(
+    `(() => { const analyze = (${submitElementInfo.toString()}); return JSON.stringify(analyze(document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]'))); })()`,
+  );
+}
+
+/** Expression : clic aux coordonnées → analyse d'envoi de l'élément réellement touché. */
+export function submitAtPointExpression(x: number, y: number): string {
+  return pageExpression(
+    `(() => { const analyze = (${submitElementInfo.toString()}); const hit = document.elementFromPoint(${Math.trunc(x)}, ${Math.trunc(y)});` +
+    ` const el = hit ? hit.closest('button, input, a, [role="button"]') || hit : null; return JSON.stringify(analyze(el)); })()`,
+  );
+}
+
+/** Expression : Entrée clavier dans un champ (ou dans le champ actif si ref = 0). */
+export function enterSubmitExpression(ref: number): string {
+  return pageExpression(
+    `(() => {
+      const active = ${Math.trunc(ref) ? `document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]')` : 'document.activeElement'};
+      if (!active) return JSON.stringify({ submit: false });
+      const tag = active.tagName.toLowerCase();
+      if (tag === 'textarea' || active.isContentEditable) return JSON.stringify({ submit: false, label: 'saisie multiligne' });
+      const form = active.closest('form');
+      if (!form) return JSON.stringify({ submit: false, label: 'hors formulaire' });
+      const formIndex = Array.prototype.indexOf.call(document.querySelectorAll('form'), form);
+      const name = String(active.getAttribute('placeholder') || active.getAttribute('aria-label') || active.getAttribute('name') || 'le champ actif').slice(0, 80);
+      return JSON.stringify({ submit: true, label: 'Entrée dans « ' + name + ' »', formIndex, formAction: String(form.getAttribute('action') || ''), risky: false, step: false, viaEnter: true });
+    })()`,
+  );
+}
+
+/** Expression : un champ est-il protégé (mot de passe, paiement, fichier) ? */
+export function fieldContextExpression(ref: number): string {
+  return pageExpression(
+    `(() => {
+      const el = document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]');
+      if (!el) return JSON.stringify({ found: false });
+      const labelEl = el.closest('label');
+      const label = ((labelEl && labelEl.innerText) || el.getAttribute('aria-label') || '').toString().trim().slice(0, 120);
+      const type = String(el.getAttribute('type') || '').toLowerCase();
+      const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase();
+      const name = (String(el.getAttribute('name') || '') + ' ' + String(el.getAttribute('id') || '') + ' ' + label).toLowerCase();
+      let sensitive = '';
+      if (type === 'password') sensitive = 'password';
+      else if (type === 'file') sensitive = 'file';
+      else if (autocomplete.indexOf('cc-') === 0 || /cvv|cvc|card|credit|iban|bic|sepa|expir|otp|2fa|mot de passe|password/.test(name)) sensitive = 'payment';
+      return JSON.stringify({ found: true, sensitive, label: label, type: type, tag: el.tagName.toLowerCase() });
+    })()`,
+  );
+}
+
+/** Expression : centre cliquable d'une case à cocher, ou état déjà conforme. */
+export function setCheckedExpression(ref: number, desired: boolean): string {
+  return pageExpression(
+    `(() => {
+      const el = document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]');
+      if (!el) return 'missing';
+      if (typeof el.checked !== 'boolean') return 'not-checkable';
+      if (el.checked === ${desired ? 'true' : 'false'}) return 'unchanged';
+      try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) { /* déjà visible */ }
+      const rect = el.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) return 'missing';
+      return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    })()`,
+  );
+}
+
+/** Expression : description complète des formulaires de la page. */
+export const SURVEY_FORMS_EXPRESSION = pageExpression(`(${surveyFormsFn.toString()})()`);
+
+/** Expression : applique une valeur à un champ texte (setter natif + événements). */
+export function setTextValueExpression(ref: number, value: string): string {
+  return pageExpression(
+    `(() => {
+      const el = document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]');
+      if (!el) return 'missing';
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (descriptor && descriptor.set) descriptor.set.call(el, ${JSON.stringify(String(value))});
+        else el.value = ${JSON.stringify(String(value))};
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return 'ok';
+      }
+      if (el.isContentEditable) {
+        el.textContent = ${JSON.stringify(String(value))};
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return 'ok';
+      }
+      return 'not-editable';
+    })()`,
+  );
+}
+
+/** Expression : état coché réel d'un contrôle ('' si introuvable). */
+export function checkedStateExpression(ref: number): string {
+  return pageExpression(
+    `(() => {
+      const el = document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]');
+      if (!el) return 'missing';
+      if (typeof el.checked !== 'boolean') return 'not-checkable';
+      return el.checked ? 'true' : 'false';
+    })()`,
+  );
+}
+
+/** Expression : bouton radio du même groupe dont le libellé correspond → centre cliquable. */
+export function radioChoiceExpression(ref: number, label: string): string {
+  return pageExpression(
+    `(() => {
+      const el = document.querySelector('[data-nexus-ref="${Math.trunc(ref)}"]');
+      if (!el) return 'missing';
+      const wanted = ${JSON.stringify(String(label))}.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+      const group = el.getAttribute('name');
+      const candidates = Array.prototype.slice.call(group ? document.querySelectorAll('input[type="radio"][name="' + String(group).replace(/"/g, '') + '"]') : [el]);
+      const labelOf = (node) => {
+        const own = node.closest('label');
+        const ownText = own ? (own.innerText || own.textContent || '') : '';
+        const text = ownText || node.getAttribute('aria-label') || '';
+        return String(text).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();
+      };
+      let chosen = null;
+      for (let i = 0; i < candidates.length && !chosen; i += 1) {
+        const text = labelOf(candidates[i]);
+        if (text && (text === wanted || text.indexOf(wanted) >= 0 || wanted.indexOf(text) >= 0)) chosen = candidates[i];
+      }
+      if (!chosen) return 'not-found';
+      try { chosen.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) { /* déjà visible */ }
+      const rect = chosen.getBoundingClientRect();
+      if (!rect || rect.width < 1 || rect.height < 1) return 'not-visible';
+      return JSON.stringify({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    })()`,
+  );
 }

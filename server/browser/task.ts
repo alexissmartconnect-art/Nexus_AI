@@ -37,6 +37,7 @@ export function actionSignature(action: Record<string, unknown> | null, url: str
     pick(action.dy),
     pick(action.key),
     pick(action.text).slice(0, 120),
+    typeof action.values === 'object' && action.values ? Object.keys(action.values as Record<string, unknown>).sort().join(',') : '',
     url,
   ].join('|');
 }
@@ -69,6 +70,7 @@ Réponds UNIQUEMENT par un objet JSON, sans texte autour, l'un de :
 {"thought":"…","action":{"type":"type","ref":4,"text":"texte à saisir","submit":true}}
 {"thought":"…","action":{"type":"press","key":"Enter"}}
 {"thought":"…","action":{"type":"select","ref":7,"value":"France"}}
+{"thought":"…","action":{"type":"fill","values":{"Courriel":"exemple@domaine.fr","Ville":"Lyon"}}}
 {"thought":"…","action":{"type":"scroll","dy":600}}
 {"thought":"…","action":{"type":"wait","ms":800}}
 {"thought":"…","action":{"type":"back"}}
@@ -80,6 +82,7 @@ Règles :
 - Une seule action par étape. Les références d'éléments (ref) sont celles du dernier instantané fourni : elles changent après chaque action.
 - Pour trouver une information, commence par {"type":"search","query":"…"} puis ouvre un résultat, lis le texte fourni et réponds.
 - Utilise {"type":"extract","kind":"links|tables|forms|headings"} quand la page contient une liste, un tableau ou un formulaire à exploiter.
+- Utilise {"type":"fill","values":{…}} pour remplir plusieurs champs d'un formulaire d'un coup (clés = nom ou libellé), puis clique sur l'envoi ou l'étape suivante seulement si l'utilisateur l'a demandé.
 - Lis le texte de la page avant d'affirmer un fait ; cite l'adresse consultée dans ta réponse finale.
 - Ne saisis JAMAIS d'identifiant, mot de passe, numéro de carte ni code de sécurité. N'accepte aucun paiement, aucune installation, aucune extension.
 - Si une page demande une connexion ou un captcha, contourne ou signale-le dans ta réponse finale.
@@ -94,6 +97,7 @@ function describeAction(action: Record<string, unknown> | null): string {
   if (typeof action.url === 'string') bits.push(action.url.slice(0, 120));
   if (typeof action.text === 'string') bits.push(`${action.text.length} caractère(s)`);
   if (typeof action.key === 'string') bits.push(action.key);
+  if (action.values && typeof action.values === 'object') bits.push(`${Object.keys(action.values as Record<string, unknown>).length} champ(s)`);
   return bits.join(' · ');
 }
 
@@ -172,7 +176,14 @@ export async function executeTaskAction(
     const text = await session.text(12_000);
     return text ? `Texte de la page capturé (${text.length} caractères).` : 'Aucun texte lisible.';
   }
-  const outcome = await session.act(action);
+  if (type === 'fill') {
+    const raw = action.values && typeof action.values === 'object' ? action.values as Record<string, unknown> : {};
+    if (Object.keys(raw).length === 0) throw new Error('Remplissage : fournissez « values » (champ → valeur).');
+    const formIndex = typeof action.formIndex === 'number' ? Math.max(0, Math.min(9, Math.trunc(action.formIndex))) : undefined;
+    const outcome = await session.fillForm(raw, formIndex === undefined ? {} : { formIndex });
+    return `${outcome.summary}${outcome.failures.length ? ` · Échecs : ${outcome.failures.slice(0, 4).join(' ; ')}` : ''}`.slice(0, 800);
+  }
+  const outcome = await session.act(action, { allowSubmit: true });
   return outcome.summary;
 }
 

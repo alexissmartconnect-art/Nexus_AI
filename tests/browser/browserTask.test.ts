@@ -65,6 +65,21 @@ describe('mission navigateur : exécution des actions', () => {
     await executeTaskAction(fake.session, { type: 'click', ref: 2 });
     assert.deepEqual(fake.calls, ['act:{"type":"click","ref":2}']);
   });
+
+  it('remplit un formulaire pendant une mission sans le valider', async () => {
+    const fake = makeFakeSession();
+    const summary = await executeTaskAction(fake.session, { type: 'fill', values: { nom: 'Ada', email: 'ada@exemple.fr' } });
+    assert.match(summary, /2 champ\(s\) rempli\(s\)/);
+    assert.deepEqual(fake.calls, ['fill:nom,email'], 'remplir ne déclenche aucune action de clic');
+    await assert.rejects(() => executeTaskAction(fake.session, { type: 'fill', values: {} }), /values/);
+  });
+
+  it('la signature d’action distingue deux remplissages de champs différents', () => {
+    const a = actionSignature({ type: 'fill', values: { nom: 'Ada' } }, 'https://exemple.fr/');
+    const b = actionSignature({ type: 'fill', values: { email: 'ada@exemple.fr' } }, 'https://exemple.fr/');
+    assert.notEqual(a, b);
+    assert.equal(a, actionSignature({ type: 'fill', values: { nom: 'Ada' } }, 'https://exemple.fr/'));
+  });
 });
 
 describe('mission navigateur : boucle bornée', () => {

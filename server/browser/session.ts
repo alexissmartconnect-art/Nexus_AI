@@ -13,9 +13,13 @@ import { CdpConnection, CdpError } from './cdp';
 import type { BrowserEngine } from './chromium';
 import {
   SNAPSHOT_EXPRESSION,
+  SURVEY_FORMS_EXPRESSION,
   callPage,
+  checkedStateExpression,
   elementCenterFn,
+  enterSubmitExpression,
   extractPageFn,
+  fieldContextExpression,
   isExtractionKind,
   type ExtractionKind,
   type ExtractionResult,
@@ -23,11 +27,29 @@ import {
   focusFieldFn,
   pageSnapshotFn,
   pageTextFn,
+  radioChoiceExpression,
   scrollFn,
   selectOptionFn,
+  setCheckedExpression,
+  setTextValueExpression,
+  submitAtPointExpression,
+  submitTargetExpression,
   type BrowserElement,
   type BrowserSnapshot,
 } from './pageScript';
+import {
+  MAX_PENDING_MS,
+  FormDraft,
+  describePlan,
+  planFill,
+  type FillAssignment,
+  type FillPlan,
+  type FormDescriptor,
+  type FormSurvey,
+  type PendingSubmit,
+  type SubmitTarget,
+} from './forms';
+import { randomBytes } from 'node:crypto';
 import { assertNavigableUrl, createHostPolicy, decideRequest, type HostPolicy } from './policy';
 import type { HostLookup } from '../security/ssrf';
 
@@ -159,6 +181,43 @@ export interface ActOutcome {
   state: BrowserState;
 }
 
+/** Options internes : `allowSubmit` court-circuite la confirmation (missions et outils d'agent). */
+export interface ActOptions {
+  allowSubmit?: boolean;
+}
+
+/** Vue client d'une confirmation en attente : jamais le contenu exact rejoué côté serveur. */
+export interface PendingSubmitView {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  targetLabel: string;
+  formIndex?: number;
+  formAction?: string;
+  fields: Array<{ label: string; value: string }>;
+  warning: string;
+  risky: boolean;
+}
+
+/** Levée quand une action enverrait un formulaire : l'utilisateur doit confirmer explicitement. */
+export class SubmitConfirmationRequired extends Error {
+  readonly pending: PendingSubmit;
+  constructor(pending: PendingSubmit) {
+    super(`Confirmation requise avant « ${pending.targetLabel} » : aucune donnée n’a été envoyée.`);
+    this.name = 'SubmitConfirmationRequired';
+    this.pending = pending;
+  }
+}
+
+export interface FillOutcome {
+  plan: FillPlan;
+  summary: string;
+  applied: number;
+  failures: string[];
+  survey: FormSurvey;
+  draft: Array<{ label: string; value: string }>;
+}
+
 export interface SessionOptions {
   id: string;
   uid: string;
@@ -192,6 +251,8 @@ export class BrowserSession {
   private readonly interrupted: string[] = [];
   private guardInstalled = false;
   private actionLog: Array<{ at: number; summary: string }> = [];
+  private readonly draft = new FormDraft({ now: () => this.now() });
+  private pending: PendingSubmit | null = null;
   private closed = false;
 
   private constructor(opts: SessionOptions, conn: CdpConnection) {
@@ -454,6 +515,252 @@ export class BrowserSession {
     };
   }
 
+  // ---------------------------------------------------------------------------------------
+  // Formulaires : observation, remplissage assisté et confirmation d'envoi.
+  // ---------------------------------------------------------------------------------------
+
+  /** Décrit les formulaires visibles : champs, libellés, options, contrôles d'envoi. */
+  async surveyForms(): Promise<FormSurvey> {
+    if (this.isClosed) throw new Error('La session du navigateur est fermée.');
+    const raw = await this.evaluate(SURVEY_FORMS_EXPRESSION, 20_000);
+    if (typeof raw !== 'string') throw new Error('Formulaire de page illisible.');
+    let parsed: FormSurvey & { error?: string };
+    try {
+      parsed = JSON.parse(raw) as FormSurvey & { error?: string };
+    } catch {
+      throw new Error('Formulaire de page illisible.');
+    }
+    if (parsed.error) throw new Error(`Observation des formulaires impossible : ${parsed.error}`);
+    const forms: FormDescriptor[] = (Array.isArray(parsed.forms) ? parsed.forms : []).slice(0, 10).map((form) => ({
+      index: Number(form.index) || 0,
+      ...(form.name ? { name: String(form.name) } : {}),
+      ...(form.action ? { action: String(form.action) } : {}),
+      method: String(form.method || 'GET'),
+      ...(form.orphan ? { orphan: true } : {}),
+      fields: (Array.isArray(form.fields) ? form.fields : []).slice(0, 80),
+      submit: (Array.isArray(form.submit) ? form.submit : []).slice(0, 12),
+      hasFileInput: form.hasFileInput === true,
+    }));
+    this.touch();
+    return {
+      url: String(parsed.url || ''),
+      title: String(parsed.title || ''),
+      forms,
+      capturedAt: String(parsed.capturedAt || new Date().toISOString()),
+    };
+  }
+
+  /** Brouillon courant (valeurs tronquées), partagé entre les étapes d'un même formulaire. */
+  draftEntries(): Array<{ label: string; value: string }> {
+    return this.draft.list().map((entry) => ({ label: entry.label, value: entry.value }));
+  }
+
+  clearDraft(): void {
+    this.draft.clear();
+  }
+
+  /**
+   * Remplit les champs correspondant aux valeurs fournies. Remplir n'envoie RIEN : la soumission
+   * passe par `act` (donc par une confirmation). `dryRun` renvoie seulement le plan.
+   */
+  async fillForm(rawValues: Record<string, unknown>, opts: { formIndex?: number; dryRun?: boolean } = {}): Promise<FillOutcome> {
+    if (this.isClosed) throw new Error('La session du navigateur est fermée.');
+    const values: Record<string, string> = {};
+    for (const [key, value] of Object.entries(rawValues || {})) {
+      if (typeof value === 'string') values[key] = value;
+      else if (typeof value === 'number' || typeof value === 'boolean') values[key] = String(value);
+    }
+    const survey = await this.surveyForms();
+    if (opts.formIndex !== undefined && !survey.forms.some((form) => form.index === opts.formIndex)) {
+      throw new Error(`Formulaire ${opts.formIndex} introuvable : rafraîchissez l’observation de la page.`);
+    }
+    const plan = planFill(survey, { ...this.draft.values(), ...values }, opts.formIndex === undefined ? {} : { formIndex: opts.formIndex });
+    const base = { plan, summary: describePlan(plan), survey };
+    if (opts.dryRun) return { ...base, applied: 0, failures: [], draft: this.draftEntries() };
+    if (plan.assignments.length === 0) return { ...base, applied: 0, failures: [], draft: this.draftEntries() };
+    if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
+
+    const failures: string[] = [];
+    let applied = 0;
+    for (const assignment of plan.assignments) {
+      const label = assignment.field.label || assignment.field.name || `champ ${assignment.field.ref}`;
+      try {
+        const note = await this.applyAssignment(assignment);
+        if (note === 'sensitive') {
+          plan.skipped.push({ label, reason: 'Champ protégé (mot de passe, paiement ou fichier) : jamais rempli automatiquement.' });
+          continue;
+        }
+        this.draft.set(
+          assignment.field.name || assignment.field.id || label,
+          label,
+          assignment.action === 'select' || assignment.action === 'check' ? assignment.applied : assignment.value,
+        );
+        applied += 1;
+      } catch (err) {
+        failures.push(`${label} : ${err instanceof Error ? err.message : String(err)}`.slice(0, 160));
+      }
+    }
+
+    const summary = `${applied} champ(s) rempli(s)${failures.length ? `, ${failures.length} échec(s)` : ''}. ${describePlan(plan)}`
+      .slice(0, 500);
+    this.actionCount += 1;
+    this.log(`Remplissage assisté : ${applied} champ(s)`);
+    this.touch();
+    return { plan, summary, applied, failures, survey, draft: this.draftEntries() };
+  }
+
+  /** Applique une affectation du plan ; 'sensitive' si la page révèle un champ protégé. */
+  private async applyAssignment(assignment: FillAssignment): Promise<string> {
+    const guardRaw = await this.evaluate(fieldContextExpression(assignment.field.ref), 8000);
+    if (typeof guardRaw === 'string' && guardRaw) {
+      try {
+        const guard = JSON.parse(guardRaw) as { found?: boolean; sensitive?: string };
+        if (guard.found === false) throw new Error('champ absent de la page');
+        if (guard.sensitive) return 'sensitive';
+      } catch (err) {
+        if (err instanceof Error && /champ absent/.test(err.message)) throw err;
+      }
+    }
+
+    if (assignment.action === 'type') {
+      const out = await this.evaluate(setTextValueExpression(assignment.field.ref, assignment.applied), 8000);
+      if (out === 'missing') throw new Error('champ absent de la page');
+      if (out === 'not-editable') throw new Error('champ non modifiable');
+      return 'typed';
+    }
+    if (assignment.action === 'select') {
+      const out = await this.evaluate(callPage(selectOptionFn, assignment.field.ref, assignment.applied), 8000);
+      if (out === 'missing') throw new Error('liste absente de la page');
+      if (out === 'not-found') throw new Error(`option « ${assignment.applied.slice(0, 40)} » absente`);
+      return 'selected';
+    }
+    if (assignment.action === 'check') {
+      const desired = assignment.applied === 'true';
+      const raw = await this.evaluate(setCheckedExpression(assignment.field.ref, desired), 8000);
+      if (raw === 'missing') throw new Error('case absente ou invisible');
+      if (raw === 'not-checkable') throw new Error('élément non cochable');
+      if (raw === 'unchanged') return 'unchanged';
+      await this.clickPoint(raw);
+      const state = await this.evaluate(checkedStateExpression(assignment.field.ref), 6000);
+      if (String(state) !== String(desired)) throw new Error('la case n’a pas changé d’état');
+      return 'checked';
+    }
+    // Bouton radio : la valeur est le libellé de l'option à cocher.
+    const raw = await this.evaluate(radioChoiceExpression(assignment.field.ref, assignment.applied), 8000);
+    if (raw === 'missing') throw new Error('groupe de boutons absent de la page');
+    if (raw === 'not-found') throw new Error(`option « ${assignment.applied.slice(0, 40)} » introuvable`);
+    if (raw === 'not-visible') throw new Error('option non visible');
+    await this.clickPoint(raw);
+    await sleep(80);
+    return 'radio';
+  }
+
+  /** Clique au centre renvoyé par une expression de page (JSON {x,y}). */
+  private async clickPoint(raw: unknown): Promise<void> {
+    if (typeof raw !== 'string' || !raw) throw new Error('position introuvable');
+    let point: { x: number; y: number };
+    try {
+      point = JSON.parse(raw) as { x: number; y: number };
+    } catch {
+      throw new Error('position illisible');
+    }
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) throw new Error('position invalide');
+    await this.clickAt(point.x, point.y);
+  }
+
+  /** Confirmation en attente (ou null) : l'utilisateur approuve ou annule côté interface. */
+  pendingSubmit(): PendingSubmitView | null {
+    const pending = this.pending;
+    if (!pending) return null;
+    if (this.now() > pending.expiresAt) {
+      this.pending = null;
+      return null;
+    }
+    return {
+      id: pending.id,
+      createdAt: pending.createdAt,
+      expiresAt: pending.expiresAt,
+      targetLabel: pending.targetLabel,
+      ...(pending.formIndex === undefined ? {} : { formIndex: pending.formIndex }),
+      ...(pending.formAction ? { formAction: pending.formAction } : {}),
+      fields: pending.fields.map((field) => ({ label: field.label, value: field.value })),
+      warning: pending.warning || '',
+      risky: /payer|commander|acheter|envoyer|soumettre|r[ée]server|confirmer|pay|buy|order|send|submit/i.test(pending.targetLabel),
+    };
+  }
+
+  /** Abandonne une confirmation en attente ; renvoie true si quelque chose a été annulé. */
+  cancelSubmit(id?: string): boolean {
+    const pending = this.pending;
+    if (!pending) return false;
+    if (id && pending.id !== String(id)) throw new Error('Confirmation inconnue : relancez l’action.');
+    this.pending = null;
+    this.note('Envoi annulé par l’utilisateur : aucune donnée n’a été envoyée.');
+    return true;
+  }
+
+  /** L'utilisateur approuve : l'action exacte est rejouée une seule fois. */
+  async confirmSubmit(id: string): Promise<ActOutcome> {
+    const pending = this.pending;
+    if (!pending) throw new Error('Aucune action en attente de confirmation.');
+    if (pending.id !== String(id || '')) throw new Error('Confirmation inconnue : relancez l’action.');
+    if (this.now() > pending.expiresAt) {
+      this.pending = null;
+      throw new Error('Confirmation expirée : relancez l’action.');
+    }
+    if (this.isClosed) throw new Error('La session du navigateur est fermée.');
+    this.pending = null;
+    this.log(`Envoi confirmé : ${pending.targetLabel}`);
+    const outcome = await this.act(pending.action, { allowSubmit: true });
+    return { ...outcome, summary: `Confirmé : ${outcome.summary}`.slice(0, 300) };
+  }
+
+  /** L'action demandée enverrait-elle un formulaire ? (aucune action exécutée) */
+  private async inspectSubmit(action: BrowserAction): Promise<SubmitTarget | null> {
+    let expression: string | null = null;
+    if (action.type === 'click') {
+      if (action.ref) expression = submitTargetExpression(action.ref);
+      else if (typeof action.x === 'number' && typeof action.y === 'number') expression = submitAtPointExpression(action.x, action.y);
+    } else if (action.type === 'press' && action.key === 'Enter') {
+      expression = enterSubmitExpression(0);
+    } else if (action.type === 'type' && action.submit) {
+      expression = enterSubmitExpression(action.ref ?? 0);
+    }
+    if (!expression) return null;
+    const raw = await this.evaluate(expression, 8000);
+    if (typeof raw !== 'string' || !raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as SubmitTarget;
+      return parsed && parsed.submit === true ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Construit (et mémorise) la confirmation à afficher avant un envoi. */
+  private pendingFor(action: BrowserAction, target: SubmitTarget): PendingSubmit {
+    const created = this.now();
+    const warning = target.risky
+      ? 'Ce bouton annonce une action engageante (envoi, paiement ou engagement) : vérifiez les champs.'
+      : target.step
+        ? 'Étape intermédiaire : la page peut passer à l’étape suivante du formulaire.'
+        : 'Cette action envoie le formulaire et transmet les champs à distance.';
+    const pending: PendingSubmit = {
+      id: `pf_${randomBytes(6).toString('hex')}`,
+      createdAt: created,
+      expiresAt: created + MAX_PENDING_MS,
+      action: action as unknown as Record<string, unknown>,
+      targetLabel: String(target.label || 'envoi du formulaire').slice(0, 120),
+      ...(typeof target.formIndex === 'number' && target.formIndex >= 0 ? { formIndex: target.formIndex } : {}),
+      ...(target.formAction ? { formAction: String(target.formAction).slice(0, 300) } : {}),
+      fields: this.draft.list().slice(-12).map((entry) => ({ label: entry.label, value: entry.value })),
+      warning,
+    };
+    this.pending = pending;
+    this.note(`Confirmation demandée : ${pending.targetLabel}`);
+    return pending;
+  }
+
   async screenshot(format: 'jpeg' | 'png' = 'jpeg', quality = 70): Promise<{ dataUrl: string; width: number; height: number }> {
     if (this.isClosed) throw new Error('La session du navigateur est fermée.');
     const res = await this.conn.send<{ data?: string }>('Page.captureScreenshot', {
@@ -535,12 +842,17 @@ export class BrowserSession {
     await this.waitForReady(8000);
   }
 
-  async act(rawAction: unknown): Promise<ActOutcome> {
+  async act(rawAction: unknown, opts: ActOptions = {}): Promise<ActOutcome> {
     const parsed = parseBrowserAction(rawAction);
     if (parsed.ok === false) throw new Error(parsed.error);
     if (this.isClosed) throw new Error('La session du navigateur est fermée.');
-    if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
     const action = parsed.action;
+    // Garde d'envoi : clic sur un contrôle d'envoi, Entrée dans un formulaire… → confirmation.
+    if (!opts.allowSubmit) {
+      const target = await this.inspectSubmit(action);
+      if (target) throw new SubmitConfirmationRequired(this.pendingFor(action, target));
+    }
+    if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
     this.actionCount += 1;
     let summary = '';
 

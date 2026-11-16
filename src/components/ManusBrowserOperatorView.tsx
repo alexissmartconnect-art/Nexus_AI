@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   Chrome,
+  ClipboardList,
   Copy,
   ExternalLink,
   FileText,
@@ -21,6 +22,7 @@ import {
   RotateCw,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Square,
 } from 'lucide-react';
@@ -105,6 +107,61 @@ interface ExtractionView {
   capturedAt?: string;
 }
 
+interface FormFieldView {
+  ref: number;
+  name?: string;
+  id?: string;
+  label: string;
+  placeholder?: string;
+  kind: string;
+  type: string;
+  required: boolean;
+  filled: boolean;
+  options?: string[];
+  sensitive?: string;
+}
+
+interface FormSubmitView {
+  ref: number;
+  label: string;
+  risky: boolean;
+  step: boolean;
+}
+
+interface FormView {
+  index: number;
+  name?: string;
+  action?: string;
+  method: string;
+  orphan?: boolean;
+  fields: FormFieldView[];
+  submit: FormSubmitView[];
+}
+
+interface FormSurveyView {
+  url: string;
+  title: string;
+  forms: FormView[];
+}
+
+interface FillPlanView {
+  assignments: Array<{ ref: number; label: string; action: string; value: string }>;
+  skipped: Array<{ label: string; reason: string }>;
+  unmatchedKeys: string[];
+}
+
+interface PendingSubmitView {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  targetLabel: string;
+  formIndex?: number;
+  formAction?: string;
+  fields: Array<{ label: string; value: string }>;
+  warning: string;
+  risky: boolean;
+}
+
 interface TaskEvent {
   type: 'started' | 'step' | 'observation' | 'final';
   step?: number;
@@ -133,11 +190,13 @@ const COLLAPSED_CHARS = 3000;
 class ApiError extends Error {
   hint?: string;
   code?: string;
-  constructor(message: string, hint?: string, code?: string) {
+  data?: Record<string, unknown>;
+  constructor(message: string, hint?: string, code?: string, data?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.hint = hint;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -158,7 +217,7 @@ async function callApi(path: string, init: RequestInit = {}): Promise<Record<str
   const data = await readJson(res);
   if (!res.ok) {
     const message = typeof data.error === 'string' && data.error ? data.error : `La requête a échoué (HTTP ${res.status}).`;
-    throw new ApiError(message, typeof data.hint === 'string' ? data.hint : undefined, typeof data.code === 'string' ? data.code : undefined);
+    throw new ApiError(message, typeof data.hint === 'string' ? data.hint : undefined, typeof data.code === 'string' ? data.code : undefined, data);
   }
   return data;
 }
@@ -227,6 +286,13 @@ const ChromiumPanel: React.FC<{
   const [live, setLive] = useState(false);
   const [extraction, setExtraction] = useState<ExtractionView | null>(null);
   const [extractBusy, setExtractBusy] = useState<'' | 'text' | 'links' | 'tables' | 'forms' | 'headings' | 'copied'>('');
+  const [formSurvey, setFormSurvey] = useState<FormSurveyView | null>(null);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [formBusy, setFormBusy] = useState<'' | 'survey' | 'fill'>('');
+  const [formPlan, setFormPlan] = useState<{ summary: string; plan: FillPlanView; failures: string[] } | null>(null);
+  const [pendingSubmit, setPendingSubmit] = useState<PendingSubmitView | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmNotice, setConfirmNotice] = useState('');
   const missionAbort = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
@@ -345,9 +411,17 @@ const ChromiumPanel: React.FC<{
         body: JSON.stringify({ action }),
       });
       applyState(data);
+      setPendingSubmit(null);
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : new ApiError('Action impossible.');
-      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+      const pending = apiErr.code === 'SUBMIT_CONFIRMATION_REQUIRED' ? (apiErr.data?.pending as PendingSubmitView | null) : null;
+      if (pending) {
+        // Envoi intercepté : aucune donnée n'est partie, l'utilisateur décide explicitement.
+        setPendingSubmit(pending);
+        setError(null);
+      } else {
+        setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+      }
     } finally {
       setBusy('');
     }
@@ -488,6 +562,77 @@ const ChromiumPanel: React.FC<{
       /* presse-papiers indisponible */
     }
   }, [extraction]);
+
+  /** Charge la description des formulaires de la page courante (jamais les valeurs). */
+  const loadForms = useCallback(async () => {
+    if (!state?.sessionId) return;
+    setFormBusy('survey');
+    setError(null);
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/forms`, { method: 'GET' });
+      const survey = data.survey as FormSurveyView | undefined;
+      setFormSurvey(survey ?? null);
+      setFormPlan(null);
+      const pending = data.pending as PendingSubmitView | null;
+      if (pending) setPendingSubmit(pending);
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Observation des formulaires impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setFormBusy('');
+    }
+  }, [state?.sessionId]);
+
+  /** Remplit les champs saisis : aucun envoi, uniquement des saisies réelles. */
+  const fillPageForm = useCallback(async () => {
+    if (!state?.sessionId) return;
+    const values: Record<string, string> = {};
+    for (const [key, value] of Object.entries(formValues)) if (value.trim()) values[key] = value;
+    if (Object.keys(values).length === 0) {
+      setError({ message: 'Saisis au moins un champ avant de remplir le formulaire.' });
+      return;
+    }
+    setFormBusy('fill');
+    setError(null);
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/fill`, {
+        method: 'POST',
+        body: JSON.stringify({ values }),
+      });
+      const plan = data.plan as FillPlanView;
+      setFormPlan({ summary: String(data.summary || ''), plan, failures: Array.isArray(data.failures) ? data.failures.map(String) : [] });
+      setFormValues({});
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Remplissage impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setFormBusy('');
+    }
+  }, [state?.sessionId, formValues]);
+
+  /** Décision explicite de l'utilisateur sur un envoi intercepté. */
+  const decideSubmit = useCallback(async (decision: 'approve' | 'cancel') => {
+    if (!state?.sessionId || !pendingSubmit) return;
+    setConfirmBusy(true);
+    setConfirmNotice('');
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/submit-confirmation`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, id: pendingSubmit.id }),
+      });
+      if (decision === 'approve') applyState(data);
+      setPendingSubmit(null);
+      setConfirmNotice(decision === 'approve' ? 'Envoi confirmé.' : 'Envoi annulé : rien n’a été transmis.');
+      setFormPlan(null);
+      setFormSurvey(null);
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Confirmation impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+      setPendingSubmit(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  }, [state?.sessionId, pendingSubmit, applyState]);
 
   const snapshotMarkdown = state
     ? `# ${state.snapshot.title || state.url}\n\nSource : ${state.url}\n\n${state.snapshot.text}`
@@ -921,6 +1066,113 @@ const ChromiumPanel: React.FC<{
                 )}
               </div>
 
+              {/* Formulaires : remplissage assisté, envoi jamais automatique */}
+              <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-amber-200">
+                    <ClipboardList className="h-3.5 w-3.5" /> Formulaires de la page
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadForms()}
+                    disabled={Boolean(formBusy) || Boolean(busy)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-200 hover:bg-white/5 disabled:opacity-40"
+                  >
+                    {formBusy === 'survey' ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                    {formSurvey ? 'Rafraîchir' : 'Analyser'}
+                  </button>
+                </div>
+
+                {formSurvey && formSurvey.forms.length === 0 && (
+                  <p className="text-[11px] text-slate-400">Aucun formulaire détecté sur cette page.</p>
+                )}
+
+                {formSurvey && formSurvey.forms.map((form) => (
+                  <div key={form.index} className="mb-2 rounded-xl border border-white/10 bg-black/20 p-2">
+                    <p className="mb-1 text-[10px] text-slate-400">
+                      {form.name ? `Formulaire « ${form.name} »` : form.orphan ? 'Champs hors formulaire' : `Formulaire ${form.index + 1}`}
+                      {' · '}{form.method}{form.action ? ` → ${form.action}` : ''}
+                    </p>
+                    <div className="space-y-1">
+                      {form.fields.map((field) => {
+                        const key = field.name || field.id || field.label || `champ-${field.ref}`;
+                        const sensitive = Boolean(field.sensitive);
+                        return (
+                          <label key={`${form.index}-${field.ref}`} className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                            <span className="truncate">
+                              {field.label || field.name || `champ ${field.ref}`}
+                              <span className="ml-1 text-slate-500">
+                                {field.kind}{field.required ? ' · requis' : ''}{field.filled ? ' · rempli' : ''}{sensitive ? ' · protégé' : ''}
+                              </span>
+                            </span>
+                            {sensitive ? (
+                              <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                                Jamais rempli automatiquement
+                              </span>
+                            ) : field.kind === 'select' ? (
+                              <select
+                                value={formValues[key] ?? ''}
+                                onChange={(event) => setFormValues((prev) => ({ ...prev, [key]: event.target.value }))}
+                                aria-label={`Valeur pour ${field.label || field.name || key}`}
+                                className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-[11px] text-white outline-none focus:border-amber-500/60"
+                              >
+                                <option value="">(laisser tel quel)</option>
+                                {(field.options || []).map((option) => <option key={option} value={option}>{option}</option>)}
+                              </select>
+                            ) : (
+                              <input
+                                value={formValues[key] ?? ''}
+                                onChange={(event) => setFormValues((prev) => ({ ...prev, [key]: event.target.value }))}
+                                placeholder={field.placeholder || ''}
+                                aria-label={`Valeur pour ${field.label || field.name || key}`}
+                                className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-[11px] text-white outline-none placeholder:text-slate-500 focus:border-amber-500/60"
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                {formSurvey && formSurvey.forms.length > 0 && (
+                  <>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void fillPageForm()}
+                        disabled={Boolean(formBusy) || Boolean(busy)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:opacity-40"
+                      >
+                        {formBusy === 'fill' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                        Remplir les champs
+                      </button>
+                      <span className="text-[10px] text-slate-400">Remplir n’envoie rien : l’envoi demande toujours une confirmation.</span>
+                    </div>
+                    {formPlan && (
+                      <div className="mt-2 space-y-1 rounded-lg bg-black/30 p-2 text-[10px] text-slate-300">
+                        <p className="text-emerald-300">{formPlan.summary}</p>
+                        {formPlan.plan.assignments.slice(0, 8).map((assignment) => (
+                          <p key={`${assignment.ref}-${assignment.label}`} className="truncate">
+                            {assignment.label} ← {assignment.value.slice(0, 60)}
+                          </p>
+                        ))}
+                        {formPlan.plan.skipped.slice(0, 4).map((skip) => (
+                          <p key={skip.label} className="text-amber-300">{skip.label} : {skip.reason}</p>
+                        ))}
+                        {formPlan.failures.slice(0, 4).map((failure, index) => (
+                          <p key={index} className="text-red-300">{failure}</p>
+                        ))}
+                        {formPlan.plan.unmatchedKeys.length > 0 && (
+                          <p className="text-slate-500">Sans champ correspondant : {formPlan.plan.unmatchedKeys.slice(0, 6).join(', ')}</p>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+                {confirmNotice && <p className="mt-1 text-[10px] text-cyan-300">{confirmNotice}</p>}
+              </div>
+
               {/* Mission autonome */}
               <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-3">
                 <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-violet-200">
@@ -1030,6 +1282,52 @@ const ChromiumPanel: React.FC<{
         Session anonyme et isolée par compte, fermée automatiquement après inactivité ({status ? Math.round(status.idleTimeoutMs / 60000) : 5} min).
         Aucune connexion à tes comptes, aucun paiement, aucun téléchargement. Les adresses internes sont bloquées par le serveur.
       </p>
+
+      {/* Confirmation explicite avant tout envoi de formulaire */}
+      {pendingSubmit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="nexus-submit-title">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-4 shadow-2xl">
+            <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-amber-200">
+              <ShieldAlert className="h-4 w-4" /> Confirmation requise avant envoi
+            </div>
+            <p id="nexus-submit-title" className="text-xs text-slate-200">
+              « {pendingSubmit.targetLabel} »
+              {pendingSubmit.formAction ? <span className="text-slate-400"> → {pendingSubmit.formAction}</span> : null}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">{pendingSubmit.warning}</p>
+            {pendingSubmit.fields.length > 0 && (
+              <div className="mt-2 max-h-32 overflow-auto rounded-lg bg-black/40 p-2 text-[10px] text-slate-300">
+                <p className="mb-1 uppercase tracking-wide text-slate-500">Champs du brouillon</p>
+                {pendingSubmit.fields.map((field, index) => (
+                  <p key={`${field.label}-${index}`} className="truncate">{field.label} : {field.value}</p>
+                ))}
+              </div>
+            )}
+            <p className="mt-2 text-[10px] text-slate-500">
+              Rien n’a été envoyé. La demande expire après deux minutes.
+            </p>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void decideSubmit('cancel')}
+                disabled={confirmBusy}
+                className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/5 disabled:opacity-40"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void decideSubmit('approve')}
+                disabled={confirmBusy}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${pendingSubmit.risky ? 'bg-red-600 hover:bg-red-500' : 'bg-cyan-600 hover:bg-cyan-500'}`}
+              >
+                {confirmBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                {pendingSubmit.risky ? 'Envoyer quand même' : 'Continuer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

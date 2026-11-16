@@ -116,7 +116,7 @@ export function browserAgentTools(manager: BrowserManager, env: NodeJS.ProcessEn
     label: (args) => ({ label: `Clic sur l’élément ${String(args.ref ?? '')}`, spoken: 'Je clique sur l’élément.' }),
     run: async (ctx, args) => {
       const session = await sessionFor(manager, ctx);
-      const outcome = await session.act({ type: 'click', ref: Number(args.ref) });
+      const outcome = await session.act({ type: 'click', ref: Number(args.ref) }, { allowSubmit: true });
       const snapshot = await session.snapshot();
       return { ok: true, summary: outcome.summary, data: describeSnapshot(snapshot, { textChars: 2000 }) };
     },
@@ -136,7 +136,7 @@ export function browserAgentTools(manager: BrowserManager, env: NodeJS.ProcessEn
     label: (args) => ({ label: `Saisie dans le champ ${String(args.ref ?? '')}`, spoken: 'Je saisis le texte.' }),
     run: async (ctx, args) => {
       const session = await sessionFor(manager, ctx);
-      const outcome = await session.act({ type: 'type', ref: Number(args.ref), text: String(args.text ?? ''), submit: args.submit === true });
+      const outcome = await session.act({ type: 'type', ref: Number(args.ref), text: String(args.text ?? ''), submit: args.submit === true }, { allowSubmit: true });
       const snapshot = await session.snapshot();
       return { ok: true, summary: outcome.summary, data: describeSnapshot(snapshot, { textChars: 1800, maxElements: 30 }) };
     },
@@ -152,7 +152,7 @@ export function browserAgentTools(manager: BrowserManager, env: NodeJS.ProcessEn
     label: (args) => ({ label: `Touche ${String(args.key ?? '')}`, spoken: 'J’appuie sur la touche.' }),
     run: async (ctx, args) => {
       const session = await sessionFor(manager, ctx);
-      const outcome = await session.act({ type: 'press', key: String(args.key ?? '') });
+      const outcome = await session.act({ type: 'press', key: String(args.key ?? '') }, { allowSubmit: true });
       const snapshot = await session.snapshot();
       return { ok: true, summary: outcome.summary, data: describeSnapshot(snapshot, { textChars: 1500, maxElements: 25 }) };
     },
@@ -231,5 +231,51 @@ export function browserAgentTools(manager: BrowserManager, env: NodeJS.ProcessEn
     },
   };
 
-  return [openTool, searchTool, observeTool, clickTool, typeTool, pressTool, scrollTool, screenshotTool, extractTool];
+  const fillFormTool: AgentTool = {
+    name: 'browser_fill_form',
+    description: 'Remplit plusieurs champs du formulaire de la page (clés = nom ou libellé du champ). Ne valide JAMAIS le formulaire : un envoi se fait ensuite par un clic explicite.',
+    args: {
+      values: {
+        type: 'string',
+        description: 'Objet JSON des valeurs, par exemple {"Courriel":"exemple@domaine.fr","Ville":"Lyon"}',
+        required: true,
+        max: 4000,
+      },
+      formIndex: { type: 'number', description: 'Index du formulaire à remplir (0 par défaut : premier formulaire)', integer: true, min: 0, max: 9 },
+    },
+    kind: 'server',
+    confirm: 'never',
+    timeoutMs: 30_000,
+    label: (args) => ({ label: 'Remplissage du formulaire', spoken: 'Je remplis les champs du formulaire.' }),
+    run: async (ctx, args) => {
+      let values: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(String(args.values ?? ''));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('objet attendu');
+        values = parsed as Record<string, unknown>;
+      } catch {
+        return { ok: false, summary: 'Valeurs de formulaire illisibles.', data: 'Refusé : « values » doit être un objet JSON { "champ": "valeur" }.' };
+      }
+      if (Object.keys(values).length === 0) return { ok: false, summary: 'Aucune valeur fournie.', data: 'Refusé : au moins un champ est requis.' };
+      if (Object.keys(values).length > 40) return { ok: false, summary: 'Trop de valeurs (40 maximum).', data: 'Refusé : 40 champs maximum par remplissage.' };
+      const formIndex = typeof args.formIndex === 'number' ? Math.max(0, Math.min(9, Math.trunc(args.formIndex))) : undefined;
+      const session = await sessionFor(manager, ctx);
+      const outcome = await session.fillForm(values, formIndex === undefined ? {} : { formIndex });
+      const filled = outcome.plan.assignments.map((a) => `${a.field.label || a.field.name || a.field.ref} = ${a.applied.slice(0, 60)}`);
+      const skipped = outcome.plan.skipped.map((s) => `${s.label} (${s.reason})`);
+      return {
+        ok: outcome.failures.length === 0,
+        summary: `${outcome.applied} champ(s) rempli(s)${outcome.failures.length ? ` · ${outcome.failures.length} échec(s)` : ''}`,
+        data: [
+          filled.length ? `Rempli : ${filled.slice(0, 12).join(' ; ')}` : 'Aucun champ rempli.',
+          skipped.length ? `Ignoré : ${skipped.slice(0, 6).join(' ; ')}` : '',
+          outcome.failures.length ? `Échecs : ${outcome.failures.slice(0, 6).join(' ; ')}` : '',
+          outcome.plan.unmatchedKeys.length ? `Clés sans champ : ${outcome.plan.unmatchedKeys.slice(0, 6).join(', ')}` : '',
+          'Le formulaire n’a PAS été envoyé : un clic sur le bouton d’envoi reste nécessaire.',
+        ].filter(Boolean).join('\n'),
+      };
+    },
+  };
+
+  return [openTool, searchTool, observeTool, clickTool, typeTool, pressTool, scrollTool, screenshotTool, extractTool, fillFormTool];
 }

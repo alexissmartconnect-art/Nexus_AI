@@ -103,13 +103,18 @@ via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est 
 - **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
 - **Extraction exploitable** : liens absolus, tableaux, formulaires (sans jamais lire les valeurs saisies), titres et texte,
   exportables en Markdown vers les notes. `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.
+- **Formulaires assistés** : la page est décrite champ par champ (libellé, type, requis, options) ; les valeurs
+  saisies dans le panneau remplissent réellement les champs et restent dans un **brouillon** pour les étapes
+  suivantes. Remplir n'envoie **jamais** : tout bouton d'envoi (ou Entrée dans un formulaire) devient une
+  **demande de confirmation** affichée avec le récapitulatif — l'envoi n'a lieu qu'après approbation explicite.
+  Les champs mot de passe, paiement et fichier ne sont jamais remplis.
 - **Missions Agent Smith** : « cherche X, compare deux boutiques, remplis ce formulaire » → boucle bornée
   observation → action → observation, en streaming SSE, avec arrêt manuel et détection de boucle
   (une action répétée sans changement de page est signalée puis arrêtée). L'agent voit les vrais résultats.
 - **Reprise** : après un rechargement, la session active du compte est retrouvée automatiquement.
 - **Outils du mini-agent** : `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`,
-  `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract` — proposés au modèle **uniquement**
-  si un moteur est branché.
+  `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract`, `browser_fill_form` — proposés au
+  modèle **uniquement** si un moteur est branché.
 
 **Isolation et sécurité** : un profil Chromium temporaire **par compte** (jamais les cookies de l'utilisateur),
 aucun mot de passe saisi, aucun paiement, téléchargements refusés, dialogues `confirm` refusés, et surtout un

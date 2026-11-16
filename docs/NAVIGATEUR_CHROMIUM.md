@@ -16,10 +16,12 @@ et utilise `ws`, déjà présent dans le projet.
 | Onglets | Ouverture, sélection, fermeture (6 maximum). |
 | Capture | Image réelle au format JPEG/PNG, téléchargeable, à la demande ou après chaque action. |
 | Extraction | Liens (absolus, dédoublonnés), tableaux (en-têtes + lignes), formulaires (champs, sans jamais lire les valeurs), titres, texte. Export Markdown vers les notes. |
+| Formulaires | Description des champs (libellé, type, requis, déjà rempli, options), **brouillon multi-étapes** et remplissage assisté par nom ou libellé. Aucun champ mot de passe / paiement / fichier n'est jamais rempli. |
+| Envoi confirmé | Un clic sur un contrôle d'envoi, ou Entrée dans un formulaire, n'est **pas** exécuté : le serveur renvoie `409 SUBMIT_CONFIRMATION_REQUIRED` avec le récapitulatif ; l'utilisateur approuve ou annule (expiration 2 min, action rejouée une seule fois). |
 | Missions | Boucle bornée `observation → décision → action → observation` (8 étapes par défaut, 15 max, 150 s), en SSE, avec **détection de boucle** (même action sans progrès → avertissement puis arrêt). |
 | Reprise | Après un rechargement de page, la session active du compte est retrouvée automatiquement. |
 | Confort | `Ctrl/Cmd + L` cible la barre d’adresse, clic direct sur la capture, onglets fermables, modèles de mission (résumer / comparer / support). |
-| Outils agent | `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract`. |
+| Outils agent | `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract`, `browser_fill_form`. |
 
 Sans moteur disponible, **rien n'est simulé** : `/api/browser/status` répond `available: false`
 avec la cause, l'interface affiche la procédure d'installation, et le **Lecteur de page** (HTTP simple,
@@ -100,11 +102,16 @@ accès local ouvert). L'identité vient uniquement du jeton, jamais du corps de 
 | `POST` | `/api/browser/sessions/:id/navigate` | `{ address }` → site ou recherche. |
 | `POST` | `/api/browser/sessions/:id/act` | `{ action }` : `click`, `type`, `press`, `select`, `scroll`, `wait`, `back`, `forward`, `reload`, `tab_new`, `tab_select`, `tab_close`. |
 | `POST` | `/api/browser/sessions/:id/extract` | `{ kind: text\|links\|tables\|forms\|headings, limit? }` → extraction JSON. |
+| `GET` | `/api/browser/sessions/:id/forms` | Formulaires de la page : champs, options, contrôles d'envoi, brouillon, confirmation en attente. |
+| `POST` | `/api/browser/sessions/:id/fill` | `{ values: { "champ": "valeur" }, formIndex?, dryRun? }` → plan appliqué. **N'envoie jamais** le formulaire. |
+| `GET` | `/api/browser/sessions/:id/submit-confirmation` | Envoi en attente de confirmation (`pending` ou `null`). |
+| `POST` | `/api/browser/sessions/:id/submit-confirmation` | `{ decision: approve\|cancel, id }` → exécute l'action (une seule fois) ou l'abandonne. |
 | `POST` | `/api/browser/sessions/:id/task` | `{ goal, maxSteps? }` → flux SSE `started`, `step`, `observation`, `final`. |
 | `DELETE` | `/api/browser/sessions/:id` | Ferme la session. |
 
-Codes d'erreur notables : `401` (non connecté), `403` (adresse interne), `429` (rythme d'actions ou quota
-de missions), `503 BROWSER_UNAVAILABLE` (aucun moteur), `404 NOT_FOUND` (session d'un autre compte).
+Codes d'erreur notables : `401` (non connecté), `403` (adresse interne), `409 SUBMIT_CONFIRMATION_REQUIRED`
+(envoi à confirmer), `409 TASK_ACTIVE`, `400 BAD_ACTION`/`BAD_VALUES`/`BAD_DECISION`/`BAD_CONFIRMATION`,
+`429 TOO_MANY_ACTIONS`/`TASK_QUOTA`, `503 BROWSER_UNAVAILABLE` (aucun moteur), `404 NOT_FOUND` (session d'un autre compte).
 
 ## Sécurité — ce qui est appliqué
 
@@ -113,6 +120,12 @@ de missions), `503 BROWSER_UNAVAILABLE` (aucun moteur), `404 NOT_FOUND` (session
 - **SSRF à chaque requête** : interception CDP (`Fetch.requestPaused`). Adresses internes, IP privées,
   métadonnées cloud (`169.254.169.254`, `metadata.google.internal`…), `file:`, `ftp:`, `chrome:` refusés.
   Un nom de domaine est résolu (cache 5 min) et bloqué s'il pointe vers une adresse non publique.
+- **Envoi sous contrôle humain** : remplir un champ n'envoie rien. Toute action qui soumettrait un formulaire
+  (bouton d'envoi, Entrée, bouton « Suivant ») est interceptée côté serveur : elle devient une demande de
+  confirmation (`PendingSubmit`, expiration 120 s, action rejouée une seule fois). Les missions autonomes et
+  les outils `browser_*` de l'agent, eux, agissent selon le plan demandé par l'utilisateur et sont tracés.
+  Les champs mot de passe, paiement (`cc-*`, CVV, IBAN, OTP) et fichier ne sont **jamais** remplis : la
+  structure seule est décrite (libellé, type, `filled`, longueur), jamais la valeur.
 - **Pas d'identifiants** : la mission autonome reçoit l'interdiction explicite de saisir un identifiant,
   un mot de passe, un numéro de carte ou un code de sécurité, et de valider un paiement ou une installation.
 - **Téléchargements refusés**, dialogues `confirm`/`prompt` refusés, `alert` accepté pour ne pas bloquer la page.
@@ -135,7 +148,8 @@ de missions), `503 BROWSER_UNAVAILABLE` (aucun moteur), `404 NOT_FOUND` (session
 
 ## Limites assumées
 
-- Pas d'upload de fichier ni de téléchargement.
+- Pas d'upload de fichier ni de téléchargement (les champs fichier sont signalés mais jamais touchés).
+- Pas de saisie de mot de passe, de coordonnées bancaires ni de code à usage unique, même avec confirmation.
 - Pas d'accès aux pages exigeant une connexion (aucun compte n'est utilisé).
 - Les captchas anti-robots ne sont pas contournés.
 - Une seule page « active » par session pour l'observation (les autres onglets restent accessibles).

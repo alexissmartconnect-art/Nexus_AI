@@ -20,11 +20,12 @@ const context = (over: Partial<ToolContext> = {}): ToolContext => ({
 });
 
 describe('outils navigateur : contrat', () => {
-  it('expose neuf outils, tous serveur, sans confirmation systématique', () => {
+  it('expose dix outils, tous serveur, sans confirmation systématique', () => {
     const tools = browserAgentTools(makeFakeManager());
     assert.deepEqual(tools.map((t) => t.name).sort(), [
       'browser_click',
       'browser_extract',
+      'browser_fill_form',
       'browser_observe',
       'browser_open',
       'browser_press',
@@ -49,7 +50,7 @@ describe('outils navigateur : contrat', () => {
   it('n’apparaît que lorsqu’un moteur est branché (jamais dans le registre par défaut)', () => {
     assert.ok(DEFAULT_TOOLS.every((t) => !t.name.startsWith('browser_')), 'aucun outil navigateur sans moteur');
     const registry = buildRegistry([...DEFAULT_TOOLS, ...browserAgentTools(makeFakeManager())]);
-    assert.equal(Object.keys(registry).length, DEFAULT_TOOLS.length + 9);
+    assert.equal(Object.keys(registry).length, DEFAULT_TOOLS.length + 10);
     assert.equal(registry.browser_open.kind, 'server');
   });
 
@@ -64,6 +65,23 @@ describe('outils navigateur : contrat', () => {
 });
 
 describe('outils navigateur : exécution', () => {
+  it('browser_fill_form remplit les champs et refuse des valeurs illisibles', async () => {
+    const fake = makeFakeSession();
+    const tools = browserAgentTools(makeFakeManager(fake.session));
+    const fill = tools.find((t) => t.name === 'browser_fill_form')!;
+    const ok = await fill.run!(context(), { values: JSON.stringify({ nom: 'Ada', email: 'ada@exemple.fr' }) });
+    assert.equal(ok.ok, true);
+    assert.match(ok.summary, /2 champ\(s\) rempli\(s\)/);
+    assert.match(ok.data, /n’a PAS été envoyé/);
+    assert.ok(fake.calls.some((c) => c === 'fill:nom,email'));
+
+    const bad = await fill.run!(context(), { values: 'pas du json' });
+    assert.equal(bad.ok, false);
+    assert.match(bad.summary, /illisibles/);
+    const empty = await fill.run!(context(), { values: '{}' });
+    assert.equal(empty.ok, false);
+  });
+
   it('ouvre une page publique et renvoie l’observation', async () => {
     const fake = makeFakeSession();
     const tools = browserAgentTools(makeFakeManager(fake.session));
