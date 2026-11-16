@@ -2,7 +2,7 @@
 import type { BrowserManager } from '../../server/browser/manager';
 import type { BrowserSession } from '../../server/browser/session';
 import type { BrowserSnapshot } from '../../server/browser/pageScript';
-import { SubmitConfirmationRequired, type PendingSubmitView } from '../../server/browser/session';
+import { SubmitConfirmationRequired, type PendingSubmitView, type SubmitRecord } from '../../server/browser/session';
 import type { FormSurvey, PendingSubmit } from '../../server/browser/forms';
 
 export const SNAPSHOT: BrowserSnapshot = {
@@ -64,6 +64,7 @@ export function makeFakeSession(opts: FakeSessionOptions = {}) {
   let snapshot: BrowserSnapshot = opts.snapshot ?? SNAPSHOT;
   const calls: string[] = [];
   const draft: Array<{ label: string; value: string }> = [];
+  const submits: SubmitRecord[] = [];
   let pending: PendingSubmit | null = null;
   const info = { sessionId: 'br_fake_session', engine: 'local-chromium' as const, createdAt: 1_000, lastUsedAt: 2_000, actions: 0 };
 
@@ -74,7 +75,7 @@ export function makeFakeSession(opts: FakeSessionOptions = {}) {
     get isClosed() { return opts.closed === true; },
     info: () => ({ ...info }),
     recentActions: () => [{ at: 2_000, summary: 'test' }],
-    state: async () => ({ ...info, url: snapshot.url, title: snapshot.title, snapshot, tabs: [], screenshot: 'data:image/jpeg;base64,FAKE' }),
+    state: async () => ({ ...info, url: snapshot.url, title: snapshot.title, snapshot, tabs: [], screenshot: 'data:image/jpeg;base64,FAKE', submits: submits.map((record) => ({ ...record })) }),
     snapshot: async () => snapshot,
     navigate: async (url: string) => {
       calls.push(`navigate:${url}`);
@@ -130,12 +131,15 @@ export function makeFakeSession(opts: FakeSessionOptions = {}) {
     cancelSubmit: (id?: string) => {
       if (!pending) return false;
       if (id && pending.id !== id) throw new Error('Confirmation inconnue : relancez l’action.');
+      submits.push({ at: 1_100, label: pending.targetLabel, decision: 'annule', ...(pending.formIndex === undefined ? {} : { formIndex: pending.formIndex }) });
       pending = null;
       return true;
     },
+    recentSubmits: () => submits.map((record) => ({ ...record })),
     confirmSubmit: async (id: string) => {
       if (!pending) throw new Error('Aucune action en attente de confirmation.');
       if (pending.id !== id) throw new Error('Confirmation inconnue : relancez l’action.');
+      submits.push({ at: 1_200, label: pending.targetLabel, decision: 'confirme', ok: true, ...(pending.formIndex === undefined ? {} : { formIndex: pending.formIndex }) });
       pending = null;
       const outcome = await session.act({ type: 'click', ref: CONFIRM_REF }, { allowSubmit: true });
       return { ...outcome, summary: `Confirmé : ${outcome.summary}` };

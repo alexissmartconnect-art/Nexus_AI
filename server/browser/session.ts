@@ -174,6 +174,19 @@ export interface BrowserState extends BrowserSessionInfo {
   screenshot?: string;
   screenshotError?: string;
   interrupted?: string[];
+  /** Derniers envois de formulaire et leur décision (journal d'audit, 20 maximum). */
+  submits?: SubmitRecord[];
+}
+
+/** Trace d'une demande d'envoi : confirmée, annulée ou expirée. Aucune valeur de champ. */
+export interface SubmitRecord {
+  at: number;
+  label: string;
+  decision: 'confirme' | 'annule' | 'expire';
+  formIndex?: number;
+  formAction?: string;
+  ok?: boolean;
+  summary?: string;
 }
 
 export interface ActOutcome {
@@ -253,6 +266,7 @@ export class BrowserSession {
   private actionLog: Array<{ at: number; summary: string }> = [];
   private readonly draft = new FormDraft({ now: () => this.now() });
   private pending: PendingSubmit | null = null;
+  private readonly submits: SubmitRecord[] = [];
   private closed = false;
 
   private constructor(opts: SessionOptions, conn: CdpConnection) {
@@ -668,12 +682,31 @@ export class BrowserSession {
     await this.clickAt(point.x, point.y);
   }
 
+  /** Journal d'audit des envois (le plus récent en dernier), borné et sans valeur de champ. */
+  recentSubmits(): SubmitRecord[] {
+    return this.submits.map((record) => ({ ...record }));
+  }
+
+  private recordSubmit(pending: PendingSubmit, decision: SubmitRecord['decision'], extra: { ok?: boolean; summary?: string } = {}): void {
+    this.submits.push({
+      at: this.now(),
+      label: pending.targetLabel.slice(0, 120),
+      decision,
+      ...(pending.formIndex === undefined ? {} : { formIndex: pending.formIndex }),
+      ...(pending.formAction ? { formAction: String(pending.formAction).slice(0, 300) } : {}),
+      ...(extra.ok === undefined ? {} : { ok: extra.ok }),
+      ...(extra.summary ? { summary: extra.summary } : {}),
+    });
+    if (this.submits.length > 20) this.submits.splice(0, this.submits.length - 20);
+  }
+
   /** Confirmation en attente (ou null) : l'utilisateur approuve ou annule côté interface. */
   pendingSubmit(): PendingSubmitView | null {
     const pending = this.pending;
     if (!pending) return null;
     if (this.now() > pending.expiresAt) {
       this.pending = null;
+      this.recordSubmit(pending, 'expire');
       return null;
     }
     return {
@@ -685,7 +718,7 @@ export class BrowserSession {
       ...(pending.formAction ? { formAction: pending.formAction } : {}),
       fields: pending.fields.map((field) => ({ label: field.label, value: field.value })),
       warning: pending.warning || '',
-      risky: /payer|commander|acheter|envoyer|soumettre|r[ée]server|confirmer|pay|buy|order|send|submit/i.test(pending.targetLabel),
+      risky: pending.risky === true,
     };
   }
 
@@ -695,6 +728,7 @@ export class BrowserSession {
     if (!pending) return false;
     if (id && pending.id !== String(id)) throw new Error('Confirmation inconnue : relancez l’action.');
     this.pending = null;
+    this.recordSubmit(pending, 'annule');
     this.note('Envoi annulé par l’utilisateur : aucune donnée n’a été envoyée.');
     return true;
   }
@@ -711,8 +745,17 @@ export class BrowserSession {
     if (this.isClosed) throw new Error('La session du navigateur est fermée.');
     this.pending = null;
     this.log(`Envoi confirmé : ${pending.targetLabel}`);
-    const outcome = await this.act(pending.action, { allowSubmit: true });
-    return { ...outcome, summary: `Confirmé : ${outcome.summary}`.slice(0, 300) };
+    try {
+      const outcome = await this.act(pending.action, { allowSubmit: true });
+      const summary = `Confirmé : ${outcome.summary}`.slice(0, 300);
+      this.recordSubmit(pending, 'confirme', { ok: true, summary });
+      // Après une action engageante, les valeurs envoyées ne restent pas en mémoire.
+      if (pending.risky) this.draft.clear();
+      return { ...outcome, summary };
+    } catch (err) {
+      this.recordSubmit(pending, 'confirme', { ok: false, summary: describeBrowserError(err).slice(0, 200) });
+      throw err;
+    }
   }
 
   /** L'action demandée enverrait-elle un formulaire ? (aucune action exécutée) */
@@ -751,6 +794,7 @@ export class BrowserSession {
       expiresAt: created + MAX_PENDING_MS,
       action: action as unknown as Record<string, unknown>,
       targetLabel: String(target.label || 'envoi du formulaire').slice(0, 120),
+      risky: target.risky === true,
       ...(typeof target.formIndex === 'number' && target.formIndex >= 0 ? { formIndex: target.formIndex } : {}),
       ...(target.formAction ? { formAction: String(target.formAction).slice(0, 300) } : {}),
       fields: this.draft.list().slice(-12).map((entry) => ({ label: entry.label, value: entry.value })),
@@ -799,7 +843,17 @@ export class BrowserSession {
       }
     }
     const interrupted = this.interrupted.splice(0, 10);
-    return { ...this.info(), url: snapshot.url, title: snapshot.title, snapshot, tabs, screenshot, screenshotError, interrupted };
+    return {
+      ...this.info(),
+      url: snapshot.url,
+      title: snapshot.title,
+      snapshot,
+      tabs,
+      screenshot,
+      screenshotError,
+      interrupted,
+      submits: this.recentSubmits(),
+    };
   }
 
   private async pointFor(ref: number): Promise<{ x: number; y: number }> {
@@ -854,22 +908,56 @@ export class BrowserSession {
     }
     if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
     this.actionCount += 1;
+    const summary = await this.performAction(action, 0);
+
+    await sleep(220);
+    this.log(summary);
+    this.touch();
+    return { summary, state: await this.state() };
+  }
+
+  /**
+   * Exécute l'action en tolérant une navigation survenue pendant celle-ci : le contexte
+   * d'exécution de la page est alors détruit, on attend la nouvelle page et on rejoue UNE fois.
+   */
+  private async performAction(action: BrowserAction, attempt: number): Promise<string> {
+    try {
+      return await this.dispatchAction(action);
+    } catch (err) {
+      if (attempt === 0 && isTransientBrowserError(err)) {
+        this.note('Page rechargée pendant l’action : nouvelle tentative unique.');
+        await this.waitForReady(8000).catch(() => undefined);
+        return this.dispatchAction(action);
+      }
+      throw err;
+    }
+  }
+
+  /** Répartit l'action vers l'implémentation réelle et renvoie son résumé. */
+  private async dispatchAction(action: BrowserAction): Promise<string> {
     let summary = '';
 
     switch (action.type) {
       case 'click': {
         if (action.ref) {
+          let point: { x: number; y: number } | null = null;
           try {
-            const point = await this.pointFor(action.ref);
+            point = await this.pointFor(action.ref);
+          } catch (err) {
+            // Une navigation en cours n'est pas un élément sans géométrie : on laisse remonter.
+            if (isTransientBrowserError(err)) throw err;
+            point = null;
+          }
+          if (point) {
             await this.clickAt(point.x, point.y);
             summary = `Clic sur l’élément ${action.ref}.`;
-          } catch (err) {
+          } else {
             // Repli : clic DOM direct si la géométrie est indisponible.
             const result = await this.evaluate(
               `(() => { const el = document.querySelector('[data-nexus-ref="${Math.trunc(action.ref!)}"]'); if (!el) return ''; el.click(); return 'ok'; })()`,
               8000,
             );
-            if (result !== 'ok') throw err;
+            if (result !== 'ok') throw new Error(`Élément ${action.ref} introuvable : rafraîchissez l’observation de la page.`);
             summary = `Clic sur l’élément ${action.ref} (DOM).`;
           }
         } else {
@@ -987,10 +1075,7 @@ export class BrowserSession {
         throw new Error('Action non prise en charge.');
     }
 
-    await sleep(220);
-    this.log(summary);
-    this.touch();
-    return { summary, state: await this.state() };
+    return summary;
   }
 
   /** Attend l'apparition d'un sélecteur CSS (utilisé par les missions). */
@@ -1010,6 +1095,15 @@ export class BrowserSession {
     this.closed = true;
     this.conn.close();
   }
+}
+
+/**
+ * Erreur transitoire : la page a navigué (ou son contexte a été détruit) pendant l'action.
+ * Une seule nouvelle tentative suffit ; tout le reste est une vraie erreur.
+ */
+export function isTransientBrowserError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return /Execution context was destroyed|Cannot find context|Inspected target navigated|Execution context is not available|No node with given id|Node with given id does not belong|frame was detached|Cannot find default execution context/i.test(message);
 }
 
 /** Erreurs CDP transformées en messages lisibles pour l'interface. */

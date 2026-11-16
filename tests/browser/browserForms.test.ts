@@ -31,7 +31,7 @@ import {
   setTextValueExpression,
   submitTargetExpression,
 } from '../../server/browser/pageScript';
-import { BrowserSession, SubmitConfirmationRequired } from '../../server/browser/session';
+import { BrowserSession, SubmitConfirmationRequired, isTransientBrowserError } from '../../server/browser/session';
 
 const field = (over: Partial<FormFieldDescriptor> = {}): FormFieldDescriptor => ({
   ref: 1,
@@ -264,10 +264,14 @@ const SURVEY_JSON = JSON.stringify({
   }],
 });
 
-async function startFakeCdp(evaluate: (expression: string) => string): Promise<FakeCdp> {
+async function startFakeCdp(
+  evaluate: (expression: string) => string,
+  opts: { failOnce?: { method: string; message: string } } = {},
+): Promise<FakeCdp> {
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise<void>((resolve) => wss.once('listening', () => resolve()));
   const commands: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let injected = false;
   const sockets = new Set<WebSocket>();
   wss.on('connection', (socket) => {
     sockets.add(socket);
@@ -278,6 +282,11 @@ async function startFakeCdp(evaluate: (expression: string) => string): Promise<F
       const params = message.params || {};
       commands.push({ method, params });
       const reply = (result: unknown) => socket.send(JSON.stringify({ id, result, ...(sessionId ? { sessionId } : {}) }));
+      if (opts.failOnce && !injected && method === opts.failOnce.method) {
+        injected = true;
+        socket.send(JSON.stringify({ id, error: { code: -32000, message: opts.failOnce.message }, ...(sessionId ? { sessionId } : {}) }));
+        return;
+      }
       switch (method) {
         case 'Target.getTargets':
           reply({ targetInfos: [{ targetId: 'T1', type: 'page', url: 'https://exemple.fr/contact', title: 'Contact' }] });
@@ -319,8 +328,12 @@ function cdpEvaluator(overrides: Record<string, string> = {}) {
   };
 }
 
-async function openSession(evaluate: (expression: string) => string, now?: () => number) {
-  const cdp = await startFakeCdp(evaluate);
+async function openSession(
+  evaluate: (expression: string) => string,
+  now?: () => number,
+  failOnce?: { method: string; message: string },
+) {
+  const cdp = await startFakeCdp(evaluate, failOnce ? { failOnce } : {});
   const session = await BrowserSession.open({
     id: 'br_forms_session',
     uid: 'uid-A',
@@ -370,6 +383,13 @@ describe('formulaires : garde de confirmation avant envoi', () => {
       const outcome = await session.confirmSubmit(pending!.id);
       assert.match(outcome.summary, /^Confirmé : /);
       assert.equal(session.pendingSubmit(), null);
+      const journal = session.recentSubmits();
+      assert.equal(journal.length, 1);
+      assert.equal(journal[0].decision, 'confirme');
+      assert.equal(journal[0].ok, true);
+      assert.equal(journal[0].label, 'Envoyer');
+      assert.equal(journal[0].formAction, '/envoyer');
+      assert.ok(!JSON.stringify(journal).includes('Ada'), 'le journal ne contient aucune valeur de champ');
       assert.ok(cdp.commands.some((c) => c.method === 'Input.dispatchMouseEvent'));
       await assert.rejects(() => session.confirmSubmit(pending!.id), /Aucune action en attente|inconnue/);
     } finally { await session.close(); await cdp.close(); }
@@ -384,11 +404,13 @@ describe('formulaires : garde de confirmation avant envoi', () => {
       assert.ok(first);
       assert.equal(session.cancelSubmit(first!.id), true);
       assert.equal(session.pendingSubmit(), null);
+      assert.equal(session.recentSubmits().at(-1)?.decision, 'annule');
 
       await assert.rejects(() => session.act({ type: 'click', ref: 4 }), SubmitConfirmationRequired);
       const second = session.pendingSubmit();
       clock += MAX_PENDING_MS + 1;
       assert.equal(session.pendingSubmit(), null, 'une confirmation échue disparaît');
+      assert.equal(session.recentSubmits().at(-1)?.decision, 'expire');
       await assert.rejects(() => session.confirmSubmit(second!.id), /expirée|Aucune action/);
     } finally { await session.close(); await cdp.close(); }
   });
@@ -422,6 +444,41 @@ describe('formulaires : garde de confirmation avant envoi', () => {
           && (err as SubmitConfirmationRequired).pending.warning!.includes('Étape intermédiaire'),
       );
       assert.equal(session.pendingSubmit()?.risky, false);
+    } finally { await session.close(); await cdp.close(); }
+  });
+});
+
+describe('navigateur : résilience aux navigations pendant une action', () => {
+  it('classe uniquement les vraies erreurs transitoires', () => {
+    assert.equal(isTransientBrowserError(new Error('Execution context was destroyed.')), true);
+    assert.equal(isTransientBrowserError(new Error('La page a renvoyé une erreur : Cannot find context with specified id')), true);
+    assert.equal(isTransientBrowserError(new Error('Inspected target navigated or closed')), true);
+    assert.equal(isTransientBrowserError(new Error('Trop d’actions en une minute')), false);
+    assert.equal(isTransientBrowserError(new Error('net::ERR_FAILED')), false);
+    assert.equal(isTransientBrowserError('texte quelconque'), false);
+  });
+
+  it('rejoue une seule fois quand la page navigue en pleine action', async () => {
+    const { cdp, session } = await openSession(cdpEvaluator(), undefined, {
+      method: 'Input.dispatchMouseEvent',
+      message: 'Execution context was destroyed.',
+    });
+    try {
+      const outcome = await session.act({ type: 'click', ref: 2 }, { allowSubmit: true });
+      assert.match(outcome.summary, /Clic sur l’élément 2/);
+      const mouseEvents = cdp.commands.filter((c) => c.method === 'Input.dispatchMouseEvent');
+      assert.ok(mouseEvents.length >= 4, `nouvelle tentative attendue (${mouseEvents.length} événements)`);
+    } finally { await session.close(); await cdp.close(); }
+  });
+
+  it('une erreur non transitoire remonte telle quelle, sans nouvelle tentative', async () => {
+    const { cdp, session } = await openSession(cdpEvaluator(), undefined, {
+      method: 'Input.dispatchKeyEvent',
+      message: 'net::ERR_FAILED',
+    });
+    try {
+      await assert.rejects(() => session.act({ type: 'press', key: 'Tab' }, { allowSubmit: true }), /net::ERR_FAILED/);
+      assert.equal(cdp.commands.filter((c) => c.method === 'Input.dispatchKeyEvent').length, 1);
     } finally { await session.close(); await cdp.close(); }
   });
 });

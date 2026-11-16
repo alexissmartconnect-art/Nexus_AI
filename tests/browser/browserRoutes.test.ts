@@ -310,3 +310,36 @@ describe('navigateur interne : formulaires et confirmation d’envoi', () => {
     } finally { await srv.close(); }
   });
 });
+
+describe('navigateur interne : journal d’envoi et brouillon', () => {
+  it('efface le brouillon de formulaire sur demande (DELETE)', async () => {
+    const srv = await startBrowserServer();
+    try {
+      await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/fill', { body: { values: { nom: 'Ada' } } });
+      const res = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/draft', { method: 'DELETE' });
+      assert.equal(res.status, 200);
+      const body = await res.json() as Record<string, any>;
+      assert.equal(body.cleared, true);
+      assert.deepEqual(body.draft, []);
+      assert.equal((await call(srv.base, null, '/api/browser/sessions/br_fake_session/draft', { method: 'DELETE' })).status, 401);
+    } finally { await srv.close(); }
+  });
+
+  it('le journal d’envoi expose la décision prise, sans valeur de champ', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const started = await call(srv.base, 'A', '/api/browser/sessions');
+      const initial = await started.json() as Record<string, any>;
+      assert.deepEqual(initial.submits, []);
+
+      await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/act', { body: { action: { type: 'click', ref: CONFIRM_REF } } });
+      const cancelled = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/submit-confirmation', { body: { decision: 'cancel' } });
+      assert.equal(cancelled.status, 200);
+      const afterCancel = await (await call(srv.base, 'A', '/api/browser/sessions/br_fake_session', { method: 'GET' })).json() as Record<string, any>;
+      assert.equal(afterCancel.submits.length, 1);
+      assert.equal(afterCancel.submits[0].decision, 'annule');
+      assert.equal(afterCancel.submits[0].label, 'Envoyer');
+      assert.ok(!JSON.stringify(afterCancel.submits).includes('Ada'), 'aucune valeur saisie dans le journal');
+    } finally { await srv.close(); }
+  });
+});

@@ -15,8 +15,9 @@ et utilise `ws`, déjà présent dans le projet.
 | Interactions | Clic (par `ref` ou par coordonnées sur la capture), saisie de texte, touche Entrée, listes `<select>`, défilement. |
 | Onglets | Ouverture, sélection, fermeture (6 maximum). |
 | Capture | Image réelle au format JPEG/PNG, téléchargeable, à la demande ou après chaque action. |
-| Extraction | Liens (absolus, dédoublonnés), tableaux (en-têtes + lignes), formulaires (champs, sans jamais lire les valeurs), titres, texte. Export Markdown vers les notes. |
+| Extraction | Liens (absolus, dédoublonnés), tableaux (en-têtes + lignes), formulaires (champs, sans jamais lire les valeurs), titres, texte. Export Markdown vers les notes et **CSV par tableau** (RFC 4180 + BOM UTF-8). |
 | Formulaires | Description des champs (libellé, type, requis, déjà rempli, options), **brouillon multi-étapes** et remplissage assisté par nom ou libellé. Aucun champ mot de passe / paiement / fichier n'est jamais rempli. |
+| Audit des envois | Journal borné (20 entrées) exposé dans l'état : libellé, décision (`confirmé`, `annulé`, `expiré`), résultat et action du formulaire — **aucune valeur saisie**. Le brouillon est effacé après une action engageante, et peut l'être à la demande (`DELETE …/draft`). |
 | Envoi confirmé | Un clic sur un contrôle d'envoi, ou Entrée dans un formulaire, n'est **pas** exécuté : le serveur renvoie `409 SUBMIT_CONFIRMATION_REQUIRED` avec le récapitulatif ; l'utilisateur approuve ou annule (expiration 2 min, action rejouée une seule fois). |
 | Missions | Boucle bornée `observation → décision → action → observation` (8 étapes par défaut, 15 max, 150 s), en SSE, avec **détection de boucle** (même action sans progrès → avertissement puis arrêt). |
 | Reprise | Après un rechargement de page, la session active du compte est retrouvée automatiquement. |
@@ -104,6 +105,7 @@ accès local ouvert). L'identité vient uniquement du jeton, jamais du corps de 
 | `POST` | `/api/browser/sessions/:id/extract` | `{ kind: text\|links\|tables\|forms\|headings, limit? }` → extraction JSON. |
 | `GET` | `/api/browser/sessions/:id/forms` | Formulaires de la page : champs, options, contrôles d'envoi, brouillon, confirmation en attente. |
 | `POST` | `/api/browser/sessions/:id/fill` | `{ values: { "champ": "valeur" }, formIndex?, dryRun? }` → plan appliqué. **N'envoie jamais** le formulaire. |
+| `DELETE` | `/api/browser/sessions/:id/draft` | Efface le brouillon de formulaire conservé en mémoire. |
 | `GET` | `/api/browser/sessions/:id/submit-confirmation` | Envoi en attente de confirmation (`pending` ou `null`). |
 | `POST` | `/api/browser/sessions/:id/submit-confirmation` | `{ decision: approve\|cancel, id }` → exécute l'action (une seule fois) ou l'abandonne. |
 | `POST` | `/api/browser/sessions/:id/task` | `{ goal, maxSteps? }` → flux SSE `started`, `step`, `observation`, `final`. |
@@ -143,6 +145,7 @@ Codes d'erreur notables : `401` (non connecté), `403` (adresse interne), `409 S
 | `503` avec « s’est arrêté au démarrage » | Souvent un conteneur sans espace partagé ou sans sandbox. Vérifier `/dev/shm` (`--disable-dev-shm-usage` est déjà passé) ; ajouter `--no-sandbox` via `BROWSER_CHROMIUM_NO_SANDBOX=1`. |
 | Capture noire / vide | Chromium headless exige parfois des polices : `apk add ttf-freefont` (Alpine) ou `apt-get install fonts-liberation` (Debian). |
 | Page qui tourne sans fin | Certains captchas détectent l'automatisation. La mission le signale dans sa conclusion. |
+| « Page rechargée pendant l’action » | La page a navigué au milieu d'un clic : le serveur attend le chargement et rejoue **une seule fois** l'action (erreur transitoire uniquement, jamais une erreur réelle). |
 | `429 TOO_MANY_ACTIONS` | Plus de 60 actions en une minute sur la session : patienter. |
 | Session perdue | Fermée après inactivité (`BROWSER_IDLE_TIMEOUT_MS`) : cliquer « Démarrer le navigateur ». |
 

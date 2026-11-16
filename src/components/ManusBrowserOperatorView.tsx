@@ -27,6 +27,7 @@ import {
   Square,
 } from 'lucide-react';
 import { ApiKeyRecord } from '../types';
+import { csvDownload, csvFileName } from '../lib/tableCsv';
 
 interface ManusBrowserOperatorViewProps {
   apiKeys?: ApiKeyRecord[];
@@ -73,10 +74,19 @@ interface BrowserStatePayload {
   screenshot?: string;
   screenshotError?: string;
   interrupted?: string[];
+  submits?: SubmitView[];
   recentActions?: Array<{ at: number; summary: string }>;
   summary?: string;
   kind?: 'url' | 'search';
   query?: string;
+}
+
+interface SubmitView {
+  at: number;
+  label: string;
+  decision: 'confirme' | 'annule' | 'expire';
+  ok?: boolean;
+  formAction?: string;
 }
 
 interface BrowserStatus {
@@ -610,6 +620,20 @@ const ChromiumPanel: React.FC<{
     }
   }, [state?.sessionId, formValues]);
 
+  /** Efface le brouillon conservé côté serveur (valeurs des étapes précédentes). */
+  const clearFormDraft = useCallback(async () => {
+    if (!state?.sessionId) return;
+    try {
+      await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/draft`, { method: 'DELETE' });
+      setFormValues({});
+      setFormPlan(null);
+      setConfirmNotice('Brouillon effacé : plus aucune valeur conservée.');
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Effacement impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    }
+  }, [state?.sessionId]);
+
   /** Décision explicite de l'utilisateur sur un envoi intercepté. */
   const decideSubmit = useCallback(async (decision: 'approve' | 'cancel') => {
     if (!state?.sessionId || !pendingSubmit) return;
@@ -1024,7 +1048,16 @@ const ChromiumPanel: React.FC<{
                       <div className="space-y-2">
                         {(extraction.tables || []).map((table, index) => (
                           <div key={index}>
-                            {table.caption && <p className="mb-1 text-[10px] text-slate-400">{table.caption}</p>}
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              {table.caption ? <p className="text-[10px] text-slate-400">{table.caption}</p> : <span />}
+                              <a
+                                href={`data:text/csv;charset=utf-8,${encodeURIComponent(csvDownload([table]))}`}
+                                download={csvFileName(table, index)}
+                                className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline"
+                              >
+                                <ExternalLink className="h-3 w-3" /> CSV
+                              </a>
+                            </div>
                             <table className="w-full border-collapse text-[10px]">
                               <thead><tr>{table.headers.map((header, h) => <th key={h} className="border border-white/10 px-1 py-0.5 text-left text-slate-300">{header}</th>)}</tr></thead>
                               <tbody>{table.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-white/10 px-1 py-0.5">{cell}</td>)}</tr>)}</tbody>
@@ -1032,6 +1065,15 @@ const ChromiumPanel: React.FC<{
                           </div>
                         ))}
                         {(extraction.tables || []).length === 0 && <p className="text-slate-500">Aucun tableau.</p>}
+                        {(extraction.tables || []).length > 1 && (
+                          <a
+                            href={`data:text/csv;charset=utf-8,${encodeURIComponent(csvDownload(extraction.tables || []))}`}
+                            download="tableaux.csv"
+                            className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline"
+                          >
+                            <ExternalLink className="h-3 w-3" /> Tous les tableaux (CSV)
+                          </a>
+                        )}
                       </div>
                     )}
                     {extraction.kind === 'forms' && (
@@ -1147,6 +1189,14 @@ const ChromiumPanel: React.FC<{
                         {formBusy === 'fill' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                         Remplir les champs
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => void clearFormDraft()}
+                        disabled={Boolean(formBusy) || Boolean(busy)}
+                        className="rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-white/5 disabled:opacity-40"
+                      >
+                        Effacer le brouillon
+                      </button>
                       <span className="text-[10px] text-slate-400">Remplir n’envoie rien : l’envoi demande toujours une confirmation.</span>
                     </div>
                     {formPlan && (
@@ -1171,6 +1221,29 @@ const ChromiumPanel: React.FC<{
                   </>
                 )}
                 {confirmNotice && <p className="mt-1 text-[10px] text-cyan-300">{confirmNotice}</p>}
+
+                {state.submits && state.submits.length > 0 && (
+                  <details className="mt-2 rounded-lg bg-black/25 p-2 text-[10px] text-slate-300" open={false}>
+                    <summary className="cursor-pointer select-none uppercase tracking-wide text-slate-500">
+                      Derniers envois ({state.submits.length})
+                    </summary>
+                    <ul className="mt-1 space-y-0.5">
+                      {[...state.submits].reverse().map((submit, index) => (
+                        <li key={`${submit.at}-${index}`} className="flex items-center gap-2">
+                          <span className="shrink-0 text-slate-500">{new Date(submit.at).toLocaleTimeString('fr-FR')}</span>
+                          <span className="min-w-0 flex-1 truncate">{submit.label}</span>
+                          <span className={
+                            submit.decision === 'confirme'
+                              ? (submit.ok === false ? 'text-red-300' : 'text-emerald-300')
+                              : submit.decision === 'annule' ? 'text-slate-400' : 'text-amber-300'
+                          }>
+                            {submit.decision === 'confirme' ? (submit.ok === false ? 'échec' : 'confirmé') : submit.decision === 'annule' ? 'annulé' : 'expiré'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </div>
 
               {/* Mission autonome */}

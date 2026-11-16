@@ -10,6 +10,7 @@
  *   POST   /api/browser/sessions/:id/extract   extraction structurée (liens, tableaux, formulaires, titres)
  *   GET    /api/browser/sessions/:id/forms     description des formulaires de la page (jamais les valeurs)
  *   POST   /api/browser/sessions/:id/fill      remplissage assisté (n'envoie jamais le formulaire)
+ *   DELETE /api/browser/sessions/:id/draft     efface le brouillon de formulaire
  *   GET    /api/browser/sessions/:id/submit-confirmation  envoi en attente de confirmation
  *   POST   /api/browser/sessions/:id/submit-confirmation  approbation ou abandon explicite
  *   POST   /api/browser/sessions/:id/task      mission autonome (flux SSE d'étapes réelles)
@@ -96,6 +97,7 @@ function statePayload(state: BrowserState, recent: Array<{ at: number; summary: 
     ...(state.screenshot ? { screenshot: state.screenshot } : {}),
     ...(state.screenshotError ? { screenshotError: state.screenshotError } : {}),
     ...(state.interrupted && state.interrupted.length ? { interrupted: state.interrupted } : {}),
+    submits: state.submits ?? [],
     recentActions: recent,
   };
 }
@@ -286,6 +288,17 @@ export function registerBrowserRoutes(app: Express, aiDeps: AiRouteDeps, opts: B
     } catch (err) {
       browserErrorResponse(res, err, 400);
     }
+  });
+
+  // ---- Brouillon de formulaire : effacement explicite par l'utilisateur ----
+  app.delete('/api/browser/sessions/:id/draft', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    session.clearDraft();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, cleared: true, draft: session.draftEntries() });
   });
 
   // ---- Envoi : lecture de la confirmation en attente ----

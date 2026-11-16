@@ -102,12 +102,14 @@ via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est 
 - **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), retour/avance/rechargement, onglets.
 - **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
 - **Extraction exploitable** : liens absolus, tableaux, formulaires (sans jamais lire les valeurs saisies), titres et texte,
-  exportables en Markdown vers les notes. `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.
+  exportables en Markdown vers les notes et en **CSV** (un tableau ou tous). `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.
 - **Formulaires assistés** : la page est décrite champ par champ (libellé, type, requis, options) ; les valeurs
   saisies dans le panneau remplissent réellement les champs et restent dans un **brouillon** pour les étapes
   suivantes. Remplir n'envoie **jamais** : tout bouton d'envoi (ou Entrée dans un formulaire) devient une
   **demande de confirmation** affichée avec le récapitulatif — l'envoi n'a lieu qu'après approbation explicite.
-  Les champs mot de passe, paiement et fichier ne sont jamais remplis.
+  Les champs mot de passe, paiement et fichier ne sont jamais remplis. Chaque décision est tracée dans un
+  **journal d'envoi** (confirmé / annulé / expiré, sans aucune valeur saisie) et le brouillon s'efface après
+  une action engageante.
 - **Missions Agent Smith** : « cherche X, compare deux boutiques, remplis ce formulaire » → boucle bornée
   observation → action → observation, en streaming SSE, avec arrêt manuel et détection de boucle
   (une action répétée sans changement de page est signalée puis arrêtée). L'agent voit les vrais résultats.

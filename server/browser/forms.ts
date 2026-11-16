@@ -89,6 +89,8 @@ export interface PendingSubmit {
   /** Action exactement rejouée si l'utilisateur approuve. */
   action: Record<string, unknown>;
   targetLabel: string;
+  /** true : action engageante (envoi, paiement, engagement) — le brouillon est effacé après approbation. */
+  risky?: boolean;
   formIndex?: number;
   formAction?: string;
   /** Champs du brouillon, valeurs tronquées pour l'affichage de vérification. */
