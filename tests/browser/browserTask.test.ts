@@ -1,7 +1,7 @@
 /** Mission autonome dans le navigateur : décisions, exécution, bornes et arrêts propres. */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeTaskAction, parseTaskDecision, runBrowserTask, type BrowserTaskEvent } from '../../server/browser/task';
+import { actionSignature, executeTaskAction, parseTaskDecision, runBrowserTask, type BrowserTaskEvent } from '../../server/browser/task';
 import type { AgentLlm, LlmRequest } from '../../server/agent/types';
 import { makeFakeSession } from './fakeBrowser';
 
@@ -49,6 +49,15 @@ describe('mission navigateur : exécution des actions', () => {
     const fake = makeFakeSession();
     await assert.rejects(() => executeTaskAction(fake.session, { type: 'open', url: 'http://127.0.0.1:3000/' }), /refus/i);
     assert.deepEqual(fake.calls, []);
+  });
+
+  it('l’extraction est disponible pendant une mission (liens, tableaux…)', async () => {
+    const fake = makeFakeSession();
+    const summary = await executeTaskAction(fake.session, { type: 'extract', kind: 'links' });
+    assert.match(summary, /Extraction links/);
+    assert.ok(summary.includes('exemple.fr/article'));
+    assert.deepEqual(fake.calls, ['extract:links']);
+    await assert.rejects(() => executeTaskAction(fake.session, { type: 'extract', kind: 'cookies' }), /kind/);
   });
 
   it('les actions de page sont transmises telles quelles au pilotage', async () => {
@@ -139,17 +148,46 @@ describe('mission navigateur : boucle bornée', () => {
     assert.ok(events.some((e) => e.type === 'observation' && !e.ok));
   });
 
+  it('détecte une boucle sans progrès et s’arrête (pas de mission infinie)', async () => {
+    const fake = makeFakeSession();
+    const { llm } = scripted(['{"thought":"encore","action":{"type":"scroll","dy":200}}']);
+    const events: BrowserTaskEvent[] = [];
+    const result = await runBrowserTask({
+      goal: 'Faire défiler la même page',
+      session: fake.session,
+      llm,
+      signal: new AbortController().signal,
+      emit: (e) => events.push(e),
+      maxSteps: 6,
+    });
+    assert.equal(result.status, 'repeat');
+    assert.equal(result.steps, 3);
+    assert.match(result.summary, /répétée/);
+    assert.equal(events.filter((e) => e.type === 'final').length, 1);
+  });
+
+  it('la signature d’action distingue les progrès réels', () => {
+    assert.equal(actionSignature({ type: 'click', ref: 2 }, 'https://a.fr/'), actionSignature({ type: 'click', ref: 2 }, 'https://a.fr/'));
+    assert.notEqual(actionSignature({ type: 'click', ref: 2 }, 'https://a.fr/'), actionSignature({ type: 'click', ref: 3 }, 'https://a.fr/'));
+    assert.notEqual(actionSignature({ type: 'scroll', dy: 200 }, 'https://a.fr/'), actionSignature({ type: 'scroll', dy: 200 }, 'https://a.fr/p2'));
+    assert.equal(actionSignature(null, 'https://a.fr/'), 'none@https://a.fr/');
+  });
+
   it('une annulation est honorée avant l’étape suivante', async () => {
     const fake = makeFakeSession();
     const ctrl = new AbortController();
-    const { llm } = scripted(['{"thought":"clic","action":{"type":"scroll","dy":100}}']);
+    const { llm } = scripted([
+      '{"thought":"a","action":{"type":"scroll","dy":100}}',
+      '{"thought":"b","action":{"type":"scroll","dy":200}}',
+      '{"thought":"c","action":{"type":"scroll","dy":300}}',
+    ]);
     const result = await runBrowserTask({
       goal: 'Mission',
       session: fake.session,
       llm,
       signal: ctrl.signal,
       emit: () => undefined,
-      maxSteps: 5,
+      maxSteps: 3,
       timeMs: 60_000,
     });
     assert.equal(result.status, 'step_limit');

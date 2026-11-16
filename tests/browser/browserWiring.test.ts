@@ -20,6 +20,8 @@ describe('navigateur interne : câblage serveur', () => {
     assert.doesNotMatch(routes, /['"`]\/api\/browser\/(fetch-page|search)['"`]/);
     assert.match(routes, /app\.post\('\/api\/browser\/sessions\/:id\/task'/);
     assert.match(routes, /app\.get\('\/api\/browser\/status'/);
+    assert.match(routes, /app\.post\('\/api\/browser\/sessions\/:id\/extract'/);
+    assert.match(routes, /app\.get\('\/api\/browser\/sessions'/);
   });
 
   it('les outils browser_* ne sont proposés que si un moteur est branché', () => {
@@ -38,6 +40,8 @@ describe('navigateur interne : interface honnête', () => {
     assert.match(view, /Lecteur de page/);
     assert.match(view, /\/api\/browser\/status/);
     assert.match(view, /\/api\/browser\/sessions/);
+    assert.match(view, /Extraction structurée/);
+    assert.match(view, /browser\/sessions\/\$\{encodeURIComponent\(state\.sessionId\)\}\/extract/);
   });
 
   it('ne promet pas de fausse capture quand le moteur est absent', () => {

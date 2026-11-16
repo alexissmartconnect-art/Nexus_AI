@@ -133,6 +133,26 @@ describe('navigateur interne : navigation et actions', () => {
     } finally { await srv.close(); }
   });
 
+  it('liste les sessions du compte et refuse une extraction inconnue', async () => {
+    const srv = await startBrowserServer();
+    try {
+      const list = await call(srv.base, 'A', '/api/browser/sessions', { method: 'GET' });
+      assert.equal(list.status, 200);
+      const body = await list.json() as Record<string, any>;
+      assert.equal(body.sessions.length, 1);
+      assert.equal(body.sessions[0].sessionId, 'br_fake_session');
+
+      const ok = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/extract', { body: { kind: 'links' } });
+      assert.equal(ok.status, 200);
+      const extracted = await ok.json() as Record<string, any>;
+      assert.equal(extracted.extraction.kind, 'links');
+      assert.equal(extracted.extraction.links[0].href, 'https://exemple.fr/article');
+
+      const bad = await call(srv.base, 'A', '/api/browser/sessions/br_fake_session/extract', { body: { kind: 'cookies' } });
+      assert.equal(bad.status, 400);
+    } finally { await srv.close(); }
+  });
+
   it('la fermeture libère la session', async () => {
     const srv = await startBrowserServer();
     try {

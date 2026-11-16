@@ -6,6 +6,8 @@
  *   GET    /api/browser/sessions/:id           état : instantané + capture + onglets
  *   POST   /api/browser/sessions/:id/navigate  adresse ou recherche tapée dans la barre
  *   POST   /api/browser/sessions/:id/act       clic, saisie, touche, défilement, onglets…
+ *   GET    /api/browser/sessions               sessions actives du compte (reprise après rechargement)
+ *   POST   /api/browser/sessions/:id/extract   extraction structurée (liens, tableaux, formulaires, titres)
  *   POST   /api/browser/sessions/:id/task      mission autonome (flux SSE d'étapes réelles)
  *   DELETE /api/browser/sessions/:id           ferme la session
  *
@@ -21,6 +23,7 @@ import type { AgentLlm } from '../agent/types';
 import { BrowserUnavailableError } from './chromium';
 import { BrowserManager } from './manager';
 import { interpretAddress, resolveSearchEngine, type SearchEngine } from './policy';
+import { isExtractionKind, type ExtractionKind } from './pageScript';
 import { DEFAULT_TASK_STEPS, MAX_TASK_STEPS, runBrowserTask, type BrowserTaskEvent } from './task';
 import { parseBrowserAction, type BrowserState } from './session';
 import type { HostLookup } from '../security/ssrf';
@@ -158,6 +161,15 @@ export function registerBrowserRoutes(app: Express, aiDeps: AiRouteDeps, opts: B
     }
   });
 
+  // ---- Sessions actives du compte (permet de reprendre après un rechargement de page) ----
+  app.get('/api/browser/sessions', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    res.setHeader('Cache-Control', 'no-store');
+    const sessions = manager.list(uid).map((session) => ({ ...session.info(), closed: session.isClosed }));
+    res.json({ ok: true, ...manager.status(), sessions });
+  });
+
   // ---- État courant (instantané + capture) ----
   app.get('/api/browser/sessions/:id', async (req: Request, res: Response) => {
     const uid = await requireUid(req, res);
@@ -204,6 +216,29 @@ export function registerBrowserRoutes(app: Express, aiDeps: AiRouteDeps, opts: B
     try {
       const outcome = await session.act(parsed.action);
       res.json({ ...statePayload(outcome.state, session.recentActions()), summary: outcome.summary });
+    } catch (err) {
+      browserErrorResponse(res, err, 400);
+    }
+  });
+
+  // ---- Extraction structurée de la page courante ----
+  app.post('/api/browser/sessions/:id/extract', async (req: Request, res: Response) => {
+    const uid = await requireUid(req, res);
+    if (!uid) return;
+    const session = ownedSession(req, res, uid);
+    if (!session) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const kind = body.kind;
+    if (!isExtractionKind(kind)) {
+      return void jsonError(res, 400, 'BAD_EXTRACTION', 'Type d’extraction attendu : text, links, tables, forms ou headings.');
+    }
+    const limit = typeof body.limit === 'number' && Number.isFinite(body.limit)
+      ? Math.max(1, Math.min(200, Math.trunc(body.limit)))
+      : 50;
+    try {
+      const extraction = await session.extract(kind as ExtractionKind, limit);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, extraction });
     } catch (err) {
       browserErrorResponse(res, err, 400);
     }

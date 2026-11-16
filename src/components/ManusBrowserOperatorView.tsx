@@ -92,6 +92,19 @@ interface BrowserStatus {
   maxTaskSteps?: number;
 }
 
+interface ExtractionView {
+  kind: 'text' | 'links' | 'tables' | 'forms' | 'headings' | string;
+  url?: string;
+  title?: string;
+  text?: string;
+  links?: Array<{ text: string; href: string }>;
+  tables?: Array<{ caption?: string; headers: string[]; rows: string[][]; truncated?: boolean }>;
+  forms?: Array<{ action?: string; method?: string; fields: Array<{ name?: string; type: string; label?: string; placeholder?: string; required?: boolean }> }>;
+  headings?: Array<{ level: number; text: string }>;
+  truncated?: boolean;
+  capturedAt?: string;
+}
+
 interface TaskEvent {
   type: 'started' | 'step' | 'observation' | 'final';
   step?: number;
@@ -154,6 +167,25 @@ async function callApi(path: string, init: RequestInit = {}): Promise<Record<str
 /*  Panneau Chromium                                                          */
 /* -------------------------------------------------------------------------- */
 
+/** Conversion Markdown d'une extraction, pour les notes et la copie. */
+function extractionToMarkdown(view: ExtractionView): string {
+  const header = `# Extraction ${view.kind} — ${view.title || view.url || ''}\n\nSource : ${view.url || ''}\n`;
+  if (view.text) return `${header}\n${view.text}`;
+  if (view.links) return `${header}\n${view.links.map((link) => `- [${link.text || link.href}](${link.href})`).join('\n')}`;
+  if (view.tables) {
+    return `${header}\n${view.tables.map((table) => {
+      const rows = [table.headers, ...table.rows].filter((row) => row.length > 0);
+      const body = rows.map((row) => `| ${row.join(' | ')} |`).join('\n');
+      return `${table.caption ? `**${table.caption}**\n\n` : ''}${body}`;
+    }).join('\n\n')}`;
+  }
+  if (view.forms) {
+    return `${header}\n${view.forms.map((form) => `- ${form.method || 'GET'} ${form.action || ''}\n${form.fields.map((field) => `  - ${field.label || field.name || field.type} (${field.type}${field.required ? ', requis' : ''})`).join('\n')}`).join('\n')}`;
+  }
+  if (view.headings) return `${header}\n${view.headings.map((heading) => `${'#'.repeat(Math.min(4, heading.level + 1))} ${heading.text}`).join('\n')}`;
+  return header;
+}
+
 const formatAge = (ms: number): string => {
   if (!Number.isFinite(ms) || ms <= 0) return 'à l’instant';
   const s = Math.round(ms / 1000);
@@ -193,8 +225,11 @@ const ChromiumPanel: React.FC<{
   const [missionLog, setMissionLog] = useState<TaskEvent[]>([]);
   const [showFullText, setShowFullText] = useState(false);
   const [live, setLive] = useState(false);
+  const [extraction, setExtraction] = useState<ExtractionView | null>(null);
+  const [extractBusy, setExtractBusy] = useState<'' | 'text' | 'links' | 'tables' | 'forms' | 'headings' | 'copied'>('');
   const missionAbort = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
+  const addressRef = useRef<HTMLInputElement | null>(null);
 
   const applyState = useCallback((data: Record<string, unknown>) => {
     const next = data as unknown as BrowserStatePayload;
@@ -214,6 +249,41 @@ const ChromiumPanel: React.FC<{
   }, []);
 
   useEffect(() => { void loadStatus(); }, [loadStatus]);
+
+  // Reprise : après un rechargement de page, la session déjà ouverte du compte est réutilisée.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await callApi('/api/browser/sessions', { method: 'GET' });
+        const sessions = Array.isArray((list as { sessions?: unknown }).sessions)
+          ? ((list as { sessions: Array<{ sessionId?: string; closed?: boolean }> }).sessions)
+          : [];
+        const active = sessions.find((entry) => entry && entry.sessionId && !entry.closed);
+        if (!active?.sessionId || cancelled) return;
+        const data = await callApi(`/api/browser/sessions/${encodeURIComponent(active.sessionId)}`);
+        if (!cancelled) applyState(data);
+      } catch {
+        /* aucune session à reprendre */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [applyState]);
+
+  // Ctrl/Cmd + L : revenir à la barre d'adresse.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+        const target = addressRef.current;
+        if (!target) return;
+        event.preventDefault();
+        target.focus();
+        target.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (!live || !state?.sessionId) return;
@@ -386,6 +456,39 @@ const ChromiumPanel: React.FC<{
     }
   }, [mission, state?.sessionId, busy, applyState, apiKeys]);
 
+  const runExtraction = useCallback(async (kind: 'text' | 'links' | 'tables' | 'forms' | 'headings') => {
+    if (!state?.sessionId) return;
+    setExtractBusy(kind);
+    setError(null);
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/extract`, {
+        method: 'POST',
+        body: JSON.stringify({ kind }),
+      });
+      const payload = data.extraction as ExtractionView | undefined;
+      if (payload) {
+        setExtraction(payload);
+        setTargetRef('');
+      }
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Extraction impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setExtractBusy('');
+    }
+  }, [state?.sessionId]);
+
+  const copyExtraction = useCallback(async () => {
+    if (!extraction) return;
+    try {
+      await navigator.clipboard.writeText(extractionToMarkdown(extraction));
+      setExtractBusy('copied');
+      setTimeout(() => setExtractBusy(''), 1200);
+    } catch {
+      /* presse-papiers indisponible */
+    }
+  }, [extraction]);
+
   const snapshotMarkdown = state
     ? `# ${state.snapshot.title || state.url}\n\nSource : ${state.url}\n\n${state.snapshot.text}`
     : '';
@@ -499,6 +602,7 @@ const ChromiumPanel: React.FC<{
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
+                ref={addressRef}
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
                 placeholder="Adresse (exemple.fr) ou recherche (« prix du café à Lyon »)"
@@ -529,10 +633,21 @@ const ChromiumPanel: React.FC<{
                   key={tab.id}
                   type="button"
                   onClick={() => void act({ type: 'tab_select', tabId: tab.id })}
-                  className={`max-w-[220px] truncate rounded-lg border px-2.5 py-1 text-[11px] ${tab.active ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-200' : 'border-white/10 text-slate-300 hover:bg-white/5'}`}
+                  className={`inline-flex max-w-[240px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] ${tab.active ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-200' : 'border-white/10 text-slate-300 hover:bg-white/5'}`}
                   title={tab.url}
                 >
-                  {tab.title || tab.url}
+                  <span className="max-w-[190px] truncate">{tab.title || tab.url}</span>
+                  {state.tabs.length > 1 && (
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      aria-label={`Fermer l’onglet ${tab.title || tab.url}`}
+                      onClick={(event) => { event.stopPropagation(); void act({ type: 'tab_close', tabId: tab.id }); }}
+                      className="rounded px-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                    >
+                      ×
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -558,6 +673,7 @@ const ChromiumPanel: React.FC<{
                   </div>
                 </div>
                 {state.screenshot ? (
+                  <>
                   <img
                     src={state.screenshot}
                     alt={`Capture de ${state.snapshot.title || state.url}`}
@@ -566,6 +682,13 @@ const ChromiumPanel: React.FC<{
                     title="Cliquer ici clique réellement dans la page"
                     draggable={false}
                   />
+                  <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-white/[0.02] px-3 py-1.5 text-[10px] text-slate-500">
+                    <span>Clique sur l’image pour cliquer dans la page · Ctrl/Cmd + L : barre d’adresse</span>
+                    <a href={state.screenshot} download={`capture-${state.sessionId}.jpg`} className="inline-flex items-center gap-1 text-slate-300 hover:text-white">
+                      <Camera className="h-3 w-3" /> Télécharger
+                    </a>
+                  </div>
+                  </>
                 ) : (
                   <div className="flex min-h-[280px] flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
                     <Camera className="h-6 w-6 text-slate-500" />
@@ -696,6 +819,108 @@ const ChromiumPanel: React.FC<{
                 </div>
               </div>
 
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Extraction structurée</span>
+                  {extraction && (
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => void copyExtraction()} className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white">
+                        {extractBusy === 'copied' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        {extractBusy === 'copied' ? 'Copié' : 'Copier'}
+                      </button>
+                      <a
+                        href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(extraction, null, 2))}`}
+                        download={`extraction-${extraction.kind}.json`}
+                        className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white"
+                      >
+                        <ExternalLink className="h-3 w-3" /> JSON
+                      </a>
+                      {onSendToNotes && (
+                        <button type="button" onClick={() => onSendToNotes(`Extraction ${extraction.kind} — ${extraction.title || extraction.url || ''}`, extractionToMarkdown(extraction))} className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white">
+                          <FileText className="h-3 w-3" /> Notes
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    ['text', 'Texte'],
+                    ['links', 'Liens'],
+                    ['tables', 'Tableaux'],
+                    ['forms', 'Formulaires'],
+                    ['headings', 'Titres'],
+                  ] as const).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => void runExtraction(kind)}
+                      disabled={Boolean(busy) || Boolean(extractBusy)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] ${extraction?.kind === kind ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-200' : 'border-white/10 text-slate-300 hover:bg-white/5'} disabled:opacity-40`}
+                    >
+                      {extractBusy === kind ? '…' : label}
+                    </button>
+                  ))}
+                </div>
+                {extraction && (
+                  <div className="mt-2 max-h-52 overflow-auto rounded-lg bg-black/30 p-2 text-[11px] text-slate-200">
+                    {extraction.kind === 'text' && <pre className="whitespace-pre-wrap break-words">{extraction.text || '(vide)'}</pre>}
+                    {extraction.kind === 'links' && (
+                      <ul className="space-y-0.5">
+                        {(extraction.links || []).map((link) => (
+                          <li key={link.href} className="truncate">
+                            <a href={link.href} target="_blank" rel="noopener noreferrer" className="text-cyan-300 hover:underline">{link.text || link.href}</a>
+                          </li>
+                        ))}
+                        {(extraction.links || []).length === 0 && <li className="text-slate-500">Aucun lien.</li>}
+                      </ul>
+                    )}
+                    {extraction.kind === 'tables' && (
+                      <div className="space-y-2">
+                        {(extraction.tables || []).map((table, index) => (
+                          <div key={index}>
+                            {table.caption && <p className="mb-1 text-[10px] text-slate-400">{table.caption}</p>}
+                            <table className="w-full border-collapse text-[10px]">
+                              <thead><tr>{table.headers.map((header, h) => <th key={h} className="border border-white/10 px-1 py-0.5 text-left text-slate-300">{header}</th>)}</tr></thead>
+                              <tbody>{table.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className="border border-white/10 px-1 py-0.5">{cell}</td>)}</tr>)}</tbody>
+                            </table>
+                          </div>
+                        ))}
+                        {(extraction.tables || []).length === 0 && <p className="text-slate-500">Aucun tableau.</p>}
+                      </div>
+                    )}
+                    {extraction.kind === 'forms' && (
+                      <div className="space-y-2">
+                        {(extraction.forms || []).map((form, index) => (
+                          <div key={index}>
+                            <p className="text-[10px] text-slate-400">{form.method || 'GET'} {form.action || ''}</p>
+                            <ul className="mt-0.5 space-y-0.5">
+                              {form.fields.map((field, f) => (
+                                <li key={f} className="text-slate-200">
+                                  {field.label || field.name || field.placeholder || '(champ)'}
+                                  <span className="ml-1 text-[10px] text-slate-500">{field.type}{field.required ? ' · requis' : ''}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                        {(extraction.forms || []).length === 0 && <p className="text-slate-500">Aucun formulaire.</p>}
+                      </div>
+                    )}
+                    {extraction.kind === 'headings' && (
+                      <ul className="space-y-0.5">
+                        {(extraction.headings || []).map((heading, index) => (
+                          <li key={index} style={{ paddingLeft: `${Math.max(0, heading.level - 1) * 10}px` }} className="truncate text-slate-200">
+                            <span className="mr-1 text-[10px] text-slate-500">H{heading.level}</span>{heading.text}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {extraction.truncated && <p className="mt-1 text-[10px] text-amber-300">Résultat borné (limite serveur).</p>}
+                  </div>
+                )}
+              </div>
+
               {/* Mission autonome */}
               <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-3">
                 <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-violet-200">
@@ -708,6 +933,22 @@ const ChromiumPanel: React.FC<{
                   placeholder="Ex. : cherche le prix public du Fairphone 5 sur deux boutiques et compare-les."
                   className="w-full resize-y rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500 focus:border-violet-500/60"
                 />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[
+                    ['Résumer', `Résume la page « ${state.snapshot.title || state.url} » : points clés, chiffres et sources consultées.`],
+                    ['Comparer', `Compare l’offre présentée sur ${state.url} avec deux concurrents : prix, disponibilité, garanties, et cite les adresses consultées.`],
+                    ['Support', `Trouve sur ${state.url} les moyens de contacter le service client (téléphone, e-mail, formulaire) et la procédure à suivre.`],
+                  ].map(([label, goal]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setMission(goal)}
+                      className="rounded-full border border-violet-400/30 px-2 py-0.5 text-[10px] text-violet-200 hover:bg-violet-500/10"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <div className="mt-2 flex items-center gap-2">
                   <button
                     type="button"

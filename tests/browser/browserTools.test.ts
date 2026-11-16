@@ -20,10 +20,11 @@ const context = (over: Partial<ToolContext> = {}): ToolContext => ({
 });
 
 describe('outils navigateur : contrat', () => {
-  it('expose huit outils, tous serveur, sans confirmation systématique', () => {
+  it('expose neuf outils, tous serveur, sans confirmation systématique', () => {
     const tools = browserAgentTools(makeFakeManager());
     assert.deepEqual(tools.map((t) => t.name).sort(), [
       'browser_click',
+      'browser_extract',
       'browser_observe',
       'browser_open',
       'browser_press',
@@ -48,7 +49,7 @@ describe('outils navigateur : contrat', () => {
   it('n’apparaît que lorsqu’un moteur est branché (jamais dans le registre par défaut)', () => {
     assert.ok(DEFAULT_TOOLS.every((t) => !t.name.startsWith('browser_')), 'aucun outil navigateur sans moteur');
     const registry = buildRegistry([...DEFAULT_TOOLS, ...browserAgentTools(makeFakeManager())]);
-    assert.equal(Object.keys(registry).length, DEFAULT_TOOLS.length + 8);
+    assert.equal(Object.keys(registry).length, DEFAULT_TOOLS.length + 9);
     assert.equal(registry.browser_open.kind, 'server');
   });
 

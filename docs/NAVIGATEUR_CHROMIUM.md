@@ -14,9 +14,12 @@ et utilise `ws`, déjà présent dans le projet.
 | Observation | Titre, adresse, texte visible (8 000 car.), éléments interactifs numérotés (`ref`), position de défilement. |
 | Interactions | Clic (par `ref` ou par coordonnées sur la capture), saisie de texte, touche Entrée, listes `<select>`, défilement. |
 | Onglets | Ouverture, sélection, fermeture (6 maximum). |
-| Capture | Image réelle au format JPEG/PNG, à la demande ou après chaque action. |
-| Missions | Boucle bornée `observation → décision → action → observation` (8 étapes par défaut, 15 max, 150 s), en SSE. |
-| Outils agent | `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_screenshot`. |
+| Capture | Image réelle au format JPEG/PNG, téléchargeable, à la demande ou après chaque action. |
+| Extraction | Liens (absolus, dédoublonnés), tableaux (en-têtes + lignes), formulaires (champs, sans jamais lire les valeurs), titres, texte. Export Markdown vers les notes. |
+| Missions | Boucle bornée `observation → décision → action → observation` (8 étapes par défaut, 15 max, 150 s), en SSE, avec **détection de boucle** (même action sans progrès → avertissement puis arrêt). |
+| Reprise | Après un rechargement de page, la session active du compte est retrouvée automatiquement. |
+| Confort | `Ctrl/Cmd + L` cible la barre d’adresse, clic direct sur la capture, onglets fermables, modèles de mission (résumer / comparer / support). |
+| Outils agent | `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract`. |
 
 Sans moteur disponible, **rien n'est simulé** : `/api/browser/status` répond `available: false`
 avec la cause, l'interface affiche la procédure d'installation, et le **Lecteur de page** (HTTP simple,
@@ -92,9 +95,11 @@ accès local ouvert). L'identité vient uniquement du jeton, jamais du corps de 
 |---|---|---|
 | `GET` | `/api/browser/status` | Disponibilité, moteur, plafonds, moteur de recherche. |
 | `POST` | `/api/browser/sessions` | Démarre (ou réutilise) la session du compte. |
+| `GET` | `/api/browser/sessions` | Sessions actives du compte (reprise après rechargement). |
 | `GET` | `/api/browser/sessions/:id` | État : instantané + capture + onglets (`?shot=0` pour l'omettre). |
 | `POST` | `/api/browser/sessions/:id/navigate` | `{ address }` → site ou recherche. |
 | `POST` | `/api/browser/sessions/:id/act` | `{ action }` : `click`, `type`, `press`, `select`, `scroll`, `wait`, `back`, `forward`, `reload`, `tab_new`, `tab_select`, `tab_close`. |
+| `POST` | `/api/browser/sessions/:id/extract` | `{ kind: text\|links\|tables\|forms\|headings, limit? }` → extraction JSON. |
 | `POST` | `/api/browser/sessions/:id/task` | `{ goal, maxSteps? }` → flux SSE `started`, `step`, `observation`, `final`. |
 | `DELETE` | `/api/browser/sessions/:id` | Ferme la session. |
 
@@ -112,7 +117,8 @@ de missions), `503 BROWSER_UNAVAILABLE` (aucun moteur), `404 NOT_FOUND` (session
   un mot de passe, un numéro de carte ou un code de sécurité, et de valider un paiement ou une installation.
 - **Téléchargements refusés**, dialogues `confirm`/`prompt` refusés, `alert` accepté pour ne pas bloquer la page.
 - **Isolation mémoire/CPU** : sessions plafonnées, fermeture après inactivité, 60 actions/minute/session,
-  12 missions/heure/compte, capture et observation bornées.
+  12 missions/heure/compte, capture et observation bornées, extraction bornée (liens/tables/champs) et
+  **aucune valeur de champ** (mot de passe, carte, saisie) n'est jamais extraite.
 - **Outils agent conditionnels** : les outils `browser_*` n'entrent dans le registre du modèle que si un
   moteur est branché. Sans moteur, le modèle ne peut pas les appeler.
 

@@ -240,3 +240,152 @@ export function selectOptionFn(ref: number, value: string): string {
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return 'ok';
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Extraction structurée                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type ExtractionKind = 'text' | 'links' | 'tables' | 'forms' | 'headings';
+
+const EXTRACTION_KINDS: readonly ExtractionKind[] = ['text', 'links', 'tables', 'forms', 'headings'];
+
+export function isExtractionKind(value: unknown): value is ExtractionKind {
+  return typeof value === 'string' && (EXTRACTION_KINDS as readonly string[]).includes(value);
+}
+
+export interface ExtractedLink { text: string; href: string }
+export interface ExtractedTable { caption?: string; headers: string[]; rows: string[][]; truncated?: boolean }
+export interface ExtractedField { name?: string; type: string; label?: string; placeholder?: string; required?: boolean }
+export interface ExtractedForm { action?: string; method?: string; fields: ExtractedField[] }
+export interface ExtractedHeading { level: number; text: string }
+
+export interface ExtractionResult {
+  url: string;
+  title: string;
+  kind: ExtractionKind;
+  text?: string;
+  links?: ExtractedLink[];
+  tables?: ExtractedTable[];
+  forms?: ExtractedForm[];
+  headings?: ExtractedHeading[];
+  truncated?: boolean;
+  capturedAt: string;
+}
+
+/**
+ * Extrait une structure de la page (liens, tableaux, formulaires, titres, texte).
+ * Aucune valeur de champ n'est lue : on ne capture jamais un mot de passe ou une saisie.
+ */
+export function extractPageFn(kind: string, limit: number): string {
+  const max = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+  const flat = (el: Element | null): string => {
+    if (!el) return '';
+    const rendered = (el as HTMLElement).innerText;
+    const raw = typeof rendered === 'string' && rendered.trim() ? rendered : el.textContent || '';
+    return raw.replace(/\s+/g, ' ').trim();
+  };
+  const absolute = (href: string): string => {
+    try { return new URL(href, location.href).toString(); } catch { return ''; }
+  };
+  const out: ExtractionResult = {
+    url: location.href,
+    title: document.title || '',
+    kind: kind as ExtractionKind,
+    capturedAt: new Date().toISOString(),
+  };
+
+  try {
+    if (kind === 'links') {
+      const seen = new Set<string>();
+      const links: ExtractedLink[] = [];
+      const nodes = document.querySelectorAll('a[href]');
+      for (let i = 0; i < nodes.length && links.length < max; i += 1) {
+        const anchor = nodes[i] as HTMLAnchorElement;
+        const href = absolute(anchor.getAttribute('href') || '');
+        if (!/^https?:/i.test(href) || seen.has(href)) continue;
+        seen.add(href);
+        const label = flat(anchor) || anchor.getAttribute('aria-label') || anchor.getAttribute('title') || '';
+        links.push({ text: label.slice(0, 160), href: href.slice(0, 600) });
+      }
+      out.links = links;
+      out.truncated = links.length >= max;
+    } else if (kind === 'tables') {
+      const tables: ExtractedTable[] = [];
+      const nodes = document.querySelectorAll('table');
+      for (let t = 0; t < nodes.length && tables.length < 10; t += 1) {
+        const table = nodes[t];
+        const caption = flat(table.querySelector('caption')).slice(0, 200);
+        const rows: string[][] = [];
+        const trs = table.querySelectorAll('tr');
+        let headers: string[] = [];
+        for (let r = 0; r < trs.length && rows.length < max; r += 1) {
+          const cells = trs[r].querySelectorAll('th,td');
+          const values: string[] = [];
+          for (let c = 0; c < cells.length && values.length < 15; c += 1) values.push(flat(cells[c]).slice(0, 200));
+          if (r === 0 && trs[r].querySelectorAll('th').length > 0) { headers = values; continue; }
+          if (values.some((v) => v)) rows.push(values);
+        }
+        tables.push({ ...(caption ? { caption } : {}), headers, rows, ...(rows.length >= max ? { truncated: true } : {}) });
+      }
+      out.tables = tables;
+      out.truncated = tables.length >= 10;
+    } else if (kind === 'forms') {
+      const describe = (field: Element): ExtractedField => {
+        const input = field as HTMLInputElement;
+        const wrapper = field.closest('label');
+        const labelId = field.getAttribute('aria-labelledby');
+        const labelled = labelId ? document.getElementById(labelId) : null;
+        const label = flat(wrapper) || flat(labelled) || field.getAttribute('aria-label') || '';
+        return {
+          ...(input.name ? { name: String(input.name).slice(0, 80) } : {}),
+          type: String(input.type || field.tagName.toLowerCase()).slice(0, 30),
+          ...(label ? { label: label.slice(0, 120) } : {}),
+          ...(input.placeholder ? { placeholder: String(input.placeholder).slice(0, 120) } : {}),
+          ...(input.required ? { required: true } : {}),
+        };
+      };
+      const forms: ExtractedForm[] = [];
+      const nodes = document.querySelectorAll('form');
+      for (let f = 0; f < nodes.length && forms.length < 10; f += 1) {
+        const form = nodes[f] as HTMLFormElement;
+        const fields = form.querySelectorAll('input:not([type="hidden"]),select,textarea,button[type="submit"]');
+        const list: ExtractedField[] = [];
+        for (let i = 0; i < fields.length && list.length < 40; i += 1) list.push(describe(fields[i]));
+        forms.push({
+          ...(form.getAttribute('action') ? { action: absolute(form.getAttribute('action') || '').slice(0, 300) } : {}),
+          method: String(form.getAttribute('method') || 'get').toUpperCase().slice(0, 10),
+          fields: list,
+        });
+      }
+      if (forms.length === 0) {
+        const fields = document.querySelectorAll('input:not([type="hidden"]),select,textarea');
+        if (fields.length > 0) {
+          const list: ExtractedField[] = [];
+          for (let i = 0; i < fields.length && list.length < 40; i += 1) list.push(describe(fields[i]));
+          forms.push({ method: 'GET', fields: list });
+        }
+      }
+      out.forms = forms;
+    } else if (kind === 'headings') {
+      const headings: ExtractedHeading[] = [];
+      const nodes = document.querySelectorAll('h1,h2,h3');
+      for (let i = 0; i < nodes.length && headings.length < max; i += 1) {
+        const text = flat(nodes[i]).slice(0, 200);
+        if (text) headings.push({ level: Number(nodes[i].tagName.slice(1)) || 1, text });
+      }
+      out.headings = headings;
+      out.truncated = headings.length >= max;
+    } else {
+      const body = document.body;
+      const rendered = body ? (body as HTMLElement).innerText : '';
+      const raw = body && typeof rendered === 'string' && rendered.trim() ? rendered : body ? body.textContent || '' : '';
+      const maxChars = Math.min(20000, Math.max(1000, max * 150));
+      const text = raw.replace(/\n{3,}/g, '\n\n').trim();
+      out.text = text.slice(0, maxChars);
+      out.truncated = text.length > maxChars;
+    }
+    return JSON.stringify(out);
+  } catch (err) {
+    return JSON.stringify({ error: String(err && (err as Error).message ? (err as Error).message : err).slice(0, 200) });
+  }
+}

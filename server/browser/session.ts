@@ -15,6 +15,10 @@ import {
   SNAPSHOT_EXPRESSION,
   callPage,
   elementCenterFn,
+  extractPageFn,
+  isExtractionKind,
+  type ExtractionKind,
+  type ExtractionResult,
   existsFn,
   focusFieldFn,
   pageSnapshotFn,
@@ -420,6 +424,34 @@ export class BrowserSession {
   async text(limit = 8000): Promise<string> {
     const raw = await this.evaluate(callPage(pageTextFn, limit), 15_000);
     return typeof raw === 'string' ? raw : '';
+  }
+
+  /** Extraction structurée : liens, tableaux, formulaires, titres ou texte. */
+  async extract(kind: ExtractionKind, limit = 50): Promise<ExtractionResult> {
+    if (!isExtractionKind(kind)) throw new Error(`Extraction inconnue : « ${String(kind).slice(0, 20)} ».`);
+    const raw = await this.evaluate(callPage(extractPageFn, kind, limit), 20_000);
+    if (typeof raw !== 'string') throw new Error('Extraction illisible.');
+    let parsed: ExtractionResult & { error?: string };
+    try {
+      parsed = JSON.parse(raw) as ExtractionResult & { error?: string };
+    } catch {
+      throw new Error('Extraction illisible.');
+    }
+    if (parsed.error) throw new Error(`Extraction impossible : ${parsed.error}`);
+    this.touch();
+    this.log(`Extraction ${kind}`);
+    return {
+      url: String(parsed.url || ''),
+      title: String(parsed.title || ''),
+      kind,
+      capturedAt: String(parsed.capturedAt || new Date().toISOString()),
+      ...(parsed.text !== undefined ? { text: String(parsed.text) } : {}),
+      ...(Array.isArray(parsed.links) ? { links: parsed.links.slice(0, 200) } : {}),
+      ...(Array.isArray(parsed.tables) ? { tables: parsed.tables.slice(0, 10) } : {}),
+      ...(Array.isArray(parsed.forms) ? { forms: parsed.forms.slice(0, 10) } : {}),
+      ...(Array.isArray(parsed.headings) ? { headings: parsed.headings.slice(0, 200) } : {}),
+      ...(parsed.truncated ? { truncated: true } : {}),
+    };
   }
 
   async screenshot(format: 'jpeg' | 'png' = 'jpeg', quality = 70): Promise<{ dataUrl: string; width: number; height: number }> {

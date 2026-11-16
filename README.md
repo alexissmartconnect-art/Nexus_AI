@@ -101,10 +101,15 @@ via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est 
 - **Barre d'adresse intelligente** : `exemple.fr` navigue, « prix du café à Lyon » lance une **vraie recherche** dans Chromium.
 - **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), retour/avance/rechargement, onglets.
 - **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
+- **Extraction exploitable** : liens absolus, tableaux, formulaires (sans jamais lire les valeurs saisies), titres et texte,
+  exportables en Markdown vers les notes. `Ctrl/Cmd + L` cible la barre d'adresse, la capture est téléchargeable.
 - **Missions Agent Smith** : « cherche X, compare deux boutiques, remplis ce formulaire » → boucle bornée
-  observation → action → observation, en streaming SSE, avec arrêt manuel. L'agent voit les vrais résultats.
+  observation → action → observation, en streaming SSE, avec arrêt manuel et détection de boucle
+  (une action répétée sans changement de page est signalée puis arrêtée). L'agent voit les vrais résultats.
+- **Reprise** : après un rechargement, la session active du compte est retrouvée automatiquement.
 - **Outils du mini-agent** : `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`,
-  `browser_press`, `browser_scroll`, `browser_screenshot` — proposés au modèle **uniquement** si un moteur est branché.
+  `browser_press`, `browser_scroll`, `browser_screenshot`, `browser_extract` — proposés au modèle **uniquement**
+  si un moteur est branché.
 
 **Isolation et sécurité** : un profil Chromium temporaire **par compte** (jamais les cookies de l'utilisateur),
 aucun mot de passe saisi, aucun paiement, téléchargements refusés, dialogues `confirm` refusés, et surtout un

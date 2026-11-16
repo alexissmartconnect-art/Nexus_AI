@@ -77,6 +77,13 @@ async function startFakeCdp(): Promise<FakeCdp> {
             reply({ result: { type: 'string', value: JSON.stringify({ x: 120, y: 80, width: 100, height: 30 }) } });
             return;
           }
+          if (expression.includes('extractPageFn')) {
+            reply({ result: { type: 'string', value: JSON.stringify({
+              url: activeUrl, title: 'Exemple', kind: 'links', capturedAt: '2026-01-01T00:00:00.000Z',
+              links: [{ text: 'Article', href: 'https://exemple.fr/article' }],
+            }) } });
+            return;
+          }
           if (expression.includes('pageTextFn')) {
             reply({ result: { type: 'string', value: 'Texte complet de la page.' } });
             return;
@@ -249,6 +256,18 @@ describe('session CDP : actions', () => {
       assert.ok(cdp.commands.some((c) => c.method === 'Page.getNavigationHistory'));
       await session.act({ type: 'reload' });
       assert.ok(cdp.commands.some((c) => c.method === 'Page.reload'));
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('l’extraction structurée renvoie les données de la page', async () => {
+    const session = await openSession();
+    try {
+      const extraction = await session.extract('links', 10);
+      assert.equal(extraction.kind, 'links');
+      assert.deepEqual(extraction.links, [{ text: 'Article', href: 'https://exemple.fr/article' }]);
+      await assert.rejects(() => session.extract('inconnu' as never), /Extraction inconnue/);
     } finally {
       await session.close();
     }

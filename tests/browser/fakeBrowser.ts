@@ -50,6 +50,17 @@ export function makeFakeSession(opts: FakeSessionOptions = {}) {
       return { summary: `action ${String(action?.type || '?')}`, state: await (session as unknown as { state: () => Promise<unknown> }).state() };
     },
     text: async () => snapshot.text,
+    extract: async (kind: string) => (calls.push(`extract:${kind}`), ({
+      url: snapshot.url,
+      title: snapshot.title,
+      kind,
+      capturedAt: '2026-01-01T00:00:00.000Z',
+      ...(kind === 'links' ? { links: [{ text: 'Article', href: 'https://exemple.fr/article' }] } : {}),
+      ...(kind === 'text' ? { text: snapshot.text } : {}),
+      ...(kind === 'tables' ? { tables: [{ headers: ['Prix'], rows: [['999 €']] }] } : {}),
+      ...(kind === 'forms' ? { forms: [{ method: 'GET', fields: [{ type: 'search', name: 'q' }] }] } : {}),
+      ...(kind === 'headings' ? { headings: [{ level: 1, text: 'Produits' }] } : {}),
+    })),
     screenshot: async () => ({ dataUrl: 'data:image/jpeg;base64,FAKE', width: 1280, height: 900 }),
     tabs: async () => [],
     close: async () => { calls.push('close'); },

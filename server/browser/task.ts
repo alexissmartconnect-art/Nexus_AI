@@ -19,7 +19,27 @@ export type BrowserTaskEvent =
   | { type: 'started'; goal: string; maxSteps: number; url: string; title: string }
   | { type: 'step'; step: number; thought: string; action: Record<string, unknown> | null; description: string }
   | { type: 'observation'; step: number; summary: string; url: string; title: string; ok: boolean }
-  | { type: 'final'; status: 'done' | 'step_limit' | 'time_limit' | 'cancelled' | 'invalid_decision' | 'error'; summary: string; steps: number };
+  | { type: 'final'; status: BrowserTaskStatus; summary: string; steps: number };
+
+export type BrowserTaskStatus = 'done' | 'step_limit' | 'time_limit' | 'cancelled' | 'invalid_decision' | 'repeat' | 'error';
+
+/** Signature stable d'une action : sert à détecter une boucle sans progrès. */
+export function actionSignature(action: Record<string, unknown> | null, url: string): string {
+  if (!action) return `none@${url}`;
+  const pick = (value: unknown) => (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '');
+  return [
+    pick(action.type),
+    pick(action.ref),
+    pick(action.x),
+    pick(action.y),
+    pick(action.url),
+    pick(action.query),
+    pick(action.dy),
+    pick(action.key),
+    pick(action.text).slice(0, 120),
+    url,
+  ].join('|');
+}
 
 export interface BrowserTaskInput {
   goal: string;
@@ -34,7 +54,7 @@ export interface BrowserTaskInput {
 }
 
 export interface BrowserTaskResult {
-  status: 'done' | 'step_limit' | 'time_limit' | 'cancelled' | 'invalid_decision' | 'error';
+  status: BrowserTaskStatus;
   summary: string;
   steps: number;
 }
@@ -44,6 +64,7 @@ const SYSTEM_PROMPT = `Tu es le pilote d'un vrai navigateur Chromium. Tu atteins
 Réponds UNIQUEMENT par un objet JSON, sans texte autour, l'un de :
 {"thought":"raisonnement court","action":{"type":"open","url":"https://…"}}
 {"thought":"…","action":{"type":"search","query":"mots clés"}}
+{"thought":"…","action":{"type":"extract","kind":"links"}}
 {"thought":"…","action":{"type":"click","ref":12}}
 {"thought":"…","action":{"type":"type","ref":4,"text":"texte à saisir","submit":true}}
 {"thought":"…","action":{"type":"press","key":"Enter"}}
@@ -58,6 +79,7 @@ Réponds UNIQUEMENT par un objet JSON, sans texte autour, l'un de :
 Règles :
 - Une seule action par étape. Les références d'éléments (ref) sont celles du dernier instantané fourni : elles changent après chaque action.
 - Pour trouver une information, commence par {"type":"search","query":"…"} puis ouvre un résultat, lis le texte fourni et réponds.
+- Utilise {"type":"extract","kind":"links|tables|forms|headings"} quand la page contient une liste, un tableau ou un formulaire à exploiter.
 - Lis le texte de la page avant d'affirmer un fait ; cite l'adresse consultée dans ta réponse finale.
 - Ne saisis JAMAIS d'identifiant, mot de passe, numéro de carte ni code de sécurité. N'accepte aucun paiement, aucune installation, aucune extension.
 - Si une page demande une connexion ou un captcha, contourne ou signale-le dans ta réponse finale.
@@ -138,6 +160,14 @@ export async function executeTaskAction(
     await session.navigate(url);
     return `Recherche « ${query} » lancée dans Chromium`;
   }
+  if (type === 'extract') {
+    const kind = String(action.kind || action.what || 'links').toLowerCase();
+    const allowed = ['text', 'links', 'tables', 'forms', 'headings'];
+    if (!allowed.includes(kind)) throw new Error('Extraction : kind doit valoir text, links, tables, forms ou headings.');
+    const extraction = await session.extract(kind as 'text' | 'links' | 'tables' | 'forms' | 'headings', 40);
+    const payload = JSON.stringify(extraction);
+    return `Extraction ${kind} (bornée à 3 000 caractères) : ${payload.slice(0, 3000)}`;
+  }
   if (type === 'read') {
     const text = await session.text(12_000);
     return text ? `Texte de la page capturé (${text.length} caractères).` : 'Aucun texte lisible.';
@@ -168,6 +198,8 @@ export async function runBrowserTask(input: BrowserTaskInput): Promise<BrowserTa
   let observation = observationText(initial);
   let lastUrl = initial.url;
   let lastTitle = initial.title;
+  let lastSignature = '';
+  let repeats = 0;
 
   for (steps = 1; steps <= maxSteps; steps += 1) {
     if (input.signal.aborted) {
@@ -262,6 +294,23 @@ export async function runBrowserTask(input: BrowserTaskInput): Promise<BrowserTa
       observation = observationText(snapshot);
     } catch {
       observation = `Adresse : ${lastUrl}\n(page en cours de chargement)`;
+    }
+
+    // Détection de boucle : la même action sur la même page, sans progrès.
+    const signature = actionSignature(action, lastUrl);
+    repeats = signature === lastSignature ? repeats + 1 : 0;
+    lastSignature = signature;
+    if (repeats >= 2) {
+      const out: BrowserTaskResult = {
+        status: 'repeat',
+        summary: `Mission arrêtée : la même action (${describeAction(action)}) a été répétée sans changement de page. Dernière page : ${lastTitle || lastUrl}`,
+        steps,
+      };
+      emit({ type: 'final', ...out });
+      return out;
+    }
+    if (repeats === 1) {
+      observation = `⚠ Aucun progrès détecté : tu répètes la même action. Change d’approche (autre élément, défilement, autre page) ou conclus avec "final".\n\n${observation}`;
     }
 
     emit({ type: 'observation', step: steps, summary, url: lastUrl, title: lastTitle, ok });

@@ -9,6 +9,7 @@ import {
   SNAPSHOT_EXPRESSION,
   callPage,
   elementCenterFn,
+  extractPageFn,
   existsFn,
   focusFieldFn,
   pageSnapshotFn,
@@ -18,7 +19,7 @@ import {
 } from '../../server/browser/pageScript';
 import { parseBrowserAction } from '../../server/browser/session';
 
-const EXPORTS = { pageSnapshotFn, elementCenterFn, focusFieldFn, scrollFn, existsFn, pageTextFn, selectOptionFn };
+const EXPORTS = { pageSnapshotFn, elementCenterFn, focusFieldFn, scrollFn, existsFn, pageTextFn, selectOptionFn, extractPageFn };
 
 function makeDom() {
   const dom = new JSDOM(
@@ -30,6 +31,17 @@ function makeDom() {
       <select id="country"><option value="fr">France</option><option value="be">Belgique</option></select>
       <div id="hidden" style="display:none"><button>Caché</button></div>
       <p>${'Texte de présentation. '.repeat(20)}</p>
+      <table><caption>Tarifs</caption>
+        <thead><tr><th>Offre</th><th>Prix</th></tr></thead>
+        <tbody><tr><td>Simple</td><td>9 €</td></tr><tr><td>Duo</td><td>19 €</td></tr></tbody>
+      </table>
+      <form action="/recherche" method="get">
+        <label>Ville <input name="ville" placeholder="Lyon" required /></label>
+        <select name="rayon"><option value="10">10 km</option></select>
+        <button type="submit">Chercher</button>
+      </form>
+      <h2>Notre sélection</h2>
+      <a href="/article">Article détaillé</a><a href="https://exemple.fr/article">Doublon</a>
     </body></html>`,
     { url: 'https://exemple.fr/catalogue' },
   );
@@ -125,6 +137,56 @@ describe('scripts de page : comportement réel sur un DOM', () => {
     assert.match(text, /Produits/);
     const scroll = JSON.parse(runInPage(scrollFn, dom, 120, 0) as string);
     assert.equal(typeof scroll.y, 'number');
+  });
+});
+
+describe('scripts de page : extraction structurée', () => {
+  const extract = (kind: string, limit = 50) => JSON.parse(runInPage(extractPageFn, makeDom(), kind, limit) as string);
+
+  it('extrait les liens absolus, sans doublon', () => {
+    const out = extract('links');
+    assert.equal(out.kind, 'links');
+    const hrefs = out.links.map((l: { href: string }) => l.href);
+    assert.ok(hrefs.includes('https://exemple.fr/article'));
+    assert.equal(hrefs.filter((h: string) => h === 'https://exemple.fr/article').length, 1, 'pas de doublon');
+    assert.ok(out.links.every((l: { text: string }) => typeof l.text === 'string'));
+  });
+
+  it('extrait les tableaux avec en-têtes et lignes', () => {
+    const out = extract('tables');
+    assert.equal(out.tables.length, 1);
+    assert.equal(out.tables[0].caption, 'Tarifs');
+    assert.deepEqual(out.tables[0].headers, ['Offre', 'Prix']);
+    assert.deepEqual(out.tables[0].rows, [['Simple', '9 €'], ['Duo', '19 €']]);
+  });
+
+  it('extrait les formulaires sans lire les valeurs saisies', () => {
+    const out = extract('forms');
+    assert.equal(out.forms.length, 1);
+    const fields = out.forms[0].fields;
+    const ville = fields.find((f: { name?: string }) => f.name === 'ville');
+    assert.equal(ville.type, 'text');
+    assert.equal(ville.placeholder, 'Lyon');
+    assert.equal(ville.required, true);
+    assert.ok(ville.label.includes('Ville'));
+    assert.ok(!('value' in ville), 'aucune valeur de champ ne doit être extraite');
+    assert.ok(fields.some((f: { name?: string }) => f.name === 'rayon'));
+    assert.equal(out.forms[0].method, 'GET');
+  });
+
+  it('extrait les titres et borne le texte', () => {
+    const headings = extract('headings');
+    assert.ok(headings.headings.some((h: { text: string }) => h.text.includes('Produits')));
+    assert.ok(headings.headings.some((h: { text: string }) => h.text.includes('Notre sélection')));
+    const text = extract('text', 2);
+    assert.ok(text.text.length >= 300, 'au moins 2 × 150 caractères');
+    assert.ok(text.text.length <= 1000, 'texte borné');
+    assert.equal(typeof text.truncated, 'boolean');
+  });
+
+  it('un type inconnu retombe sur le texte (jamais de plantage)', () => {
+    const out = extract('captcha');
+    assert.equal(typeof out.text, 'string');
   });
 });
 

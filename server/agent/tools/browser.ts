@@ -8,7 +8,7 @@
 import type { BrowserManager } from '../../browser/manager';
 import { interpretStrictUrl, resolveSearchEngine, searchUrl } from '../../browser/policy';
 import type { BrowserSession } from '../../browser/session';
-import type { BrowserSnapshot } from '../../browser/pageScript';
+import { isExtractionKind, type BrowserSnapshot, type ExtractionKind } from '../../browser/pageScript';
 import type { AgentTool, ToolContext, ToolOutcome } from '../types';
 
 const MAX_OBS_TEXT = 3500;
@@ -195,5 +195,41 @@ export function browserAgentTools(manager: BrowserManager, env: NodeJS.ProcessEn
     },
   };
 
-  return [openTool, searchTool, observeTool, clickTool, typeTool, pressTool, scrollTool, screenshotTool];
+  const extractTool: AgentTool = {
+    name: 'browser_extract',
+    description: 'Extrait une structure de la page du navigateur : texte complet, liens, tableaux, formulaires ou titres (résultat JSON borné).',
+    args: {
+      kind: {
+        type: 'enum',
+        description: 'Nature de l’extraction : text, links, tables, forms ou headings',
+        required: true,
+        values: ['text', 'links', 'tables', 'forms', 'headings'] as const,
+      },
+      limit: { type: 'number', description: 'Nombre d’éléments (ou d’unités de texte) à extraire', integer: true, min: 1, max: 200 },
+    },
+    kind: 'server',
+    confirm: 'never',
+    timeoutMs: 30_000,
+    label: (args) => ({ label: `Extraction ${String(args.kind ?? '')} de la page`, spoken: 'J’extrais les données de la page.' }),
+    run: async (ctx, args) => {
+      const kind = args.kind;
+      if (!isExtractionKind(kind)) return { ok: false, summary: 'Type d’extraction inconnu.', data: 'Refusé : kind doit valoir text, links, tables, forms ou headings.' };
+      const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(200, Math.trunc(args.limit))) : 50;
+      const session = await sessionFor(manager, ctx);
+      const extraction = await session.extract(kind as ExtractionKind, limit);
+      const counts: string[] = [];
+      if (extraction.links) counts.push(`${extraction.links.length} liens`);
+      if (extraction.tables) counts.push(`${extraction.tables.length} tableaux`);
+      if (extraction.forms) counts.push(`${extraction.forms.length} formulaires`);
+      if (extraction.headings) counts.push(`${extraction.headings.length} titres`);
+      if (extraction.text) counts.push(`${extraction.text.length} caractères`);
+      return {
+        ok: true,
+        summary: `Extraction ${kind} : ${counts.join(', ') || 'aucun élément'}${extraction.truncated ? ' (bornée)' : ''}`,
+        data: JSON.stringify(extraction),
+      };
+    },
+  };
+
+  return [openTool, searchTool, observeTool, clickTool, typeTool, pressTool, scrollTool, screenshotTool, extractTool];
 }
