@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BrowserUnavailableError, findChromiumExecutable, launchBrowser, launchLocalChromium } from '../../server/browser/chromium';
-import { BrowserManager } from '../../server/browser/manager';
+import { BrowserManager, pickReusableSession } from '../../server/browser/manager';
 
 function fakeChild() {
   const child = new EventEmitter() as EventEmitter & {
@@ -89,6 +89,17 @@ describe('lanceur Chromium : démarrage', () => {
       () => launchBrowser({ env: { BROWSER_CDP_URL: 'ftp://nope' } as NodeJS.ProcessEnv }),
       /BROWSER_CDP_URL doit commencer/,
     );
+  });
+});
+
+describe('gestionnaire : réutilisation de session', () => {
+  it('réutilise une session ouverte mais jamais une session morte', () => {
+    const alive = { id: 'a', isClosed: false };
+    const dead = { id: 'd', isClosed: true };
+    assert.equal(pickReusableSession([dead], 1), null);
+    assert.equal(pickReusableSession([dead, alive], 1), alive);
+    assert.equal(pickReusableSession([alive], 2), null, 'sous le plafond, on ouvre une nouvelle session');
+    assert.equal(pickReusableSession([], 1), null);
   });
 });
 

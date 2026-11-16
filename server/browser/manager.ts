@@ -38,6 +38,16 @@ interface AccountRuntime {
 
 const newSessionId = () => `br_${randomBytes(9).toString('hex')}`;
 
+/**
+ * Une session déjà ouverte est réutilisée jusqu'au plafond par compte. Les sessions fermées
+ * (navigateur tombé, inactivité en cours de balayage) ne doivent JAMAIS être renvoyées :
+ * l'appelant se retrouverait avec une session morte au lieu d'un redémarrage propre.
+ */
+export function pickReusableSession<T extends { isClosed: boolean }>(sessions: T[], maxPerUser: number): T | null {
+  const open = sessions.filter((session) => !session.isClosed);
+  return open.length >= Math.max(1, maxPerUser) ? open[0] : null;
+}
+
 export class BrowserManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly lookup?: HostLookup;
@@ -105,7 +115,12 @@ export class BrowserManager {
   async create(uid: string): Promise<BrowserSession> {
     if (this.disposed) throw new Error('Le gestionnaire de navigateur est arrêté.');
     const existing = this.list(uid);
-    if (existing.length >= this.maxPerUser) return existing[0];
+    for (const dead of existing) {
+      if (!dead.isClosed) continue;
+      this.accounts.get(uid)?.sessions.delete(dead.id);
+    }
+    const reusable = pickReusableSession(existing, this.maxPerUser);
+    if (reusable) return reusable;
     if (this.totalSessions() >= this.maxTotal) {
       throw new Error(`Le navigateur interne est saturé (${this.maxTotal} sessions maximum sur ce serveur). Réessayez dans quelques minutes.`);
     }
