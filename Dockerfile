@@ -30,6 +30,12 @@ ENV PORT=3000
 # Sans eux, ces fonctions renvoient « non prêt » mais l'application démarre normalement.
 RUN apk add --no-cache python3 py3-numpy py3-pillow py3-requests py3-psutil ffmpeg yt-dlp
 
+# Navigateur interne : image légère par défaut. Construire avec --build-arg INSTALL_CHROMIUM=1 pour
+# embarquer Chromium (~300 Mo) et activer réellement l'onglet « Navigateur Chromium » et les outils browser_*.
+# Sans ce binaire, l'application démarre normalement et l'API répond « BROWSER_UNAVAILABLE ».
+ARG INSTALL_CHROMIUM=0
+RUN if [ "$INSTALL_CHROMIUM" = "1" ]; then apk add --no-cache chromium nss freetype harfbuzz ttf-freefont; fi
+
 # Copie des fichiers nécessaires au runtime
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/node_modules ./node_modules

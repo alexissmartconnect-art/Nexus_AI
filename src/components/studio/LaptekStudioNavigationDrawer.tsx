@@ -134,10 +134,10 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
     { id: 'agent_autonomous', label: 'Agent Smith Autonome', icon: BrainCircuit, badge: 'Agent' },
     {
       id: 'browser_operator',
-      label: 'Lecteur de page',
+      label: 'Navigateur Chromium',
       icon: Globe,
-      badge: 'Lecture web',
-      description: 'Lit une page web publique : texte et liens',
+      badge: 'Chromium réel',
+      description: 'Pilote un vrai Chromium : recherche, clics, saisie, missions Agent Smith',
     },
     { id: 'video_viral', label: 'Analyseur Vidéo Viral', icon: Flame, badge: 'Social' },
     { id: 'skills_academy', label: 'Mes méthodes IA', icon: GraduationCap, badge: 'Méthodes' },

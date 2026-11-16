@@ -380,10 +380,10 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
                   <Globe className="h-4 w-4 text-cyan-400 shrink-0" />
                   <div className="text-left">
                     <span className="block font-medium flex items-center gap-1.5">
-                      <span>Lecteur de page</span>
+                      <span>Navigateur Chromium</span>
                       <span className="rounded bg-cyan-500/20 border border-cyan-500/40 px-1 py-0.2 text-[9px] text-cyan-300 font-bold">Nouveau</span>
                     </span>
-                    <span className="text-[10px] text-slate-400">Navigation, formulaires &amp; extraction via session locale</span>
+                    <span className="text-[10px] text-slate-400">Recherche, clics &amp; missions Agent Smith dans un vrai Chromium</span>
                   </div>
                 </button>
 

@@ -20,7 +20,9 @@ import { DEFAULT_RUN_LIMITS, DEFAULT_USER_QUOTA, UserLimiter, paidCapsFromEnv, t
 import { createOrchestratorLlm, hasTextKey, mergeAgentTextKeys } from './llm';
 import { runAgent } from './runner';
 import { FREE_RANKING } from './strategy';
-import { buildRegistry, selectEnabled } from './tools';
+import { DEFAULT_TOOLS, buildRegistry, selectEnabled } from './tools';
+import { browserAgentTools } from './tools/browser';
+import type { BrowserManager } from '../browser/manager';
 import { PUBLIC_API_TOOLS } from './tools/publicApis';
 import { validateArgs } from './decide';
 import type { AgentEvent, AgentLlm, AgentTool, EmittedEvent, ToolKeys } from './types';
@@ -47,6 +49,8 @@ export interface AgentRouteOptions {
   fetchImpl?: typeof fetch;
   lookup?: (hostname: string) => Promise<string[]>;
   env?: NodeJS.ProcessEnv;
+  /** Navigateur interne : si présent, les outils browser_* sont proposés au modèle. */
+  browser?: BrowserManager;
 }
 
 export interface AgentRuntime {
@@ -62,7 +66,7 @@ const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim
 export function registerAgentRoutes(app: Express, aiDeps: AiRouteDeps, opts: AgentRouteOptions = {}): AgentRuntime {
   const env = opts.env ?? aiDeps.env ?? process.env;
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...opts.limits };
-  const registry = buildRegistry(opts.tools);
+  const registry = buildRegistry(opts.browser ? [...(opts.tools ?? DEFAULT_TOOLS), ...browserAgentTools(opts.browser, env)] : opts.tools);
   const audit = opts.audit ?? new AgentAudit();
   const limiter = opts.limiter ?? new UserLimiter(opts.quota ?? DEFAULT_USER_QUOTA);
   const confirmations = new PendingStore<ConfirmDecision>(limits.confirmTtlMs);

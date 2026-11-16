@@ -1,5 +1,5 @@
 /* GÉNÉRÉ par scripts/gen-light-theme.mjs — ne pas éditer à la main. */
-/* 609 classes sombres remappées pour le thème clair. */
+/* 613 classes sombres remappées pour le thème clair. */
 html.light [class~="bg-[#030408]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]/70"] { background-color: rgba(248, 250, 252, 0.7); }
@@ -438,6 +438,7 @@ html.light [class~="text-[#f4f6fc]"] { color: #0f172a; }
 html.light [class~="text-amber-100"] { color: var(--color-amber-700); }
 html.light [class~="text-amber-100/90"] { color: var(--color-amber-700); }
 html.light [class~="text-amber-200"] { color: var(--color-amber-700); }
+html.light [class~="text-amber-200/70"] { color: var(--color-amber-700); }
 html.light [class~="text-amber-200/80"] { color: var(--color-amber-700); }
 html.light [class~="text-amber-200/90"] { color: var(--color-amber-700); }
 html.light [class~="text-amber-300"] { color: var(--color-amber-700); }
@@ -491,6 +492,7 @@ html.light [class~="text-purple-400"] { color: var(--color-purple-700); }
 html.light [class~="text-red-100"] { color: var(--color-red-700); }
 html.light [class~="text-red-200"] { color: var(--color-red-700); }
 html.light [class~="text-red-200/70"] { color: var(--color-red-700); }
+html.light [class~="text-red-200/80"] { color: var(--color-red-700); }
 html.light [class~="text-red-200/90"] { color: var(--color-red-700); }
 html.light [class~="text-red-300"] { color: var(--color-red-700); }
 html.light [class~="text-red-300/80"] { color: var(--color-red-700); }
@@ -515,6 +517,7 @@ html.light [class~="text-teal-300"] { color: var(--color-teal-700); }
 html.light [class~="text-teal-400"] { color: var(--color-teal-700); }
 html.light [class~="text-violet-100"] { color: var(--color-violet-700); }
 html.light [class~="text-violet-200"] { color: var(--color-violet-700); }
+html.light [class~="text-violet-200/70"] { color: var(--color-violet-700); }
 html.light [class~="text-violet-300"] { color: var(--color-violet-700); }
 html.light [class~="text-violet-400"] { color: var(--color-violet-700); }
 html.light [class~="text-white"]:not([class*="bg-red-"]):not([class*="bg-orange-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-lime-"]):not([class*="bg-green-"]):not([class*="bg-emerald-"]):not([class*="bg-teal-"]):not([class*="bg-cyan-"]):not([class*="bg-sky-"]):not([class*="bg-blue-"]):not([class*="bg-indigo-"]):not([class*="bg-violet-"]):not([class*="bg-purple-"]):not([class*="bg-fuchsia-"]):not([class*="bg-pink-"]):not([class*="bg-rose-"]):not([class*="bg-gradient"]):not([class*="bg-linear"]):not([class*="from-"]) { color: #0f172a; }
@@ -574,6 +577,7 @@ html.light [class~="to-zinc-900/50"] { --tw-gradient-to: #f8fafc; }
 html.light [class~="to-zinc-900/60"] { --tw-gradient-to: #f8fafc; }
 html.light [class~="to-zinc-900/80"] { --tw-gradient-to: #f8fafc; }
 html.light [class~="to-zinc-950/90"] { --tw-gradient-to: #f8fafc; }
+html.light [class~="via-[#080b14]"] { --tw-gradient-via: #f8fafc; }
 html.light [class~="via-[#0a0d18]"] { --tw-gradient-via: #f8fafc; }
 html.light [class~="via-[#0b0d17]"] { --tw-gradient-via: #f8fafc; }
 html.light [class~="via-[#0c0e18]"] { --tw-gradient-via: #f8fafc; }

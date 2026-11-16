@@ -93,6 +93,37 @@
 
 ---
 
+## 🕹️ Navigateur interne (Chromium réel)
+
+L'onglet **Navigateur Chromium** (raccourci `Alt + M`) ouvre un vrai Chrome/Chromium headless piloté par le serveur
+via le protocole DevTools (CDP, sans dépendance npm supplémentaire). Ce n'est **pas** un lecteur HTTP déguisé :
+
+- **Barre d'adresse intelligente** : `exemple.fr` navigue, « prix du café à Lyon » lance une **vraie recherche** dans Chromium.
+- **Page vivante** : capture d'écran réelle, clic direct sur la capture (coordonnées converties), retour/avance/rechargement, onglets.
+- **Observation structurée** : le serveur numérote les éléments interactifs (liens, boutons, champs, listes) et extrait le texte visible.
+- **Missions Agent Smith** : « cherche X, compare deux boutiques, remplis ce formulaire » → boucle bornée
+  observation → action → observation, en streaming SSE, avec arrêt manuel. L'agent voit les vrais résultats.
+- **Outils du mini-agent** : `browser_open`, `browser_search`, `browser_observe`, `browser_click`, `browser_type`,
+  `browser_press`, `browser_scroll`, `browser_screenshot` — proposés au modèle **uniquement** si un moteur est branché.
+
+**Isolation et sécurité** : un profil Chromium temporaire **par compte** (jamais les cookies de l'utilisateur),
+aucun mot de passe saisi, aucun paiement, téléchargements refusés, dialogues `confirm` refusés, et surtout un
+contrôle réseau à chaque requête (SSRF) : adresses internes, IP privées, métadonnées cloud, `file:`/`ftp:`
+et domaines résolvant vers une adresse non publique sont bloqués.
+
+**Mise en service** (facultative : sans moteur, l'interface l'indique honnêtement et le Lecteur de page reste disponible) :
+
+```bash
+# Debian / Ubuntu
+sudo apt-get install -y chromium
+# Alpine (image Docker : build avec --build-arg INSTALL_CHROMIUM=1)
+apk add --no-cache chromium
+# ou un Chromium déjà lancé (poste Windows, conteneur dédié, Browserless)
+BROWSER_CDP_URL=http://127.0.0.1:9222
+```
+
+Guide complet (variables, API, dépannage, Docker, CDP distant) : [`docs/NAVIGATEUR_CHROMIUM.md`](docs/NAVIGATEUR_CHROMIUM.md).
+
 ## ⌨️ Raccourcis Clavier & Disposition des Outils
 
 Toute l'ergonomie de lancement repose sur **une source de vérité unique** : `src/lib/toolsCatalog.ts`.
@@ -106,7 +137,7 @@ supérieure affichent exactement les mêmes outils, les mêmes badges et les mê
 | `Alt + R` | **Roue radiale des studios** | Navigation globale | Grille de lancement rapide filtrable, orientée mobile. |
 | `Alt + T` | **Basculer le thème clair / sombre** | Navigation globale | Bascule instantanée du thème visuel Laptek. |
 | `Alt + W` | Usine Web 360 & Bac à Sable Live | Web & Code | Générer & Créer |
-| `Alt + M` | Navigateur Autonome (Manus Operator) | Web & Code | Exécuter & Automatiser |
+| `Alt + M` | Navigateur Chromium (Agent Smith) | Web & Code | Exécuter & Automatiser |
 | `Alt + A` | Auditeur Technique, SecOps & Santé | Web & Code | Analyser & Auditer |
 | `Alt + V` | Studio Visuel & Asset Factory | Média & Audio | Générer & Créer |
 | `Alt + S` | Studio Audio Suno & Découpe LTX | Média & Audio | Générer & Créer |

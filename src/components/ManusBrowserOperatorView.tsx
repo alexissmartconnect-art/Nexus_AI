@@ -1,5 +1,29 @@
-import React, { useState } from 'react';
-import { Globe, ArrowRight, Copy, Check, ExternalLink, Loader2, AlertTriangle, FileText, Send } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Bot,
+  Camera,
+  Check,
+  Chrome,
+  Copy,
+  ExternalLink,
+  FileText,
+  Globe,
+  Info,
+  Keyboard,
+  Loader2,
+  MousePointerClick,
+  Play,
+  RefreshCw,
+  RotateCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Square,
+} from 'lucide-react';
 import { ApiKeyRecord } from '../types';
 
 interface ManusBrowserOperatorViewProps {
@@ -8,6 +32,76 @@ interface ManusBrowserOperatorViewProps {
   onSendToNotes?: (title: string, content: string) => void;
   onSendToOrchestrator?: (promptText: string) => void;
   onNavigateTab?: (tab: string) => void;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Types des réponses du serveur                                             */
+/* -------------------------------------------------------------------------- */
+
+interface BrowserElement {
+  ref: number;
+  tag: string;
+  role: string;
+  name: string;
+  href?: string;
+  type?: string;
+  value?: string;
+  disabled?: boolean;
+  checked?: boolean;
+}
+
+interface BrowserSnapshot {
+  url: string;
+  title: string;
+  text: string;
+  elements: BrowserElement[];
+  scroll: { y: number; maxY: number };
+  viewport: { width: number; height: number };
+  capturedAt: string;
+}
+
+interface BrowserStatePayload {
+  ok: true;
+  sessionId: string;
+  engine: string;
+  url: string;
+  title: string;
+  snapshot: BrowserSnapshot;
+  tabs: Array<{ id: string; url: string; title: string; active: boolean }>;
+  screenshot?: string;
+  screenshotError?: string;
+  interrupted?: string[];
+  recentActions?: Array<{ at: number; summary: string }>;
+  summary?: string;
+  kind?: 'url' | 'search';
+  query?: string;
+}
+
+interface BrowserStatus {
+  ok: boolean;
+  available: boolean;
+  engine: string | null;
+  executable?: string;
+  reason?: string;
+  hint?: string;
+  launchError?: string;
+  sessions: number;
+  maxSessionsPerUser: number;
+  idleTimeoutMs: number;
+  searchEngine?: string;
+  maxTaskSteps?: number;
+}
+
+interface TaskEvent {
+  type: 'started' | 'step' | 'observation' | 'final';
+  step?: number;
+  thought?: string;
+  description?: string;
+  summary?: string;
+  ok?: boolean;
+  status?: string;
+  url?: string;
+  title?: string;
 }
 
 interface PageReadResult {
@@ -22,16 +116,691 @@ interface PageReadResult {
 
 const COLLAPSED_CHARS = 3000;
 
-/**
- * Lecteur de page : récupère côté serveur une page publique (HTTP simple) et en affiche le titre, le texte et les liens.
- * Ce n'est PAS un navigateur : aucun JavaScript n'est exécuté, aucune session ni connexion de l'utilisateur n'est utilisée,
- * et les pages privées ou réservées aux comptes connectés ne sont pas lisibles.
- * (Le nom d'export est conservé pour ne pas toucher à App.tsx.)
- */
-export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> = ({
-  onSendToNotes,
-  onSendToOrchestrator,
-}) => {
+/** Erreur d'API lisible : message + procédure éventuelle. */
+class ApiError extends Error {
+  hint?: string;
+  code?: string;
+  constructor(message: string, hint?: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.hint = hint;
+    this.code = code;
+  }
+}
+
+async function readJson(res: Response): Promise<Record<string, unknown>> {
+  return (await res.json().catch(() => ({}))) as Record<string, unknown>;
+}
+
+async function callApi(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init.headers || {}) },
+    });
+  } catch {
+    throw new ApiError('Le serveur est injoignable. Vérifie ta connexion et réessaie.');
+  }
+  const data = await readJson(res);
+  if (!res.ok) {
+    const message = typeof data.error === 'string' && data.error ? data.error : `La requête a échoué (HTTP ${res.status}).`;
+    throw new ApiError(message, typeof data.hint === 'string' ? data.hint : undefined, typeof data.code === 'string' ? data.code : undefined);
+  }
+  return data;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Panneau Chromium                                                          */
+/* -------------------------------------------------------------------------- */
+
+const formatAge = (ms: number): string => {
+  if (!Number.isFinite(ms) || ms <= 0) return 'à l’instant';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `il y a ${s} s`;
+  const m = Math.round(s / 60);
+  return `il y a ${m} min`;
+};
+
+const TEXT_PROVIDERS = ['openrouter', 'gemini', 'groq', 'mistral', 'qwen', 'agnes'] as const;
+
+/** Clés texte du Coffre côté client (BYOK) : transmises uniquement pour les missions, jamais journalisées. */
+const clientTextKeys = (records?: ApiKeyRecord[]): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const record of records || []) {
+    const provider = String(record.provider || '').toLowerCase();
+    if (!(TEXT_PROVIDERS as readonly string[]).includes(provider)) continue;
+    const key = String(record.key || '').trim();
+    if (key.length >= 8) out[provider] = key;
+  }
+  return out;
+};
+
+const ChromiumPanel: React.FC<{
+  apiKeys?: ApiKeyRecord[];
+  onSendToNotes?: (title: string, content: string) => void;
+  onSendToOrchestrator?: (promptText: string) => void;
+}> = ({ apiKeys, onSendToNotes, onSendToOrchestrator }) => {
+  const [status, setStatus] = useState<BrowserStatus | null>(null);
+  const [statusError, setStatusError] = useState('');
+  const [state, setState] = useState<BrowserStatePayload | null>(null);
+  const [busy, setBusy] = useState<'' | 'start' | 'navigate' | 'act' | 'refresh' | 'task'>('');
+  const [error, setError] = useState<{ message: string; hint?: string; code?: string } | null>(null);
+  const [address, setAddress] = useState('');
+  const [typing, setTyping] = useState('');
+  const [targetRef, setTargetRef] = useState<number | ''>('');
+  const [mission, setMission] = useState('');
+  const [missionLog, setMissionLog] = useState<TaskEvent[]>([]);
+  const [showFullText, setShowFullText] = useState(false);
+  const [live, setLive] = useState(false);
+  const missionAbort = useRef<AbortController | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
+
+  const applyState = useCallback((data: Record<string, unknown>) => {
+    const next = data as unknown as BrowserStatePayload;
+    if (!next || !next.sessionId) return;
+    setState(next);
+    if (next.url && next.url !== 'about:blank') setAddress((current) => (current ? current : next.url));
+  }, []);
+
+  const loadStatus = useCallback(async () => {
+    setStatusError('');
+    try {
+      const data = await callApi('/api/browser/status', { method: 'GET' });
+      setStatus(data as unknown as BrowserStatus);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Disponibilité du navigateur inconnue.');
+    }
+  }, []);
+
+  useEffect(() => { void loadStatus(); }, [loadStatus]);
+
+  useEffect(() => {
+    if (!live || !state?.sessionId) return;
+    const timer = setInterval(() => {
+      void callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}`)
+        .then(applyState)
+        .catch(() => undefined);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [live, state?.sessionId, applyState]);
+
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [missionLog]);
+
+  const start = useCallback(async () => {
+    setBusy('start');
+    setError(null);
+    try {
+      const data = await callApi('/api/browser/sessions', { method: 'POST' });
+      applyState(data);
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Démarrage impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+      void loadStatus();
+    } finally {
+      setBusy('');
+    }
+  }, [applyState, loadStatus]);
+
+  const navigate = useCallback(async (raw?: string) => {
+    const target = (raw ?? address).trim();
+    if (!target || !state?.sessionId) return;
+    setBusy('navigate');
+    setError(null);
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/navigate`, {
+        method: 'POST',
+        body: JSON.stringify({ address: target }),
+      });
+      applyState(data);
+      setAddress(target);
+      setTargetRef('');
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Navigation impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setBusy('');
+    }
+  }, [address, state?.sessionId, applyState]);
+
+  const act = useCallback(async (action: Record<string, unknown>) => {
+    if (!state?.sessionId) return;
+    setBusy('act');
+    setError(null);
+    try {
+      const data = await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/act`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      applyState(data);
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Action impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setBusy('');
+    }
+  }, [state?.sessionId, applyState]);
+
+  const refresh = useCallback(async () => {
+    if (!state?.sessionId) return;
+    setBusy('refresh');
+    try {
+      applyState(await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}`));
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : new ApiError('Actualisation impossible.');
+      setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+    } finally {
+      setBusy('');
+    }
+  }, [state?.sessionId, applyState]);
+
+  const closeSession = useCallback(async () => {
+    if (!state?.sessionId) return;
+    try {
+      await callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}`, { method: 'DELETE' });
+    } catch {
+      /* la session expirera de toute façon */
+    }
+    setState(null);
+    setMissionLog([]);
+  }, [state?.sessionId]);
+
+  const submitTyping = useCallback(() => {
+    const text = typing;
+    if (!text) return;
+    const ref = typeof targetRef === 'number' ? targetRef : undefined;
+    void act({ type: 'type', ...(ref ? { ref } : {}), text, submit: false });
+    setTyping('');
+  }, [typing, targetRef, act]);
+
+  /** Clic direct sur la capture : coordonnées converties en pixels de la page. */
+  const onShotClick = useCallback((event: React.MouseEvent<HTMLImageElement>) => {
+    if (!state || busy) return;
+    const img = event.currentTarget;
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const viewport = state.snapshot?.viewport || { width: 1280, height: 900 };
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * viewport.width);
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * viewport.height);
+    void act({ type: 'click', x, y });
+  }, [state, busy, act]);
+
+  const runMission = useCallback(async () => {
+    const goal = mission.trim();
+    if (!goal || !state?.sessionId || busy === 'task') return;
+    const ctrl = new AbortController();
+    missionAbort.current = ctrl;
+    setBusy('task');
+    setError(null);
+    setMissionLog([]);
+    try {
+      const res = await fetch(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}/task`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal, ...(Object.keys(clientTextKeys(apiKeys)).length ? { apiKeys: clientTextKeys(apiKeys) } : {}) }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok || !res.body) {
+        const data = await readJson(res);
+        throw new ApiError(
+          typeof data.error === 'string' && data.error ? data.error : 'La mission n’a pas pu démarrer.',
+          typeof data.hint === 'string' ? data.hint : undefined,
+          typeof data.code === 'string' ? data.code : undefined,
+        );
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const line = chunk.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          try {
+            const event = JSON.parse(line.slice(6)) as TaskEvent;
+            setMissionLog((prev) => [...prev, event]);
+            if (event.type === 'observation' || event.type === 'final') {
+              void callApi(`/api/browser/sessions/${encodeURIComponent(state.sessionId)}`)
+                .then(applyState)
+                .catch(() => undefined);
+            }
+          } catch {
+            /* trame incomplète : ignorée */
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        const apiErr = err instanceof ApiError ? err : new ApiError(err instanceof Error ? err.message : 'Mission interrompue.');
+        setError({ message: apiErr.message, hint: apiErr.hint, code: apiErr.code });
+      }
+    } finally {
+      missionAbort.current = null;
+      setBusy('');
+    }
+  }, [mission, state?.sessionId, busy, applyState, apiKeys]);
+
+  const snapshotMarkdown = state
+    ? `# ${state.snapshot.title || state.url}\n\nSource : ${state.url}\n\n${state.snapshot.text}`
+    : '';
+
+  const engineLabel = status?.engine === 'remote-cdp' ? 'Chromium distant (CDP)' : 'Chromium local';
+  const unavailable = status && !status.available;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* En-tête */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-300">
+            <Chrome className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold text-white">Navigateur Chromium</h1>
+            <p className="text-xs text-slate-400">
+              Un vrai Chrome headless piloté par le serveur : il exécute le JavaScript, clique, saisit et cherche pour toi.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${status?.available ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${status?.available ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+            {status ? (status.available ? engineLabel : 'Moteur absent') : statusError ? 'Moteur inconnu' : 'Vérification…'}
+          </span>
+          {state && (
+            <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-slate-300">
+              session {state.sessionId.slice(-6)} · {state.snapshot.elements.length} éléments
+            </span>
+          )}
+          <button type="button" onClick={() => void loadStatus()} className="rounded-full border border-white/10 px-2.5 py-1 text-slate-300 hover:bg-white/5">
+            Rafraîchir l’état
+          </button>
+        </div>
+      </header>
+
+      {unavailable && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-100">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <div className="space-y-2">
+              <p className="font-semibold">Le navigateur interne n’est pas encore disponible sur ce serveur.</p>
+              <p className="text-xs text-amber-200/90">{status?.launchError || status?.reason || 'Aucun Chromium détecté.'}</p>
+              {status?.hint && <p className="text-xs leading-relaxed text-amber-200/80">{status.hint}</p>}
+              <p className="text-[11px] leading-relaxed text-amber-200/70">
+                Aucune capture ni page simulée n’est affichée : l’onglet « Lecteur de page » reste utilisable pour lire une page publique sans navigateur.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p>{error.message}</p>
+            {error.hint && <p className="mt-1 text-xs text-red-200/80">{error.hint}</p>}
+          </div>
+        </div>
+      )}
+
+      {!state && (
+        <section className={`rounded-2xl border border-white/10 bg-gradient-to-br from-cyan-950/20 via-[#080b14] to-violet-950/20 p-5 ${unavailable ? 'opacity-70' : ''}`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="max-w-xl space-y-2">
+              <h2 className="text-sm font-semibold text-white">Démarrer une session de navigation</h2>
+              <p className="text-xs leading-relaxed text-slate-300">
+                Chaque compte dispose d’un profil Chromium temporaire et isolé : aucun cookie, mot de passe ou session de ton navigateur
+                personnel n’est utilisé. Les adresses internes (réseau local, métadonnées cloud, fichiers) sont refusées.
+              </p>
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1"><ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> Profil jetable par compte</span>
+                <span className="inline-flex items-center gap-1"><Globe className="h-3.5 w-3.5 text-cyan-400" /> Sites publics uniquement</span>
+                <span className="inline-flex items-center gap-1"><Bot className="h-3.5 w-3.5 text-violet-400" /> Missions Agent Smith</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void start()}
+              disabled={busy === 'start' || Boolean(unavailable)}
+              className="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {busy === 'start' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              Démarrer le navigateur
+            </button>
+          </div>
+        </section>
+      )}
+
+      {state && (
+        <>
+          {/* Barre d'adresse */}
+          <form
+            onSubmit={(event) => { event.preventDefault(); void navigate(); }}
+            className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-center gap-1">
+              <button type="button" title="Page précédente" onClick={() => void act({ type: 'back' })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/5 disabled:opacity-40">
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <button type="button" title="Page suivante" onClick={() => void act({ type: 'forward' })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/5 disabled:opacity-40">
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button type="button" title="Recharger" onClick={() => void act({ type: 'reload' })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/5 disabled:opacity-40">
+                <RotateCw className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="Adresse (exemple.fr) ou recherche (« prix du café à Lyon »)"
+                aria-label="Adresse ou recherche"
+                className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-9 pr-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={Boolean(busy) || !address.trim()}
+                className="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy === 'navigate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
+                Ouvrir
+              </button>
+              <button type="button" onClick={() => void refresh()} disabled={Boolean(busy)} className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-2.5 text-xs text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
+                Actualiser
+              </button>
+            </div>
+          </form>
+
+          {state.tabs.length > 1 && (
+            <div className="flex flex-wrap gap-2">
+              {state.tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => void act({ type: 'tab_select', tabId: tab.id })}
+                  className={`max-w-[220px] truncate rounded-lg border px-2.5 py-1 text-[11px] ${tab.active ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-200' : 'border-white/10 text-slate-300 hover:bg-white/5'}`}
+                  title={tab.url}
+                >
+                  {tab.title || tab.url}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+            {/* Vue de la page */}
+            <section className="flex flex-col gap-3">
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-black">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-white">{state.snapshot.title || '(sans titre)'}</p>
+                    <p className="truncate text-[10px] text-slate-500">{state.url}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex cursor-pointer items-center gap-1 text-[10px] text-slate-400">
+                      <input type="checkbox" checked={live} onChange={(event) => setLive(event.target.checked)} />
+                      direct
+                    </label>
+                    <span className="text-[10px] text-slate-500">
+                      {state.snapshot.scroll.y}/{state.snapshot.scroll.maxY} px
+                    </span>
+                  </div>
+                </div>
+                {state.screenshot ? (
+                  <img
+                    src={state.screenshot}
+                    alt={`Capture de ${state.snapshot.title || state.url}`}
+                    onClick={onShotClick}
+                    className="block w-full cursor-crosshair select-none"
+                    title="Cliquer ici clique réellement dans la page"
+                    draggable={false}
+                  />
+                ) : (
+                  <div className="flex min-h-[280px] flex-col items-center justify-center gap-2 p-6 text-center text-xs text-slate-400">
+                    <Camera className="h-6 w-6 text-slate-500" />
+                    <p>Capture indisponible pour le moment.</p>
+                    {state.screenshotError && <p className="text-[10px] text-slate-500">{state.screenshotError}</p>}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button type="button" onClick={() => void act({ type: 'scroll', dy: 600 })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                  Défiler ↓
+                </button>
+                <button type="button" onClick={() => void act({ type: 'scroll', dy: -600 })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                  Défiler ↑
+                </button>
+                <button type="button" onClick={() => void act({ type: 'press', key: 'Enter' })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                  Entrée
+                </button>
+                <button type="button" onClick={() => void act({ type: 'tab_new' })} disabled={Boolean(busy)} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                  Nouvel onglet
+                </button>
+                <button type="button" onClick={() => void closeSession()} className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-2.5 py-1.5 text-red-300 hover:bg-red-500/10">
+                  <Square className="h-3 w-3" />
+                  Fermer la session
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+                <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  <Keyboard className="h-3.5 w-3.5" /> Saisie dans la page
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="number"
+                    min={1}
+                    value={targetRef}
+                    onChange={(event) => setTargetRef(event.target.value === '' ? '' : Number(event.target.value))}
+                    placeholder="n° champ"
+                    aria-label="Numéro du champ"
+                    className="w-full rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-xs text-white outline-none focus:border-cyan-500/60 sm:w-24"
+                  />
+                  <input
+                    value={typing}
+                    onChange={(event) => setTyping(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); submitTyping(); } }}
+                    placeholder="Texte à saisir puis Entrée (le champ reste choisi)"
+                    aria-label="Texte à saisir"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
+                  />
+                  <button type="button" onClick={submitTyping} disabled={Boolean(busy) || !typing} className="rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-40">
+                    Saisir
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Observation et mission */}
+            <section className="flex flex-col gap-3">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                    <MousePointerClick className="h-3.5 w-3.5" /> Éléments interactifs ({state.snapshot.elements.length})
+                  </div>
+                  {onSendToNotes && (
+                    <button type="button" onClick={() => onSendToNotes(state.snapshot.title || state.url, snapshotMarkdown)} className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white">
+                      <FileText className="h-3 w-3" /> Notes
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-56 space-y-1 overflow-auto pr-1">
+                  {state.snapshot.elements.length === 0 && <p className="text-xs text-slate-500">Aucun élément interactif détecté.</p>}
+                  {state.snapshot.elements.map((element) => (
+                    <button
+                      key={element.ref}
+                      type="button"
+                      onClick={() => { setTargetRef(element.ref); void act({ type: 'click', ref: element.ref }); }}
+                      disabled={Boolean(busy)}
+                      className="flex w-full items-start gap-2 rounded-lg border border-white/5 bg-white/[0.02] px-2 py-1.5 text-left text-[11px] text-slate-200 hover:border-cyan-500/30 hover:bg-cyan-500/5 disabled:opacity-50"
+                      title={element.href || element.name}
+                    >
+                      <span className="mt-0.5 rounded bg-black/40 px-1 text-[10px] text-cyan-300">{element.ref}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{element.name || '(sans libellé)'}</span>
+                        <span className="text-[10px] text-slate-500">
+                          {element.role}
+                          {element.href ? ' · lien' : ''}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Texte de la page</span>
+                  <button type="button" onClick={() => setShowFullText((value) => !value)} className="text-[10px] text-cyan-300 hover:underline">
+                    {showFullText ? 'Réduire' : 'Tout voir'}
+                  </button>
+                </div>
+                <p className="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-2 text-[11px] leading-relaxed text-slate-200">
+                  {state.snapshot.text || 'Aucun texte lisible sur cette page.'}
+                </p>
+                {showFullText && <p className="mt-1 text-[10px] text-slate-500">Texte borné par le serveur (8 000 caractères) pour rester utilisable.</p>}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(snapshotMarkdown).catch(() => undefined);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-200 hover:bg-white/5"
+                  >
+                    <Copy className="h-3 w-3" /> Copier
+                  </button>
+                  <a href={state.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-200 hover:bg-white/5">
+                    <ExternalLink className="h-3 w-3" /> Ouvrir dans mon navigateur
+                  </a>
+                  {onSendToOrchestrator && (
+                    <button
+                      type="button"
+                      onClick={() => onSendToOrchestrator(`Résume cette page ouverte dans le navigateur interne et donne-moi les points clés.\n\n${snapshotMarkdown}`)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-200 hover:bg-white/5"
+                    >
+                      <Send className="h-3 w-3" /> Résumer avec l’IA
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Mission autonome */}
+              <div className="rounded-2xl border border-violet-500/25 bg-violet-500/5 p-3">
+                <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-violet-200">
+                  <Bot className="h-3.5 w-3.5" /> Mission Agent Smith dans ce navigateur
+                </div>
+                <textarea
+                  value={mission}
+                  onChange={(event) => setMission(event.target.value)}
+                  rows={3}
+                  placeholder="Ex. : cherche le prix public du Fairphone 5 sur deux boutiques et compare-les."
+                  className="w-full resize-y rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500 focus:border-violet-500/60"
+                />
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runMission()}
+                    disabled={busy === 'task' || mission.trim().length < 5}
+                    className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {busy === 'task' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    Lancer la mission
+                  </button>
+                  {busy === 'task' && (
+                    <button type="button" onClick={() => missionAbort.current?.abort()} className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 px-3 py-2 text-xs text-red-200 hover:bg-red-500/10">
+                      <Square className="h-3 w-3" /> Arrêter
+                    </button>
+                  )}
+                  <span className="text-[10px] text-violet-200/70">
+                    {status?.maxTaskSteps ? `${status.maxTaskSteps} étapes max` : 'étapes bornées'} · aucune identifiant saisi
+                  </span>
+                </div>
+
+                <div ref={logRef} className="mt-2 max-h-56 space-y-1.5 overflow-auto rounded-lg bg-black/30 p-2">
+                  {missionLog.length === 0 && <p className="text-[11px] text-slate-500">Les étapes réelles de la mission apparaîtront ici.</p>}
+                  {missionLog.map((event, index) => (
+                    <div key={`${event.type}-${index}`} className="text-[11px] leading-relaxed">
+                      {event.type === 'started' && (
+                        <p className="text-cyan-300">Mission lancée · {event.step ?? ''} {event.url}</p>
+                      )}
+                      {event.type === 'step' && (
+                        <p className="text-slate-200">
+                          <span className="text-violet-300">Étape {event.step}</span> · {event.description}
+                          {event.thought ? <span className="block text-[10px] text-slate-500">{event.thought}</span> : null}
+                        </p>
+                      )}
+                      {event.type === 'observation' && (
+                        <p className={event.ok === false ? 'text-amber-300' : 'text-emerald-300'}>
+                          {event.ok === false ? '✗' : '✓'} {event.summary}
+                        </p>
+                      )}
+                      {event.type === 'final' && (
+                        <p className={event.status === 'done' ? 'whitespace-pre-wrap text-white' : 'text-amber-300'}>
+                          {event.status === 'done' ? '🏁 ' : '⚠️ '}
+                          {event.summary}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {state.recentActions && state.recentActions.length > 0 && (
+                <details className="rounded-2xl border border-white/10 bg-white/[0.02] p-3 text-[11px] text-slate-300">
+                  <summary className="cursor-pointer select-none text-[10px] uppercase tracking-wide text-slate-400">Journal des actions ({state.recentActions.length})</summary>
+                  <ul className="mt-2 space-y-1">
+                    {[...state.recentActions].reverse().map((entry, index) => (
+                      <li key={`${entry.at}-${index}`} className="flex gap-2">
+                        <span className="shrink-0 text-slate-500">{new Date(entry.at).toLocaleTimeString('fr-FR')}</span>
+                        <span className="text-slate-300">{entry.summary}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
+              {state.interrupted && state.interrupted.length > 0 && (
+                <details className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-3 text-[11px] text-amber-100">
+                  <summary className="cursor-pointer select-none text-[10px] uppercase tracking-wide text-amber-300">Requêtes bloquées / dialogues ({state.interrupted.length})</summary>
+                  <ul className="mt-2 space-y-1">
+                    {state.interrupted.map((line, index) => <li key={index}>{line}</li>)}
+                  </ul>
+                </details>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+
+      <p className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-[10px] leading-relaxed text-slate-500">
+        <Info className="mt-0.5 h-3 w-3 shrink-0" />
+        Session anonyme et isolée par compte, fermée automatiquement après inactivité ({status ? Math.round(status.idleTimeoutMs / 60000) : 5} min).
+        Aucune connexion à tes comptes, aucun paiement, aucun téléchargement. Les adresses internes sont bloquées par le serveur.
+      </p>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Lecteur de page (HTTP simple, sans navigateur)                            */
+/* -------------------------------------------------------------------------- */
+
+const PageReaderPanel: React.FC<{
+  onSendToNotes?: (title: string, content: string) => void;
+  onSendToOrchestrator?: (promptText: string) => void;
+}> = ({ onSendToNotes, onSendToOrchestrator }) => {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -47,19 +816,13 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
     setError('');
     setResult(null);
     try {
-      const res = await fetch('/api/browser-operator/fetch-page', {
+      const data = await callApi('/api/browser-operator/fetch-page', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: url.trim() }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(typeof data?.error === 'string' && data.error ? data.error : 'Impossible de lire cette page pour le moment.');
-        return;
-      }
-      setResult(data as PageReadResult);
-    } catch {
-      setError('Le serveur est injoignable. Vérifie ta connexion et réessaie.');
+      setResult(data as unknown as PageReadResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de lire cette page pour le moment.');
     } finally {
       setLoading(false);
     }
@@ -80,14 +843,14 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 sm:p-6">
+    <div className="flex flex-col gap-4">
       <header className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-400">
           <Globe className="h-5 w-5" />
         </div>
         <div>
           <h1 className="text-lg font-semibold text-white">Lecteur de page</h1>
-          <p className="text-xs text-slate-400">Lit une page web publique et en extrait le texte et les liens.</p>
+          <p className="text-xs text-slate-400">Lit une page web publique et en extrait le texte et les liens, sans exécuter son JavaScript.</p>
         </div>
       </header>
 
@@ -97,7 +860,7 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
             type="text"
             inputMode="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(event) => setUrl(event.target.value)}
             placeholder="https://exemple.com/article"
             aria-label="Adresse de la page à lire"
             className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/30 px-4 py-2.5 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-500/60"
@@ -116,11 +879,11 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
           <summary className="cursor-pointer select-none text-xs text-slate-400">Options</summary>
           <div className="mt-3 flex flex-col gap-2 pb-1">
             <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={showLinks} onChange={(e) => setShowLinks(e.target.checked)} />
+              <input type="checkbox" checked={showLinks} onChange={(event) => setShowLinks(event.target.checked)} />
               Afficher les liens trouvés
             </label>
             <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={fullText} onChange={(e) => setFullText(e.target.checked)} />
+              <input type="checkbox" checked={fullText} onChange={(event) => setFullText(event.target.checked)} />
               Afficher tout le texte extrait (sinon les {COLLAPSED_CHARS} premiers caractères)
             </label>
             <p className="text-[11px] leading-relaxed text-slate-500">
@@ -142,12 +905,7 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
         <section className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
           <div className="flex flex-col gap-1">
             <h2 className="text-base font-semibold text-white">{result.title}</h2>
-            <a
-              href={result.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 break-all text-xs text-sky-400 hover:underline"
-            >
+            <a href={result.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all text-xs text-sky-400 hover:underline">
               {result.url}
               <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
@@ -201,6 +959,48 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
           )}
         </section>
       )}
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Vue principale                                                            */
+/* -------------------------------------------------------------------------- */
+
+type BrowserMode = 'chromium' | 'reader';
+
+export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> = ({
+  apiKeys,
+  onSendToNotes,
+  onSendToOrchestrator,
+}) => {
+  const [mode, setMode] = useState<BrowserMode>('chromium');
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
+      <div className="inline-flex w-fit items-center gap-1.5 rounded-2xl border border-white/10 bg-[#0e101a] p-1">
+        <button
+          type="button"
+          onClick={() => setMode('chromium')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${mode === 'chromium' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`}
+        >
+          <Chrome className="h-4 w-4 text-cyan-400" />
+          Navigateur Chromium
+          <span className="rounded bg-cyan-400 px-1.5 text-[9px] font-black uppercase text-black">Réel</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('reader')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${mode === 'reader' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`}
+        >
+          <Globe className="h-4 w-4 text-sky-400" />
+          Lecteur de page
+        </button>
+      </div>
+
+      {mode === 'chromium'
+        ? <ChromiumPanel apiKeys={apiKeys} onSendToNotes={onSendToNotes} onSendToOrchestrator={onSendToOrchestrator} />
+        : <PageReaderPanel onSendToNotes={onSendToNotes} onSendToOrchestrator={onSendToOrchestrator} />}
     </div>
   );
 };

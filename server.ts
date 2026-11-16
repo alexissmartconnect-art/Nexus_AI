@@ -70,6 +70,7 @@ import { detectKeyRegion } from './server/ai/regionDiagnosis';
 import { providerHostPairs, regionMismatchMessage, normalizeProviderRegion, resolveProviderApiBase } from './server/config/providerUrls';
 import { ANTHROPIC_DEFAULT_MODEL, resolveAnthropicModel } from './src/lib/anthropicModels';
 import { registerAgentRoutes } from './server/agent/routes';
+import { registerBrowserRoutes } from './server/browser/routes';
 import { assessRequest, guardThirdPartyPrompt, interpretOpenRouterPolicyError, messagesToText, openRouterPrivacyProvider, PrivacyRefusalError } from './server/ai/policy';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -262,7 +263,12 @@ app.use(deadModelMiddleware);
 const aiDeps = registerAiRoutes(app);
 registerMediaRoutes(app, aiDeps);
 registerCostRoutes(app, aiDeps);
-registerAgentRoutes(app, aiDeps);
+
+// Navigateur interne : vrai Chromium (local ou BROWSER_CDP_URL), une session isolée par compte.
+// Sans binaire détecté, /api/browser/status répond « indisponible » avec la procédure — jamais de faux écran.
+const browserRuntime = registerBrowserRoutes(app, aiDeps);
+registerAgentRoutes(app, aiDeps, { browser: browserRuntime.manager });
+process.once('SIGTERM', () => { void browserRuntime.dispose(); });
 
 // Validation helper for Gemini API key
 function isValidGeminiApiKey(key?: string | null): boolean {
