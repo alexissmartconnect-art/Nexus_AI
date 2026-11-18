@@ -229,11 +229,13 @@ export async function runFreeTextModel(opts: {
   content: string;
   fetchImpl?: typeof fetch;
   extraHeaders?: Record<string, string>;
+  apiKeys?: Record<string, string>;
   signal?: AbortSignal;
   maxOutputTokens?: number;
 }): Promise<string> {
   const payload = applyZeroRetentionToPayload('free', '/api/ai/run', {
     strategy: 'FREE',
+    apiKeys: opts.apiKeys,
     systemInstruction: opts.systemInstruction,
     messages: [{ role: 'user', content: opts.content.slice(0, 180_000) }],
     temperature: 0.1,

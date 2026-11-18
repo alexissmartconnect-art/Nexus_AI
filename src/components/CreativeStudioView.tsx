@@ -7,6 +7,7 @@ import { AgnesVideoStudioView } from './videoStudio/AgnesVideoStudioView';
 import { AgnesCapacitiesView } from './studio/AgnesCapacitiesView';
 import { OmniProductionFactoryView } from './studio/OmniProductionFactoryView';
 import { AssetFactoryView } from './studio/AssetFactoryView';
+import { ToonViralView } from './videoStudio/ToonViralView';
 import { NovaMotionVideoAgentView } from './videoStudio/NovaMotionVideoAgentView';
 import { ApiKeyRecord } from '../types';
 import { useLaptekTheme } from '../context/LaptekThemeContext';
@@ -189,6 +190,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         )}
         {activeTab === 'image' && <ImageStudioView apiKeys={apiKeys} onSaveApiKey={onSaveApiKey} />}
         {activeTab === 'video' && <AgnesVideoStudioView apiKeys={apiKeys} onSaveApiKey={onSaveApiKey} />}
+        {activeTab === 'toon' && <ToonViralView apiKeys={apiKeys} />}
         {activeTab === 'nova' && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-2">
             <NovaMotionVideoAgentView apiKeys={apiKeys} onSendToNotes={onSendToNotes} />
