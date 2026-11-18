@@ -3,7 +3,7 @@
  * Logique pure (testée) : l'interface ne fait qu'afficher ces données.
  */
 
-export type StudioTab = 'factory' | 'image' | 'video' | 'nova' | 'document' | 'capacities';
+export type StudioTab = 'factory' | 'image' | 'video' | 'nova' | 'toon' | 'document' | 'capacities';
 
 export interface StudioChoice {
   id: StudioTab;
@@ -22,6 +22,7 @@ export const STUDIO_MAIN_CHOICES: StudioChoice[] = [
 
 /** Outils secondaires, rangés dans « Plus d'outils » (repliés par défaut). */
 export const STUDIO_MORE_CHOICES: StudioChoice[] = [
+  { id: 'toon', label: 'Histoire virale 60 s', hint: 'Scénario en français et montage vertical avec son', free: '' },
   { id: 'factory', label: 'Création guidée', hint: 'Choisir un type de contenu, ou un pack complet', free: 'Gratuit d’abord' },
   { id: 'nova', label: 'Animation Python', hint: 'Animation générée par du code', free: 'Gratuit d’abord' },
   { id: 'capacities', label: 'Aide & limites', hint: 'Ce que chaque service sait faire', free: '' },
