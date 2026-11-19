@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   SYSTEM_TOOLS_CATALOG,
   TOOL_THEMES,
@@ -154,4 +155,49 @@ describe('Catalogue des outils — raccourcis, thèmes & fonctions', () => {
     });
   });
 
+});
+
+/**
+ * Garde-fou navigation : chaque cible d'onglet du catalogue DOIT être routable
+ * par `handleNavigateTab` dans App.tsx (clé de `tabMap` ou branche explicite
+ * `rawTab === '…'`), et chaque vue rendue (`activeTab === '…'`) doit être
+ * atteignable. Sans cela, l'écran affiche « Navigation impossible :
+ * destination inconnue » — régression vécue avec `dossier_renseignement`,
+ * présent dans le catalogue, le tiroir et la barre supérieure, mais absent
+ * de la table de routage.
+ */
+describe('Navigation App — le catalogue et App.tsx restent synchronisés', () => {
+  const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+
+  const tabMapStart = appSrc.indexOf('const tabMap');
+  const tabMapBlock = appSrc.slice(tabMapStart, appSrc.indexOf('\n    };', tabMapStart));
+  const tabMapKeys = new Set([...tabMapBlock.matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1]));
+  const tabMapValues = new Set([...tabMapBlock.matchAll(/:\s*'([a-z_]+)'/g)].map((m) => m[1]));
+  const explicitBranches = new Set([...appSrc.matchAll(/rawTab === '([a-z_]+)'/g)].map((m) => m[1]));
+  const directTabs = new Set([...appSrc.matchAll(/setActiveTab\('([a-z_]+)'\)/g)].map((m) => m[1]));
+  const routable = new Set([...tabMapKeys, ...explicitBranches]);
+  const reachable = new Set([...tabMapValues, ...directTabs]);
+
+  test('chaque cible d’onglet du catalogue est routable dans App.tsx', () => {
+    assert.ok(tabMapKeys.size > 10, 'tabMap introuvable ou vide dans App.tsx — extraction à revoir');
+    SYSTEM_TOOLS_CATALOG.filter((tool) => tool.actionType === 'tab').forEach((tool) => {
+      assert.ok(
+        routable.has(tool.target),
+        `cible « ${tool.target} » (outil ${tool.id}) non routable dans App.tsx : « destination inconnue » à l’écran`
+      );
+    });
+  });
+
+  test('chaque vue rendue (activeTab) est atteignable par la navigation', () => {
+    const rendered = new Set([...appSrc.matchAll(/activeTab === '([a-z_]+)'/g)].map((m) => m[1]));
+    assert.ok(rendered.size > 10, 'aucune branche activeTab trouvée — extraction à revoir');
+    rendered.forEach((tab) => {
+      assert.ok(reachable.has(tab), `vue « ${tab} » rendue mais inatteignable (absente des destinations de tabMap)`);
+    });
+  });
+
+  test('régression : dossier_renseignement est routable (Alt + J, tiroir, catalogue)', () => {
+    assert.ok(routable.has('dossier_renseignement'), 'dossier_renseignement doit figurer dans tabMap (App.tsx)');
+    assert.ok(reachable.has('dossier_renseignement'), 'la vue dossier_renseignement doit être une destination de tabMap');
+  });
 });
