@@ -19,6 +19,7 @@ export type OrbToolTarget =
   | 'suno_audio'
   | 'creative_studio'
   | 'video_viral'
+  | 'dossier_renseignement'
   | 'technical_audit'
   | 'browser_operator'
   | 'agent_autonomous'
@@ -209,6 +210,23 @@ export function analyzeAssistantIntent(rawPrompt: string): AssistantIntentResult
       openLivePreview: false,
       autoExecuteInChat: false,
       actionBadge: '📈 Analyseur Vidéo Viral',
+    };
+  }
+
+  // 4bis. Dossier Renseignement — fiche biométrique & profil analytique d'une personnalité
+  const isDossierRenseignementQuery =
+    /\b(dossier renseignement|fiche renseignement|dossier d.enquete|portrait biometr|fiche d.investigation|profil psychologique de|dossier confidentiel|renseignement sur)\b/.test(norm);
+
+  if (isDossierRenseignementQuery) {
+    return {
+      targetTool: 'dossier_renseignement',
+      isDispatchable: true,
+      assistantSpokenPhrase: "J'ouvre l'unité Dossier Renseignement pour générer la fiche d'investigation biométrique et analytique.",
+      displayMessage: `🗄️ **Lancement de l'unité Dossier Renseignement**\n\nFiche biométrique, profil psychologique ancré dans les actes, 4 compétences /100, cloisonnement juridique strict et voix off 50 s — plus portrait IA et clips sociaux.`,
+      routeTab: 'dossier_renseignement',
+      openLivePreview: false,
+      autoExecuteInChat: false,
+      actionBadge: '🗄️ Dossier Renseignement',
     };
   }
 

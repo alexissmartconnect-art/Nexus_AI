@@ -24,6 +24,7 @@ import {
   Globe,
   Settings,
   Code2,
+  ScanEye,
 } from 'lucide-react';
 import { useLaptekTheme } from '../../context/LaptekThemeContext';
 import { LaptekLogoIcon } from '../LaptekLogoIcon';
@@ -140,6 +141,13 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
       description: 'Pilote un vrai Chromium : recherche, clics, saisie, missions Agent Smith',
     },
     { id: 'video_viral', label: 'Analyseur Vidéo Viral', icon: Flame, badge: 'Social' },
+    {
+      id: 'dossier_renseignement',
+      label: 'Dossier Renseignement',
+      icon: ScanEye,
+      badge: 'Flow',
+      description: 'Fiche biométrique, profil analytique, voix off 50 s & portrait IA d’une personnalité',
+    },
     { id: 'skills_academy', label: 'Mes méthodes IA', icon: GraduationCap, badge: 'Méthodes' },
     { id: 'budget', label: 'Factures, Devis & Budget', icon: PieChart, badge: 'Cash' },
   ];

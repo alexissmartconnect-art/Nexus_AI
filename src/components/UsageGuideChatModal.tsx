@@ -344,6 +344,48 @@ const MODULE_GUIDES: Record<
       'Est-ce que le patch modifie mes fichiers originaux ?',
     ],
   },
+  dossier_renseignement: {
+    title: 'Dossier Renseignement — Fiche biométrique & profil analytique',
+    icon: Flame,
+    complexity: 'Intermédiaire',
+    badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
+    description:
+      "Unité de renseignement : génère la fiche d'investigation complète d'une personnalité — biométrie vérifiée, profil psychologique traduit en actes, 4 compétences /100, 3 forces / 3 failles, accomplissements mesurables, cloisonnement juridique strict (PROUVÉ / EN COURS / NON PROUVÉ) et script voix-off 50 s synchronisé sur la rotation Face → Profil → Arrière → Dessus.",
+    securityInfo:
+      'Données issues de sources publiques uniquement ; les allégations non établies sont restituées au conditionnel. Le portrait et les vidéos sont des reconstructions artistiques IA, jamais des documents officiels.',
+    prerequisites: [
+      'Un nom de personnalité (ex : Alan Turing, Marie Curie, Winston Churchill, Steve Jobs).',
+      'Idéalement une clé Agnes (vidéo) et une clé Gemini (voix neurale) dans le Coffre — sinon repli gratuit/navigateur.',
+    ],
+    steps: [
+      {
+        number: 1,
+        title: 'Entrez le nom de la personnalité',
+        detail:
+          'Barre de recherche en haut de l\'onglet ; la suggestion de cibles accélère la saisie.',
+      },
+      {
+        number: 2,
+        title: 'Générez le dossier',
+        detail:
+          "L'unité produit les 6 cartes et le portrait biométrique en une passe ; la sauvegarde en bibliothèque est automatique.",
+      },
+      {
+        number: 3,
+        title: 'Exportez ou animez',
+        detail:
+          'PNG 1200×1600, PDF (impression), Markdown ou JSON ; onglet Vidéo pour un clip TikTok/Reels/FB 9:16 ou 16:9, onglet Personnages pour reconsulter les fiches.',
+      },
+    ],
+    proTips: [
+      'Onglet Configuration API : chaque capacité (texte, image, vidéo, voix) a son slot provider + modèle — testez chaque slot avant un rendu long.',
+      'Le cloisonnement juridique distingue strictement PROUVÉ / EN COURS / NON PROUVÉ : relayez toujours le conditionnel.',
+    ],
+    suggestedQuestions: [
+      'Comment changer le modèle d\'image du portrait ?',
+      'Pourquoi mon clip vidéo ne se lance-t-il pas ?',
+    ],
+  },
   video_viral: {
     title: 'Analyseur Vidéo & Diagnostic de Viralité IA',
     icon: Flame,

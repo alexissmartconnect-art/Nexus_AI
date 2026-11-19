@@ -30,6 +30,8 @@ import {
   Activity,
   Globe,
   Loader2,
+  ScanEye,
+  Users,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { User as FirebaseUser } from 'firebase/auth';
@@ -120,6 +122,7 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
     'creative_studio',
     'video_viral',
     'budget',
+    'dossier_renseignement',
   ].includes(activeTab);
 
   return (
@@ -433,6 +436,28 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
 
                 <button
                   onClick={() => {
+                    onNavigateTab('dossier_renseignement');
+                    setIsAdvancedMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg p-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'dossier_renseignement'
+                      ? isDark
+                        ? 'bg-cyan-500/20 text-cyan-300'
+                        : 'bg-cyan-50 text-cyan-900'
+                      : isDark
+                      ? 'hover:bg-white/5 text-slate-200'
+                      : 'hover:bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <ScanEye className="h-4 w-4 text-cyan-400 shrink-0" />
+                  <div className="text-left">
+                    <span className="block font-medium">Dossier Renseignement</span>
+                    <span className="text-[10px] text-slate-400">Fiche biométrique, profil analytique &amp; voix off</span>
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => {
                     onNavigateTab('video_viral');
                     setIsAdvancedMenuOpen(false);
                   }}
@@ -539,6 +564,25 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
             </span>
             <Bot className="h-3.5 w-3.5 text-cyan-400 group-hover:animate-pulse" />
             <span className="hidden sm:inline tracking-wider uppercase font-mono">JARVIS</span>
+          </button>
+
+          {/* Bibliothèque de personnages — Dossier Renseignement */}
+          <button
+            type="button"
+            onClick={() => onNavigateTab('dossier_renseignement')}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-all cursor-pointer group active:scale-95 ${
+              activeTab === 'dossier_renseignement'
+                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200 shadow-sm shadow-cyan-500/30'
+                : isDark
+                  ? 'border-cyan-500/30 bg-cyan-950/30 text-cyan-300/90 hover:border-cyan-400 hover:text-cyan-200'
+                  : 'border-cyan-600/40 bg-cyan-50 text-cyan-800 hover:bg-cyan-100'
+            }`}
+            title="Bibliothèque de personnages — Dossier Renseignement (Alt+J)"
+            id="openDossierRenseignementTopBtn"
+          >
+            <Users className="h-3.5 w-3.5" />
+            <ScanEye className="hidden lg:inline h-3.5 w-3.5 opacity-70" />
+            <span className="hidden md:inline tracking-wide">Personnages</span>
           </button>
 
           {/* Active Model Pill */}
