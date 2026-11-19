@@ -371,6 +371,11 @@ export default function App() {
       viral_analyzer: 'video_viral',
       video_studio: 'video_viral',
 
+      // Dossier Renseignement
+      dossier_renseignement: 'dossier_renseignement',
+      dossier: 'dossier_renseignement',
+      renseignement: 'dossier_renseignement',
+
       // Prompt Structuré Few-Shot
       structured_prompt: 'structured_prompt',
       prompt_studio: 'structured_prompt',
