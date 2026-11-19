@@ -961,7 +961,9 @@ app.post('/api/stream/anthropic', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
+    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
     let key = (typeof apiKey === 'string' && apiKey.trim()) ? apiKey.trim() : undefined;
+    if (!key && vaultKeys.anthropic) key = vaultKeys.anthropic;
     if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.ANTHROPIC_API_KEY && isServerAdminUser(req)) {
       key = process.env.ANTHROPIC_API_KEY.trim();
     }
@@ -1111,7 +1113,9 @@ app.post('/api/stream/agnes', async (req, res) => {
   res.setHeader('X-Anonymize', 'true');
 
   try {
+    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
     let key = (typeof apiKey === 'string' && apiKey.trim()) ? apiKey.trim() : undefined;
+    if (!key && vaultKeys.agnes) key = vaultKeys.agnes;
     if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.AGNES_API_KEY && isServerAdminUser(req)) {
       key = process.env.AGNES_API_KEY.trim();
     }
@@ -1260,7 +1264,9 @@ app.post('/api/stream/qwen', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
+    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
     let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
+    if (!key && vaultKeys.qwen) key = vaultKeys.qwen;
     if (!key && ALLOW_SERVER_KEY_FALLBACK && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) && isServerAdminUser(req)) {
       key = (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim();
     }
@@ -1368,7 +1374,9 @@ app.post('/api/qwen/chat', async (req, res) => {
       baseUrl,
     } = req.body;
 
+    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
     let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
+    if (!key && vaultKeys.qwen) key = vaultKeys.qwen;
     if (!key && ALLOW_SERVER_KEY_FALLBACK && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) && isServerAdminUser(req)) {
       key = (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim();
     }
@@ -1446,7 +1454,9 @@ app.post('/api/stream/openai', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
+    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
     let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
+    if (!key && vaultKeys.openai) key = vaultKeys.openai;
     if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENAI_API_KEY && isServerAdminUser(req)) {
       key = process.env.OPENAI_API_KEY.trim();
     }
@@ -4531,7 +4541,8 @@ app.post('/api/proxy/ping', async (req, res) => {
 app.post('/api/krea/status', async (req, res) => {
   try {
     const customKey = req.body?.apiKey;
-    const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ('');
+    const accountCtxKrea = await resolveRequestAccountContext(req).catch(() => null);
+    const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ((accountCtxKrea?.apiKeys?.krea || '').trim() || '');
     if (!apiKey) {
       return res.json({ ok: false, error: `Aucune clé API Krea.ai configurée (${PROVIDER_URLS.krea.keyUrl})` });
     }
@@ -4568,11 +4579,12 @@ app.post('/api/krea/status', async (req, res) => {
 app.post('/api/krea/generate', async (req, res) => {
   try {
     const { prompt, model = 'krea-1', aspectRatio = '1:1', width = 1024, height = 1024, negativePrompt, seed, customApiKey } = req.body;
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
       : (typeof req.body?.apiKey === 'string' && req.body.apiKey.trim())
       ? req.body.apiKey.trim()
-      : ('');
+      : ((accountCtxVid?.apiKeys?.krea || '').trim() || '');
 
     if (!apiKey) {
       return res.status(400).json({
@@ -4639,7 +4651,8 @@ app.post('/api/minimax/status', async (req, res) => {
   try {
     const mmBase = await minimaxBaseFor(req);
     const customKey = req.body?.apiKey;
-    const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ('');
+    const accountCtxMm = await resolveRequestAccountContext(req).catch(() => null);
+    const apiKey = (typeof customKey === 'string' && customKey.trim()) ? customKey.trim() : ((accountCtxMm?.apiKeys?.minimax || '').trim() || '');
     if (!apiKey) {
       return res.json({ ok: false, error: 'Aucune clé API MiniMax configurée (https://platform.minimax.io/console/access)' });
     }
@@ -4717,11 +4730,12 @@ app.post('/api/minimax/generate', async (req, res) => {
   try {
     const mmBase = await minimaxBaseFor(req);
     const { prompt, model = 'image-01', aspectRatio = '1:1', promptOptimizer = true, customApiKey } = req.body;
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
       : (typeof req.body?.apiKey === 'string' && req.body.apiKey.trim())
       ? req.body.apiKey.trim()
-      : ('');
+      : ((accountCtxVid?.apiKeys?.minimax || '').trim() || '');
 
     if (!apiKey) {
       return res.status(400).json({
@@ -4821,11 +4835,12 @@ app.post('/api/minimax/video/create', async (req, res) => {
       customApiKey,
     } = req.body;
 
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
       : (typeof req.body?.apiKey === 'string' && req.body.apiKey.trim())
       ? req.body.apiKey.trim()
-      : ('');
+      : ((accountCtxVid?.apiKeys?.minimax || '').trim() || '');
 
     if (!apiKey) {
       return res.status(400).json({
@@ -4939,9 +4954,10 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
     const authHeader = (req.headers['authorization'] as string) || '';
     const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const customApiKey = (req.headers['x-minimax-api-key'] as string) || bearerKey;
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
       ? customApiKey.trim()
-      : ('');
+      : ((accountCtxVid?.apiKeys?.minimax || '').trim() || '');
 
     if (!apiKey) {
       return res.status(400).json({ ok: false, error: 'Clé API MiniMax manquante' });
@@ -5037,6 +5053,66 @@ app.get('/api/minimax/video/query/:taskId', async (req, res) => {
 // =========================================================================
 // MEDIA ORCHESTRATION: CHAT IMAGE & VIDEO GENERATION WITH BANANA, H3 & CREDITS
 // =========================================================================
+
+// ═══ Références image éphémères (image-to-vidéo du Dossier) ═══════════════════
+// L'utilisateur envoie SON visuel ; le serveur le garde EN MÉMOIRE 15 min max et le
+// sert par jeton à forte entropie (même modèle de capacité que le proxy d'images signé :
+// jeton aléatoire, TTL court, lecture seule, images raster uniquement, rien sur disque).
+// Le POST reste derrière la barrière /api (compte vérifié requis) ; seul le GET est public,
+// sinon le fournisseur vidéo ne pourrait pas récupérer l'image.
+const REFERENCE_IMAGE_TTL_MS = 15 * 60 * 1000;
+const REFERENCE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+const REFERENCE_IMAGE_MAX_ENTRIES = 40;
+const referenceImages = new Map<string, { bytes: Buffer; mime: string; expiresAt: number }>();
+
+function pruneReferenceImages(nowMs = Date.now()): void {
+  for (const [token, entry] of referenceImages) {
+    if (entry.expiresAt <= nowMs) referenceImages.delete(token);
+  }
+  while (referenceImages.size > REFERENCE_IMAGE_MAX_ENTRIES) {
+    const oldest = referenceImages.keys().next().value as string | undefined;
+    if (!oldest) break;
+    referenceImages.delete(oldest);
+  }
+}
+
+app.post('/api/media/reference-image', (req, res) => {
+  try {
+    const raw = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(raw.trim());
+    if (!m) {
+      return res.status(400).json({ ok: false, error: 'Image invalide : envoyer un data URL base64 (PNG, JPEG ou WebP).' });
+    }
+    const mime = m[1];
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length === 0 || bytes.length > REFERENCE_IMAGE_MAX_BYTES) {
+      return res.status(400).json({ ok: false, error: 'Image trop lourde : 4 Mo maximum après compression.' });
+    }
+    pruneReferenceImages();
+    const token = crypto.randomBytes(18).toString('base64url');
+    referenceImages.set(token, { bytes, mime, expiresAt: Date.now() + REFERENCE_IMAGE_TTL_MS });
+    return res.json({ ok: true, path: `/api/media/reference-image/${token}`, expiresInSec: Math.floor(REFERENCE_IMAGE_TTL_MS / 1000) });
+  } catch (e: any) {
+    return res.status(500).json({ ok: false, error: safeErrorMessage(e, 'Stockage de la référence impossible.') });
+  }
+});
+
+app.get('/api/media/reference-image/:token', (req, res) => {
+  const token = String(req.params.token || '');
+  if (!/^[A-Za-z0-9_-]{20,40}$/.test(token)) {
+    return res.status(404).json({ ok: false, error: 'Référence introuvable ou expirée.' });
+  }
+  const entry = referenceImages.get(token);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    if (entry) referenceImages.delete(token);
+    return res.status(404).json({ ok: false, error: 'Référence introuvable ou expirée.' });
+  }
+  res.setHeader('Content-Type', entry.mime);
+  res.setHeader('Content-Length', String(entry.bytes.length));
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.end(entry.bytes);
+});
 
 // Proxy d'images : URL signées par le serveur (HMAC + expiration), SSRF/taille/type bornés (server/media/imageProxy.ts).
 app.get(IMAGE_PROXY_PATH, createImageProxyHandler({ key: IMAGE_PROXY_KEY, safeFetch: safeFetchWithTimeout, isPrivateHost: isPrivateOrMetadataHost }));
@@ -5217,9 +5293,10 @@ app.post('/api/media/generate-video', async (req, res) => {
 
     // 1. HAILUO AI / MINIMAX REAL VIDEO GENERATION
     if (engine === 'minimax-video' || engine === 'hailuo' || engine === 'minimax') {
+      const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.MINIMAX_API_KEY?.trim() || '') : '');
+        : ((accountCtxVid?.apiKeys?.minimax || '').trim() || (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.MINIMAX_API_KEY?.trim() || '') : ''));
 
       if (!apiKey) {
         return res.status(400).json({
@@ -5304,9 +5381,10 @@ app.post('/api/media/generate-video', async (req, res) => {
 
     // 2. AGNES AI VIDEO GENERATION (agnes-video-2.5)
     if (engine === 'agnes-video' || engine === 'agnes') {
+      const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
+        : ((accountCtxVid?.apiKeys?.agnes || '').trim() || (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : ''));
 
       if (!apiKey) {
         return res.status(400).json({
@@ -5430,9 +5508,10 @@ app.all('/api/media/agnes-video/status', async (req, res) => {
   try {
     const videoId = (req.query?.video_id as string) || req.body?.video_id || (req.query?.taskId as string) || req.body?.taskId;
     const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey;
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
-      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
+      : ((accountCtxVid?.apiKeys?.agnes || '').trim() || (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : ''));
 
     if (!videoId) {
       return res.status(400).json({ ok: false, error: 'Paramètre video_id obligatoire.' });
@@ -5507,9 +5586,10 @@ app.post(['/api/videos/create-task', '/api/videos/create'], async (req, res) => 
     }
     const isAgnes = model.includes('agnes') || !model.includes('minimax');
     if (isAgnes) {
+      const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
       const apiKey = (typeof customApiKey === 'string' && customApiKey.trim())
         ? customApiKey.trim()
-        : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
+        : ((accountCtxVid?.apiKeys?.agnes || '').trim() || (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : ''));
 
       if (!apiKey) {
         return res.status(400).json({
@@ -5640,9 +5720,10 @@ app.all(['/api/videos/status', '/api/videos/query'], async (req, res) => {
     }
 
     const customKey = (req.headers['x-api-key'] as string) || (req.headers['x-agnes-api-key'] as string) || (req.headers['authorization']?.replace(/^Bearer\s+/i, '')) || req.body?.apiKey;
+    const accountCtxVid = await resolveRequestAccountContext(req).catch(() => null);
     const apiKey = (typeof customKey === 'string' && customKey.trim())
       ? customKey.trim()
-      : (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : '');
+      : ((accountCtxVid?.apiKeys?.agnes || '').trim() || (isServerAdminUser(req) && ALLOW_SERVER_KEY_FALLBACK ? (process.env.AGNES_API_KEY?.trim() || '') : ''));
 
     if (!apiKey) {
       return res.status(400).json({ ok: false, error: 'Clé API Agnes AI requise.' });

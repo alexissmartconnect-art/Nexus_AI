@@ -18,6 +18,7 @@ import {
   PieChart,
   Video,
   Plug,
+  ScanEye,
 } from 'lucide-react';
 
 export type ToolThemeId = 'web_code' | 'media_audio' | 'ai_agents' | 'prompts_academy' | 'security_system';
@@ -332,6 +333,26 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     target: 'video_viral',
     tags: ['video', 'viral', 'tiktok', 'reels', 'shorts', 'hook', 'audience'],
     shortcut: 'Y',
+  },
+  {
+    id: 'dossier_renseignement',
+    name: 'Dossier Renseignement',
+    theme: 'media_audio',
+    themeLabel: TOOL_THEMES.media_audio.label,
+    function: 'analyze',
+    functionLabel: TOOL_FUNCTIONS.analyze.label,
+    shortDescription: 'Génère instantanément le dossier biométrique et analytique d’une personnalité.',
+    fullDescription: 'Fiche d’investigation en 6 cartes : biométrie vérifiée, profil psychologique traduit en actes, 4 compétences /100, 3 forces / 3 failles, accomplissements mesurables, cloisonnement juridique strict (PROUVÉ / EN COURS / NON PROUVÉ) et script voix-off 50 s synchronisé sur la rotation Face → Profil → Arrière → Dessus. Portrait IA, clips TikTok/Reels/FB, bibliothèque et exports PNG/PDF/MD/JSON.',
+    details: ['Carte supérieure : biométrie + psychologie (actes concrets)', '4 jauges /100 · 3 forces · 3 failles · accomplissements mesurés', 'Cloisonnement juridique strict (conditionnel si non prouvé)', 'Voix off 50 s (115–130 mots) + portrait IA + clips sociaux'],
+    capabilities: ['Biométrie', 'Profil analytique', 'Portrait IA', 'Voix off TTS', 'Export PNG/PDF'],
+    icon: ScanEye,
+    accentColor: 'text-cyan-300 border-cyan-500/40 bg-cyan-500/10',
+    bgGradient: 'from-cyan-500/15 via-teal-500/5 to-transparent',
+    badge: 'Flow',
+    actionType: 'tab',
+    target: 'dossier_renseignement',
+    tags: ['dossier', 'renseignement', 'enquete', 'personnalite', 'biographie', 'portrait', 'hologramme', 'biométrie', 'tiktok'],
+    shortcut: 'J',
   },
   {
     id: 'orb_voice',

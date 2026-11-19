@@ -470,6 +470,9 @@ export function isPublicApiPath(path: string): boolean {
     p === '/api/health' ||
     // GET seul, protégé par une signature HMAC expirante ; le POST /sign reste derrière la barrière d'identité.
     p === '/api/media/image-proxy' ||
+    // GET seul, protégé par un jeton aléatoire à forte entropie + TTL 15 min (capable-URL, lecture seule d'images rastrisées en mémoire) ;
+    // le POST de dépôt reste derrière la barrière d'identité. Modèle identique au proxy d'images signé.
+    p.startsWith('/api/media/reference-image/') ||
     // Retour OAuth MCP : navigation du navigateur (sans jeton Firebase) ; protégé par le `state` à usage unique lié au compte.
     p === '/api/mcp/oauth/callback' ||
     p.startsWith('/api/webhook') ||

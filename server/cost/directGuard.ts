@@ -102,4 +102,6 @@ export const DIRECT_GUARDED_PATHS: string[] = [
   '/api/media/generate-video',
   '/api/videos',
   '/api/media/storyboard',
+  // Dépôt de référence image éphémère (image-to-vidéo) : pas d'appel payant, mais on borne aussi les appels/jour par utilisateur.
+  '/api/media/reference-image',
 ];

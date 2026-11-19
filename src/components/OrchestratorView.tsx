@@ -5007,6 +5007,7 @@ ${transcript}`,
                     { id: 'agent_autonomous', label: 'Agent Autonome Smith', icon: '🤖' },
                     { id: 'creative_studio', label: 'Studio créatif', icon: '🎨' },
                     { id: 'video_viral', label: 'Analyseur Vidéo Virale', icon: '🎬' },
+                    { id: 'dossier_renseignement', label: 'Dossier Renseignement', icon: '🗄️' },
                     { id: 'api_vault', label: 'Clés API & Coffre', icon: '🔑' },
                     { id: 'settings', label: 'Paramètres & Profils', icon: '⚙️' },
                   ].map((item) => (

@@ -146,6 +146,7 @@ const ManusBrowserOperatorView = React.lazy(() => import('./components/ManusBrow
 const ProjectAuditorView = React.lazy(() => import('./components/ProjectAuditorView').then((m) => ({ default: m.ProjectAuditorView })));
 const CreativeStudioView = React.lazy(() => import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })));
 const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
+const DossierRenseignementView = React.lazy(() => import('./components/DossierRenseignementView').then((m) => ({ default: m.DossierRenseignementView })));
 const ConnectorsView = React.lazy(() => import('./components/ConnectorsView').then((m) => ({ default: m.ConnectorsView })));
 const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((m) => ({ default: m.ApiVaultView })));
 const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
@@ -1761,6 +1762,13 @@ export default function App() {
                 onSendToNotes={handleSendToNotes}
                 onSendToOrchestrator={handleInjectToOrchestrator}
                 onNavigateTab={handleNavigateTab}
+              />
+            )}
+
+            {activeTab === 'dossier_renseignement' && (
+              <DossierRenseignementView
+                apiKeys={apiKeys}
+                onSendToNotes={handleSendToNotes}
               />
             )}
 

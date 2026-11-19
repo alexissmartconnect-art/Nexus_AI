@@ -26,7 +26,9 @@ test('les classes sombres usuelles sont bien remappées', () => {
 });
 
 test('pas de fond sombre en style inline dans les composants (hors HTML d’aperçu iframe)', () => {
-  const allow = new Set(['src/components/MarkdownRenderer.tsx', 'src/components/webStudio/WebAuditorTab.tsx']);
+  // Feuilles autoportantes toujours sombres par design : le HTML d’aperçu iframe
+  // et la planche d’export 1200×1600 (capturée par html2canvas / imprimée en PDF).
+  const allow = new Set(['src/components/MarkdownRenderer.tsx', 'src/components/webStudio/WebAuditorTab.tsx', 'src/components/dossier/DossierExportSheet.tsx']);
   const bad: string[] = [];
   const walk = (d: string) => {
     for (const e of readdirSync(d)) {

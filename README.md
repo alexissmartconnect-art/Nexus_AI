@@ -155,6 +155,7 @@ supérieure affichent exactement les mêmes outils, les mêmes badges et les mê
 | `Alt + V` | Studio Visuel & Asset Factory | Média & Audio | Générer & Créer |
 | `Alt + S` | Studio Audio Suno & Découpe LTX | Média & Audio | Générer & Créer |
 | `Alt + Y` | Analyseur Vidéo Viral & Reels/TikTok | Média & Audio | Analyser & Auditer |
+| `Alt + J` | **Dossier Renseignement** — fiche biométrique & profil analytique | Média & Audio | Analyser & Auditer |
 | `Alt + H` | Hologramme Vocal 3D & Live API | Média & Audio | Exécuter & Automatiser |
 | `Alt + N` | Transcripteur Vocal Gemini 3.5 | Média & Audio | Générer & Créer |
 | `Alt + C` | Chat Multi-IA & Orchestrateur KAI | Agents IA | Exécuter & Automatiser |
@@ -174,7 +175,7 @@ supérieure affichent exactement les mêmes outils, les mêmes badges et les mê
 - **Densité** : confortable (3 colonnes détaillées) ou compacte (4 colonnes, plus d'outils visibles).
 - **Favoris ★** épinglés en tête du Hub, de la roue radiale, du dropdown et de la palette.
 - **Récents** : les 6 derniers outils lancés, historisés localement (aucune donnée envoyée).
-- **Antisèche raccourcis** : panneau dépliable listant les raccourcis globaux et les 16 lancements directs.
+- **Antisèche raccourcis** : panneau dépliable listant les raccourcis globaux et les 17 lancements directs.
 - **Thème clair / sombre** : toutes ces surfaces suivent le thème Laptek actif (`Alt + T`).
 - **Navigation clavier complète** : `↑` `↓` pour parcourir, `Entrée` pour ouvrir, `Échap` pour fermer,
   une lettre seule (Hub ouvert) ou `Alt + lettre` (hors saisie) pour lancer l'outil.
