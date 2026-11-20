@@ -105,6 +105,14 @@ jobs:
     needs: [build-and-test, verify-video-runtime]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    # Job-level env is available to step `if` expressions before steps run.
+    env:
+      HOSTINGER_SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
+      HOSTINGER_SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
+      HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+      HOSTINGER_SSH_PORT: ${{ secrets.HOSTINGER_SSH_PORT || '65002' }}
+      HOSTINGER_TARGET_DIR: ${{ secrets.HOSTINGER_TARGET_DIR || 'public_html' }}
+      HOSTINGER_WEBHOOK_URL: ${{ secrets.HOSTINGER_WEBHOOK_URL }}
 
     steps:
       - name: Checkout Repository
@@ -117,13 +125,7 @@ jobs:
 
       # Deployment via SSH (Hostinger VPS / KVM or Cloud)
       - name: Deploy to Hostinger via SSH / Rsync
-        if: env.HOSTINGER_SSH_HOST != ''
-        env:
-          HOSTINGER_SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
-          HOSTINGER_SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
-          HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-          HOSTINGER_SSH_PORT: ${{ secrets.HOSTINGER_SSH_PORT || '65002' }}
-          HOSTINGER_TARGET_DIR: ${{ secrets.HOSTINGER_TARGET_DIR || 'public_html' }}
+        if: env.HOSTINGER_SSH_HOST != '' && env.HOSTINGER_SSH_USER != '' && env.HOSTINGER_SSH_KEY != ''
         run: |
           mkdir -p ~/.ssh
           echo "$HOSTINGER_SSH_KEY" > ~/.ssh/id_rsa
@@ -139,8 +141,12 @@ jobs:
       # Webhook Deployment Trigger (Hostinger Git Auto-Deployment Webhook fallback)
       - name: Trigger Hostinger Git Webhook (Optional)
         if: env.HOSTINGER_WEBHOOK_URL != ''
-        env:
-          HOSTINGER_WEBHOOK_URL: ${{ secrets.HOSTINGER_WEBHOOK_URL }}
         run: |
           echo "📡 Triggering Hostinger Webhook..."
           curl -X POST "$HOSTINGER_WEBHOOK_URL" -H "Content-Type: application/json" -d '{"ref":"${{ github.ref }}"}'
+
+      - name: Report missing artifact deployment
+        if: env.HOSTINGER_SSH_HOST == '' || env.HOSTINGER_SSH_USER == '' || env.HOSTINGER_SSH_KEY == ''
+        run: |
+          echo "::error::SSH deployment is not configured. A Git webhook alone does not publish the generated APK or assetlinks.json."
+          exit 1

@@ -8,7 +8,7 @@ Dans le site déployé, ouvrez **Paramètres → Application / PWA**, puis **Té
 
 ## Build et déploiement
 
-Le workflow Hostinger reconstruit l'APK, vérifie sa signature avec `apksigner`, puis place l'APK et son fichier `assetlinks.json` correspondant dans `dist/downloads/` et `dist/.well-known/`. Un déploiement SSH de cet artefact publie les deux avec le site, sans étape GitHub pour l'utilisateur final. Un déploiement par webhook Git seul ne transmet pas les fichiers générés : il faut un déploiement des artefacts construits. Vérifier les paramètres Hostinger avant de considérer le téléchargement disponible.
+Le workflow Hostinger reconstruit l'APK, vérifie sa signature avec `apksigner`, puis place l'APK et son fichier `assetlinks.json` correspondant dans `dist/downloads/` et `dist/.well-known/`. Un déploiement SSH de cet artefact publie les deux avec le site, sans étape GitHub pour l'utilisateur final. Un déploiement par webhook Git seul ne transmet pas les fichiers générés : il faut un déploiement des artefacts construits. Le job de déploiement échoue explicitement si les secrets SSH Hostinger sont absents ; vérifier le résultat et les URLs publiques avant de considérer le téléchargement disponible.
 
 Le plein écran exige que `https://rosybrown-bee-361798.hostingersite.com/.well-known/assetlinks.json` soit publiquement accessible en JSON, sans redirection, et que son empreinte corresponde au certificat de l'APK installé. Sinon, Android ouvre un onglet personnalisé avec barre d'adresse. Si d'autres applications ont des déclarations Digital Asset Links sur ce domaine, les fusionner au lieu de les écraser. Tester sur un vrai téléphone et vérifier l'URL publique après déploiement.
 
