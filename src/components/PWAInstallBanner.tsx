@@ -1,3 +1,4 @@
+import { AndroidApkDownload } from './AndroidApkDownload';
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -16,7 +17,7 @@ import {
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
 
 export const PWAInstallBanner: React.FC = () => {
-  const { isInstallable, isInstalled, isStandalone, isIOS, isMobile, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isStandalone, isIOS, isMobile, browserInfo, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showIOSModal, setShowIOSModal] = useState(false);
   const [isBannerDismissed, setIsBannerDismissed] = useState(() => {
@@ -73,7 +74,7 @@ export const PWAInstallBanner: React.FC = () => {
                     <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">Actif</span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-300 leading-snug">
-                    Installez le Cockpit sur votre écran d'accueil pour un usage plein écran fluide et hors-ligne.
+                    Installez le Cockpit sur votre écran d'accueil pour un accès rapide au chat. Une connexion Internet est nécessaire pour l’IA.
                   </p>
                 </div>
               </div>
@@ -87,6 +88,7 @@ export const PWAInstallBanner: React.FC = () => {
               </button>
             </div>
 
+            {browserInfo.isAndroid && <div className="mt-3 border-t border-white/10 pt-3"><AndroidApkDownload /></div>}
             <div className="mt-3 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-2.5">
               <button
                 onClick={handleDismissBanner}

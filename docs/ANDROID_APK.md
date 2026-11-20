@@ -1,27 +1,19 @@
 # Nexus Android — APK de test
 
-L'application ouvre **https://rosybrown-bee-361798.hostingersite.com/** dans une Trusted Web Activity Android (Android Browser Helper de Google). Elle utilise le navigateur compatible installé, plutôt qu'une WebView qui risque de bloquer l'authentification Google. Sans validation du domaine, elle peut afficher une barre d'adresse (repli Custom Tab). Internet et un navigateur compatible à jour sont nécessaires ; Android 8 minimum.
+L'APK est une Trusted Web Activity (TWA) qui ouvre le site hébergé directement sur le chat. Il ne contient pas le serveur ni les modèles IA : Android 8 (API 26) minimum, Internet et un navigateur Android compatible à jour sont nécessaires. Les fonctions et la connexion Google restent celles du site. Ce n'est pas une application native autonome ni une garantie de compatibilité avec tous les appareils.
 
-## Installer
+## Installation
 
-1. Télécharger l'artefact **Nexus-Android-APK** depuis le workflow GitHub **Android APK** ; décompresser si nécessaire.
-2. Sur Android, ouvrir **Nexus-Android.apk** et autoriser temporairement l'installation depuis cette source si Android le demande.
-3. Ouvrir Nexus. Les autorisations micro/caméra, l'identification et les téléchargements restent gérés par le navigateur et les réglages du site. Leur bon fonctionnement doit être vérifié sur le téléphone ; aucun contournement de permission n'est ajouté.
+Dans le site déployé, ouvrez **Paramètres → Application / PWA**, puis **Télécharger l’APK Android**. Sur Android, le bouton apparaît aussi dans la bannière d'installation. Ouvrez le fichier téléchargé et autorisez temporairement l'installation depuis cette source si Android le demande, puis lancez Nexus. Les permissions micro et autres restent sous le contrôle d'Android et du navigateur. Le téléchargement n'apparaît que lorsque le fichier APK est réellement disponible sur le site.
 
-C'est un **APK de test signé avec la clé debug Android**, pas une livraison Google Play. Aucune clé API ni secret de compte n'y est embarqué. La clé de test est conservée en cache CI pour faciliter les mises à jour, sans garantie de conservation : si le cache expire, une nouvelle signature peut imposer de désinstaller l'ancien APK. Le site et ses données de compte ne sont pas supprimés par cette désinstallation, mais vérifier les sauvegardes avant toute opération.
+## Build et déploiement
 
-## Plein écran et liens Android
+Le workflow Hostinger reconstruit l'APK, vérifie sa signature avec `apksigner`, puis place l'APK et son fichier `assetlinks.json` correspondant dans `dist/downloads/` et `dist/.well-known/`. Un déploiement SSH de cet artefact publie les deux avec le site, sans étape GitHub pour l'utilisateur final. Un déploiement par webhook Git seul ne transmet pas les fichiers générés : il faut un déploiement des artefacts construits. Vérifier les paramètres Hostinger avant de considérer le téléchargement disponible.
 
-L'artefact contient aussi `assetlinks.json`, généré avec l'empreinte exacte de cet APK. Pour autoriser le plein écran, publier ce fichier sans en changer le contenu à :
+Le plein écran exige que `https://rosybrown-bee-361798.hostingersite.com/.well-known/assetlinks.json` soit publiquement accessible en JSON, sans redirection, et que son empreinte corresponde au certificat de l'APK installé. Sinon, Android ouvre un onglet personnalisé avec barre d'adresse. Si d'autres applications ont des déclarations Digital Asset Links sur ce domaine, les fusionner au lieu de les écraser. Tester sur un vrai téléphone et vérifier l'URL publique après déploiement.
 
-`https://rosybrown-bee-361798.hostingersite.com/.well-known/assetlinks.json`
+## Signature et limites
 
-Il doit être public, en JSON, sans redirection ni connexion. Si une déclaration existe déjà, fusionner les entrées au lieu de l'écraser. Les protections du serveur peuvent bloquer `.well-known` : prévoir une exception **pour ce seul fichier**, sans autoriser les autres fichiers cachés. La publication n'est pas automatique et ne modifie pas l'hébergement actuel. Une signature changée impose d'actualiser cette déclaration. Sans cette étape, l'APK reste utilisable avec le repli navigateur.
+Il s'agit d'un **APK de test signé avec la clé debug**, pas d'une version Play Store. La clé est gardée dans un cache GitHub Actions, sans garantie de pérennité : sa perte ou un changement de branche/signature peut empêcher la mise à jour et nécessiter une désinstallation. Sauvegarder les données locales avant de désinstaller. Une clé de signature de production durable et gérée comme secret est nécessaire avant distribution pérenne. Aucune clé API n'est incluse dans l'APK.
 
-## Reconstruire
-
-GitHub Actions : lancer **Android APK** sur la branche désirée après intégration du workflow à la branche principale. Le premier build est également déclenché par un push des fichiers Android sur la branche de travail de cette session.
-
-En local : JDK 17, Android SDK 36 et Gradle 8.11.1, puis `cd android && gradle assembleDebug`. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk`.
-
-L'APK est un accès Android au **site déjà hébergé** : le serveur Node, Python, les GPU et les nouvelles modifications web non encore déployées ne sont pas intégrés au fichier Android. Il faut déployer les changements web séparément.
+Pour reconstruire localement : JDK 17, Android SDK 36 et Gradle 8.11.1, puis `cd android && gradle assembleDebug`. Le workflow Android fournit également un artefact de test avec le certificat associé. Il faut déployer les changements web pour obtenir la nouvelle interface : construire l'APK seul ne modifie pas le site.

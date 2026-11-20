@@ -1,3 +1,4 @@
+import { AndroidApkDownload } from './AndroidApkDownload';
 import { interpretKeyHealth } from '../lib/keyHealthClient';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -1115,6 +1116,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB: PWA & MOBILE APP */}
           {activeSettingsTab === 'pwa' && (
             <div className="space-y-4">
+              <section className="rounded-2xl border border-emerald-500/30 bg-[#0c0e18] p-4 space-y-3">
+                <h3 className="text-base font-bold text-white">Application Android (APK de test)</h3>
+                <AndroidApkDownload />
+              </section>
               {/* Main Status Card */}
               <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-cyan-950/30 via-[#0c0e18] to-violet-950/30 p-4 sm:p-5">
                 <div className="flex items-start justify-between gap-3">

@@ -1,15 +1,16 @@
 name: Android APK
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: [arena/6e052701-nexus-iii]
+    branches: [main, master, arena/44919b49-nexus-iii]
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
 permissions:
   contents: read
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   build:

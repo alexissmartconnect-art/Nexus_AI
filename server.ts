@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { androidDownloads } from './server/androidDownloads';
 import { trustProxySetting } from './server/runtime/trustProxy';
 import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
 import express from 'express';
@@ -7269,6 +7270,7 @@ async function startServer() {
   app.use(apiNotFoundHandler);
   // Mode développement UNIQUEMENT si NODE_ENV=development|test (sinon tout est traité comme la production).
   if (!isProductionMode()) {
+    app.use(androidDownloads(path.join(process.cwd(), 'public')));
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -7294,6 +7296,7 @@ async function startServer() {
     const distPath = staticCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || staticCandidates[0];
     // Le dossier servi ne doit jamais exposer le bundle serveur ni ses source maps
     // (`server.cjs`, `server.cjs.map` contiendraient le code source complet).
+    app.use(androidDownloads(distPath));
     app.use(createStaticShieldMiddleware());
     // Cache HTTP : seuls les fichiers réellement hashés par Vite (dist/assets/*) sont immuables.
     // HTML, service worker, manifeste et robots restent revalidés pour qu'une mise à jour soit

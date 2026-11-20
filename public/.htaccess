@@ -33,6 +33,12 @@ Options -Indexes -ExecCGI
   RewriteCond %{HTTPS} off
   RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
+  # La verification Android doit etre accessible sans exposer les autres dotfiles.
+  RewriteRule ^\.well-known/assetlinks\.json$ - [L]
+  # Eviter que la SPA reponde avec du HTML si l'APK n'est pas deploye.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^downloads/Nexus-Android\.apk$ - [R=404,L]
+
   # ----------------------------------------------------------------------------
   # A. PROTECTION ANTI-BOTS MALVEILLANTS, ASPIRATEURS DE SITE & OUTILS DE COPIE
   # ----------------------------------------------------------------------------
@@ -129,3 +135,5 @@ Options -Indexes -ExecCGI
   AddType application/json .json
   AddType application/wasm .wasm
 </IfModule>
+
+AddType application/vnd.android.package-archive .apk

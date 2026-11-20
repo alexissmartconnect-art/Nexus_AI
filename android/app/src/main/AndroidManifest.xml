@@ -12,7 +12,7 @@
             android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
             android:exported="true">
             <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL"
-                android:value="https://rosybrown-bee-361798.hostingersite.com/" />
+                android:value="https://rosybrown-bee-361798.hostingersite.com/?source=android" />
             <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR"
                 android:resource="@color/nexus_background" />
             <meta-data android:name="android.support.customtabs.trusted.NAVIGATION_BAR_COLOR"

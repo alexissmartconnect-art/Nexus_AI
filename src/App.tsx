@@ -169,7 +169,9 @@ export { getUserStorageKey, getUserApiKeyStorageKey };
 
 export default function App() {
   const { isDark, toggleTheme } = useLaptekTheme();
-  const [activeTab, setActiveTab] = useState<string>('home');
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    new URLSearchParams(window.location.search).get('source') === 'android' ? 'orchestrator' : 'home'
+  );
   const [isStudioParamsOpen, setIsStudioParamsOpen] = useState<boolean>(false);
   const [studioParams, setStudioParams] = useState<StudioParametersState>(() => {
     try {

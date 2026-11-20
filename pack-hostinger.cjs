@@ -64,7 +64,8 @@ async function createMasterZip() {
   function walk(currentDir, rootFolder = '') {
     const items = fs.readdirSync(currentDir);
     for (const item of items) {
-      if (item.startsWith('.') && item !== '.env.example' && item !== '.gitignore' && item !== '.htaccess') {
+      if (path.resolve(currentDir) === path.resolve('dist/.well-known') && item !== 'assetlinks.json') continue;
+      if (item.startsWith('.') && item !== '.env.example' && item !== '.gitignore' && item !== '.htaccess' && !(path.resolve(currentDir) === path.resolve('dist') && item === '.well-known')) {
         continue;
       }
       if (excludeFiles.has(item) || item.endsWith('.enc.json')) continue;
