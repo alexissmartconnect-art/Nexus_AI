@@ -314,7 +314,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     actionType: 'tab',
     target: 'holospin',
     tags: ['hologramme', 'hélice', 'led', 'pop-out', '3d', 'fond d’écran', 'prompt', 'vidéo'],
-    shortcut: 'X',
+    shortcut: 'U',
   },
   {
     id: 'suno_audio',
