@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getUserStorageKey, getUserApiKeyStorageKey } from '../src/lib/userStorageKeys.js';
+import { getUserStorageKey, getUserApiKeyStorageKey, shouldClearGuestSessionOnUnauth } from '../src/lib/userStorageKeys.js';
 import { sanitizeForFirestore } from '../src/lib/firebase.js';
 
 describe('Cloud Sessions & User Isolation Test Suite', () => {
@@ -109,3 +109,8 @@ describe('Cloud Sessions & User Isolation Test Suite', () => {
     }
   });
 });
+
+  test('shouldClearGuestSessionOnUnauth ne vide pas le coffre invité au premier chargement', () => {
+    assert.strictEqual(shouldClearGuestSessionOnUnauth(false), false);
+    assert.strictEqual(shouldClearGuestSessionOnUnauth(true), true);
+  });
