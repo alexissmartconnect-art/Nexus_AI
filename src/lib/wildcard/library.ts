@@ -1,5 +1,6 @@
 import { getUserStorageKey } from '../userStorageKeys';
 import { applyAntiInventionGuards } from './guards';
+import { hydrateProfilePhoto, isPhotoDataUrl, removePhoto, savePhoto, stripPhotoData } from './photo';
 import { parseProfileDraft } from './schema';
 import type { CharacterMode, WildCardLibraryEntry, WildCardProfile } from './types';
 
@@ -54,6 +55,14 @@ function normalizeEntry(raw: unknown): WildCardLibraryEntry | null {
   }
 }
 
+function persistPhotos(uid: string | null | undefined, entries: WildCardLibraryEntry[], store: StorageLike): WildCardLibraryEntry[] {
+  return entries.slice(0, LIBRARY_LIMIT).map((e) => {
+    const url = e.profile.physical.portraitUrl;
+    if (isPhotoDataUrl(url)) savePhoto(uid, e.profile.id, url, store);
+    return { ...e, profile: stripPhotoData(e.profile) };
+  });
+}
+
 export function loadLibrary(uid: string | null | undefined, storage?: StorageLike | null): WildCardLibraryEntry[] {
   const store = getStorage(storage);
   if (!store) return [];
@@ -62,7 +71,11 @@ export function loadLibrary(uid: string | null | undefined, storage?: StorageLik
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.map(normalizeEntry).filter((e): e is WildCardLibraryEntry => Boolean(e)).slice(0, LIBRARY_LIMIT);
+    return parsed
+      .map(normalizeEntry)
+      .filter((e): e is WildCardLibraryEntry => Boolean(e))
+      .slice(0, LIBRARY_LIMIT)
+      .map((e) => ({ ...e, profile: hydrateProfilePhoto(uid, e.profile, store) }));
   } catch {
     return [];
   }
@@ -71,16 +84,13 @@ export function loadLibrary(uid: string | null | undefined, storage?: StorageLik
 export function saveLibrary(uid: string | null | undefined, entries: WildCardLibraryEntry[], storage?: StorageLike | null): boolean {
   const store = getStorage(storage);
   if (!store) return false;
+  const lean = persistPhotos(uid, entries, store);
   try {
-    store.setItem(wildcardLibraryKey(uid), JSON.stringify(entries.slice(0, LIBRARY_LIMIT)));
+    store.setItem(wildcardLibraryKey(uid), JSON.stringify(lean));
     return true;
   } catch {
     try {
-      const lean = entries.slice(0, Math.min(20, LIBRARY_LIMIT)).map((e) => ({
-        ...e,
-        profile: { ...e.profile, physical: { ...e.profile.physical, portraitUrl: null } },
-      }));
-      store.setItem(wildcardLibraryKey(uid), JSON.stringify(lean));
+      store.setItem(wildcardLibraryKey(uid), JSON.stringify(lean.slice(0, 20)));
       return true;
     } catch {
       return false;
@@ -114,7 +124,7 @@ export function upsertLibraryEntry(
     : [entry, ...entries];
   const capped = next.slice(0, LIBRARY_LIMIT);
   saveLibrary(uid, capped, storage);
-  return capped;
+  return capped.map((e) => ({ ...e, profile: hydrateProfilePhoto(uid, e.profile, storage) }));
 }
 
 export function removeLibraryEntry(
@@ -123,6 +133,7 @@ export function removeLibraryEntry(
   id: string,
   storage?: StorageLike | null,
 ): WildCardLibraryEntry[] {
+  removePhoto(uid, id, storage);
   const next = entries.filter((e) => e.id !== id);
   saveLibrary(uid, next, storage);
   return next;

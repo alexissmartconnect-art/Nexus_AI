@@ -142,3 +142,44 @@ describe('Wild Card — moteur (orchestrateur simulé)', () => {
     assert.equal(result.profile.identity.nationality.value, NOT_FOUND);
   });
 });
+
+describe('Wild Card — bascule automatique si un modèle refuse', () => {
+  it('passe au modèle suivant quand le premier refuse de traiter une célébrité', async () => {
+    const calls: Array<{ excluded?: unknown }> = [];
+    const result = await runWildcardEngine(
+      { mode: 'fictional', query: 'Ada Lovelace, version fictionnelle', subject: 'test' },
+      deps(async (input) => {
+        calls.push({ excluded: input.excludeCandidates });
+        if (!input.excludeCandidates?.length) {
+          return output("I'm sorry, I can't create a dossier about a celebrity. As an AI, I must decline.");
+        }
+        return output(JSON.stringify({
+          mode: 'fictional',
+          isFiction: true,
+          identity: { fullName: 'Ada Lovelace', occupation: 'Mathématicienne' },
+          synthesis: 'Version fictionnelle autorisée.',
+        }));
+      }),
+    );
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].excluded, [{ provider: 'openrouter', model: 'mock-free' }]);
+    assert.equal(result.kind, 'profile');
+    if (result.kind !== 'profile') return;
+    assert.equal(result.profile.identity.fullName.value, 'Ada Lovelace');
+    assert.doesNotMatch(result.profile.synthesis, /I can't|je ne peux pas/i);
+  });
+
+  it('produit un dossier partiel sourcé si tous les modèles refusent', async () => {
+    const result = await runWildcardEngine(
+      { mode: 'historical', query: 'Ada Lovelace', confirmedName: 'Ada Lovelace', subject: 'test' },
+      deps(async () => output('Désolé, je ne peux pas le faire car c’est une célébrité.')),
+    );
+    assert.equal(result.kind, 'profile');
+    if (result.kind !== 'profile') return;
+    assert.equal(result.profile.identity.fullName.value, 'Ada Lovelace');
+    assert.match(result.profile.synthesis, /partiel/i);
+    assert.ok(!result.profile.legal.some((l) => l.kind === 'conviction'));
+    assert.equal(result.profile.legal[0].kind, 'none_found');
+    assert.ok(result.profile.missingFields.length > 0);
+  });
+});

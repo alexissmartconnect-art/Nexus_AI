@@ -2,6 +2,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { loadLibrary, saveLibrary, type StorageLike } from './library';
 import { applyAntiInventionGuards } from './guards';
+import { isPhotoDataUrl, loadPhoto, savePhoto, stripPhotoData } from './photo';
 import { parseProfileDraft } from './schema';
 import type { WildCardLibraryEntry } from './types';
 
@@ -44,6 +45,10 @@ function mergeByUpdated(local: WildCardLibraryEntry[], cloud: WildCardLibraryEnt
   return [...map.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
+function entriesWithoutDataUrls(entries: WildCardLibraryEntry[]): WildCardLibraryEntry[] {
+  return entries.map((e) => ({ ...e, profile: stripPhotoData(e.profile) }));
+}
+
 export async function pullWildcardCloud(uid: string, storage?: StorageLike | null): Promise<WildCardLibraryEntry[]> {
   const local = loadLibrary(uid, storage);
   if (!uid || !db) return local;
@@ -53,17 +58,43 @@ export async function pullWildcardCloud(uid: string, storage?: StorageLike | nul
     const cloud = normalizeList((snap.data() as { entries?: unknown }).entries);
     const merged = mergeByUpdated(local, cloud);
     saveLibrary(uid, merged, storage);
-    return merged;
+    await hydrateCloudPhotos(uid, merged, storage);
+    return loadLibrary(uid, storage);
   } catch {
     return local;
+  }
+}
+
+async function hydrateCloudPhotos(uid: string, entries: WildCardLibraryEntry[], storage?: StorageLike | null): Promise<void> {
+  if (!db) return;
+  for (const e of entries) {
+    if (isPhotoDataUrl(e.profile.physical.portraitUrl) || loadPhoto(uid, e.id, storage)) continue;
+    if (e.profile.physical.photoSource !== 'user' && e.profile.physical.portraitUrl !== 'local') continue;
+    try {
+      const photoSnap = await getDoc(doc(db, 'users', uid, 'wildcardPhotos', e.id));
+      if (!photoSnap.exists()) continue;
+      const dataUrl = (photoSnap.data() as { dataUrl?: unknown }).dataUrl;
+      if (typeof dataUrl === 'string' && isPhotoDataUrl(dataUrl)) savePhoto(uid, e.id, dataUrl, storage);
+    } catch {
+      /* photo cloud absente ou trop lourde */
+    }
   }
 }
 
 export async function pushWildcardCloud(uid: string, entries: WildCardLibraryEntry[]): Promise<void> {
   if (!uid || !db) return;
   try {
-    await setDoc(doc(db, 'users', uid, 'data', 'wildcard'), { entries, updatedAt: Date.now() }, { merge: true });
+    await setDoc(doc(db, 'users', uid, 'data', 'wildcard'), { entries: entriesWithoutDataUrls(entries), updatedAt: Date.now() }, { merge: true });
   } catch {
     /* hors-ligne : la copie locale reste la source */
+  }
+  for (const e of entries) {
+    const url = e.profile.physical.portraitUrl;
+    if (!isPhotoDataUrl(url) || url.length > 900_000) continue;
+    try {
+      await setDoc(doc(db, 'users', uid, 'wildcardPhotos', e.id), { dataUrl: url, updatedAt: Date.now() }, { merge: true });
+    } catch {
+      /* quota photo : la copie locale suffit */
+    }
   }
 }

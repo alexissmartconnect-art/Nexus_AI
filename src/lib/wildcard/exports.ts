@@ -1,4 +1,12 @@
+import { isPhotoDataUrl } from './photo';
 import { FICTION_BANNER, NOT_FOUND, REAL_PERSON_BANNER, STAT_LABELS, type WildCardProfile } from './types';
+
+export function exportablePortraitUrl(profile: WildCardProfile): string | null {
+  const url = profile.physical.portraitUrl;
+  if (isPhotoDataUrl(url)) return url;
+  if (url && /^https?:\/\//i.test(url)) return url;
+  return null;
+}
 
 function slug(name: string): string {
   return (name || 'dossier')
@@ -114,6 +122,16 @@ export async function exportProfilePdf(profile: WildCardProfile, cardDataUrl?: s
   doc.setTextColor(200, 210, 230);
   doc.text(profile.identity.fullName.value, margin, 20);
   y = 36;
+
+  const portrait = exportablePortraitUrl(profile);
+  if (portrait) {
+    try {
+      const fmt = portrait.startsWith('data:image/jpeg') ? 'JPEG' : portrait.startsWith('data:image/webp') ? 'WEBP' : 'PNG';
+      doc.addImage(portrait, fmt, pageW - margin - 32, 32, 28, 36);
+    } catch {
+      /* portrait non intégrable : le dossier texte reste complet */
+    }
+  }
 
   write(profile.isFiction ? FICTION_BANNER : REAL_PERSON_BANNER, { size: 9, color: [90, 70, 140] });
   y += 2;

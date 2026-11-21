@@ -1,8 +1,10 @@
 import {
   NOT_FOUND,
   STAT_KEYS,
+  type CardPalette,
   type CharacterCandidate,
   type CharacterMode,
+  type PhotoFocus,
   type Contradiction,
   type FinalityStatus,
   type LegalKind,
@@ -173,6 +175,31 @@ function identityFrom(raw: unknown, fictional: boolean): WildCardIdentity {
   };
 }
 
+function isAllowedPortrait(value: string): boolean {
+  if (/^https?:\/\//i.test(value)) return true;
+  return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/.test(value) || value === 'local';
+}
+
+function paletteFrom(raw: unknown): CardPalette | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const hex = (v: unknown, fb: string) => typeof v === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v) ? v : fb;
+  return {
+    accent: hex(o.accent, '#5ce1ff'),
+    glow: hex(o.glow, '#7ad7ff'),
+    mid: hex(o.mid, '#0b1020'),
+    ink: hex(o.ink, '#ffffff'),
+    panel: typeof o.panel === 'string' && o.panel ? o.panel : 'rgba(4,8,18,0.88)',
+  };
+}
+
+function focusFrom(raw: unknown): PhotoFocus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const num = (v: unknown, fb: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fb;
+  return { x: num(o.x, 0.5), y: num(o.y, 0.4) };
+}
+
 function physicalFrom(raw: unknown, fictional: boolean): WildCardPhysical {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const portrait = asString(o.portraitUrl ?? o.portrait);
@@ -180,7 +207,10 @@ function physicalFrom(raw: unknown, fictional: boolean): WildCardPhysical {
     height: normalizeSourced(o.height, fictional),
     weight: normalizeSourced(o.weight, fictional),
     description: normalizeSourced(o.description ?? o.physicalDescription, fictional),
-    portraitUrl: portrait && /^https?:\/\//i.test(portrait) ? portrait : null,
+    portraitUrl: portrait && isAllowedPortrait(portrait) ? portrait : null,
+    cardPalette: paletteFrom(o.cardPalette),
+    photoFocus: focusFrom(o.photoFocus),
+    photoSource: o.photoSource === 'user' || (portrait && portrait.startsWith('data:')) ? 'user' : 'none',
   };
 }
 

@@ -1,6 +1,7 @@
 import { AiOrchestratorError, runOrchestrated, type OrchestratorDeps, type OrchestratorInput, type OrchestratorOutput } from '../ai/orchestrator';
 import type { ProviderId } from '../ai/types';
 import { applyAntiInventionGuards, assertNoInventedConviction } from '../../src/lib/wildcard/guards';
+import { isModelRefusal } from '../../src/lib/wildcard/refusal';
 import { dossierPrompt, identificationPrompt, SYSTEM_INSTRUCTION } from '../../src/lib/wildcard/prompts';
 import { extractJsonObject, parseCandidates, parseProfileDraft } from '../../src/lib/wildcard/schema';
 import type {
@@ -62,28 +63,94 @@ function mergeWebSources(existing: WildCardSource[], web: Array<{ title: string;
   return next;
 }
 
-async function askJson(
+const MAX_REFUSAL_ATTEMPTS = 6;
+
+interface AskStructured {
+  out: OrchestratorOutput;
+  json: unknown | null;
+  allRefused: boolean;
+}
+
+function sameCandidate(a: { provider: ProviderId; model: string }, provider: string, model: string): boolean {
+  return a.provider === provider && a.model === model;
+}
+
+async function askStructured(
   deps: WildcardEngineDeps,
   input: WildcardRunInput,
   userPrompt: string,
   useSearch: boolean,
-): Promise<OrchestratorOutput> {
+): Promise<AskStructured> {
   const run = deps.run ?? runOrchestrated;
-  const payload: OrchestratorInput = {
-    messages: [{ role: 'user', content: userPrompt }],
-    systemInstruction: SYSTEM_INSTRUCTION,
-    apiKeys: input.apiKeys,
-    subject: input.subject,
-    sessionId: input.sessionId,
-    timeZone: input.timeZone || 'Europe/Paris',
-    zeroRetentionPreference: true,
-    requirePaidConfirmation: true,
-    paidConfirmToken: input.paidConfirmToken,
-    maxOutputTokens: 6000,
-    temperature: input.mode === 'fictional' ? 0.8 : 0.2,
-    ...(useSearch ? { webSearch: true, autoWebSearch: true } : {}),
-  };
-  return run(payload, deps);
+  const excluded: Array<{ provider: ProviderId; model: string }> = [];
+  let last: OrchestratorOutput | null = null;
+  for (let attempt = 0; attempt < MAX_REFUSAL_ATTEMPTS; attempt++) {
+    const payload: OrchestratorInput = {
+      messages: [{ role: 'user', content: userPrompt }],
+      systemInstruction: SYSTEM_INSTRUCTION,
+      apiKeys: input.apiKeys,
+      subject: input.subject,
+      sessionId: input.sessionId,
+      timeZone: input.timeZone || 'Europe/Paris',
+      zeroRetentionPreference: true,
+      requirePaidConfirmation: true,
+      paidConfirmToken: input.paidConfirmToken,
+      maxOutputTokens: 6000,
+      temperature: input.mode === 'fictional' ? 0.8 : 0.2,
+      ...(useSearch ? { webSearch: true, autoWebSearch: true } : {}),
+      ...(excluded.length ? { excludeCandidates: excluded } : {}),
+    };
+    const out = await run(payload, deps);
+    last = out;
+    const text = out.text || '';
+    try {
+      const json = extractJsonObject(text);
+      return { out, json, allRefused: false };
+    } catch (err) {
+      if (!isModelRefusal(text)) throw err;
+      const provider = out.provider as ProviderId;
+      const model = out.model;
+      if (!provider || !model) break;
+      if (excluded.some((e) => sameCandidate(e, provider, model))) break;
+      excluded.push({ provider, model });
+    }
+  }
+  if (!last) throw new Error('Aucun modèle n’a répondu.');
+  return { out: last, json: null, allRefused: true };
+}
+
+function partialProfile(args: {
+  mode: CharacterMode;
+  query: string;
+  identifiedName: string;
+  seedSources: WildCardSource[];
+  researchNotes: string;
+  webSearchApplied: boolean;
+  provider: string | null;
+  model: string | null;
+}): WildCardProfile {
+  const name = args.identifiedName.trim() || args.query.trim();
+  const notes = args.researchNotes.trim();
+  let profile = parseProfileDraft({
+    mode: args.mode,
+    isFiction: args.mode === 'fictional',
+    identity: { fullName: name },
+    sources: args.seedSources,
+    background: notes ? { biography: notes.slice(0, 4000) } : undefined,
+    synthesis: 'Dossier partiel : les modèles ont refusé de développer ce personnage. Les faits sourcés disponibles ont été conservés ; aucun historique judiciaire n’a été inventé.',
+    missingFields: ['dossier incomplet — refus des modèles'],
+  }, {
+    mode: args.mode,
+    query: args.query,
+    webSearchApplied: args.webSearchApplied,
+    servedProvider: args.provider,
+    servedModel: args.model,
+  });
+  profile.sources = args.seedSources;
+  if (!args.webSearchApplied && args.mode !== 'fictional') profile.staleWarning = true;
+  profile = applyAntiInventionGuards(profile);
+  assertNoInventedConviction(profile);
+  return profile;
 }
 
 export async function runWildcardEngine(
@@ -110,40 +177,48 @@ export async function runWildcardEngine(
     step('research', 'skipped', 'Pas de recherche documentaire en fiction.');
   } else {
     step('identify', 'running');
-    const identOut = await askJson(deps, input, identificationPrompt(query, mode), useSearch);
+    const identAsk = await askStructured(deps, input, identificationPrompt(query, mode), useSearch);
+    const identOut = identAsk.out;
     webSearchApplied = identOut.webSearch.applied || webSearchApplied;
     provider = identOut.provider;
     model = identOut.model;
-    const identJson = extractJsonObject(identOut.text) as Record<string, unknown>;
-    const candidates = parseCandidates(identJson);
-    if (identJson.status === 'ambiguous' || (candidates.length > 1 && !input.confirmedName && !input.candidateId)) {
-      step('identify', 'done', `${candidates.length} personnes possibles.`);
-      if (candidates.length === 0) throw new Error('Plusieurs personnes possibles, mais la liste est vide. Reformule la demande.');
-      return { kind: 'candidates', candidates };
+    if (identAsk.allRefused || !identAsk.json) {
+      identifiedName = identifiedName || query;
+      seedSources = mergeWebSources([], identOut.webSearch.sources || [], new Date().toISOString().slice(0, 10));
+      step('identify', 'done', `${identifiedName} (identification partielle)`);
+      step('research', 'done', identOut.webSearch.applied ? `${identOut.webSearch.sources.length} source(s) web.` : 'Recherche web indisponible.');
+    } else {
+      const identJson = identAsk.json as Record<string, unknown>;
+      const candidates = parseCandidates(identJson);
+      if (identJson.status === 'ambiguous' || (candidates.length > 1 && !input.confirmedName && !input.candidateId)) {
+        step('identify', 'done', `${candidates.length} personnes possibles.`);
+        if (candidates.length === 0) throw new Error('Plusieurs personnes possibles, mais la liste est vide. Reformule la demande.');
+        return { kind: 'candidates', candidates };
+      }
+      if (input.candidateId) {
+        const chosen = candidates.find((c) => c.id === input.candidateId);
+        if (chosen) identifiedName = chosen.fullName;
+      }
+      if (!identifiedName) {
+        const ident = identJson.identity && typeof identJson.identity === 'object' ? (identJson.identity as { fullName?: string }) : null;
+        identifiedName = ident?.fullName || candidates[0]?.fullName || query;
+      }
+      researchNotes = typeof identJson.researchNotes === 'string' ? identJson.researchNotes : identOut.text;
+      const parsed = Array.isArray(identJson.sources) ? identJson.sources : [];
+      const draft = parseProfileDraft(
+        { sources: parsed, identity: { fullName: identifiedName }, mode, isFiction: false },
+        { mode, query, webSearchApplied },
+      );
+      seedSources = mergeWebSources(draft.sources, identOut.webSearch.sources || [], new Date().toISOString().slice(0, 10));
+      step('identify', 'done', identifiedName);
+      step('research', identOut.webSearch.applied ? 'done' : 'done', identOut.webSearch.applied ? `${identOut.webSearch.sources.length} source(s) web.` : 'Recherche web indisponible.');
     }
-    if (input.candidateId) {
-      const chosen = candidates.find((c) => c.id === input.candidateId);
-      if (chosen) identifiedName = chosen.fullName;
-    }
-    if (!identifiedName) {
-      const ident = identJson.identity && typeof identJson.identity === 'object' ? (identJson.identity as { fullName?: string }) : null;
-      identifiedName = ident?.fullName || candidates[0]?.fullName || query;
-    }
-    researchNotes = typeof identJson.researchNotes === 'string' ? identJson.researchNotes : identOut.text;
-    const parsed = Array.isArray(identJson.sources) ? identJson.sources : [];
-    const draft = parseProfileDraft(
-      { sources: parsed, identity: { fullName: identifiedName }, mode, isFiction: false },
-      { mode, query, webSearchApplied },
-    );
-    seedSources = mergeWebSources(draft.sources, identOut.webSearch.sources || [], new Date().toISOString().slice(0, 10));
-    step('identify', 'done', identifiedName);
-    step('research', identOut.webSearch.applied ? 'done' : 'done', identOut.webSearch.applied ? `${identOut.webSearch.sources.length} source(s) web.` : 'Recherche web indisponible.');
   }
 
   step('extract', 'running');
   step('legal', 'running');
   step('personality', 'running');
-  const dossierOut = await askJson(
+  const dossierAsk = await askStructured(
     deps,
     input,
     dossierPrompt({
@@ -155,29 +230,43 @@ export async function runWildcardEngine(
     }),
     useSearch,
   );
+  const dossierOut = dossierAsk.out;
   webSearchApplied = dossierOut.webSearch.applied || webSearchApplied;
   provider = dossierOut.provider || provider;
   model = dossierOut.model || model;
   step('extract', 'done');
 
-  const raw = extractJsonObject(dossierOut.text);
-  let profile = parseProfileDraft(raw, {
-    mode,
-    query,
-    webSearchApplied,
-    servedProvider: provider,
-    servedModel: model,
-  });
-  profile.sources = mergeWebSources(profile.sources, dossierOut.webSearch.sources || [], new Date().toISOString().slice(0, 10));
-  if (seedSources.length) {
-    const have = new Set(profile.sources.map((s) => s.url || s.id));
-    for (const s of seedSources) {
-      if (!have.has(s.url || s.id)) profile.sources.push(s);
+  let profile: WildCardProfile;
+  if (dossierAsk.allRefused || !dossierAsk.json) {
+    profile = partialProfile({
+      mode,
+      query,
+      identifiedName: identifiedName || query,
+      seedSources: mergeWebSources(seedSources, dossierOut.webSearch.sources || [], new Date().toISOString().slice(0, 10)),
+      researchNotes,
+      webSearchApplied,
+      provider,
+      model,
+    });
+  } else {
+    profile = parseProfileDraft(dossierAsk.json, {
+      mode,
+      query,
+      webSearchApplied,
+      servedProvider: provider,
+      servedModel: model,
+    });
+    profile.sources = mergeWebSources(profile.sources, dossierOut.webSearch.sources || [], new Date().toISOString().slice(0, 10));
+    if (seedSources.length) {
+      const have = new Set(profile.sources.map((s) => s.url || s.id));
+      for (const s of seedSources) {
+        if (!have.has(s.url || s.id)) profile.sources.push(s);
+      }
     }
+    if (!webSearchApplied && mode !== 'fictional') profile.staleWarning = true;
+    profile = applyAntiInventionGuards(profile);
+    assertNoInventedConviction(profile);
   }
-  if (!webSearchApplied && mode !== 'fictional') profile.staleWarning = true;
-  profile = applyAntiInventionGuards(profile);
-  assertNoInventedConviction(profile);
 
   step('legal', 'done', profile.legal[0]?.kind === 'none_found' ? 'Aucun historique judiciaire sourcé.' : `${profile.legal.length} élément(s) qualifié(s).`);
   step('personality', 'done');

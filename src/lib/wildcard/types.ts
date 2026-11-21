@@ -113,11 +113,27 @@ export interface WildCardIdentity {
   currentFunction: SourcedValue;
 }
 
+export interface CardPalette {
+  accent: string;
+  glow: string;
+  mid: string;
+  ink: string;
+  panel: string;
+}
+
+export interface PhotoFocus {
+  x: number;
+  y: number;
+}
+
 export interface WildCardPhysical {
   height: SourcedValue;
   weight: SourcedValue;
   description: SourcedValue;
   portraitUrl: string | null;
+  cardPalette: CardPalette | null;
+  photoFocus: PhotoFocus | null;
+  photoSource: 'user' | 'none';
 }
 
 export interface WildCardBackground {

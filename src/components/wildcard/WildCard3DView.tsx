@@ -10,6 +10,8 @@ import { compareProfiles } from '../../lib/wildcard/compare';
 import { exportCardPng, exportProfilePdf, exportProfilePng } from '../../lib/wildcard/exports';
 import { pullWildcardCloud, pushWildcardCloud } from '../../lib/wildcard/cloud';
 import { libraryStats, loadLibrary, removeLibraryEntry, upsertLibraryEntry } from '../../lib/wildcard/library';
+import { attachPhotoToProfile, type PreparedPhoto } from '../../lib/wildcard/photo';
+import { WildCardPhotoPicker } from './WildCardPhotoPicker';
 import {
   FICTION_BANNER,
   NOT_FOUND,
@@ -71,6 +73,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
   const [entries, setEntries] = useState<WildCardLibraryEntry[]>(() => loadLibrary(userId));
   const [mode, setMode] = useState<CharacterMode>('fictional');
   const [query, setQuery] = useState('');
+  const [draftPhoto, setDraftPhoto] = useState<PreparedPhoto | null>(null);
   const [steps, setSteps] = useState<WildCardStepState[]>(initialSteps);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +99,11 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
   const stats = useMemo(() => libraryStats(entries), [entries]);
   const recent = entries.slice(0, 6);
   const progress = stepProgress(steps);
+
+  const applyDraftPhoto = (next: WildCardProfile, photo = draftPhoto): WildCardProfile => {
+    if (!photo) return next;
+    return attachPhotoToProfile(next, photo);
+  };
 
   const persist = (next: WildCardProfile) => {
     setProfile(next);
@@ -137,7 +145,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
       if (last.type === 'candidates') {
         setCandidates(last.candidates);
       } else if (last.type === 'profile') {
-        persist(last.profile);
+        persist(applyDraftPhoto(last.profile));
       } else if (last.type === 'paid') {
         setPaid({ message: last.message, token: last.paid?.confirmToken });
       } else if (last.type === 'error') {
@@ -223,9 +231,18 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
               {recent.length === 0 && <p className="text-sm text-zinc-500">Aucun profil pour l’instant. Crée-en un pour commencer.</p>}
               {recent.map((e) => (
                 <button key={e.id} type="button" onClick={() => openEntry(e)} className="rounded-2xl border border-white/10 bg-white/5 p-4 text-left hover:border-cyan-400/40">
-                  <div className="text-[10px] uppercase tracking-wider text-cyan-400">{MODE_LABEL[e.mode]}</div>
-                  <div className="mt-1 font-medium">{e.name}</div>
-                  <div className="text-xs text-zinc-400">{e.occupation}</div>
+                  <div className="flex items-center gap-3">
+                    {e.profile.physical.portraitUrl && e.profile.physical.portraitUrl !== 'local' ? (
+                      <img src={e.profile.physical.portraitUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs text-zinc-400">{e.name.slice(0, 2).toUpperCase()}</div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider text-cyan-400">{MODE_LABEL[e.mode]}</div>
+                      <div className="mt-1 font-medium">{e.name}</div>
+                      <div className="text-xs text-zinc-400">{e.occupation}</div>
+                    </div>
+                  </div>
                 </button>
               ))}
             </div>
@@ -254,6 +271,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
                 placeholder={mode === 'fictional' ? 'Ex. Lyra Voss, capitaine d’un vaisseau d’exploration' : 'Ex. Marie Curie, physicienne'}
               />
             </label>
+            <WildCardPhotoPicker photo={draftPhoto} onPhoto={setDraftPhoto} disabled={running} />
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={running} onClick={() => void startRun()} className="min-h-11 rounded-xl bg-cyan-400 px-5 text-sm font-semibold text-black disabled:opacity-60">
                 {running ? 'Enquête en cours…' : 'Créer le dossier'}
@@ -384,6 +402,23 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
                   <Card3D profile={profile} className="h-[420px]" onCaptureReady={onCaptureReady} />
                 </React.Suspense>
               </div>
+              <WildCardPhotoPicker
+                compact
+                photo={draftPhoto && profile && draftPhoto.dataUrl === profile.physical.portraitUrl ? draftPhoto : null}
+                previewUrl={profile.physical.portraitUrl && profile.physical.portraitUrl !== 'local' ? profile.physical.portraitUrl : null}
+                onPhoto={(photo) => {
+                  setDraftPhoto(photo);
+                  if (!photo) {
+                    persist({
+                      ...profile,
+                      physical: { ...profile.physical, portraitUrl: null, cardPalette: null, photoFocus: null, photoSource: 'none' },
+                      updatedAt: new Date().toISOString(),
+                    });
+                    return;
+                  }
+                  persist(attachPhotoToProfile(profile, photo));
+                }}
+              />
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="min-h-11 rounded-xl bg-cyan-400 px-3 text-sm font-semibold text-black disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('png')}>{exporting === 'png' ? 'Export…' : 'Export PNG'}</button>
                 <button type="button" className="min-h-11 rounded-xl bg-violet-400 px-3 text-sm font-semibold text-black disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('pdf')}>{exporting === 'pdf' ? 'Export…' : 'Export PDF'}</button>
@@ -404,10 +439,17 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
             <ul className="grid gap-3 sm:grid-cols-2">
               {entries.map((e) => (
                 <li key={e.id} className="flex items-start justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <button type="button" className="text-left" onClick={() => openEntry(e)}>
-                    <div className="text-[10px] uppercase tracking-wider text-cyan-400">{MODE_LABEL[e.mode]}{e.isFiction ? ' · fiction' : ''}</div>
-                    <div className="font-medium">{e.name}</div>
-                    <div className="text-xs text-zinc-400">{e.occupation}</div>
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => openEntry(e)}>
+                    {e.profile.physical.portraitUrl && e.profile.physical.portraitUrl !== 'local' ? (
+                      <img src={e.profile.physical.portraitUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs text-zinc-400">{e.name.slice(0, 2).toUpperCase()}</div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider text-cyan-400">{MODE_LABEL[e.mode]}{e.isFiction ? ' · fiction' : ''}</div>
+                      <div className="font-medium">{e.name}</div>
+                      <div className="text-xs text-zinc-400">{e.occupation}</div>
+                    </div>
                   </button>
                   <button type="button" className="min-h-11 text-xs text-red-300" onClick={() => setEntries((prev) => { const list = removeLibraryEntry(userId, prev, e.id); if (userId) void pushWildcardCloud(userId, list); return list; })}>Supprimer</button>
                 </li>
@@ -434,6 +476,22 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
             </div>
             {!cmp && <p className="text-sm text-zinc-500">Choisis deux profils de ta bibliothèque pour les comparer.</p>}
             {cmp && left && right && (
+              <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                {[left, right].map((p) => (
+                  <div key={p.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+                    {p.physical.portraitUrl && p.physical.portraitUrl !== 'local' ? (
+                      <img src={p.physical.portraitUrl} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                    ) : (
+                      <div className="flex h-16 w-16 items-center justify-center rounded-lg bg-white/10 text-sm text-zinc-400">{p.identity.fullName.value.slice(0, 2).toUpperCase()}</div>
+                    )}
+                    <div>
+                      <div className="font-medium">{p.identity.fullName.value}</div>
+                      <div className="text-xs text-zinc-400">{p.identity.occupation.value}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
               <div className="overflow-x-auto rounded-2xl border border-white/10">
                 <table className="w-full min-w-[520px] text-left text-sm">
                   <thead className="bg-white/5 text-cyan-200">
@@ -456,6 +514,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
                     ))}
                   </tbody>
                 </table>
+              </div>
               </div>
             )}
           </div>

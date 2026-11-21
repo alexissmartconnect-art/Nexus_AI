@@ -133,6 +133,9 @@ export function applyAntiInventionGuards(profile: WildCardProfile): WildCardProf
     weight: enforceSourced(profile.physical.weight, 'physical.weight', fictional, known, missing),
     description: enforceSourced(profile.physical.description, 'physical.description', fictional, known, missing),
     portraitUrl: profile.physical.portraitUrl,
+    cardPalette: profile.physical.cardPalette,
+    photoFocus: profile.physical.photoFocus,
+    photoSource: profile.physical.photoSource || 'none',
   };
 
   const background = {
