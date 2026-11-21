@@ -32,13 +32,13 @@ export interface VideoModelGuide {
 const CHECKED = '2026-10-30';
 
 const LTX: Omit<VideoModelGuide, 'id'> = {
-  structure: 'Un seul paragraphe fluide, au présent : 1) plan (échelle, genre), 2) décor, lumière, couleurs, textures, 3) action chronologique avec un verbe par phrase, 4) personnage (âge, coiffure, tenue, signes distinctifs, émotion par indices physiques), 5) mouvement de caméra relatif au sujet et ce qu’on voit après, 6) audio (ambiance, musique, voix).',
+  structure: 'Un seul paragraphe fluide, en anglais au présent, 4 à 8 phrases : 1) Shot (plan et objectif), 2) Scene (décor, lumière, couleurs, atmosphère), 3) Character (âge, coiffure, vêtements, posture), 4) Action (mouvements visibles, pas d’émotions abstraites), 5) Camera (trajectoire et point d’arrêt), 6) audio (ambiance, bruitages, voix off). Encodeur Gemma 4 12B : pas de tags 4k / masterpiece / (word:1.3).',
   length: '4 à 8 phrases pour un plan simple ; plus long pour une vidéo longue (prompt court = vidéo vide).',
   maxChars: 2500,
   keywords: 'slow dolly in, handheld tracking, shallow depth of field, close-up, wide shot ; éviter états internes (« triste »), texte/logos, physique chaotique, éclairages contradictoires.',
   negative: 'field',
   negativeTip: 'Champ négatif séparé dans LTX Studio/ComfyUI ; dans le prompt, ne décrire que ce qu’on veut voir.',
-  dialogue: 'Répliques entre guillemets, courtes, avec indications de jeu entre chaque ligne ; préciser langue et accent.',
+  dialogue: 'Répliques entre guillemets. Voix off officielle LTX-2.5 : A calm French male voiceover speaking French, saying: "Votre texte exact." Tout son non décrit est inventé aléatoirement.',
   imageToVideo: 'Ne pas redécrire ce qui est déjà visible sur l’image : décrire le mouvement, la caméra, l’évolution et le son.',
   multiShot: 'Un paragraphe chronologique ; les coupes sont décrites en prose (« cut to a close-up of… »), pas de liste de plans.',
   source: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide ; https://ltx.io/blog/ltx-2-3-prompt-guide',
@@ -48,9 +48,10 @@ const LTX: Omit<VideoModelGuide, 'id'> = {
 const LTX25: Omit<VideoModelGuide, 'id'> = {
   ...LTX,
   length: '4 à 8 phrases pour un plan simple ; longueur adaptée à la complexité (pas de remplissage). Multi-plans : 2–4 plans dans un seul paragraphe chronologique.',
-  multiShot: 'Multi-plans natif (2.5) : 2–4 plans reliés par des coupes nommées en prose (« A hard cut transitions to… »), recadrage et ré-identification des sujets à chaque coupe, continuité audio précisée. Pas de liste de plans ni de sluglines.',
+  keywords: 'slow dolly in, medium full shot, 35mm lens ; éviter tags Stable Diffusion, textes longs à l’écran (un mot ou un chiffre massif : « 98% », « TURING »).',
+  multiShot: 'Multi-plans natif (2.5) : 2–4 plans reliés par des coupes nommées en prose (« A hard cut transitions to… »), recadrage et ré-identification des sujets à chaque coupe, continuité audio précisée. Pas de liste de plans ni de sluglines. Wan2GP : modes G/PG/W/PW ; balises #, macros, [/new_shot], [/duration=10], [/overlap=16]. Advanced : Two Phases, CFG 5.0, Audio Guidance 7.0, Modality Guidance 3.0, Guidance Rescale 0.7, Sampler Euler.',
   source: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide ; https://ltx.io/blog/ltx-2-5-prompt-guide',
-  checkedAt: '2026-11-04',
+  checkedAt: '2026-11-21',
 };
 
 const VEO: Omit<VideoModelGuide, 'id'> = {
@@ -118,17 +119,17 @@ const SEEDANCE: Omit<VideoModelGuide, 'id'> = {
 };
 
 const MINIMAX: Omit<VideoModelGuide, 'id'> = {
-  structure: 'Trois champs dans cet ordre, séparés par une ligne vide : integrated_multimodal_description: [Shot 1] style + composition + action + caméra + locuteurs, puis overall_soundscape: ambiance et sons physiques, puis non_diegetic_music: musique d’accompagnement ou N/A. En I2VA/FL2VA/L2VA, une instruction d’alignement image en première ligne (durée à 2 décimales).',
-  length: 'Description le long de la timeline ; overall_soundscape 1–4 phrases ; non_diegetic_music 1–3 phrases. En Ref2VA, detailed_description ≈ 350–500 mots.',
+  structure: 'Wan2GP / H3 Mini (2026-11-21) : 3 blocs — References (si média), idée centrale & timecodes ([0s-3s], [3s-7s]…), puis Overall Soundscape et Non-Diegetic Music. L’interface Hailuo accepte aussi les 6 cases (subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music) ou l’ancien format à 3 champs. Prompt Enhancer désactivé dans Wan2GP.',
+  length: 'Chronologie par timecodes sur la durée (souvent 10 s) ; Overall Soundscape et Non-Diegetic Music (N/A si pas de musique). En Ref2VA Hailuo, detailed_description ≈ 350–500 mots.',
   maxChars: 7000,
-  keywords: 'Caméra = type + amplitude + vitesse (« The camera pushes in with small amplitude at slow speed ») ; types : Zoom In/Out, Push In/Pull Out, Pan Left/Right, Truck Left/Right, Tilt Up/Down, Pedestal Up/Down, Arc Shot, Tracking Shot, Static Shot, Shake Slightly/Strongly, POV, Roll Clockwise/Counterclockwise.',
+  keywords: 'Caméra H3 : push in, pull out, zoom in, zoom out, pan left, pan right, truck left, truck right, arc shot, static shot ; modificateur « with small amplitude at slow speed ».',
   negative: 'none',
-  negativeTip: 'Pas de champ négatif : décrire ce qu’on veut voir (« no subtitles, no watermark » en fin de description si besoin).',
-  dialogue: 'Locuteur avec ID stable (S1), description de voix HORS des balises ; réplique exacte dans <d>[Langue] …</d> (verbatim, non traduite). Voix off : « says in an off-screen voiceover » + « lips remain completely closed ». Dialogue qui traverse une coupe : <scenetrans> ; parole coupée par la fin : <cutoff>.',
-  imageToVideo: 'I2VA : « For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced. » puis ancrer style/sujet/composition de l’image et décrire l’action qui suit ; garder identité, tenue, couleurs et relations spatiales.',
-  multiShot: '[Shot 1] sans horodatage ; [Shot N] At MM:SS.mmm, the camera cuts to… (temps croissant). Ref2VA : 6 sections — subject_definitions, summary ([type de tâche]), retention_analysis (fully_preserved…), detailed_description, overall_soundscape, non_diegetic_music.',
-  source: 'https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md ; https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md',
-  checkedAt: '2026-11-04',
+  negativeTip: 'Pas de champ négatif : décrire ce qu’on veut voir. Sans texte à l’écran : « No subtitles, on-screen text, or watermarks. »',
+  dialogue: 'Voix off Wan2GP / H3 Mini : Voiceover (S1) with no visible speaker <d>[Fr] Votre texte exact.</d> Budget vocal : 2,5 mots/s maximum. L’interface Hailuo accepte aussi (S1) says: <d>[Langue] …</d>, <scenetrans>, <cutoff>.',
+  imageToVideo: 'I2VA Wan2GP : déclarer @image1 ou <Picture 1> en References (fully_preserved pour verrouiller le visage/corps, ou keyframe). Ne pas redécrire l’image : seulement caméra et évolution temporelle. L’interface Hailuo ouvre parfois par « For the target video, at 0.00 seconds… <Picture 1> … fully referenced. »',
+  multiShot: 'H3 Mini / Wan2GP : blocs [0s-3s], [3s-7s], [7s-10s] (durée typique 10 s). Mode FG pour un prompt multi-blocs = une seule vidéo ; PG pour plusieurs clips ; pas le mode G. Balises # et [/duration=10]. Hailuo : [Shot 1] puis [Shot N] At MM:SS.mmm.',
+  source: 'https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md ; Guide officiel MiniMax H3 (H3 Mini) & Wan2GP (Pinokio), 2026-11-21',
+  checkedAt: '2026-11-21',
 };
 
 const RUNWAY: Omit<VideoModelGuide, 'id'> = {

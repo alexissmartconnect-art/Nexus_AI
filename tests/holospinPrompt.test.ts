@@ -64,4 +64,18 @@ describe('HoloSpin — génération de prompt', () => {
     const blob = JSON.stringify(HOLO_PRESETS);
     assert.doesNotMatch(blob, /Peugeot|Porsche|Nike/i);
   });
+
+  it('Minimax H3 suit le formalisme Wan2GP (timecodes, Soundscape) ; LTX I2V ne redécrit pas le plan', () => {
+    const t2v = buildHoloPrompt(base());
+    const h3 = formalismText(t2v, 'minimax-h3');
+    assert.match(h3, /Core Idea:/);
+    assert.match(h3, /\[0s-\d+s\]/);
+    assert.match(h3, /Overall Soundscape:/);
+    assert.match(h3, /Non-Diegetic Music:/);
+    const i2v = buildHoloPrompt({ ...base(), hasReference: true });
+    const ltx = formalismText(i2v, 'ltx-2.5').split(/\n\nParamètres/)[0];
+    assert.doesNotMatch(ltx, /\n/);
+    assert.match(ltx, /as the subject comes to life/i);
+    assert.doesNotMatch(ltx, /A medium close-up shot/);
+  });
 });

@@ -3,6 +3,7 @@ import { loadWebProject, saveWebProject, webProjectStorageKey } from './webStudi
 import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { appendSkillsToSystemPrompt, getChatSkillsPrompt } from '../lib/skillsStorage';
+import { appendVideoPromptSkillsToSystemPrompt } from '../lib/videoPromptSkills';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Send,
@@ -1893,9 +1894,12 @@ Règles :
       // « Mes méthodes » : seulement si l'utilisateur a allumé l'interrupteur, uniquement ses méthodes ACTIVES,
       // avec plafond de taille. Ajouté à l'envoi, jamais enregistré dans la conversation.
       // Mémoire automatique inter-conversations (faits durables du compte), puis méthodes de l'Académie.
-      const targetSystemPrompt = appendSkillsToSystemPrompt(
-        appendMemoryToSystemPrompt(baseSystemPrompt, getUserMemoryPrompt(userId)),
-        getChatSkillsPrompt(userId),
+      const targetSystemPrompt = appendVideoPromptSkillsToSystemPrompt(
+        appendSkillsToSystemPrompt(
+          appendMemoryToSystemPrompt(baseSystemPrompt, getUserMemoryPrompt(userId)),
+          getChatSkillsPrompt(userId),
+        ),
+        userText,
       );
 
       // Compactage automatique : au-delà d'un seuil, les anciens tours sont résumés par la

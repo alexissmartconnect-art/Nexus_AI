@@ -101,16 +101,18 @@ export function flattenBracketPrompt(text: string): string {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-export const LTX_FORMAT_RULES = `FORMAT LTX-2 (guide officiel Lightricks) :
-- UN SEUL paragraphe fluide en ANGLAIS, au présent, sans liste, sans titres, sans balises entre crochets, sans options "--".
-- 5 à 6 phrases COURTES, environ 110-140 mots au total (maximum officiel 200 mots ; le modèle de chat dépasse souvent : sois bref, une idée par phrase).
-- Ordre : (1) plan et style visuel, (2) décor et éclairage, (3) action dans l'ordre chronologique, (4) personnage (apparence, émotion exprimée par des indices physiques), (5) mouvement de caméra (type, direction, vitesse), (6) audio.
-- Audio (LTX-2 génère le son synchronisé) : décrire ambiance, bruitages et musique ; mettre les dialogues entre guillemets, avec langue et accent si utile.
-- Être littéral et précis : uniquement ce qui est visible ou audible. Pas de mots de qualité (4K, 8K, masterpiece), pas de nom de marque ni de personne réelle.
-- La résolution et la durée sont des réglages de l'outil, pas du texte : largeur et hauteur multiples de 32, nombre d'images = 8n+1 (ex. 121 images ≈ 5 s à 24 fps).`;
+export const LTX_FORMAT_RULES = `FORMAT LTX-2.5 (guide officiel Lightricks / Wan2GP) :
+- Encodeur Gemma 4 12B : langage naturel uniquement. Pas de tags Stable Diffusion (4k, masterpiece, (word:1.3)).
+- UN SEUL paragraphe fluide en ANGLAIS, au présent, 4 à 8 phrases (environ 200 mots maximum), sans liste, sans titres, sans balises entre crochets, sans options "--".
+- T2V (sans image), 6 couches dans cet ordre : (1) Shot — plan et objectif, (2) Scene — décor, éclairage, couleurs, atmosphère, (3) Character — âge, coiffure, vêtements, posture, (4) Action — mouvements visibles et chronologiques (pas d'émotions abstraites), (5) Camera — trajectoire et point d'arrêt, (6) Audio.
+- I2V (avec image) : NE PAS redécrire le physique, les vêtements ou le décor déjà visibles (drift). 4 couches : caméra, animation du sujet, évolution des effets, audio.
+- Audio (LTX-2.5 génère le son et l'image ensemble) : tout son non décrit est inventé. Voix off officielle : A calm French male voiceover speaking French, saying: "Votre texte exact." Dialogues entre guillemets.
+- Texte à l'écran : un mot unique ou un chiffre massif (« 98% », « TURING »), jamais un texte long.
+- La résolution et la durée sont des réglages de l'outil, pas du texte : largeur et hauteur multiples de 32, nombre d'images = 8n+1 (ex. 121 images ≈ 5 s à 24 fps).
+- Wan2GP Advanced (hors prompt) : Two Phases, CFG 5.0, Audio Guidance 7.0, Modality Guidance 3.0, Guidance Rescale 0.7, Sampler Euler. Modes G/PG/W/PW. Balises #, ! {Nom}="valeur" :, [/new_shot], [/duration=10], [/overlap=16].`;
 
 export function buildLtxSystemInstruction(): string {
-  return `Tu es un réalisateur et rédacteur de prompts pour LTX-2 (Lightricks). Tu écris des prompts prêts à coller, jamais de commentaire.\n\n${LTX_FORMAT_RULES}`;
+  return `Tu es un réalisateur et rédacteur de prompts pour LTX-2.5 (Lightricks). Tu écris des prompts prêts à coller, jamais de commentaire.\n\n${LTX_FORMAT_RULES}`;
 }
 
 export const LTX_SHOT_BY_ENERGY: Record<string, string> = {
@@ -136,7 +138,7 @@ export interface LtxParagraphInput {
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const dot = (s: string) => { const t = s.trim().replace(/[\s,;:]+$/, ''); return /[.!?]$/.test(t) ? t : t + '.'; };
 
-/** Compose un paragraphe LTX valide : plan → décor/éclairage → action → caméra → audio. */
+/** Compose un paragraphe LTX-2.5 valide : plan → décor/éclairage → personnage → action → caméra → audio. */
 export function composeLtxParagraph(i: LtxParagraphInput): string {
   const sentences = [
     dot(`${cap(i.shot)} in ${i.look}, set in ${i.setting}`),
