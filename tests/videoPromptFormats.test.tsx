@@ -35,17 +35,19 @@ describe('calibreur : gabarits par modèle', () => {
     assert.equal(r.params.duration, 4);
     assert.ok(r.warnings.some((w) => /Durée 5 s/.test(w)));
   });
-  it('MiniMax H3 : trois champs officiels, caméra type+amplitude+vitesse, réplique <d>[Langue]', () => {
+  it('MiniMax H3 : six cases officielles, caméra type+amplitude+vitesse, réplique <d>[Langue]', () => {
     const r = buildModelPrompt('minimax-h3', { ...base, dialogue: 'La mer reviendra.', dialogueLang: 'French' });
-    assert.match(r.prompt, /^integrated_multimodal_description: \[Shot 1\] /);
-    assert.match(r.prompt, /\n\noverall_soundscape: /);
-    assert.match(r.prompt, /\n\nnon_diegetic_music: N\/A/);
+    assert.match(r.prompt, /^summary:\n/);
+    assert.match(r.prompt, /\ndetailed_description:\n\[Shot 1\] /);
+    assert.match(r.prompt, /\n\noverall_soundscape:\n/);
+    assert.match(r.prompt, /\n\nnon_diegetic_music:\nN\/A/);
     assert.match(r.prompt, /The camera pushes in\./); // amplitude/vitesse moyennes = défauts implicites, omis
     assert.match(r.prompt, /\(S1\) says: <d>\[French\] La mer reviendra\.<\/d>/);
     const slow = buildModelPrompt('minimax-h3', { ...base, motion: 'low' });
     assert.match(slow.prompt, /The camera pushes in with small amplitude at slow speed\./);
     const i2va = buildModelPrompt('minimax-h3', { ...base, hasImage: true });
-    assert.match(i2va.prompt, /^For the target video, at 0\.00 seconds into the target video, <Picture 1> \(from \[Shot 1\]\) is fully referenced\.\n\nintegrated_multimodal_description:/);
+    assert.match(i2va.prompt, /^For the target video, at 0\.00 seconds into the target video, <Picture 1> \(from \[Shot 1\]\) is fully referenced\.\n\nsubject_definitions:/);
+    assert.match(i2va.prompt, /\ndetailed_description:\n\[Shot 1\] /);
   });
   it('LTX-2.5 : un seul paragraphe au présent, audio, durées paires 6–20, formats 3:2/2:3', () => {
     const r = buildModelPrompt('ltx-2.5', { ...base, durationSec: 8, aspect: '9:16' });

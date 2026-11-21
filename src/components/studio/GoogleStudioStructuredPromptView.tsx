@@ -334,10 +334,10 @@ async function runStructured(userInput: string) {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-xl sm:text-2xl font-bold font-['Plus_Jakarta_Sans'] tracking-tight">
-                  Prompt Structuré (Few-Shot Studio)
+                  Prompt structuré (par exemples)
                 </h1>
                 <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-400 border border-amber-500/30">
-                  Google Studio Format
+                  Format Google Studio
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-400">

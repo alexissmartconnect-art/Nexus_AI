@@ -80,7 +80,7 @@ export const PRESET_CONFIGS: Record<SunoAnonymizePreset, {
     badge: 'Standard Efficace',
   },
   aggressive: {
-    label: 'Agressif (Anti-Fingerprint Forcé)',
+    label: 'Traitement renforcé',
     description: 'Pour les morceaux refusés avec insistance. Modifie plus nettement les harmoniques, la phase et applique une excitation analogique (+2.6%).',
     speedPercent: 2.6,
     pitchCents: 45,

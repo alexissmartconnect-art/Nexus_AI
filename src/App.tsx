@@ -1610,6 +1610,13 @@ export default function App() {
             localStorage.setItem('laptek_passcode_verified', 'true');
           } catch {}
         }}
+        onContinueAsGuest={() => {
+          setIsPasscodeVerified(true);
+          try {
+            sessionStorage.setItem('laptek_passcode_verified', 'true');
+            localStorage.setItem('laptek_passcode_verified', 'true');
+          } catch {}
+        }}
         onOpenLegal={handleOpenLegal}
         currentUser={currentUser}
       />
@@ -1950,7 +1957,7 @@ export default function App() {
               title="Tester la connexion et l'isolation des sessions Cloud Firestore"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="font-semibold">Cloud Sync Firestore Actif</span>
+              <span className="font-semibold">Synchronisation cloud active</span>
               <span className="text-[9px] font-bold uppercase bg-emerald-500/30 text-emerald-300 px-1 rounded">
                 Tester
               </span>

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import type { ApiKeyRecord, PromptItem } from '../../types';
 import { visibleVideoTabs, type VideoToolTab } from '../../lib/featureFlags';
+import { peekVideoChainOpenTab } from '../../lib/videoChainPrefill';
+import { stashVideoStudioPrefill } from '../../lib/videoRemake';
 import { VideoPromptGeneratorWidget } from './VideoPromptGeneratorWidget';
 import { BuzzSketchPanel } from './BuzzSketchPanel';
 import { H3StoryPrefillPanel } from './H3StoryPrefillPanel';
@@ -9,14 +11,32 @@ import { LtxTikTokPromptWidget } from './LtxTikTokPromptWidget';
 export const VIDEO_TAB_LABELS: Record<VideoToolTab, { label: string; help: string }> = {
   simple: { label: 'Simple : idée → prompt', help: 'Une idée, un modèle (LTX-2.5, H3, Kling, Krea) : le prompt prêt à copier au format officiel.' },
   sketch: { label: '🎰 Roue à buzz · Sketch 9:16', help: 'Casting verrouillé, situation tirée au sort, scénario en plans de 5 s et un prompt natif par plan (LTX-2.5 / MiniMax H3).' },
-  h3: { label: 'Histoire → prompt Maestro + Hailuo H3', help: 'Une histoire, tes noms et tes images de référence remplissent un prompt Maestro (plans minutés) prêt à copier. Les cases officielles Hailuo restent disponibles.' },
+  h3: { label: 'Histoire → prompt Maestro + Hailuo H3', help: 'Une histoire, tes noms et tes images de référence. Découpe en fenêtres, puis un prompt « Pour Maestro » et un prompt « Pour Hailuo », prêts à copier, enregistrer ou envoyer au studio.' },
   ltx: { label: 'LTX TikTok 15 s (WanGP)', help: 'Image → histoire → prompts pour WanGP.' },
 };
 
-/** Point d'entrée unique des générateurs vidéo (mode simple par défaut). */
-export function UnifiedVideoGenerator(props: { apiKeys?: ApiKeyRecord[]; userKey?: string | null; onSendToOrchestrator?: (t: string, m?: string) => void; onSavePrompt?: (p: PromptItem) => void }) {
+function initialTab(): VideoToolTab {
+  try {
+    return peekVideoChainOpenTab() === 'h3' ? 'h3' : 'simple';
+  } catch {
+    return 'simple';
+  }
+}
+
+/** Point d'entrée unique des générateurs vidéo (mode simple par défaut, ou Maestro si un préremplissage arrive). */
+export function UnifiedVideoGenerator(props: {
+  apiKeys?: ApiKeyRecord[];
+  userKey?: string | null;
+  onSendToOrchestrator?: (t: string, m?: string) => void;
+  onSavePrompt?: (p: PromptItem) => void;
+  onNavigateTab?: (tab: string) => void;
+}) {
   const tabs = visibleVideoTabs();
-  const [tab, setTab] = useState<VideoToolTab>('simple');
+  const [tab, setTab] = useState<VideoToolTab>(initialTab);
+  const sendToStudio = (prompt: string) => {
+    stashVideoStudioPrefill(prompt);
+    props.onNavigateTab?.('creative_studio');
+  };
   return (
     <div data-testid="unified-video-generator" className="space-y-3">
       <div role="tablist" className="flex flex-wrap gap-2">
@@ -30,7 +50,15 @@ export function UnifiedVideoGenerator(props: { apiKeys?: ApiKeyRecord[]; userKey
       <p className="text-xs text-zinc-400">{VIDEO_TAB_LABELS[tab].help}</p>
       {tab === 'simple' && <VideoPromptGeneratorWidget apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
       {tab === 'sketch' && <BuzzSketchPanel apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
-      {tab === 'h3' && <div className="rounded-2xl border border-violet-500/30 bg-[#0f111d] p-4"><H3StoryPrefillPanel apiKeys={props.apiKeys} /></div>}
+      {tab === 'h3' && (
+        <div className="rounded-2xl border border-violet-500/30 bg-[#0f111d] p-4">
+          <H3StoryPrefillPanel
+            apiKeys={props.apiKeys}
+            onSavePrompt={props.onSavePrompt}
+            onSendToVideoStudio={sendToStudio}
+          />
+        </div>
+      )}
       {tab === 'ltx' && <LtxTikTokPromptWidget apiKeys={props.apiKeys ?? []} />}
     </div>
   );

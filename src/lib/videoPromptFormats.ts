@@ -1,3 +1,4 @@
+import { formatH3PromptWithHeader, sectionsFromSimpleIdea } from './h3StoryPrefill';
 /**
  * Gabarits de prompt par modèle vidéo (calibreur).
  * Chaque gabarit suit le guide de prompting officiel du modèle : ordre des blocs,
@@ -220,20 +221,24 @@ export const VIDEO_PROMPT_FORMATS: readonly ModelFormat[] = [
     render: (i, cam) => ({ prompt: join(cam && cap(cam), i.idea, i.style) }),
   },
   {
-    id: 'minimax-h3', label: 'MiniMax H3 / Hailuo', order: 'integrated_multimodal_description: [Shot 1] … → overall_soundscape: … → non_diegetic_music: … (ou N/A) ; instruction d’alignement image en tête si I2VA',
-    why: 'Format officiel H3 (guide MiniMaxAI) : trois champs séparés par une ligne vide. Caméra = type + amplitude + vitesse dans la phrase ; réplique exacte dans <d>[Langue] …</d> avec locuteur (S1) ; [Shot 1] sans horodatage. Avec image, l’instruction « <Picture 1> … fully referenced » ouvre le prompt (I2VA).',
+    id: 'minimax-h3', label: 'MiniMax H3 / Hailuo', order: 'Pour Hailuo : 6 cases officielles (Personnages, Résumé, Ce qu’on garde, Déroulé, Sons, Musique) ; instruction d’alignement image en tête si I2VA',
+    why: 'Format officiel Hailuo H3 (6 cases, mêmes clés que l’éditeur). Caméra = type + amplitude + vitesse dans le déroulé ; réplique exacte dans <d>[Langue] …</d> avec locuteur (S1). Avec image, l’instruction « <Picture 1> … fully referenced » ouvre le prompt (I2VA). L’ancien format à 3 champs reste lisible.',
     maxPromptChars: 7000, maxNegativeChars: 0, durations: { min: 4, max: 15 }, aspects: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], audio: true, seed: false, checkedAt: '2026-11-04',
     sources: [
       { url: 'https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md', title: 'MiniMax H3 – Video Prompt Writing Guide (T2VA / I2VA / FL2VA / L2VA)' },
       { url: 'https://huggingface.co/MiniMaxAI/MiniMax-H3', title: 'MiniMax H3 – model card (4–15 s, 24 i/s, stéréo 32 kHz)' },
     ],
     render: (i) => {
-      const style = i.style?.trim() ? cap(i.style.trim()) : 'Cinematic';
-      const cam = h3CameraSentence(i);
-      const desc = `[Shot 1] ${style}, ${sentence(i.idea)}${cam ? ` ${cam}` : ''}${h3Dialogue(i)}`;
-      const core = `integrated_multimodal_description: ${desc}\n\noverall_soundscape: Ambient sound and physical action sounds matching the scene.\n\nnon_diegetic_music: N/A`;
-      const head = i.hasImage ? 'For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n' : '';
-      return { prompt: head + core };
+      const head = i.hasImage ? 'For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.' : '';
+      const sections = sectionsFromSimpleIdea({
+        idea: i.idea,
+        style: i.style,
+        cameraSentence: h3CameraSentence(i),
+        dialogue: i.dialogue,
+        dialogueLang: i.dialogueLang,
+        hasImage: i.hasImage,
+      });
+      return { prompt: formatH3PromptWithHeader(sections, head) };
     },
   },
   {

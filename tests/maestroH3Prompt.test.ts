@@ -283,10 +283,13 @@ describe('h3 panel wiring', () => {
     assert.match(panel, /readReferenceImage/);
     assert.match(panel, /n’est pas enregistrée sur le serveur/);
     assert.match(panel, /Remplir le prompt Maestro/);
-    assert.match(panel, /Cases officielles Hailuo H3/);
+    assert.match(panel, /Pour Hailuo/);
+    assert.match(panel, /Pour Maestro/);
     assert.match(panel, /data-testid="h3-idea"/);
     assert.match(panel, /data-testid="h3-refill"/);
     assert.doesNotMatch(panel, /ACCOUNT_SCOPED_HINT/);
-    assert.match(help, /prompt Maestro \(plans minutés\)/);
+    assert.match(help, /Pour Maestro/);
+    assert.match(help, /Pour Hailuo/);
+    assert.match(help, /Découpe en fenêtres/);
   });
 });
