@@ -210,3 +210,31 @@ export function videoPromptFromProfile(profile: WildCardProfile, format: '9:16' 
     'Ne pas présenter une accusation comme une condamnation. Ne pas inventer de mensurations ni d’historique judiciaire.',
   ].join('\n');
 }
+
+/** Coupe un libellé de radar en lignes complètes, sans points de suspension. */
+export function splitRadarLabel(name: string, maxChars = 16): string[] {
+  const words = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const trial = current ? `${current} ${word}` : word;
+    if (current && trial.length > maxChars) {
+      lines.push(current);
+      current = word;
+    } else current = trial;
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+export function controversySourceLine(item: { jurisdiction?: string; decisionDate?: string; sourceIds?: string[] }): string | null {
+  const ok = (v?: string) => {
+    const s = (v || '').trim();
+    return !!s && s !== NOT_FOUND;
+  };
+  const bits = [ok(item.jurisdiction) ? item.jurisdiction!.trim() : '', ok(item.decisionDate) ? item.decisionDate!.trim() : ''].filter(Boolean);
+  if (bits.length) return bits.join(' · ');
+  if (item.sourceIds && item.sourceIds.length) return null;
+  return 'Source : non trouvée';
+}

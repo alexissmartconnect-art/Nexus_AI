@@ -1,5 +1,5 @@
 import React from 'react';
-import { groupControversies } from '../../lib/wildcard/analytics';
+import { controversySourceLine, groupControversies } from '../../lib/wildcard/analytics';
 import { type LegalRecord, type WildCardProfile } from '../../lib/wildcard/types';
 
 const COLS: Array<{ key: 'proven' | 'ongoing' | 'unproven'; title: string; hint: string; cls: string }> = [
@@ -9,11 +9,12 @@ const COLS: Array<{ key: 'proven' | 'ongoing' | 'unproven'; title: string; hint:
 ];
 
 function Item({ item }: { item: LegalRecord }) {
+  const source = controversySourceLine(item);
   return (
     <li className="rounded-lg border border-white/10 bg-black/30 p-3 text-sm">
       <div className="text-[10px] uppercase tracking-wider text-zinc-400">{item.kind}</div>
       <p className="mt-1 text-zinc-100">{item.summary}</p>
-      <p className="mt-1 text-xs text-zinc-500">{item.jurisdiction} · {item.decisionDate}</p>
+      {source && <p className="mt-1 text-xs text-zinc-500">{source}</p>}
     </li>
   );
 }

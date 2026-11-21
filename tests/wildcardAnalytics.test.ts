@@ -6,9 +6,11 @@ import {
   countWords,
   decorativeClearance,
   estimateSpeechSeconds,
+  controversySourceLine,
   groupControversies,
   looksLikeEstimate,
   radarPolygonPoints,
+  splitRadarLabel,
   todayAnalysisDate,
 } from '../src/lib/wildcard/analytics';
 import { applyAntiInventionGuards } from '../src/lib/wildcard/guards';
@@ -118,5 +120,42 @@ describe('Wild Card — infographie et préréglages', () => {
     assert.ok(REAL_PRESETS_OMITTED.some((r) => /Turing/i.test(r.name)));
     assert.ok(REAL_PRESETS_OMITTED.some((r) => /Curie/i.test(r.name)));
     assert.match(decorativeClearance(true), /FICTION/);
+  });
+});
+
+describe('Wild Card — finition radar et sources', () => {
+  it('coupe les libellés du radar en lignes entières, sans points de suspension', () => {
+    const crisis = splitRadarLabel('Résilience face aux crises', 16);
+    assert.deepEqual(crisis, ['Résilience face', 'aux crises']);
+    assert.ok(crisis.every((line) => !line.includes('…') && !line.includes('...')));
+    assert.ok(crisis.join(' ').includes('Résilience face aux crises'));
+    const chemistry = splitRadarLabel('Chimie clinique', 16);
+    assert.deepEqual(chemistry, ['Chimie clinique']);
+    assert.ok(!chemistry.some((line) => /Chimie c$/.test(line)));
+  });
+
+  it('n’affiche qu’une mention propre quand la source manque', () => {
+    assert.equal(controversySourceLine({
+      jurisdiction: NOT_FOUND,
+      decisionDate: NOT_FOUND,
+      sourceIds: [],
+    }), 'Source : non trouvée');
+    assert.equal(controversySourceLine({
+      jurisdiction: 'Non trouvé dans les sources',
+      decisionDate: 'Non trouvé dans les sources',
+    }), 'Source : non trouvée');
+    assert.equal(controversySourceLine({
+      jurisdiction: 'Tribunal de Gotham',
+      decisionDate: NOT_FOUND,
+    }), 'Tribunal de Gotham');
+    assert.equal(controversySourceLine({
+      jurisdiction: 'Tribunal de Gotham',
+      decisionDate: '1939',
+    }), 'Tribunal de Gotham · 1939');
+    assert.equal(controversySourceLine({
+      jurisdiction: NOT_FOUND,
+      decisionDate: NOT_FOUND,
+      sourceIds: ['s1'],
+    }), null);
   });
 });

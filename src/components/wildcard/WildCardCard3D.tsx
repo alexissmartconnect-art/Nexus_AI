@@ -91,6 +91,32 @@ function wrapContrast(g: CanvasRenderingContext2D, text: string, x: number, y: n
   return yy;
 }
 
+function paintHoloOverlay(c: HTMLCanvasElement, t: number): void {
+  const g = c.getContext('2d');
+  if (!g) return;
+  const w = c.width;
+  const h = c.height;
+  g.clearRect(0, 0, w, h);
+  const offset = (t * 28) % 10;
+  g.fillStyle = 'rgba(180, 245, 255, 0.07)';
+  for (let y = -10 + offset; y < h; y += 5) g.fillRect(0, y, w, 1.2);
+  const travel = ((t * 0.28) % 1.8) - 0.4;
+  const x0 = travel * w * 1.2;
+  const shine = g.createLinearGradient(x0, 0, x0 + w * 0.35, h * 0.2);
+  shine.addColorStop(0, 'rgba(255,255,255,0)');
+  shine.addColorStop(0.5, 'rgba(190,245,255,0.28)');
+  shine.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = shine;
+  g.fillRect(0, 0, w, h);
+  const scanY = ((t * 90) % (h + 80)) - 40;
+  const line = g.createLinearGradient(0, scanY - 18, 0, scanY + 18);
+  line.addColorStop(0, 'rgba(120,230,255,0)');
+  line.addColorStop(0.5, 'rgba(180,250,255,0.35)');
+  line.addColorStop(1, 'rgba(120,230,255,0)');
+  g.fillStyle = line;
+  g.fillRect(0, scanY - 18, w, 36);
+}
+
 async function paintTexture(profile: WildCardProfile, face: 'front' | 'back'): Promise<HTMLCanvasElement> {
   const c = document.createElement('canvas');
   c.width = 1024;
@@ -115,12 +141,6 @@ async function paintTexture(profile: WildCardProfile, face: 'front' | 'back'): P
       tint.addColorStop(1, 'rgba(4,8,18,0.62)');
       g.fillStyle = tint;
       g.fillRect(0, 0, 1024, 1536);
-      const shine = g.createLinearGradient(0, 80, 900, 1460);
-      shine.addColorStop(0.35, 'rgba(255,255,255,0)');
-      shine.addColorStop(0.5, 'rgba(180,240,255,0.16)');
-      shine.addColorStop(0.65, 'rgba(255,255,255,0)');
-      g.fillStyle = shine;
-      g.fillRect(0, 0, 1024, 1536);
     }
   }
 
@@ -132,15 +152,15 @@ async function paintTexture(profile: WildCardProfile, face: 'front' | 'back'): P
   g.lineWidth = 3;
   g.strokeRect(42, 42, 940, 1452);
   g.globalAlpha = 1;
-  g.fillStyle = 'rgba(255,255,255,0.14)';
+  g.fillStyle = 'rgba(255,255,255,0.08)';
   for (let y = 70; y < 1500; y += 26) g.fillRect(48, y, 928, 1);
 
-  g.font = '700 30px sans-serif';
+  g.font = '700 36px sans-serif';
   g.textAlign = 'left';
   const label = profile.isFiction ? 'FICTION' : profile.mode === 'historical' ? 'HISTORIQUE' : 'DOSSIER RÉEL';
   g.fillStyle = 'rgba(4,8,18,0.72)';
-  g.fillRect(64, 72, 420, 70);
-  drawContrastText(g, label, 80, 120);
+  g.fillRect(64, 72, 460, 78);
+  drawContrastText(g, label, 80, 126);
 
   if (face === 'front') {
     const hasPhoto = !!(portrait && (portrait.startsWith('data:image/') || /^https?:\/\//i.test(portrait)));
@@ -158,33 +178,50 @@ async function paintTexture(profile: WildCardProfile, face: 'front' | 'back'): P
       g.textAlign = 'left';
     }
     g.fillStyle = pal.panel || 'rgba(4,8,18,0.88)';
-    g.fillRect(56, 1040, 912, 420);
-    g.font = '700 58px sans-serif';
-    const afterName = wrapContrast(g, profile.identity.fullName.value, 80, 1140, 860, 66);
-    g.font = '600 34px sans-serif';
-    const afterJob = wrapContrast(g, profile.identity.occupation.value, 80, afterName + 56, 860, 42);
-    g.font = '500 28px sans-serif';
-    wrapContrast(g, `${profile.identity.nationality.value}  ·  ${profile.identity.dateOfBirth.value}`, 80, afterJob + 48, 860, 36);
+    g.fillRect(56, 1000, 912, 460);
+    g.font = '700 70px sans-serif';
+    const afterName = wrapContrast(g, profile.identity.fullName.value, 80, 1110, 860, 78);
+    g.font = '600 42px sans-serif';
+    const afterJob = wrapContrast(g, profile.identity.occupation.value, 80, afterName + 58, 860, 50);
+    g.font = '500 34px sans-serif';
+    wrapContrast(g, `${profile.identity.nationality.value}  ·  ${profile.identity.dateOfBirth.value}`, 80, afterJob + 52, 860, 42);
   } else {
     g.fillStyle = pal.panel || 'rgba(4,8,18,0.88)';
     g.fillRect(56, 120, 912, 1340);
-    g.font = '700 40px sans-serif';
-    drawContrastText(g, 'INDICATEURS', 80, 190);
+    g.font = '700 48px sans-serif';
+    drawContrastText(g, 'INDICATEURS', 80, 200);
     profile.statistics.forEach((s, i) => {
-      const y = 270 + i * 140;
-      g.font = '600 28px sans-serif';
+      const y = 280 + i * 145;
+      g.font = '600 34px sans-serif';
       drawContrastText(g, STAT_LABELS[s.key], 80, y);
       g.strokeStyle = pal.glow;
-      g.strokeRect(80, y + 16, 860, 28);
+      g.strokeRect(80, y + 18, 860, 32);
       const w = s.score === null ? 0 : (s.score / 100) * 860;
       g.fillStyle = pal.accent;
-      g.fillRect(80, y + 16, w, 28);
-      g.font = '600 24px sans-serif';
-      drawContrastText(g, s.score === null ? 'n/d' : String(s.score), 860, y);
+      g.fillRect(80, y + 18, w, 32);
+      g.font = '600 28px sans-serif';
+      drawContrastText(g, s.score === null ? 'n/d' : String(s.score), 850, y);
     });
   }
   return c;
 }
+
+const HOLO_CSS = `
+  @keyframes wc-holo-scan { from { background-position: 0 0; } to { background-position: 0 18px; } }
+  @keyframes wc-holo-shine { 0% { transform: translateX(-130%) rotate(18deg); } 100% { transform: translateX(230%) rotate(18deg); } }
+  .wc-holo-scan {
+    background: repeating-linear-gradient(to bottom, rgba(180,245,255,0.12) 0 1px, transparent 1px 6px);
+    animation: wc-holo-scan 0.9s linear infinite;
+    pointer-events: none;
+  }
+  .wc-holo-shine {
+    position: absolute; inset: -20% -40%;
+    background: linear-gradient(90deg, transparent, rgba(200,250,255,0.28), transparent);
+    width: 40%;
+    animation: wc-holo-shine 3.2s ease-in-out infinite;
+    pointer-events: none;
+  }
+`;
 
 const FallbackCard: React.FC<{ profile: WildCardProfile }> = ({ profile }) => {
   const portrait = profile.physical.portraitUrl;
@@ -192,19 +229,22 @@ const FallbackCard: React.FC<{ profile: WildCardProfile }> = ({ profile }) => {
   const pal = defaultPalette(profile);
   return (
     <div data-testid="wildcard-card-fallback" className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border bg-zinc-950 p-5 text-left shadow-[0_0_40px_rgba(80,180,255,0.2)]" style={{ borderColor: pal.accent }}>
+      <style>{HOLO_CSS}</style>
       {showPhoto && <img src={portrait!} alt="" className="absolute inset-0 h-full w-full object-cover opacity-80" />}
       <div className="absolute inset-0 bg-gradient-to-b from-zinc-900/90 via-zinc-950/60 to-zinc-950/90" />
-      <div className="relative">
-        <div className="text-[10px] uppercase tracking-[0.25em] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{profile.isFiction ? 'Fiction' : profile.mode === 'historical' ? 'Historique' : 'Dossier réel'}</div>
+      <div className="wc-holo-scan absolute inset-0" />
+      <div className="wc-holo-shine" />
+      <div className="relative h-full">
+        <div className="text-xs uppercase tracking-[0.25em] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{profile.isFiction ? 'Fiction' : profile.mode === 'historical' ? 'Historique' : 'Dossier réel'}</div>
         {!showPhoto && (
           <div className="mt-6 flex h-24 w-24 items-center justify-center rounded-full border border-white/30 bg-black/40 text-3xl font-bold text-white">
             {monogram(profile.identity.fullName.value)}
           </div>
         )}
         <div className="absolute bottom-0 left-0 right-0 rounded-xl bg-black/80 p-3">
-          <h3 className="text-xl font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{profile.identity.fullName.value}</h3>
-          <p className="mt-1 text-sm text-white">{profile.identity.occupation.value}</p>
-          <p className="mt-2 text-xs text-zinc-100">{profile.identity.nationality.value} · {profile.identity.dateOfBirth.value}</p>
+          <h3 className="text-2xl font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{profile.identity.fullName.value}</h3>
+          <p className="mt-1 text-base text-white">{profile.identity.occupation.value}</p>
+          <p className="mt-2 text-sm text-zinc-100">{profile.identity.nationality.value} · {profile.identity.dateOfBirth.value}</p>
         </div>
       </div>
     </div>
@@ -240,11 +280,13 @@ export const WildCardCard3D: React.FC<Props> = ({ profile, className, onCaptureR
         const accent = Number.parseInt((pal.accent || '#5ce1ff').slice(1), 16) || 0x5ce1ff;
         const glow = Number.parseInt((pal.glow || '#b9f3ff').slice(1), 16) || 0xb9f3ff;
         const ambient = new THREE.AmbientLight(0xffffff, 0.85);
-        const key = new THREE.PointLight(glow, 1.6, 20);
+        const key = new THREE.PointLight(glow, 1.7, 20);
         key.position.set(3, 4, 5);
-        const rim = new THREE.PointLight(0xaa66ff, 1.1, 20);
+        const rim = new THREE.PointLight(0xaa66ff, 1.2, 20);
         rim.position.set(-4, -2, 4);
-        scene.add(ambient, key, rim);
+        const sweepLight = new THREE.PointLight(0x88eeff, 0.9, 12);
+        sweepLight.position.set(-3, 2, 4);
+        scene.add(ambient, key, rim, sweepLight);
 
         const frontTex = new THREE.CanvasTexture(await paintTexture(profile, 'front'));
         const backTex = new THREE.CanvasTexture(await paintTexture(profile, 'back'));
@@ -266,36 +308,122 @@ export const WildCardCard3D: React.FC<Props> = ({ profile, className, onCaptureR
         );
         card.add(edge);
 
-        let rotY = 0.15;
-        let rotX = 0.08;
+        const overlayCanvas = document.createElement('canvas');
+        overlayCanvas.width = 512;
+        overlayCanvas.height = 768;
+        const overlayTex = new THREE.CanvasTexture(overlayCanvas);
+        const overlayMat = new THREE.MeshBasicMaterial({
+          map: overlayTex,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const overlayGeom = new THREE.PlaneGeometry(2.4, 3.6);
+        const overlayFront = new THREE.Mesh(overlayGeom, overlayMat);
+        overlayFront.position.z = 0.035;
+        const overlayBack = new THREE.Mesh(overlayGeom, overlayMat);
+        overlayBack.position.z = -0.035;
+        overlayBack.rotation.y = Math.PI;
+        card.add(overlayFront, overlayBack);
+
+        const particleCount = 90;
+        const particlePos = new Float32Array(particleCount * 3);
+        const particleVel = new Float32Array(particleCount * 3);
+        for (let i = 0; i < particleCount; i++) {
+          particlePos[i * 3] = (Math.random() - 0.5) * 5.2;
+          particlePos[i * 3 + 1] = (Math.random() - 0.5) * 6.2;
+          particlePos[i * 3 + 2] = (Math.random() - 0.5) * 2.4;
+          particleVel[i * 3] = (Math.random() - 0.5) * 0.004;
+          particleVel[i * 3 + 1] = 0.003 + Math.random() * 0.006;
+          particleVel[i * 3 + 2] = (Math.random() - 0.5) * 0.003;
+        }
+        const particleGeom = new THREE.BufferGeometry();
+        particleGeom.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
+        const particles = new THREE.Points(
+          particleGeom,
+          new THREE.PointsMaterial({
+            color: 0x9ae8ff,
+            size: 0.045,
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        scene.add(particles);
+
+        let baseY = 0.15;
+        let baseX = 0.08;
+        let hoverTiltX = 0;
+        let hoverTiltY = 0;
+        let hoverX = 0;
+        let hoverY = 0;
+        let hovering = false;
         let dragging = false;
         let lastX = 0;
         let lastY = 0;
         const onDown = (e: PointerEvent) => {
           dragging = true;
+          hovering = true;
           lastX = e.clientX;
           lastY = e.clientY;
           host.setPointerCapture(e.pointerId);
         };
-        const onMove = (e: PointerEvent) => {
-          if (!dragging) return;
-          rotY += (e.clientX - lastX) * 0.01;
-          rotX += (e.clientY - lastY) * 0.008;
-          rotX = Math.max(-0.6, Math.min(0.6, rotX));
-          lastX = e.clientX;
-          lastY = e.clientY;
+        const applyHover = (e: PointerEvent) => {
+          const rect = host.getBoundingClientRect();
+          const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+          const ny = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
+          hoverX = Math.max(-1, Math.min(1, nx));
+          hoverY = Math.max(-1, Math.min(1, ny));
         };
+        const onMove = (e: PointerEvent) => {
+          hovering = true;
+          if (dragging) {
+            baseY += (e.clientX - lastX) * 0.01;
+            baseX += (e.clientY - lastY) * 0.008;
+            baseX = Math.max(-0.6, Math.min(0.6, baseX));
+            lastX = e.clientX;
+            lastY = e.clientY;
+          } else {
+            applyHover(e);
+          }
+        };
+        const onEnter = (e: PointerEvent) => { hovering = true; applyHover(e); };
+        const onLeave = () => { if (!dragging) hovering = false; };
         const onUp = () => { dragging = false; };
         host.addEventListener('pointerdown', onDown);
         host.addEventListener('pointermove', onMove);
         host.addEventListener('pointerup', onUp);
         host.addEventListener('pointercancel', onUp);
+        host.addEventListener('pointerenter', onEnter);
+        host.addEventListener('pointerleave', onLeave);
 
         let raf = 0;
+        const clock = new THREE.Clock();
         const loop = () => {
-          if (!dragging) rotY += 0.006;
-          card.rotation.y = rotY;
-          card.rotation.x = rotX;
+          const t = clock.getElapsedTime();
+          if (!dragging && !hovering) {
+            baseY += 0.0045;
+            baseX += (0.08 - baseX) * 0.06;
+          }
+          const wantTiltX = hovering && !dragging ? hoverY * -0.28 : 0;
+          const wantTiltY = hovering && !dragging ? hoverX * 0.38 : 0;
+          hoverTiltX += (wantTiltX - hoverTiltX) * 0.12;
+          hoverTiltY += (wantTiltY - hoverTiltY) * 0.12;
+          card.rotation.y = baseY + hoverTiltY;
+          card.rotation.x = baseX + hoverTiltX;
+          sweepLight.position.set(Math.sin(t * 0.7) * 3.2, Math.cos(t * 0.5) * 1.6, 4);
+          paintHoloOverlay(overlayCanvas, t);
+          overlayTex.needsUpdate = true;
+          const pos = particleGeom.getAttribute('position');
+          for (let i = 0; i < particleCount; i++) {
+            particlePos[i * 3] += particleVel[i * 3];
+            particlePos[i * 3 + 1] += particleVel[i * 3 + 1];
+            particlePos[i * 3 + 2] += particleVel[i * 3 + 2];
+            if (particlePos[i * 3 + 1] > 3.4) particlePos[i * 3 + 1] = -3.4;
+            if (Math.abs(particlePos[i * 3]) > 3) particleVel[i * 3] *= -1;
+          }
+          pos.needsUpdate = true;
           renderer.render(scene, camera);
           raf = requestAnimationFrame(loop);
         };
@@ -324,10 +452,17 @@ export const WildCardCard3D: React.FC<Props> = ({ profile, className, onCaptureR
           host.removeEventListener('pointermove', onMove);
           host.removeEventListener('pointerup', onUp);
           host.removeEventListener('pointercancel', onUp);
+          host.removeEventListener('pointerenter', onEnter);
+          host.removeEventListener('pointerleave', onLeave);
           renderer.dispose();
           materials.forEach((m) => m.dispose());
+          overlayMat.dispose();
+          overlayGeom.dispose();
+          particleGeom.dispose();
+          (particles.material as InstanceType<typeof THREE.PointsMaterial>).dispose();
           frontTex.dispose();
           backTex.dispose();
+          overlayTex.dispose();
           if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
         };
       } catch {
@@ -343,7 +478,9 @@ export const WildCardCard3D: React.FC<Props> = ({ profile, className, onCaptureR
   if (fallback) return <div className={className}><FallbackCard profile={profile} /></div>;
   return (
     <div className={className}>
-      <div ref={hostRef} data-testid="wildcard-card-3d" className="h-full min-h-[320px] w-full touch-none" />
+      <div ref={hostRef} data-testid="wildcard-card-3d" className="h-full min-h-[360px] w-full touch-none" />
     </div>
   );
 };
+
+export default WildCardCard3D;
