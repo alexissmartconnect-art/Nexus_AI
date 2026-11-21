@@ -130,7 +130,7 @@ export const MultiApiTeamModal: React.FC<MultiApiTeamModalProps> = ({
               },
               {
                 mode: 'squad_relay' as ChatExecutionMode,
-                name: 'Escouade Avengers',
+                name: 'Escouade (relais)',
                 icon: '⚡',
                 badge: 'Relais Multi-IA',
                 desc: 'Chaque IA intervient tour à tour pour enrichir la solution.',

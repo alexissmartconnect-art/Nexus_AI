@@ -116,6 +116,7 @@ import {
   ACTIVE_USER_UID_STORAGE_KEY,
   getUserStorageKey,
   getUserApiKeyStorageKey,
+  shouldClearGuestSessionOnUnauth,
 } from './lib/userStorageKeys';
 import {
   applyAccountSettingsToRuntime,
@@ -269,6 +270,7 @@ export default function App() {
   const prevNotesRef = useRef<{ uid: string; items: NoteItem[] } | null>(null);
   const prevPromptsRef = useRef<{ uid: string; items: PromptItem[] } | null>(null);
   const authRunRef = useRef<number>(0);
+  const authHadUserRef = useRef<boolean>(false);
   const retryCloudLoadRef = useRef<(() => void) | null>(null);
 
   // Load and refresh user subscription status
@@ -693,6 +695,7 @@ export default function App() {
       clearTimeout(authSafetyTimer);
       setIsAuthChecking(false);
       if (user) {
+        authHadUserRef.current = true;
         // Bloquer l'auto-sync montant jusqu'à ce que l'hydratation locale + Cloud soit terminée
         isCloudDataLoadedRef.current = false;
         const runId = ++authRunRef.current;
@@ -939,6 +942,15 @@ export default function App() {
         isCloudDataLoadedRef.current = false;
         authRunRef.current += 1;
         hydratedAccountKeyRef.current = 'unauth';
+        const wasLoggedIn = shouldClearGuestSessionOnUnauth(authHadUserRef.current);
+        authHadUserRef.current = false;
+        setCloudSync({ kind: 'ok' });
+        setCurrentUser(null);
+        setUserSubscription(null);
+        if (!wasLoggedIn) {
+          // Chargement invité (Firebase n'a pas de session) : conserver coffre et historique invité.
+          return;
+        }
         // Déconnexion : plus rien des notes/prompts du compte en mémoire, ni de clés partagées sur disque.
         purgeLegacyNotesPrompts(localStorage);
         notesTombstonesRef.current = {};
@@ -1598,6 +1610,13 @@ export default function App() {
             localStorage.setItem('laptek_passcode_verified', 'true');
           } catch {}
         }}
+        onContinueAsGuest={() => {
+          setIsPasscodeVerified(true);
+          try {
+            sessionStorage.setItem('laptek_passcode_verified', 'true');
+            localStorage.setItem('laptek_passcode_verified', 'true');
+          } catch {}
+        }}
         onOpenLegal={handleOpenLegal}
         currentUser={currentUser}
       />
@@ -1938,7 +1957,7 @@ export default function App() {
               title="Tester la connexion et l'isolation des sessions Cloud Firestore"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="font-semibold">Cloud Sync Firestore Actif</span>
+              <span className="font-semibold">Synchronisation cloud active</span>
               <span className="text-[9px] font-bold uppercase bg-emerald-500/30 text-emerald-300 px-1 rounded">
                 Tester
               </span>

@@ -104,6 +104,8 @@ import {
   NoteItem,
 } from '../types';
 import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
+import { TeamProgressPanel } from './progress/TeamProgressPanel';
+import { settleStaleTeamProgress } from '../lib/teamProgress';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
 import { MultiModelMessageCard } from './chat/MultiModelMessageCard';
 import { AnonymityTelemetryModal } from './chat/AnonymityTelemetryModal';
@@ -142,6 +144,7 @@ import {
   executeOrchestratedChat,
   executeOrchestratedChatParallel,
   streamOrchestratedChat,
+  streamFailureNeedsFallback,
   generateMediaImage,
   generateMediaVideo,
   fetchCreditsStatus,
@@ -685,17 +688,26 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     { id: 'agnes/agnes-2.5-flash', label: '🌸 Agnes 2.5 Flash', desc: 'Zéro rétention de données & contexte 512k' },
   ];
 
+  // Choix d'une fiche : mémorisé AUSSI dans la conversation, sinon l'effet de synchro (rechargement du coffre,
+  // changement de clés) remettait l'ancien modèle et l'appel partait vers le modèle OpenRouter précédent.
+  const chooseModel = (modelId: string) => {
+    setSelectedModel(modelId);
+    if (currentConv && currentConv.model !== modelId) {
+      onUpdateConversation({ ...currentConv, model: modelId });
+    }
+  };
+
   const handleSetOrchestratorLead = (modelId: string) => {
     setOrchestratorLeadModel(modelId);
     setOrchestratorLeadModelState(modelId);
-    setSelectedModel(modelId);
+    chooseModel(modelId);
     setIsAutoRouting(false);
     setIsChefMenuOpen(false);
   };
 
   const handleApplyQuickTheme = (theme: typeof QUICK_THEMES[0]) => {
     setIsAutoRouting(false);
-    setSelectedModel(theme.modelId);
+    chooseModel(theme.modelId);
     setIsChatOptionsMenuOpen(false);
   };
 
@@ -1823,7 +1835,9 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
       }
 
       const executionModelSpec =
-        MASTER_MODELS_CATALOG.find((m) => m.id === effectiveExecutionModel) || activeModelSpec;
+        MASTER_MODELS_CATALOG.find((m) => m.id === effectiveExecutionModel) ||
+        customCatalog.find((m) => m.id === effectiveExecutionModel) ||
+        activeModelSpec;
       const executionProviderName = (executionModelSpec.provider || 'gemini').toLowerCase();
 
       // Check if user is asking to build or modify a website/app
@@ -1911,11 +1925,12 @@ Règles :
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
       let isStreamSuccessful = false;
+      let streamServed: { provider: string; model: string } | undefined;
       const placeholderMsgId = `msg_${Date.now()}_resp`;
 
       if (!isWebSearch && currentAttachments.length === 0) {
         try {
-          await streamOrchestratedChat(
+          streamServed = await streamOrchestratedChat(
             executionProviderName,
             effectiveExecutionModel,
             modelMessages,
@@ -1959,10 +1974,14 @@ Règles :
             userEmail,
             (streamTelemetry) => {
               setLastRequestTelemetry(streamTelemetry);
-            }
+            },
+            // Fiche choisie par l'utilisateur ≠ choix automatique du Chef (gratuit d'abord, payant seulement avec accord).
+            { explicitChoice: !shouldChefDelegate }
           );
         } catch (streamErr) {
-          console.warn('[SSE Stream Exception] Repli sur orchestration parallèle :', streamErr);
+          // Le serveur a déjà fait toute sa cascade (ou attend un accord payant) : aucun second passage.
+          if (!abortControllerRef.current?.signal.aborted && !streamFailureNeedsFallback(streamErr)) throw streamErr;
+          console.warn('[SSE Stream Exception] Repli sur orchestration :', streamErr);
         }
       }
 
@@ -1986,14 +2005,16 @@ Règles :
           attachments: currentAttachments,
           signal: abortControllerRef.current.signal,
           userEmail,
+          explicitChoice: !shouldChefDelegate,
         });
       } else {
         result = {
           text: userAborted && streamedText.trim()
             ? `${streamedText}\n\n_⏹ Réponse interrompue par l’utilisateur._`
             : streamedText,
-          model: effectiveExecutionModel,
-          provider: executionModelSpec.provider as string,
+          // Libellé = fournisseur RÉELLEMENT servi (cascade serveur), jamais celui demandé.
+          model: streamServed?.model || effectiveExecutionModel,
+          provider: streamServed?.provider || (executionModelSpec.provider as string),
           latency: Date.now() - t0,
         };
       }
@@ -3510,7 +3531,7 @@ ${transcript}`,
                           Audio Suno &amp; LTX
                         </div>
                         <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                          Anonymisation anti-copyright chunks.md &amp; découpe 20s/30s.
+                          Préparation audio pour Suno et découpe de clips 20 s / 30 s.
                         </p>
                       </div>
                     </div>
@@ -4127,10 +4148,22 @@ ${transcript}`,
                       </div>
                     )}
 
+                    {/* Progression réelle de l'équipe (projet lourd) : remplace les lignes de statut texte */}
+                    {!isUser && msg.teamProgress && (
+                      <div className="mb-3 min-w-0">
+                        <TeamProgressPanel
+                          snapshot={isGenerating || msg.teamProgress.state !== 'running' ? msg.teamProgress : settleStaleTeamProgress(msg.teamProgress)}
+                          onStop={isGenerating ? () => abortControllerRef.current?.abort() : undefined}
+                        />
+                      </div>
+                    )}
+
                     {/* Formatted Markdown Content */}
-                    <div className="font-normal w-full min-w-0">
-                      <MarkdownRenderer content={msg.content} isUser={isUser} />
-                    </div>
+                    {!(msg.teamProgress && msg.teamProgress.state === 'running' && isGenerating) && (
+                      <div className="font-normal w-full min-w-0">
+                        <MarkdownRenderer content={msg.content} isUser={isUser} />
+                      </div>
+                    )}
 
                     {/* Live Web Artifact Card if web files are detected in message */}
                     {!isUser && (() => {
@@ -4326,7 +4359,8 @@ ${transcript}`,
               </div>
 
               <AiActivityProgress
-                isActive={isGenerating}
+                // Équipe en cours : son panneau (TeamProgressPanel) est la SEULE barre visible.
+                isActive={isGenerating && !(currentConv.messages || []).some((m) => m.teamProgress?.state === 'running')}
                 variant="card"
                 label={
                   chatStage === 0
@@ -4448,13 +4482,13 @@ ${transcript}`,
                     ? 'border-violet-500/70 bg-gradient-to-r from-violet-600/30 to-indigo-600/30 text-white shadow-md shadow-violet-600/20 ring-1 ring-violet-500/40'
                     : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:border-violet-500/30 hover:bg-violet-500/10 hover:text-violet-200'
                 }`}
-                title="Collaborer avec plusieurs IA en équipe (Avengers, Consensus, Arène)"
+                title="Collaborer avec plusieurs IA en équipe (Relais, Consensus, Arène)"
                 id="toolbarTeamMultiAiBtn"
               >
                 <Users className={`h-3.5 w-3.5 ${chatExecutionMode !== 'solo' ? 'text-violet-300 animate-pulse' : 'text-zinc-400'}`} />
                 <span>
                   {chatExecutionMode === 'squad_relay'
-                    ? `⚡ Avengers (${chatTeamMembers.length})`
+                    ? `⚡ Équipe (${chatTeamMembers.length})`
                     : chatExecutionMode === 'consensus'
                     ? `⚖️ Consensus (${chatTeamMembers.length})`
                     : chatExecutionMode === 'arena_compare'
@@ -4579,7 +4613,7 @@ ${transcript}`,
             <div className="flex items-center justify-between rounded-xl border border-violet-500/30 bg-gradient-to-r from-violet-950/40 via-[#131527] to-[#101222] px-3 py-1.5 text-xs text-violet-200 animate-in fade-in">
               <div className="flex items-center gap-2 overflow-x-auto scrollbar-none min-w-0">
                 <span className="font-bold flex items-center gap-1 shrink-0 text-white">
-                  {chatExecutionMode === 'squad_relay' && '⚡ Relais Avengers :'}
+                  {chatExecutionMode === 'squad_relay' && '⚡ Relais d’équipe :'}
                   {chatExecutionMode === 'consensus' && '⚖️ Conseil Consensus :'}
                   {chatExecutionMode === 'arena_compare' && '🥊 Arène Multi-IA :'}
                   {chatExecutionMode === 'heavy_team' && '🛠️ Projet lourd :'}
@@ -5130,7 +5164,7 @@ ${transcript}`,
         onClose={() => setIsModelModalOpen(false)}
         selectedModelId={selectedModel}
         onSelectModel={(modelId, autoRoute) => {
-          setSelectedModel(modelId);
+          chooseModel(modelId);
           if (autoRoute !== undefined) {
             setIsAutoRouting(autoRoute);
           }
@@ -5372,7 +5406,7 @@ ${transcript}`,
         lastTelemetry={lastRequestTelemetry}
         currentModel={selectedModel}
         onSelectModel={(modelId) => {
-          setSelectedModel(modelId);
+          chooseModel(modelId);
           setIsAnonymityModalOpen(false);
         }}
       />

@@ -73,12 +73,12 @@ describe('Roue à buzz : prompts natifs par plan (calibreur vérifié)', () => {
       assert.ok(validateLtxPrompt(sh.prompt).ok, validateLtxPrompt(sh.prompt).issues.join(' | '));
     }
   });
-  it('MiniMax H3 : trois champs officiels par plan, réplique punchline en <d>[French]', () => {
+  it('MiniMax H3 : six cases officielles par plan, réplique punchline en <d>[French]', () => {
     const shots = buildShotPrompts(s, p, { modelId: 'minimax-h3', fromFrame: true, vo: 'punchline' });
     for (const sh of shots) {
-      assert.match(sh.prompt, /integrated_multimodal_description: \[Shot 1\] /);
-      assert.match(sh.prompt, /\n\noverall_soundscape: /);
-      assert.match(sh.prompt, /\n\nnon_diegetic_music: /);
+      assert.match(sh.prompt, /detailed_description:\n\[Shot 1\] /);
+      assert.match(sh.prompt, /\n\noverall_soundscape:\n/);
+      assert.match(sh.prompt, /\n\nnon_diegetic_music:\n/);
       assert.match(sh.prompt, /^For the target video, at 0\.00 seconds/); // I2VA
     }
     assert.match(shots[2].prompt, /<d>\[French\] /); // punchline sur le plan "end"

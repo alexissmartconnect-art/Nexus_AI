@@ -216,6 +216,8 @@ export interface Message {
   reasoning_content?: string;
   teamRole?: string;
   teamStep?: { current: number; total: number; title: string };
+  /** Progression réelle d'une équipe (projet lourd) : tâches, fournisseurs servis, temps mesurés. */
+  teamProgress?: import('./lib/teamProgress').TeamProgressSnapshot;
   multiResponses?: MessageMultiResponse[];
   consensusData?: {
     agreements: string[];

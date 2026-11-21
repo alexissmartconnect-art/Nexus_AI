@@ -19,6 +19,7 @@ import {
   type StudioChoice,
   type StudioTab,
 } from '../lib/studioFree';
+import { VIDEO_TOOL_FLAGS, visibleStudioMoreChoices } from '../lib/featureFlags';
 
 interface CreativeStudioViewProps {
   apiKeys?: ApiKeyRecord[];
@@ -87,7 +88,8 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
     </button>
   );
 
-  const activeChoice = [...STUDIO_MAIN_CHOICES, ...STUDIO_MORE_CHOICES].find((c) => c.id === activeTab);
+  const moreChoices = visibleStudioMoreChoices(STUDIO_MORE_CHOICES);
+  const activeChoice = [...STUDIO_MAIN_CHOICES, ...moreChoices].find((c) => c.id === activeTab);
 
   return (
     <div className="w-full min-h-0 animate-in fade-in">
@@ -130,7 +132,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
         {showMore && (
           <div className="flex items-center flex-wrap gap-1" data-testid="studio-more-list">
-            {STUDIO_MORE_CHOICES.map((c) => (
+            {moreChoices.map((c) => (
               <button
                 key={c.id}
                 type="button"
@@ -190,7 +192,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         )}
         {activeTab === 'image' && <ImageStudioView apiKeys={apiKeys} onSaveApiKey={onSaveApiKey} />}
         {activeTab === 'video' && <AgnesVideoStudioView apiKeys={apiKeys} onSaveApiKey={onSaveApiKey} />}
-        {activeTab === 'toon' && <ToonViralView apiKeys={apiKeys} />}
+        {activeTab === 'toon' && VIDEO_TOOL_FLAGS.toonViral && <ToonViralView apiKeys={apiKeys} />}
         {activeTab === 'nova' && (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-2">
             <NovaMotionVideoAgentView apiKeys={apiKeys} onSendToNotes={onSendToNotes} />

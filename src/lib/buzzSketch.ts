@@ -11,6 +11,7 @@
  * Module pur : pas de réseau, pas de React. Le RNG est injectable (testable).
  */
 import { buildModelPrompt, type CameraMove, type FormatInput, type MotionStrength } from './videoPromptFormats';
+import { validateHailuoH3Prompt } from './h3StoryPrefill';
 
 /* ────────────────────────────────────────────────────────────────────────────
    CASTING VERROUILLÉ — la phrase d'identité ne change jamais (sauf la tenue).
@@ -604,10 +605,8 @@ export function validateH3Prompt(text: string, mode: 'base' | 'ref2va' = 'base')
     if (!/\[[^\]]+\]/.test(text.slice(text.indexOf('summary:'), text.indexOf('retention_analysis:')))) issues.push('summary doit commencer par un préfixe [type de tâche].');
     if (!/<Subject 1>/.test(text)) issues.push('<Subject 1> non défini.');
   } else {
-    const core = text.trim().split(/\n\s*\n/).slice(text.trim().startsWith('integrated_multimodal_description:') ? 0 : 1).join('\n\n').trim();
-    if (!/^integrated_multimodal_description: \[Shot 1\]/.test(core)) issues.push('Doit enchaîner sur « integrated_multimodal_description: [Shot 1] … » (après l’instruction d’alignement le cas échéant).');
-    if (!/\n\noverall_soundscape: /.test(text)) issues.push('Champ overall_soundscape manquant ou mal séparé.');
-    if (!/\n\nnon_diegetic_music: /.test(text)) issues.push('Champ non_diegetic_music manquant ou mal séparé.');
+    const hailuo = validateHailuoH3Prompt(text);
+    issues.push(...hailuo.issues);
   }
   if (!/\[Shot 1\]/.test(text)) issues.push('Aucun marqueur [Shot 1].');
   if (/\[Shot 2\]/.test(text) && !/\[Shot \d+\] At \d{2}:\d{2}\.\d{3}/.test(text)) issues.push('Coupe sans horodatage « At 00:05.000, the camera cuts to… ».');

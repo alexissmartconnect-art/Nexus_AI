@@ -435,11 +435,12 @@ describe('Isolation stricte multi-comptes des clés API (getStoredApiKeysFromSto
     assert.equal(keys.find((k) => k.provider === 'anthropic')?.key, 'sk-ant-alice-key-0001');
     assert.ok(!keys.some((k) => k.key === 'sk-ant-bob-key-0002'));
 
-    // Partition du compte actif vide -> fallback legacy SANS lire les partitions des autres
+    // Partition du compte actif vide -> AUCUN repli sur la clé legacy partagée (jamais écrite par l'app,
+    // elle pouvait appartenir à un autre compte du même navigateur) ni sur les partitions des autres.
     ls.setItem('cockpit_api_keys_usr_uid-alice', JSON.stringify([]));
     ls.setItem('cockpit_api_keys', JSON.stringify([{ id: 'k_groq', provider: 'groq', key: 'gsk_legacy_shared_key' }]));
     const fallback = getStoredApiKeysFromStorage();
-    assert.equal(fallback.find((k) => k.provider === 'groq')?.key, 'gsk_legacy_shared_key');
+    assert.ok(!fallback.some((k) => k.key === 'gsk_legacy_shared_key'), 'clé legacy partagée réutilisée !');
     assert.ok(!fallback.some((k) => k.key === 'sk-ant-bob-key-0002'), 'fallback a scanné la partition de Bob !');
     assert.ok(!fallback.some((k) => k.key === 'sk-ant-alice-key-0001'));
   });

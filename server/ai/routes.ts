@@ -247,6 +247,16 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     requirePaidConfirmation: true,
     paidConfirmToken: typeof body.paidConfirmToken === 'string' && body.paidConfirmToken.trim() ? body.paidConfirmToken.trim().slice(0, 120) : undefined,
     sessionId: opaqueSessionId(body.sessionId || body.conversationId),
+    // Mode Équipe : chaque membre reste sur SON fournisseur (aucune cascade) et sur le palier gratuit.
+    // Ces deux drapeaux ne font que restreindre la cascade : aucun risque de dépense ou de contournement.
+    ...(body.pinnedOnly === true ? { pinnedOnly: true } : {}),
+    ...(body.requireChosenKey === true ? { requireChosenKey: true } : {}),
+    ...(body.askBeforePaid === true ? { askBeforePaid: true } : {}),
+    ...(body.freeOnly === true ? { freeOnly: true } : {}),
+    // Priorité personnelle (Réglages > Routeur) : simple ordre de préférence, le palier gratuit d'abord reste appliqué.
+    ...(Array.isArray(body.preferredModels)
+      ? { preferredModels: body.preferredModels.filter((m: unknown) => typeof m === 'string' && m.trim()).slice(0, 8).map((m: string) => m.trim().slice(0, 200)) }
+      : {}),
   };
 }
 
@@ -298,6 +308,10 @@ export function normalizeEnvelope(body: any): any {
     webSearch: inner.webSearch ?? inner.enableWebSearch ?? body.webSearch ?? body.enableWebSearch,
     zeroRetention: body.zeroRetention,
     attachments: body.attachments ?? inner.attachments,
+    // Sans ces champs, le rejeu « accord donné » de costGuardClient (paidConfirmToken) était perdu : 402 sans fin.
+    paidConfirmToken: body.paidConfirmToken,
+    sessionId: body.sessionId,
+    conversationId: body.conversationId,
   };
 }
 

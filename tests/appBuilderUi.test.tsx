@@ -7,7 +7,7 @@ import React, { act } from 'react';
 
 /**
  * Parcours UI réel du créateur d'applis (modèle SIMULÉ, aucun appel IA) :
- * onglet « Créer une appli » → description → barre d'étapes + Annuler → aperçu en erreur (console)
+ * onglet « Créer une appli » → description → barre d'étapes + Stop → aperçu en erreur (console)
  * → correction automatique → succès affiché SEULEMENT après le message « ready » de l'aperçu → sauvegarde par uid.
  */
 test('UI « Créer une appli » : progression réelle, auto-correction, succès après rendu, sauvegarde par compte', async () => {
@@ -62,12 +62,12 @@ export async function generateSiteFromPrompt() { throw new Error('non utilisé')
     const input = doc.getElementById('app-create-input') as HTMLTextAreaElement;
     await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Une liste de tâches'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
     await act(async () => byText('button', /Créer l’appli/)!.click());
-    // Aperçu en attente : barre d'étapes réelle + Annuler, aucun succès annoncé.
+    // Aperçu en attente : barre d'étapes réelle + Stop, aucun succès annoncé.
     await until(() => !!doc.querySelector('iframe'), 'aperçu monté');
     const progress = doc.querySelector('[aria-label="Étapes de création"]')!;
     assert.ok(progress, 'étapes visibles');
     assert.match(doc.body.textContent || '', /Aperçu réel/);
-    assert.ok(byText('button', /Annuler/), 'bouton Annuler');
+    assert.ok(byText('button', /Stop/), 'bouton Stop visible');
     assert.ok(!/%/.test(progress.textContent || ''), 'pas de pourcentage');
     assert.doesNotMatch(doc.body.textContent || '', /Premier rendu reçu/);
     const bundle = () => { const m = (doc.querySelector('iframe')?.srcdoc || '').match(/__PREVIEW_B64 = "([^"]+)"/); return m ? Buffer.from(m[1], 'base64').toString('utf8') : ''; };

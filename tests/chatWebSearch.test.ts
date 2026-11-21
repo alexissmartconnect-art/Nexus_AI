@@ -167,15 +167,17 @@ describe('Recherche web — acheminement serveur', () => {
 describe('Recherche web — câblage client (gardes-fou)', () => {
   const engine = readFileSync(new URL('../src/lib/orchestratorEngine.ts', import.meta.url), 'utf8');
 
-  it('callOpenRouter envoie le champ canonique webSearch', () => {
-    assert.match(engine, /webSearch: enableWebSearch === true \? true : undefined/);
+  it('le client envoie le champ canonique webSearch au serveur (une seule requête /api/ai/run)', () => {
+    assert.match(engine, /\.\.\.\(req\.webSearch \? \{ webSearch: true \} : \{\}\)/);
   });
 
-  it('les candidats capables passent devant quand le web est actif', () => {
-    assert.match(engine, /c\.provider === 'gemini' \|\| c\.provider === 'openrouter'/);
+  it('plus de cascade client : l’ordre des candidats web est décidé par le serveur', () => {
+    assert.doesNotMatch(engine, /c\.provider === 'gemini' \|\| c\.provider === 'openrouter'/);
+    assert.doesNotMatch(engine, /async function callOpenRouter/);
   });
 
   it('le cache sémantique est contourné pour les demandes web', () => {
-    assert.match(engine, /!\(opts\.webSearch \|\| opts\.enableWebSearch\)/);
+    assert.match(engine, /Boolean\(opts\.webSearch \|\| opts\.enableWebSearch\)/);
+    assert.match(engine, /const cacheable = Boolean\(lastUserPrompt\) && !webSearch/);
   });
 });

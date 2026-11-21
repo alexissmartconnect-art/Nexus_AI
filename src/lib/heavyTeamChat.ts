@@ -1,9 +1,10 @@
 import type { Attachment, ApiKeyRecord, ChatTeamMember, Message } from '../types';
-import { executeOrchestratedChat, type OrchestratorResult } from './orchestratorEngine';
-import { PROVIDER_METADATA } from './pricing';
+import { executeOrchestratedChat, runOnServer, ServerRunError, type OrchestratorResult } from './orchestratorEngine';
+import { applyTeamEvent, createTeamProgress, finishTeamProgress, type TeamProgressSnapshot } from './teamProgress';
 import {
   formatTeamProgressLine,
   planAndRunTeam,
+  TeamProviderError,
   type TeamAvailableProvider,
   type TeamProgressEvent,
   type TeamRunResult,
@@ -56,6 +57,18 @@ function statusBody(brief: string, events: Map<string, TeamProgressEvent>, title
   return `Équipe — projet lourd\n${brief ? `Demande : ${brief}\n` : ''}${lines.join('\n') || '• préparation…'}`;
 }
 
+const SHORT_TEAM_PROVIDER: Record<string, string> = {
+  gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', cloudflare: 'Cloudflare',
+  qwen: 'Qwen', agnes: 'Agnes', mistral: 'Mistral', openai: 'OpenAI', anthropic: 'Claude', deepseek: 'DeepSeek',
+};
+
+/** En-tête du message d'équipe : « Équipe », suivi des fournisseurs RÉELLEMENT sollicités (jamais un modèle seul). */
+export function teamHeaderLabel(progress?: TeamProgressSnapshot): string {
+  const providers = [...new Set((progress?.tasks || []).map((t) => t.provider).filter((p): p is string => Boolean(p)))];
+  const names = providers.map((p) => SHORT_TEAM_PROVIDER[p] || p).slice(0, 4);
+  return names.length ? `Équipe · ${names.join(', ')}` : 'Équipe';
+}
+
 function buildMessage(id: string, content: string, extra?: Partial<Message>): Message {
   return {
     id,
@@ -63,6 +76,7 @@ function buildMessage(id: string, content: string, extra?: Partial<Message>): Me
     content,
     time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
     teamRole: 'Projet lourd',
+    modelEmoji: '🛠️',
     ...extra,
   };
 }
@@ -95,17 +109,44 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     ['review', 'Relecteur'],
     ['assemble', 'Assembleur'],
   ]);
-  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd' });
+  let progress: TeamProgressSnapshot = createTeamProgress();
+  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: teamHeaderLabel(progress), teamProgress: progress });
   onProgress?.(statusMsg);
 
+  const memberMessages = (prompt: string, provider: string): Message[] => [
+    ...messages.slice(0, -1),
+    { id: `heavy_req_${provider}_${Date.now()}`, role: 'user', content: prompt, time: '', attachments } as Message,
+  ];
+  // Chaque membre reste sur SON fournisseur, palier gratuit uniquement : la concurrence par fournisseur de runTeam
+  // est donc réelle, et un 429 remonte tel quel pour que l'équipe réaffecte la tâche (visible dans la progression).
   const runMember = async (input: { prompt: string; provider: string; model?: string; signal?: AbortSignal }) => {
     const model = input.model || DEFAULT_TEAM_MODELS[input.provider] || input.provider;
-    const result: OrchestratorResult = await executeOrchestratedChat({
-      messages: [
-        ...messages.slice(0, -1),
-        { id: `heavy_req_${input.provider}_${Date.now()}`, role: 'user', content: input.prompt, attachments },
-      ],
-      selectedModel: model,
+    try {
+      const result: OrchestratorResult = await runOnServer({
+        messages: memberMessages(input.prompt, input.provider),
+        attachments,
+        apiKeys,
+        provider: input.provider,
+        model,
+        pinnedOnly: true,
+        freeOnly: true,
+        signal: input.signal || signal,
+        userEmail,
+      });
+      const text = (result.text || '').trim();
+      if (!text) throw new TeamProviderError(input.provider, 'Réponse vide', { code: 'empty' });
+      return { text, provider: result.provider || input.provider, model: result.model || model };
+    } catch (err) {
+      if (err instanceof ServerRunError) throw new TeamProviderError(input.provider, err.message, { status: err.status, code: err.code });
+      throw err;
+    }
+  };
+  // Dernier recours, APRÈS le travail en parallèle et une tâche à la fois : la cascade normale (gratuit d'abord,
+  // payant proposé à la fin avec accord). Une seule alerte de coût à la fois (costGuardClient).
+  const lastResort = async (input: { prompt: string; signal?: AbortSignal }) => {
+    const result = await executeOrchestratedChat({
+      messages: memberMessages(input.prompt, 'cascade'),
+      selectedModel: 'auto',
       apiKeys,
       attachments,
       signal: input.signal || signal,
@@ -114,7 +155,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     });
     const text = (result.text || '').trim();
     if (!text) throw new Error('Réponse vide');
-    return { text, provider: result.provider || input.provider, model: result.model || model };
+    return { text, provider: String(result.provider || 'cascade'), model: result.model };
   };
 
   const started = Date.now();
@@ -123,22 +164,29 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     outcome = await planAndRunTeam({
       brief,
       runMember,
+      lastResort,
       availableProviders,
       allowPaid,
       signal,
       onProgress: (event) => {
         if (event.taskId && event.title) titles.set(event.taskId, event.title);
         events.set(`${event.taskId}:${event.roleId || event.provider || ''}`, event);
+        progress = applyTeamEvent(progress, event);
         statusMsg = buildMessage(statusId, statusBody(brief, events, titles), {
-          provider: event.provider || 'équipe',
-          model: event.model || 'projet-lourd',
+          provider: 'équipe',
+          model: teamHeaderLabel(progress),
+          teamProgress: progress,
         });
         onProgress?.(statusMsg);
       },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
-    const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, { provider: 'équipe' });
+    const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, {
+      provider: 'équipe',
+      model: teamHeaderLabel(progress),
+      teamProgress: finishTeamProgress(progress, signal?.aborted ? 'stopped' : 'failed'),
+    });
     onProgress?.(fail);
     return fail;
   }
@@ -157,12 +205,13 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
   if (outcome.cancelled && !parts.length) parts.push('Équipe — projet lourd\nAnnulé.');
   if (!parts.length) parts.push('Équipe — projet lourd\nAucune tâche n’a abouti. Aucun résultat n’a été inventé.');
 
-  const first = done[0];
   const finalMsg = buildMessage(statusId, parts.join('\n').trim(), {
-    provider: first?.provider || 'équipe',
-    model: first?.model || 'projet-lourd',
+    // Message d'équipe : l'en-tête dit « Équipe » + fournisseurs réellement servis (détail par tâche dans le panneau).
+    provider: 'équipe',
+    model: teamHeaderLabel(progress),
     latency: Date.now() - started,
-    modelEmoji: (first?.provider && PROVIDER_METADATA[first.provider as keyof typeof PROVIDER_METADATA]?.emoji) || '🛠️',
+    modelEmoji: '🛠️',
+    teamProgress: finishTeamProgress(progress, outcome.cancelled ? 'stopped' : done.length ? 'done' : 'failed'),
   });
   onProgress?.(finalMsg);
   return finalMsg;

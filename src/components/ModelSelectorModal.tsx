@@ -785,6 +785,15 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
                           <span className="text-[11px] font-semibold text-zinc-400 truncate">
                             {provMeta.label}
                           </span>
+                          {model.provider !== 'openrouter' && model.provider !== 'other' && (
+                            <span
+                              className="rounded-full border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-bold text-sky-300"
+                              title={`Appel direct à ${provMeta.label}, avec votre clé ${provMeta.label}`}
+                              data-testid="model-direct-badge"
+                            >
+                              Direct
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap justify-end">

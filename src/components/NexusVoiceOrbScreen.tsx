@@ -48,7 +48,7 @@ import { Conversation, Message, ApiKeyRecord } from '../types';
 import { useAgentRun, type SpeakKind } from '../hooks/useAgentRun';
 import { useAgentHandlers } from '../hooks/useAgentHandlers';
 import { parseSpokenConfirmation } from '../lib/agent/voice';
-import { createUserAbortError, executeOrchestratedChat, streamOrchestratedChat } from '../lib/orchestratorEngine';
+import { createUserAbortError, executeOrchestratedChat, streamFailureNeedsFallback, streamOrchestratedChat } from '../lib/orchestratorEngine';
 import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
 import {
@@ -681,6 +681,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           if (queryController.signal.aborted) {
             throw createUserAbortError();
           }
+          // Le serveur a déjà fait toute sa cascade (ou attend un accord payant) : aucun second passage.
+          if (!streamFailureNeedsFallback(streamErr)) throw streamErr;
           console.warn('[NexusVoiceOrb] Stream notice, continuing to fallback:', streamErr);
         }
 

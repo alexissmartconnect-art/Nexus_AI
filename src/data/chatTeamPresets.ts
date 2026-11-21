@@ -2,8 +2,51 @@ import { ChatTeamMember, ChatTeamPreset } from '../types';
 
 export const DEFAULT_CHAT_TEAM_PRESETS: ChatTeamPreset[] = [
   {
+    // Équipe par défaut : uniquement des modèles GRATUITS (clés gratuites Gemini, Groq, OpenRouter).
+    // Les modèles payants (escouade Avengers) restent disponibles en option, jamais par défaut.
+    id: 'squad-free-relay',
+    name: 'Escouade gratuite (Relais)',
+    icon: '🆓',
+    description: '4 IA gratuites à la suite : Architecte (Gemini Flash) ➔ Frontend (Qwen via Groq) ➔ Backend (GPT-OSS via Groq) ➔ Relecture sécurité (OpenRouter Free). Aucun coût.',
+    mode: 'squad_relay',
+    members: [
+      {
+        id: 'free-architect',
+        roleName: 'Architecte (Cadrage, Spécifications & Modèle de données)',
+        modelId: 'gemini-3.5-flash',
+        provider: 'gemini',
+        emoji: '🧠',
+        systemInstruction: 'Tu es l’Architecte Logiciel. Analyse le besoin, dégage les contraintes, puis définis l’architecture : arborescence, parcours utilisateur, schémas de données TypeScript, composants requis et feuille de route précise.',
+      },
+      {
+        id: 'free-frontend',
+        roleName: 'Designer Frontend (React & Tailwind)',
+        modelId: 'groq/qwen/qwen3.8-27b',
+        provider: 'groq',
+        emoji: '🎨',
+        systemInstruction: 'Tu es le Développeur Frontend. En t’appuyant sur l’architecture, rédige les composants React complets avec Tailwind CSS : interactifs, accessibles, mobile-first, sans raccourci.',
+      },
+      {
+        id: 'free-backend',
+        roleName: 'Développeur Backend (API & Intégrations)',
+        modelId: 'groq/openai/gpt-oss-120b',
+        provider: 'groq',
+        emoji: '⚡',
+        systemInstruction: 'Tu es le Développeur Backend. En t’appuyant sur les étapes précédentes, rédige le code serveur complet et prêt pour la production (API Node/Express, authentification si demandée), sans omission.',
+      },
+      {
+        id: 'free-qa',
+        roleName: 'Relecture (Sécurité, Tests & Déploiement)',
+        modelId: 'openrouter/free',
+        provider: 'openrouter',
+        emoji: '🛡️',
+        systemInstruction: 'Tu es l’Auditeur Qualité et Sécurité (OWASP). Passe la solution au crible : validation des entrées, XSS/SSRF, tests unitaires, puis donne la checklist finale et les instructions de déploiement.',
+      },
+    ],
+  },
+  {
     id: 'squad-avengers-fullstack',
-    name: 'Escouade Avengers Multi-IA (Relais)',
+    name: 'Escouade Avengers Multi-IA (Relais, payante)',
     icon: '⚡',
     description: '4 IA spécialisées collaborant à la suite pour concevoir, coder et sécuriser une solution complète (ex. site web full-stack) : Architecte (Claude) ➔ Frontend (GPT-4o) ➔ Backend (Codestral) ➔ Auditeur SecOps (Groq GPT-OSS).',
     mode: 'squad_relay',

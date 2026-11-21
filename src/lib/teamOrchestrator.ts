@@ -6,7 +6,8 @@ import {
   ChatExecutionMode,
   MessageMultiResponse,
 } from '../types';
-import { executeOrchestratedChat, OrchestratorResult } from './orchestratorEngine';
+import { executeOrchestratedChat, OrchestratorResult, resolveRequestedRoute, runOnServer } from './orchestratorEngine';
+import { isFreeReliableModel } from './freeModelPolicy';
 import { PROVIDER_METADATA } from './pricing';
 import { estimateLexicalAgreement } from './textAgreement';
 
@@ -25,6 +26,45 @@ export interface MentionParsingResult {
   targetMode?: ChatExecutionMode;
   targetModels?: string[];
   cleanPrompt: string;
+}
+
+type MemberRunOptions = Parameters<typeof executeOrchestratedChat>[0];
+
+/** Modèle payant (Claude, GPT-4o, Codestral, DeepSeek…) : jamais appelé avant d'avoir essayé les gratuits. */
+export function isPaidTeamModel(modelId: string): boolean {
+  try {
+    const route = resolveRequestedRoute(modelId);
+    if (!route.provider || !route.model) return false;
+    return !isFreeReliableModel(route.provider, route.model) && route.provider !== 'agnes';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Membre d'équipe « gratuit d'abord » : un membre gratuit est appelé tel quel. Un membre payant (@claude, @gpt…)
+ * passe d'abord par la cascade GRATUITE du serveur ; le modèle payant n'est proposé qu'à la fin, avec l'alerte
+ * de coût (accord explicite, une alerte à la fois), même sur la clé de l'utilisateur.
+ */
+export async function runTeamMemberFreeFirst(opts: MemberRunOptions): Promise<OrchestratorResult> {
+  const modelId = String(opts.selectedModel || '');
+  if (!isPaidTeamModel(modelId)) return executeOrchestratedChat(opts);
+  const base = {
+    messages: opts.messages,
+    systemInstruction: opts.systemInstruction,
+    attachments: opts.attachments,
+    apiKeys: opts.apiKeys,
+    webSearch: Boolean(opts.webSearch || opts.enableWebSearch),
+    signal: opts.signal,
+    userEmail: opts.userEmail,
+  };
+  try {
+    return await runOnServer({ ...base, freeOnly: true });
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+  }
+  const route = resolveRequestedRoute(modelId);
+  return runOnServer({ ...base, provider: route.provider, model: route.model, pinnedOnly: true, askBeforePaid: true, requireChosenKey: true });
 }
 
 /**
@@ -120,7 +160,7 @@ En tant que ${member.roleName}, prends le relais, enrichis ou perfectionne ce tr
     ];
 
     const t0 = Date.now();
-    const result: OrchestratorResult = await executeOrchestratedChat({
+    const result: OrchestratorResult = await runTeamMemberFreeFirst({
       messages: memberMessages,
       selectedModel: member.modelId,
       apiKeys,
@@ -180,7 +220,7 @@ export async function executeChatTeamConsensus(
   const modelPromises = teamMembers.map(async (member) => {
     const tStart = Date.now();
     try {
-      const res = await executeOrchestratedChat({
+      const res = await runTeamMemberFreeFirst({
         messages,
         selectedModel: member.modelId,
         apiKeys,
@@ -326,7 +366,7 @@ export async function executeChatTeamArenaCompare(
   const modelPromises = teamMembers.map(async (member) => {
     const tStart = Date.now();
     try {
-      const res = await executeOrchestratedChat({
+      const res = await runTeamMemberFreeFirst({
         messages,
         selectedModel: member.modelId,
         apiKeys,

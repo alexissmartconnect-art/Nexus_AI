@@ -41,7 +41,7 @@ import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
 import { ModelSelectorModal } from './ModelSelectorModal';
 import { Conversation, Message, ApiKeyRecord } from '../types';
-import { createUserAbortError, streamOrchestratedChat, executeOrchestratedChat } from '../lib/orchestratorEngine';
+import { createUserAbortError, streamOrchestratedChat, streamFailureNeedsFallback, executeOrchestratedChat } from '../lib/orchestratorEngine';
 import { getStoredLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { getOrchestratorLeadModel, MASTER_MODELS_CATALOG } from '../lib/pricing';
 import { getCacheStats } from '../lib/semanticCache';
@@ -556,6 +556,8 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           if (queryController.signal.aborted) {
             throw createUserAbortError();
           }
+          // Le serveur a déjà fait toute sa cascade (ou attend un accord payant) : aucun second passage.
+          if (!streamFailureNeedsFallback(streamErr)) throw streamErr;
           console.warn('[NexusOrbHome] Flux SSE interrompu ou indisponible, repli sur orchestrateur direct :', streamErr?.message);
         }
 

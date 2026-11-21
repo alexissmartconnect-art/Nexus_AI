@@ -29,13 +29,13 @@ import { createSecurityHeadersMiddleware, createCorsMiddleware, isRequestOriginA
 import { createErrorResponseRedactor, installLogRedaction } from './server/security/redact';
 import { isProductionMode } from './server/runtime/mode';
 import { createApiRateLimiter } from './server/middleware/rateLimit';
-import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf } from './server/ai/routes';
+import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf, legacyJson } from './server/ai/routes';
 import { registerMediaRoutes } from './server/ai/media';
 import { registerCostRoutes, authorizeOrRespond, costSummary } from './server/cost/routes';
 import { sharedCostGuard } from './server/cost/costGuard';
 import { createDirectRouteGuard, directGuardLimitsFromEnv, DIRECT_GUARDED_PATHS } from './server/cost/directGuard';
 import { createQuotaStoreFromEnv } from './server/ai/quota';
-import { runOrchestrated, AiOrchestratorError } from './server/ai/orchestrator';
+import { runOrchestrated, AiOrchestratorError, gateDirectStream, type DirectStreamGate } from './server/ai/orchestrator';
 import { transcribeWithWhisperCompatible } from './server/ai/whisper';
 import { transcribeAudioWithFallbacks } from './server/ai/transcription';
 import { createProviderKeyCollector, ClassifiedHttpError, sendClassifiedAiError } from './server/ai/providerKeys';
@@ -951,9 +951,57 @@ app.post('/api/health/provider', async (req, res) => {
   }
 });
 
+/**
+ * Flux directs (anthropic/openai/qwen/agnes) : clé de l'utilisateur (corps puis coffre), clé serveur réservée à
+ * l'admin, puis la MÊME politique que la cascade (confidentialité/rétention zéro, caviardage, pauses partagées).
+ * Refus = événement SSE d'erreur explicite, rien n'est envoyé au fournisseur.
+ */
+async function directStreamSetup(
+  req: express.Request,
+  res: express.Response,
+  provider: 'anthropic' | 'openai' | 'qwen' | 'agnes',
+  model: string,
+  opts: { bodyKey: unknown; serverKey?: string; missingKey: string; messages: unknown; systemInstruction?: unknown },
+): Promise<{ key: string; gate: Extract<DirectStreamGate, { ok: true }> } | null> {
+  const account = await resolveRequestAccountContext(req).catch(() => null);
+  const bodyKey = typeof opts.bodyKey === 'string' && opts.bodyKey.trim() ? opts.bodyKey.trim() : undefined;
+  const vaultKey = typeof account?.apiKeys?.[provider] === 'string' && account.apiKeys[provider].trim() ? account.apiKeys[provider].trim() : undefined;
+  let key = bodyKey || vaultKey;
+  const ownKey = Boolean(key);
+  if (!key && ALLOW_SERVER_KEY_FALLBACK && opts.serverKey && isServerAdminUser(req)) key = opts.serverKey.trim();
+  if (!key) {
+    res.write(`data: ${JSON.stringify({ error: opts.missingKey, code: 'PROVIDER_KEY_MISSING', status: 400, done: true })}\n\n`);
+    res.end();
+    return null;
+  }
+  const zr = account?.settings?.zeroRetentionEnabled;
+  const gate = gateDirectStream({
+    provider,
+    model,
+    messages: Array.isArray(opts.messages) ? opts.messages : [],
+    systemInstruction: typeof opts.systemInstruction === 'string' ? opts.systemInstruction : undefined,
+    apiKey: key,
+    ownKey,
+    zeroRetentionPreference: typeof zr === 'boolean' ? zr : undefined,
+  });
+  if (!gate.ok) {
+    const refusal = gate as Extract<DirectStreamGate, { ok: false }>;
+    res.write(`data: ${JSON.stringify({ error: refusal.error, code: refusal.code, status: refusal.status, done: true })}\n\n`);
+    res.end();
+    return null;
+  }
+  return { key, gate: gate as Extract<DirectStreamGate, { ok: true }> };
+}
+
+const retryAfterOf = (r: Response): number | undefined => {
+  const n = Number(r.headers.get('retry-after'));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
 // SSE Streaming Route for Anthropic (Claude) with Tool-Use & Reliable Fallback
 app.post('/api/stream/anthropic', async (req, res) => {
-  const { messages, model = ANTHROPIC_DEFAULT_MODEL, systemInstruction, apiKey, tools, tool_choice } = req.body;
+  let { messages, systemInstruction } = req.body;
+  const { model = ANTHROPIC_DEFAULT_MODEL, apiKey, tools, tool_choice } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -961,18 +1009,15 @@ app.post('/api/stream/anthropic', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
-    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
-    let key = (typeof apiKey === 'string' && apiKey.trim()) ? apiKey.trim() : undefined;
-    if (!key && vaultKeys.anthropic) key = vaultKeys.anthropic;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.ANTHROPIC_API_KEY && isServerAdminUser(req)) {
-      key = process.env.ANTHROPIC_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API Anthropic manquante. Renseignez votre clé Anthropic dans le Coffre API.', done: true })}\n\n`);
-      return res.end();
-    }
-
     const cleanModel = resolveAnthropicModel(typeof model === 'string' ? model : undefined);
+    const setup = await directStreamSetup(req, res, 'anthropic', cleanModel, {
+      bodyKey: apiKey, serverKey: isServerAdminUser(req) ? process.env.ANTHROPIC_API_KEY : undefined, messages, systemInstruction,
+      missingKey: 'Clé API Anthropic manquante. Renseignez votre clé Anthropic dans le Coffre API.',
+    });
+    if (!setup) return;
+    const { key, gate } = setup;
+    messages = gate.messages;
+    systemInstruction = gate.systemInstruction;
 
     const hasTools = Array.isArray(tools) && tools.length > 0;
 
@@ -1000,6 +1045,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
       });
 
       if (!response.ok) {
+        gate.recordFailure(response.status, retryAfterOf(response));
         const errJson = await response.json().catch(() => ({}));
         res.write(`data: ${JSON.stringify({ error: safeUpstreamMessage(errJson.error?.message, 'Anthropic API error'), done: true })}\n\n`);
         return res.end();
@@ -1055,6 +1101,7 @@ app.post('/api/stream/anthropic', async (req, res) => {
     });
 
     if (!response.ok) {
+      gate.recordFailure(response.status, retryAfterOf(response));
       const errJson = await response.json().catch(() => ({}));
       res.write(`data: ${JSON.stringify({ error: safeUpstreamMessage(errJson.error?.message, 'Anthropic HTTP error'), done: true })}\n\n`);
       return res.end();
@@ -1103,7 +1150,8 @@ app.post('/api/stream/anthropic', async (req, res) => {
 
 // SSE Streaming Route for Agnes AI (Unified Multimodal & Agents)
 app.post('/api/stream/agnes', async (req, res) => {
-  const { messages, model = 'agnes-2.5-flash', systemInstruction, apiKey } = req.body;
+  let { messages, systemInstruction } = req.body;
+  const { model = 'agnes-2.5-flash', apiKey } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -1113,18 +1161,15 @@ app.post('/api/stream/agnes', async (req, res) => {
   res.setHeader('X-Anonymize', 'true');
 
   try {
-    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
-    let key = (typeof apiKey === 'string' && apiKey.trim()) ? apiKey.trim() : undefined;
-    if (!key && vaultKeys.agnes) key = vaultKeys.agnes;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.AGNES_API_KEY && isServerAdminUser(req)) {
-      key = process.env.AGNES_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API Agnes AI manquante. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/).', done: true })}\n\n`);
-      return res.end();
-    }
-
     const cleanModel = String(model || 'agnes-2.5-flash').replace(/^agnes\//, '');
+    const setup = await directStreamSetup(req, res, 'agnes', cleanModel, {
+      bodyKey: apiKey, serverKey: isServerAdminUser(req) ? process.env.AGNES_API_KEY : undefined, messages, systemInstruction,
+      missingKey: 'Clé API Agnes AI manquante. Renseignez votre clé Agnes AI dans le Coffre API (https://platform.agnes-ai.com/).',
+    });
+    if (!setup) return;
+    const { key, gate } = setup;
+    messages = gate.messages;
+    systemInstruction = gate.systemInstruction;
     const sysMsg = systemInstruction ? [{ role: 'system', content: systemInstruction }] : [];
     const formattedMessages = [...sysMsg, ...(messages || [])];
 
@@ -1149,6 +1194,7 @@ app.post('/api/stream/agnes', async (req, res) => {
     });
 
     if (!response.ok) {
+      gate.recordFailure(response.status, retryAfterOf(response));
       const errJson = await response.json().catch(() => ({}));
       const errMsg = errJson.error?.message || errJson.message || `Erreur HTTP Agnes AI (${response.status})`;
       res.write(`data: ${JSON.stringify({ error: errMsg, done: true })}\n\n`);
@@ -1249,14 +1295,8 @@ function formatDashScopeMessages(
 
 // SSE Streaming Route for Qwen / Alibaba DashScope
 app.post('/api/stream/qwen', async (req, res) => {
-  const {
-    messages = [],
-    model = 'qwen3.8-max',
-    systemInstruction,
-    attachments,
-    apiKey,
-    baseUrl,
-  } = req.body;
+  let { messages = [], systemInstruction } = req.body;
+  const { model = 'qwen3.8-max', attachments, apiKey } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -1264,19 +1304,15 @@ app.post('/api/stream/qwen', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
-    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && vaultKeys.qwen) key = vaultKeys.qwen;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) && isServerAdminUser(req)) {
-      key = (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim();
-    }
-
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API DashScope / Qwen manquante. Veuillez renseigner votre DASHSCOPE_API_KEY dans le Coffre.', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
+    const cleanModel = String(model || '').replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
+    const setup = await directStreamSetup(req, res, 'qwen', cleanModel, {
+      bodyKey: apiKey, serverKey: isServerAdminUser(req) ? process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY : undefined, messages, systemInstruction,
+      missingKey: 'Pas de clé Qwen (Alibaba DashScope) dans votre Coffre API. Créez-en une ici : https://modelstudio.console.alibabacloud.com/ap-southeast-1?tab=dashboard#/api-key — aucun autre fournisseur n’a été appelé à sa place.',
+    });
+    if (!setup) return;
+    const { key, gate } = setup;
+    messages = gate.messages;
+    systemInstruction = gate.systemInstruction;
     const qwenTarget = await qwenBaseFor(req);
     if (qwenTarget.configError) {
       res.write(`data: ${JSON.stringify({ error: qwenTarget.configError, done: true })}\n\n`);
@@ -1307,6 +1343,7 @@ app.post('/api/stream/qwen', async (req, res) => {
     clearTimeout(timer);
 
     if (!upstreamResponse.ok) {
+      gate.recordFailure(upstreamResponse.status, retryAfterOf(upstreamResponse));
       const errData = await upstreamResponse.json().catch(() => ({}));
       const msg = safeUpstreamMessage(errData?.error?.message || errData?.message, `Erreur DashScope HTTP ${upstreamResponse.status}`);
       res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
@@ -1362,91 +1399,13 @@ app.post('/api/stream/qwen', async (req, res) => {
 });
 
 // Direct Chat Route for Qwen / Alibaba DashScope (Text & Multimodal)
-app.post('/api/qwen/chat', async (req, res) => {
-  try {
-    const {
-      messages = [],
-      message,
-      model = 'qwen3.8-max',
-      systemInstruction,
-      attachments,
-      apiKey,
-      baseUrl,
-    } = req.body;
-
-    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && vaultKeys.qwen) key = vaultKeys.qwen;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY) && isServerAdminUser(req)) {
-      key = (process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY)!.trim();
-    }
-
-    if (!key) {
-      return res.status(400).json({
-        error: 'Clé API DashScope / Qwen manquante. Veuillez renseigner votre DASHSCOPE_API_KEY dans le Coffre.',
-      });
-    }
-
-    const cleanModel = model.replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
-    const qwenTarget = await qwenBaseFor(req);
-    if (qwenTarget.configError) {
-      return res.status(400).json({ ok: false, error: qwenTarget.configError });
-    }
-    const targetEndpoint = (isQwenBaseUrl(req.body?.baseUrl))
-      ? `${req.body.baseUrl.replace(/\/+$/, '')}/compatible-mode/v1/chat/completions`
-      : `${qwenTarget.base}/chat/completions`;
-
-    const rawMessages = messages.length > 0 ? messages : (message ? [{ role: 'user', content: message }] : []);
-    const formattedMessages = formatDashScopeMessages(rawMessages, systemInstruction, attachments);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 40000);
-
-    const upstreamResponse = await fetchT(targetEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: cleanModel,
-        messages: formattedMessages,
-        stream: false,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    const data = await upstreamResponse.json().catch(() => ({}));
-    if (!upstreamResponse.ok) {
-      return res.status(upstreamResponse.status).json({
-        error: safeUpstreamMessage(data?.error?.message || data?.message, `Erreur DashScope Alibaba (${upstreamResponse.status})`),
-      });
-    }
-
-    const text = data.choices?.[0]?.message?.content || '';
-    res.json({
-      text,
-      model: `qwen/${cleanModel}`,
-      provider: 'qwen',
-      usage: {
-        promptTokens: data.usage?.prompt_tokens || 0,
-        candidatesTokens: data.usage?.completion_tokens || 0,
-        totalTokens: data.usage?.total_tokens || 0,
-      },
-      id: data.id,
-    });
-  } catch (err: any) {
-    const isTimeout = err?.name === 'AbortError' || err?.message?.includes('abort');
-    logServerError('[qwen]', err);
-    const msg = isTimeout ? 'Délai d’attente dépassé (timeout DashScope Alibaba Cloud)' : safeErrorMessage(err, 'Erreur interne Qwen.');
-    res.status(isTimeout ? 504 : 500).json({ error: msg });
-  }
-});
+// /api/qwen/chat (@deprecated) : mince alias de l'orchestrateur, donc même politique (rétention zéro, pauses, coût).
+app.post('/api/qwen/chat', legacyJson('qwen'));
 
 // SSE Streaming Route for OpenAI
 app.post('/api/stream/openai', async (req, res) => {
-  const { messages = [], model = 'gpt-4o', systemInstruction, apiKey } = req.body;
+  let { messages = [], systemInstruction } = req.body;
+  const { model = 'gpt-4o', apiKey } = req.body;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -1454,18 +1413,15 @@ app.post('/api/stream/openai', async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
 
   try {
-    const vaultKeys = await resolveRequestAccountKeys(req).catch(() => ({} as Record<string, string>));
-    let key = typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
-    if (!key && vaultKeys.openai) key = vaultKeys.openai;
-    if (!key && ALLOW_SERVER_KEY_FALLBACK && process.env.OPENAI_API_KEY && isServerAdminUser(req)) {
-      key = process.env.OPENAI_API_KEY.trim();
-    }
-    if (!key) {
-      res.write(`data: ${JSON.stringify({ error: 'Clé API OpenAI manquante. Renseignez votre clé dans le Coffre API (https://platform.openai.com/api-keys).', done: true })}\n\n`);
-      return res.end();
-    }
-
-    const cleanModel = model.replace(/^openai\//, '') || 'gpt-4o';
+    const cleanModel = String(model || '').replace(/^openai\//, '') || 'gpt-4o';
+    const setup = await directStreamSetup(req, res, 'openai', cleanModel, {
+      bodyKey: apiKey, serverKey: isServerAdminUser(req) ? process.env.OPENAI_API_KEY : undefined, messages, systemInstruction,
+      missingKey: 'Clé API OpenAI manquante. Renseignez votre clé dans le Coffre API (https://platform.openai.com/api-keys).',
+    });
+    if (!setup) return;
+    const { key, gate } = setup;
+    messages = gate.messages;
+    systemInstruction = gate.systemInstruction;
     const formattedMessages: any[] = [];
     if (systemInstruction) formattedMessages.push({ role: 'system', content: systemInstruction });
     messages.forEach((m: any) => formattedMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content || '' }));
@@ -1490,6 +1446,7 @@ app.post('/api/stream/openai', async (req, res) => {
     clearTimeout(timer);
 
     if (!upstreamResponse.ok) {
+      gate.recordFailure(upstreamResponse.status, retryAfterOf(upstreamResponse));
       const errData = await upstreamResponse.json().catch(() => ({}));
       const msg = safeUpstreamMessage(errData?.error?.message, `Erreur HTTP OpenAI (${upstreamResponse.status})`);
       res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
@@ -4111,14 +4068,10 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
               caps.push('fast');
             }
 
-            let providerId = 'openrouter';
-            if (rawId.startsWith('anthropic/')) providerId = 'anthropic';
-            else if (rawId.startsWith('openai/')) providerId = 'openai';
-            else if (rawId.startsWith('deepseek/')) providerId = 'deepseek';
-            else if (rawId.startsWith('mistralai/') || rawId.startsWith('mistral/')) providerId = 'mistral';
-            else if (rawId.startsWith('google/')) providerId = 'gemini';
-            else if (rawId.startsWith('meta-llama/')) providerId = 'groq';
-            else if (rawId.startsWith('qwen/')) providerId = 'qwen';
+            // Fiche routée par OpenRouter : le fournisseur affiché (et la clé requise) est OpenRouter, le vendeur
+            // n'est qu'une information (sinon « Qwen » OpenRouter doublonnait la fiche Qwen directe).
+            const providerId = 'openrouter';
+            const vendor = rawId.includes('/') ? rawId.split('/')[0] : undefined;
 
             const canonicalId = rawId.startsWith('openrouter/') ? rawId : `openrouter/${rawId}`;
             if (!seenIds.has(canonicalId)) {
@@ -4127,6 +4080,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
                 id: canonicalId,
                 name: raw.name || rawId,
                 provider: providerId,
+                ...(vendor ? { vendor } : {}),
                 tagline: raw.description ? raw.description.slice(0, 90) : `Modèle ${raw.name} via OpenRouter`,
                 description: raw.description || `${raw.name} opéré par OpenRouter.`,
                 maxTokens: contextLength,
@@ -6107,7 +6061,9 @@ Rédige directement la réponse formulée par l'assistant, naturelle et percutan
       contents: prompt,
     });
 
-    const reply = response.text?.trim() || 'Message bien reçu, je reviens vers vous dans les meilleurs délais.';
+    const reply = response.text?.trim() || '';
+    // Réponse vide : aucune formule générique inventée à la place de l'IA.
+    if (!reply) return res.status(502).json({ error: 'Réponse IA vide : aucun message envoyé.' });
 
     const newLog: CockpitAgentLogItem = {
       id: `log-${Date.now()}`,
@@ -6178,7 +6134,9 @@ app.all('/api/agent/cockpit/webhook', async (req, res) => {
       return res.json({ status: 'ignored', reason: 'no_text_payload' });
     }
 
-    let reply = 'Merci pour votre message, je reviens vers vous très vite. — Alexis';
+    // Aucune réponse générique inventée : si l'IA échoue, l'échec est journalisé et renvoyé tel quel.
+    let reply = '';
+    let aiError = '';
     try {
       const ai = await getGenAI(undefined, req);
       const tutoiementRule = cockpitAgentState.tutoiement ? 'Tu tutoies la personne.' : 'Tu vouvoies la personne.';
@@ -6200,8 +6158,10 @@ Rédige la réponse de l'assistant :`;
       });
       if (aiRes.text) reply = aiRes.text.trim();
     } catch (aiErr) {
-      console.error('[Cockpit Agent Webhook AI Error]:', aiErr);
+      console.error('[Cockpit Agent Webhook AI Error]:', aiErr instanceof Error ? aiErr.name : 'inconnue');
+      aiError = 'Réponse IA indisponible : aucun message envoyé.';
     }
+    if (!reply && !aiError) aiError = 'Réponse IA vide : aucun message envoyé.';
 
     const newLog: CockpitAgentLogItem = {
       id: `wh-${Date.now()}`,
@@ -6209,12 +6169,15 @@ Rédige la réponse de l'assistant :`;
       channel,
       sender: senderName,
       incoming: incomingText,
-      reply,
-      status: 'success',
-      dispatched: true,
+      reply: reply || aiError,
+      status: reply ? 'success' : 'error',
+      dispatched: Boolean(reply),
     };
     cockpitAgentState.logs.unshift(newLog);
     if (cockpitAgentState.logs.length > 50) cockpitAgentState.logs.pop(); saveCockpitState();
+    if (!reply) {
+      return res.status(502).json({ status: 'error', error: aiError, sender: senderName, timestamp: new Date().toISOString() });
+    }
 
     res.json({
       status: 'ok',

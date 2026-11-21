@@ -38,16 +38,18 @@ import {
 import { LegalTabId } from './LegalTermsModal';
 import { LaptekLogoIcon } from './LaptekLogoIcon';
 import { NexusHolographicOrb3D, NexusOrbState } from './NexusHolographicOrb3D';
-import { isUserAdmin } from '../types/subscription';
 
 interface LandingPageViewProps {
   onAuthSuccess: (user: FirebaseUser) => void;
+  /** Mode invité : coffre local uniquement, sans compte (pas un contournement des routes serveur). */
+  onContinueAsGuest?: () => void;
   onOpenLegal?: (tab: LegalTabId) => void;
   currentUser?: FirebaseUser | null;
 }
 
 export const LandingPageView: React.FC<LandingPageViewProps> = ({
   onAuthSuccess,
+  onContinueAsGuest,
   onOpenLegal,
   currentUser,
 }) => {
@@ -56,7 +58,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [passcode, setPasscode] = useState('');
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +81,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       await resetPasswordOrRecoverPasscode(recoveryEmail.trim());
       setRecoveryMessage({
         type: 'success',
-        text: `Email de vérification envoyé à ${recoveryEmail.trim()} via Firebase Auth. Suivez le lien sécurisé reçu pour restaurer votre mot de passe et vos privilèges d'accès. Note : Le code de sécurité système est « LaptekAI ».`,
+        text: `Un e-mail de réinitialisation a été envoyé à ${recoveryEmail.trim()}. Suis le lien reçu pour définir un nouveau mot de passe.`,
       });
     } catch (err: any) {
       setRecoveryMessage({
@@ -219,7 +220,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         <nav className="hidden md:flex items-center gap-8 text-xs font-medium text-zinc-400">
           <a href="#orb-showcase" className="hover:text-white transition-colors">Orbe Holographique</a>
           <a href="#capabilities" className="hover:text-white transition-colors">Capacités IA</a>
-          <a href="#security" className="hover:text-white transition-colors">Sécurité &amp; Passcode</a>
+          <a href="#auth-gate" className="hover:text-white transition-colors">Connexion</a>
         </nav>
 
         {/* Action Zone */}
@@ -251,8 +252,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             <span className="text-cyan-300 font-semibold">KAI / NEXUS OS 2026</span>
             <span aria-hidden="true">·</span>
             <span>Noyau d'Intelligence 3D &amp; Vocal</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-amber-300 font-medium">Code d'accès "LaptekAI"</span>
           </div>
 
           <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight text-white font-mono leading-[1.05] text-balance">
@@ -436,13 +435,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           <div className="text-center space-y-2">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold">
               <Lock className="h-3.5 w-3.5" />
-              <span>Enregistrement &amp; Code "LaptekAI" Obligatoires</span>
+              <span>Connexion ou accès sans compte</span>
             </div>
             <h3 className="text-2xl font-bold text-white font-mono">
               Déverrouiller le Cockpit NEXUS
             </h3>
             <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
-              Pour accéder à l'Orbe et aux studios, connectez votre compte (Google / Email) et saisissez le mot de passe de validation.
+              Connecte-toi avec Google ou un e-mail pour retrouver tes données sur tous tes appareils. Tu peux aussi continuer sans compte : tes clés restent dans le coffre de cet appareil.
             </p>
           </div>
 
@@ -463,35 +462,32 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
           {/* 1-Click Google Sign In */}
           <div className="space-y-3">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-semibold text-amber-300">
-                  1. Mot de passe de sécurité (Passcode requis) :
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRecoveryEmail(email || '');
-                    setRecoveryMessage(null);
-                    setIsRecoveryOpen(true);
-                  }}
-                  className="text-[10px] text-amber-400/90 hover:text-amber-300 underline font-medium cursor-pointer"
-                  id="forgotPasscodeTriggerBtn"
-                >
-                  Code ou mot de passe oublié ?
-                </button>
-              </div>
-              <div className="relative">
-                <KeyRound className="absolute left-3.5 top-2.5 h-4 w-4 text-amber-400" />
-                <input
-                  type="text"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Tapez LaptekAI pour déverrouiller..."
-                  className="w-full rounded-xl border border-amber-500/40 bg-black/60 py-2.5 pl-10 pr-3 text-xs text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none font-mono"
-                />
-              </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecoveryEmail(email || '');
+                  setRecoveryMessage(null);
+                  setIsRecoveryOpen(true);
+                }}
+                className="text-[10px] text-zinc-400 hover:text-zinc-200 underline font-medium cursor-pointer"
+                id="forgotPasscodeTriggerBtn"
+              >
+                Mot de passe oublié ?
+              </button>
             </div>
+
+            {onContinueAsGuest && (
+              <button
+                type="button"
+                data-testid="continue-as-guest"
+                id="continueAsGuestBtn"
+                onClick={onContinueAsGuest}
+                className="w-full h-11 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs flex items-center justify-center gap-2.5 shadow-lg shadow-violet-600/20 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+              >
+                Continuer sans compte
+              </button>
+            )}
 
             <button
               type="button"
@@ -522,7 +518,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   />
                 </svg>
               )}
-              <span>Continuer avec Google + Valider LaptekAI</span>
+              <span>Continuer avec Google</span>
             </button>
 
             <div className="relative flex items-center justify-center my-4">
@@ -644,8 +640,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <footer className="py-8 px-4 sm:px-8 border-t border-white/[0.08] text-center text-xs text-zinc-500 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-6xl mx-auto">
         <div className="flex items-center gap-2">
           <span>© 2026 NEXUS AI • Tous droits réservés.</span>
-          <span aria-hidden="true">·</span>
-          <span>Master Admin : alexis.smartconnect@gmail.com</span>
         </div>
         {onOpenLegal && (
           <div className="flex items-center gap-4 text-zinc-400">
@@ -682,7 +676,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       Récupération &amp; Vérification Sécurisée
                     </h3>
                     <p className="text-xs text-zinc-400">
-                      Restauration de l'accès et validation du statut Admin
+                      Réinitialisation du mot de passe du compte
                     </p>
                   </div>
                 </div>
@@ -716,7 +710,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               {/* Recovery Form */}
               <form onSubmit={handleSendRecovery} className="space-y-4">
                 <p className="text-xs text-zinc-300 font-light leading-relaxed">
-                  Renseignez l'adresse e-mail de votre compte. Firebase Auth génèrera un jeton sécurisé de vérification pour rétablir vos droits d'accès.
+                  Indique l'adresse e-mail de ton compte. Tu recevras un lien pour définir un nouveau mot de passe.
                 </p>
 
                 <div>
@@ -734,16 +728,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       className="w-full rounded-xl border border-white/15 bg-black/60 py-2.5 pl-9 pr-3 text-xs text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
                     />
                   </div>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200 space-y-1">
-                  <div className="font-bold flex items-center gap-1.5 text-amber-300">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Rappel de Sécurité Système
-                  </div>
-                  <p className="text-zinc-300 leading-relaxed">
-                    Le mot de passe d'accès pour déverrouiller la plateforme est <strong className="text-white font-mono">LaptekAI</strong>. Le compte maître Super Admin est automatiquement <strong className="text-amber-300">alexis.smartconnect@gmail.com</strong>.
-                  </p>
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">

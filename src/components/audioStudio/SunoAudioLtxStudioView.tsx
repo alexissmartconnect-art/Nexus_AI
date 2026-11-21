@@ -689,7 +689,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-sm">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Anti-Fingerprint Suno (chunks.md)
+                Préparation audio pour Suno
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm">
                 <Scissors className="h-3.5 w-3.5" />
@@ -705,7 +705,7 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
               Studio Audio Suno &amp; Découpage Clips LTX
             </h2>
             <p className="text-xs sm:text-sm text-zinc-300 max-w-3xl leading-relaxed">
-              <strong>1. Anonymisez vos pistes audio</strong> pour contourner le filtre de copyright de <strong>Suno</strong> sans altération perceptible à l’oreille.
+              <strong>1. Prépare tes pistes audio</strong> pour <strong>Suno</strong> : vitesse et hauteur sont légèrement ajustées pour que le fichier ne soit pas identique à l’original, sans changement audible pour toi.
               <br />
               <strong>2. Découpez vos morceaux en parties synchronisées</strong> (20s, 30s) avec prompts cinématographiques pour générer vos clips IA dans <strong>LTX Video</strong>, Kling ou Wan2.1.
             </p>
