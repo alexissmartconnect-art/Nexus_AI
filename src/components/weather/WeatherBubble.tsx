@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, CloudSun, Loader2, LocateFixed, MapPin, Minus, RefreshCw } from 'lucide-react';
 import { fetchWeather, fmtTemp, loadWeatherPrefs, roundCoord, saveWeatherPrefs, type WeatherArtifact, type WeatherLocation, type WeatherPrefs } from '../../lib/weather';
 import { WeatherDays, WeatherGlyph } from './WeatherCard';
@@ -10,13 +10,22 @@ interface Props {
   className?: string;
   /** Prévisions 7 jours dépliées d’emblée. */
   defaultOpen?: boolean;
+  /**
+   * « chip » : petite pastille dans la barre de saisie (ville + température) ; le détail s’ouvre au clic, en
+   * fenêtre au-dessus de la pastille, et se referme au clic extérieur / Échap. Ne recouvre jamais les messages
+   * ni la zone de saisie tant que l’utilisateur ne l’ouvre pas.
+   */
+  variant?: 'floating' | 'chip';
 }
 
 /**
  * Bulle météo discrète à côté du chat. Rien n’est envoyé tant que l’utilisateur n’a pas
  * saisi une ville ou accepté explicitement la géolocalisation du navigateur.
  */
-export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geolocation, className = '', defaultOpen = false }) => {
+export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geolocation, className = '', defaultOpen = false, variant = 'floating' }) => {
+  const isChip = variant === 'chip';
+  const [popOpen, setPopOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [prefs, setPrefs] = useState<WeatherPrefs>(() => loadWeatherPrefs());
   const [data, setData] = useState<WeatherArtifact | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,7 +42,19 @@ export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geoloca
     try { setData(await fetcher(loc)); } catch (e) { setErr(e instanceof Error ? e.message : 'Météo indisponible.'); } finally { setBusy(false); }
   }, [fetcher]);
 
-  useEffect(() => { if (prefs.location && !prefs.collapsed) void load(prefs.location); }, [prefs.location, prefs.collapsed, load]);
+  // Pastille : la température s’affiche même « réduite » (c’est sa forme compacte).
+  const active = isChip || !prefs.collapsed;
+  useEffect(() => { if (prefs.location && active) void load(prefs.location); }, [prefs.location, active, load]);
+
+  // Pastille ouverte : clic extérieur ou Échap la referme.
+  useEffect(() => {
+    if (!isChip || !popOpen) return;
+    const onDown = (e: PointerEvent) => { if (rootRef.current && !rootRef.current.contains(e.target as Node)) setPopOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPopOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [isChip, popOpen]);
 
   const useCity = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +73,7 @@ export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geoloca
     );
   };
 
-  if (prefs.collapsed) {
+  if (!isChip && prefs.collapsed) {
     return (
       <button type="button" onClick={() => update({ collapsed: false })} aria-label="Afficher la météo" title="Météo"
         className={`rounded-full border border-white/10 bg-zinc-900/70 p-1.5 text-zinc-400 shadow backdrop-blur hover:text-zinc-100 ${className}`} data-testid="weather-bubble-collapsed">
@@ -62,9 +83,12 @@ export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geoloca
   }
 
   const needsLocation = !prefs.location || editing;
-  return (
+  const collapse = () => (isChip ? setPopOpen(false) : update({ collapsed: true }));
+  const panel = (
     <aside aria-label="Météo" data-testid="weather-bubble"
-      className={`w-[min(15rem,calc(100vw-1.5rem))] rounded-2xl border border-white/10 bg-zinc-900/80 p-2 text-xs text-zinc-200 shadow-lg backdrop-blur ${className}`}>
+      className={isChip
+        ? 'absolute bottom-full right-0 z-40 mb-2 w-[min(15rem,calc(100vw-1.5rem))] rounded-2xl border border-white/10 bg-zinc-900/95 p-2 text-xs text-zinc-200 shadow-2xl backdrop-blur'
+        : `w-[min(15rem,calc(100vw-1.5rem))] rounded-2xl border border-white/10 bg-zinc-900/80 p-2 text-xs text-zinc-200 shadow-lg backdrop-blur ${className}`}>
       <div className="flex items-center gap-1.5">
         {data && !needsLocation ? <WeatherGlyph icon={data.current?.icon ?? data.daily[0]?.icon ?? 'cloud'} className="h-5 w-5" /> : <CloudSun className="h-4 w-4 text-zinc-400" />}
         {data && !needsLocation ? (
@@ -75,7 +99,7 @@ export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geoloca
           </button>
         ) : <span className="flex-1 font-semibold">Météo</span>}
         {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" aria-label="Chargement" />}
-        <button type="button" onClick={() => update({ collapsed: true })} aria-label="Réduire la météo" title="Réduire" className="rounded p-0.5 text-zinc-500 hover:text-zinc-200"><Minus className="h-3.5 w-3.5" /></button>
+        <button type="button" onClick={collapse} aria-label="Réduire la météo" title="Réduire" className="rounded p-0.5 text-zinc-500 hover:text-zinc-200"><Minus className="h-3.5 w-3.5" /></button>
       </div>
 
       {needsLocation && (
@@ -109,6 +133,23 @@ export const WeatherBubble: React.FC<Props> = ({ fetcher = fetchWeather, geoloca
         </>
       )}
     </aside>
+  );
+
+  if (!isChip) return panel;
+  const temp = data && !editing ? fmtTemp(data.current?.temp ?? data.daily[0]?.max) : null;
+  return (
+    <div ref={rootRef} className={`relative ${className}`}>
+      <button type="button" onClick={() => { setPopOpen((o) => !o); if (!popOpen) setOpen(true); }} aria-expanded={popOpen} aria-haspopup="dialog"
+        aria-label={data ? `Météo : ${data.name} ${temp ?? ''}`.trim() : 'Météo'} title="Météo"
+        data-testid="weather-chip"
+        className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-sky-400/40 hover:bg-white/[0.07]">
+        {data ? <WeatherGlyph icon={data.current?.icon ?? data.daily[0]?.icon ?? 'cloud'} className="h-3.5 w-3.5" /> : <CloudSun className="h-3.5 w-3.5 text-sky-300" />}
+        {data ? <span className="hidden max-w-[7rem] truncate sm:inline">{data.name}</span> : <span>Météo</span>}
+        {temp && <span className="font-semibold tabular-nums">{temp}</span>}
+        {busy && <Loader2 className="h-3 w-3 animate-spin text-zinc-400" aria-hidden />}
+      </button>
+      {popOpen && panel}
+    </div>
   );
 };
 

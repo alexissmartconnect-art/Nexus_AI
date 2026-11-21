@@ -203,7 +203,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   return (
     <div className="min-h-screen bg-black text-zinc-100 font-sans antialiased overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-200">
       {/* 1. TOP BAR */}
-      <header className="fixed top-0 left-0 right-0 z-50 h-16 sm:h-20 flex items-center justify-between px-4 sm:px-8 border-b border-white/[0.08] bg-black/80 backdrop-blur-2xl">
+      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-4 sm:px-8 border-b border-white/[0.08] bg-black/80 backdrop-blur-2xl pt-[env(safe-area-inset-top,0px)] h-[calc(4rem+env(safe-area-inset-top,0px))] sm:h-[calc(5rem+env(safe-area-inset-top,0px))]">
         {/* Brand Zone */}
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 p-0.5 shadow-lg shadow-cyan-500/20 flex items-center justify-center">
@@ -227,7 +227,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         <div className="flex items-center gap-3">
           <a
             href="#auth-gate"
-            className="px-4 py-2 rounded-xl bg-white text-black hover:bg-zinc-200 font-bold text-xs tracking-wide shadow-lg shadow-white/10 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+            className="inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 font-bold text-xs tracking-wide shadow-lg shadow-white/10 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
           >
             Déverrouiller l'accès
           </a>
@@ -235,7 +235,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       </header>
 
       {/* 2. HERO SECTION — FUTURISTIC ORB PRESENTATION */}
-      <section id="orb-showcase" className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 sm:px-6 pt-24 pb-16 text-center overflow-hidden">
+      <section id="orb-showcase" className="relative min-h-[100dvh] flex flex-col items-center justify-center px-4 sm:px-6 pt-[calc(6.5rem+env(safe-area-inset-top,0px))] pb-16 text-center overflow-hidden">
         {/* Ambient Holographic Atmosphere */}
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(6,182,212,0.12),transparent_70%)]" />
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_80%_20%,rgba(99,102,241,0.08),transparent_50%)]" />
@@ -292,7 +292,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 key={mode}
                 type="button"
                 onClick={() => handleOrbDemoSwitch(mode)}
-                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`inline-flex min-h-11 items-center px-3 py-2 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                   orbDemoMode === mode
                     ? 'bg-cyan-500 text-black shadow-md shadow-cyan-500/30'
                     : 'text-zinc-400 hover:text-white hover:bg-white/5'

@@ -149,6 +149,7 @@ import {
   generateMediaVideo,
   fetchCreditsStatus,
   type OrchestratorResult,
+  type StreamServed,
 } from '../lib/orchestratorEngine';
 import { getCacheStats } from '../lib/semanticCache';
 import { ModelSelectorModal } from './ModelSelectorModal';
@@ -1925,7 +1926,7 @@ Règles :
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
       let isStreamSuccessful = false;
-      let streamServed: { provider: string; model: string } | undefined;
+      let streamServed: StreamServed | undefined;
       const placeholderMsgId = `msg_${Date.now()}_resp`;
 
       if (!isWebSearch && currentAttachments.length === 0) {
@@ -1976,7 +1977,7 @@ Règles :
               setLastRequestTelemetry(streamTelemetry);
             },
             // Fiche choisie par l'utilisateur ≠ choix automatique du Chef (gratuit d'abord, payant seulement avec accord).
-            { explicitChoice: !shouldChefDelegate }
+            { explicitChoice: !shouldChefDelegate, autoWebSearch: true }
           );
         } catch (streamErr) {
           // Le serveur a déjà fait toute sa cascade (ou attend un accord payant) : aucun second passage.
@@ -2002,6 +2003,7 @@ Règles :
           apiKeys,
           systemInstruction: modelSystemPrompt,
           webSearch: isWebSearch,
+          autoWebSearch: true,
           attachments: currentAttachments,
           signal: abortControllerRef.current.signal,
           userEmail,
@@ -2016,7 +2018,11 @@ Règles :
           model: streamServed?.model || effectiveExecutionModel,
           provider: streamServed?.provider || (executionModelSpec.provider as string),
           latency: Date.now() - t0,
-        };
+          sources: streamServed?.webSearch?.sources,
+          webSearchRequested: streamServed?.webSearch?.requested || undefined,
+          webSearchApplied: streamServed?.webSearch?.applied === true,
+          webSearchAuto: streamServed?.webSearch?.auto === true || undefined,
+        } as OrchestratorResult;
       }
 
       // Extract final website files and update live preview sandbox
@@ -2084,8 +2090,9 @@ Règles :
         tokensPerSec: computedTokensPerSec,
         telemetry: finalTelemetry,
         sources: result.sources,
-        webSearchRequested: isWebSearch || undefined,
+        webSearchRequested: isWebSearch || (result as OrchestratorResult).webSearchRequested || undefined,
         webSearchApplied: (result as OrchestratorResult).webSearchApplied === true,
+        webSearchAuto: (result as OrchestratorResult).webSearchAuto || undefined,
         switchedFrom: result.switchedFrom,
         fallbackReason: result.cacheHit
           ? '⚡ Réponse instantanée servie depuis le Cache Sémantique Cockpit'
@@ -3264,7 +3271,7 @@ ${transcript}`,
                     className="relative cursor-pointer group"
                     title={voiceState.status === 'recording' ? "Cliquez pour arrêter l'écoute" : "Cliquez pour dialoguer avec l'Orbe Vocal 3D"}
                   >
-                    <div className="h-48 w-48 sm:h-64 sm:w-64 rounded-full border-2 border-cyan-400/50 bg-black/70 overflow-hidden flex items-center justify-center shadow-2xl shadow-cyan-500/40 group-hover:border-cyan-300 group-hover:shadow-cyan-400/60 transition-all duration-300">
+                    <div className="h-28 w-28 sm:h-48 sm:w-48 lg:h-64 lg:w-64 rounded-full border-2 border-cyan-400/50 bg-black/70 overflow-hidden flex items-center justify-center shadow-2xl shadow-cyan-500/40 group-hover:border-cyan-300 group-hover:shadow-cyan-400/60 transition-all duration-300">
                       <NexusHolographicOrb3D
                         orbState={orbState}
                         audioLevel={audioLevel}
@@ -3904,9 +3911,11 @@ ${transcript}`,
                         <span className="text-zinc-600">•</span>
                         <span
                           className="flex items-center gap-1 text-amber-300 font-mono text-[10px] bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.2 rounded-md"
-                          title="Recherche web demandée mais indisponible : aucun fournisseur capable (Gemini/OpenRouter) n'a répondu — réponse générée sans accès web. Vérifiez vos crédits Gemini ou ajoutez une clé OpenRouter."
+                          title={msg.webSearchAuto
+                            ? "Question d'actualité : la recherche web gratuite (Gemini) n'a pas pu être utilisée. Cette réponse vient de la mémoire du modèle et peut ne pas être à jour. Ajoutez une clé Gemini pour des réponses sourcées."
+                            : "Recherche web demandée mais indisponible : aucun fournisseur capable (Gemini/OpenRouter) n'a répondu — réponse générée sans accès web. Vérifiez vos crédits Gemini ou ajoutez une clé OpenRouter."}
                         >
-                          🌐 Web indisponible — hors-ligne
+                          {msg.webSearchAuto ? '⚠ Sans recherche web — peut ne pas être à jour' : '🌐 Web indisponible — hors-ligne'}
                         </span>
                       </>
                     )}
@@ -4393,7 +4402,7 @@ ${transcript}`,
         )}
 
         {/* Bottom Input Area */}
-        <div className="border-t border-white/10 bg-[#0f111c] p-2.5 sm:p-4 space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="border-t border-white/10 bg-[#0f111c] p-2.5 sm:p-4 space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-lg:pb-[calc(4.25rem+env(safe-area-inset-bottom))]">
           {/* Quick Tools & Prompt Enhancers (Horizontal Scrollbar on Mobile) */}
           <div className="flex items-center justify-between gap-2 overflow-x-auto scrollbar-none pb-0.5">
             <div className="flex items-center gap-1.5 shrink-0">
@@ -4774,11 +4783,6 @@ ${transcript}`,
             </div>
           )}
 
-          {/* Bulle météo discrète (réductible), au-dessus de la zone de saisie */}
-          <div className="pointer-events-none fixed bottom-28 right-3 z-30 flex justify-end sm:bottom-32 sm:right-4">
-            <div className="pointer-events-auto"><React.Suspense fallback={null}><WeatherBubble /></React.Suspense></div>
-          </div>
-
           {/* Mini-agent (recherche, image, note, présentation) — panneau repliable conservé en mémoire une fois ouvert */}
           {(isAgentPanelOpen || hasMountedAgentPanel) && (
             <div className={isAgentPanelOpen ? '' : 'hidden'}>
@@ -4819,7 +4823,11 @@ ${transcript}`,
           )}
 
           {/* Connecteurs branchés à ce compte : visibles dans le chat pour travailler dessus en connaissance de cause. */}
-          <ChatConnectorsBar userId={userId} onNavigateTab={onNavigateTab} />
+          {/* Connecteurs + météo en pastille : la météo ne flotte plus au-dessus des messages ni de la saisie. */}
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1"><ChatConnectorsBar userId={userId} onNavigateTab={onNavigateTab} /></div>
+            <React.Suspense fallback={null}><WeatherBubble variant="chip" className="shrink-0 pb-1.5" /></React.Suspense>
+          </div>
 
           {/* Main Input Capsule Bar */}
           <div className="flex items-end gap-1.5 sm:gap-2">
@@ -4919,7 +4927,8 @@ ${transcript}`,
               <button
                 type="button"
                 onClick={onOpenOrb}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:border-cyan-300 hover:bg-cyan-500/25 active:scale-95 transition-all cursor-pointer shadow-md shadow-cyan-500/20 group"
+                // Mobile : l'Orbe reste dans la barre du bas ; ici, la place va à la zone de saisie.
+                className="hidden sm:flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:border-cyan-300 hover:bg-cyan-500/25 active:scale-95 transition-all cursor-pointer shadow-md shadow-cyan-500/20 group"
                 title="Ouvrir le Mode Immersif Orb 3D Holographique plein écran"
                 id="voiceOrbInputBtn"
               >

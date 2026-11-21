@@ -22,6 +22,7 @@ import { assessRequest, messagesToText, paidProvidersFromEnv, PrivacyRefusalErro
 import { PROVIDER_RETENTION } from './policy';
 import type { AiQuota, PeekDecision, QuotaSource } from './quota';
 import { supportsWebSearch } from './webSearch';
+import { currentDateContext, needsLiveSearch } from '../../src/lib/liveFreshness';
 import { CAPABILITIES } from './capability';
 import * as gemini from './adapters/gemini';
 import * as openrouter from './adapters/openrouter';
@@ -203,6 +204,13 @@ export interface OrchestratorInput {
   maxOutputTokens?: number;
   /** Recherche web temps réel demandée (bascule « Web Actif » du client). */
   webSearch?: boolean;
+  /**
+   * Chat/ORB : question d'actualité détectée (météo, infos, cours…) ⇒ recherche web automatique, sur Gemini GRATUIT
+   * uniquement (jamais le plugin OpenRouter, facturé). Sans Gemini utilisable : réponse marquée « peut ne pas être à jour ».
+   */
+  autoWebSearch?: boolean;
+  /** Fuseau IANA de l'utilisateur pour la date injectée (repli Europe/Paris). */
+  timeZone?: string;
   zeroRetentionPreference?: boolean | null;
   /** Clés fournies par l'utilisateur (coffre). Prioritaires sur les clés serveur. */
   apiKeys?: Partial<Record<ProviderId, string>>;
@@ -250,6 +258,8 @@ export interface OrchestratorDeps {
   freeCatalog?: OpenRouterCatalog;
   /** Catalogue vivant par fournisseur (/models de la clé) : sert à trouver un successeur quand un modèle est retiré. */
   liveCatalog?: LiveModelCatalog;
+  /** Horloge injectable (tests) pour la date ajoutée à chaque appel. */
+  now?: () => number;
   /** Nouvelles tentatives HTTP par appel (défaut 2) et attente injectable (tests). */
   maxAttempts?: number;
   sleep?: (ms: number) => Promise<void>;
@@ -274,7 +284,7 @@ export interface OrchestratorOutput {
   intent: TaskIntent;
   strategy: RoutingStrategy;
   /** État réel de la recherche web : demandée, effectivement appliquée, sources retournées. */
-  webSearch: { requested: boolean; applied: boolean; sources: Array<{ title: string; url: string }> };
+  webSearch: { requested: boolean; applied: boolean; sources: Array<{ title: string; url: string }>; auto?: boolean };
   /** Trace de raisonnement IFM à rejouer dans l'historique. Peut être "". */
   reasoning_content?: string;
 }
@@ -343,6 +353,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const startedAt = Date.now();
   const deadlineMs = Number(env.AI_ORCHESTRATOR_DEADLINE_MS) > 0 ? Number(env.AI_ORCHESTRATOR_DEADLINE_MS) : 90_000;
   const strategy: RoutingStrategy = input.strategy ?? 'BALANCED';
+  // FRAÎCHEUR : date/heure du moment dans CHAQUE appel (tous fournisseurs, flux, membres d'équipe, agent),
+  // placée APRÈS la consigne système pour garder un préfixe stable (cache de prompt des fournisseurs).
+  const dateContext = currentDateContext((deps.now ?? Date.now)(), input.timeZone);
+  const lastUserText = [...input.messages].reverse().find((m) => m.role === 'user')?.content;
+  const autoWeb = input.autoWebSearch === true && input.webSearch !== true && !input.pinnedOnly && needsLiveSearch(typeof lastUserText === 'string' ? lastUserText : '');
   const fullText = messagesToText(input.messages) + (input.systemInstruction ? `\n${input.systemInstruction}` : '');
 
   // 1. POLITIQUE — décidée ici, une seule fois.
@@ -431,6 +446,12 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       ...candidates.filter((c) => supportsWebSearch(c.provider)),
       ...candidates.filter((c) => !supportsWebSearch(c.provider)),
     ];
+  }
+
+  // 3b'. ACTUALITÉ DÉTECTÉE (Chat/ORB) : Gemini gratuit (grounding Google) passe devant, sauf fiche imposée.
+  if (autoWeb && !input.requireChosenKey) {
+    const webFree = (c: Candidate) => c.provider === 'gemini' && tierOf(c.provider, c.model, env) === 'free';
+    candidates = [...candidates.filter(webFree), ...candidates.filter((c) => !webFree(c))];
   }
 
   // 3c. AGNES = SECOURS : quoi qu'il arrive (ordre personnalisé, recherche web),
@@ -576,7 +597,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     }
     // 4c'. PAUSE (429/crédit/404 récents) — par fournisseur + clé + modèle, durée lue dans les en-têtes.
     // Recherche web Gemini : quota googleSearch distinct → pause propre (« modèle#web ») qui ne coupe pas le chat simple.
-    const webKeyed = input.webSearch === true && c.provider === 'gemini';
+    const webKeyed = (input.webSearch === true || autoWeb) && c.provider === 'gemini';
     const cooldownModel = webKeyed ? `${c.model}#web` : c.model;
     const paused = cooldowns.active(c.provider, apiKey, c.model) ?? (webKeyed ? cooldowns.active(c.provider, apiKey, cooldownModel) : null);
     if (paused) {
@@ -658,11 +679,16 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     // Recherche web demandée mais modèle hors-ligne : consigne explicite, sinon il invente des « actualités ».
     // OpenRouter facture TOUJOURS la recherche web (Exa/natif), même sur un modèle ':free' :
     // en stratégie FREE, pas de plugin web (coût 0 garanti) → réponse honnête hors-ligne.
-    const webUsable = input.webSearch === true && supportsWebSearch(c.provider) && !(c.provider === 'openrouter' && strategy === 'FREE');
+    // Automatique : uniquement le grounding Gemini GRATUIT (aucun coût caché).
+    const webUsable = input.webSearch === true
+      ? supportsWebSearch(c.provider) && !(c.provider === 'openrouter' && strategy === 'FREE')
+      : autoWeb && c.provider === 'gemini' && tier === 'free';
     const offlineWebNote = input.webSearch && !webUsable
       ? "Recherche web indisponible pour cette réponse (aucun accès Internet). Dis-le clairement en une phrase, n'invente aucune actualité, date d'événement ni source ; réponds seulement avec ce que tu sais de façon sûre."
+      : autoWeb && !webUsable
+      ? "Cette question porte sur une information récente et tu n'as PAS d'accès web pour cette réponse. Dis en une phrase que ta réponse peut ne pas être à jour, puis n'invente aucun chiffre, événement, date ni source."
       : '';
-    const prepared = prepareFor(c.provider, input.messages, [input.systemInstruction, offlineWebNote].filter(Boolean).join('\n\n') || undefined);
+    const prepared = prepareFor(c.provider, input.messages, [input.systemInstruction, dateContext, offlineWebNote].filter(Boolean).join('\n\n'));
     const req: AiRunRequest = {
       provider: c.provider,
       model: c.model,
@@ -754,9 +780,10 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         intent: classification.intent,
         strategy,
         webSearch: {
-          requested: input.webSearch === true,
-          applied: result.webSearchApplied === true,
-          sources: result.sources ?? [],
+          requested: input.webSearch === true || autoWeb,
+          applied: webUsable && result.webSearchApplied === true,
+          sources: webUsable ? result.sources ?? [] : [],
+          ...(autoWeb ? { auto: true } : {}),
         },
         ...(result.reasoning_content !== undefined ? { reasoning_content: result.reasoning_content } : {}),
       };
@@ -778,7 +805,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
           quota: { quotaSource: 'memory' },
           intent: classification.intent,
           strategy,
-          webSearch: { requested: input.webSearch === true, applied: false, sources: [] },
+          webSearch: { requested: input.webSearch === true || autoWeb, applied: false, sources: [], ...(autoWeb ? { auto: true } : {}) },
         };
       }
       if (streamCommitted) {

@@ -62,7 +62,7 @@ export const ByokCreditsCard: React.FC<{ uid?: string | null; fetchImpl?: typeof
               <Gauge className="h-3.5 w-3.5" /> Vérifier les quotas
             </button>
           )}
-          <button onClick={() => void load(false)} disabled={loading} aria-label="Actualiser" className="p-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer">
+          <button onClick={() => void load(false)} disabled={loading} aria-label="Actualiser" className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/10 hover:bg-white/15 text-zinc-200 cursor-pointer">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>

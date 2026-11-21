@@ -436,13 +436,17 @@ describe('Hub des outils : grille simple, raccourcis et lanceur commun', () => {
     win.document.documentElement.requestFullscreen = async () => { throw new Error('Permission refusée'); };
     const root = await mountSurface('barre', { onToggleImmersiveMode: () => { toggled++; } });
     try {
+      const findFullscreenItem = (): HTMLButtonElement | undefined =>
+        Array.from(win.document.querySelectorAll('[role="menuitem"]')).find((el) =>
+          (el as HTMLButtonElement).textContent?.includes('Mode plein écran')
+        ) as HTMLButtonElement | undefined;
       await actFn(async () => click(container.querySelector('[aria-label="Ouvrir les réglages et raccourcis"]')));
-      await actFn(async () => click(findButton((button) => button.getAttribute('role') === 'menuitem' && button.textContent?.includes('Mode plein écran'))));
+      await actFn(async () => click(findFullscreenItem()));
       assert.match(container.querySelector('[role="alert"]')?.textContent || '', /Plein écran indisponible.*Permission refusée/);
       assert.equal(toggled, 0);
 
       await actFn(async () => click(container.querySelector('[aria-label="Ouvrir les réglages et raccourcis"]')));
-      assert.ok(findButton((button) => button.getAttribute('role') === 'menuitem' && button.textContent?.includes('Mode plein écran')));
+      assert.ok(findFullscreenItem());
     } finally {
       delete win.document.documentElement.requestFullscreen;
       await actFn(async () => root.unmount());

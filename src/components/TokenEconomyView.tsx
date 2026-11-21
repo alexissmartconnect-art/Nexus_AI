@@ -72,7 +72,7 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
   // 2. Dépense réellement suivie (aucune comparaison chiffrée inventée).
 
   return (
-    <div className="min-h-[calc(100vh-3.5rem)] p-4 sm:p-6 lg:p-8 bg-[#07090e] text-zinc-100 max-w-6xl mx-auto space-y-6">
+    <div className="min-h-[calc(100dvh-var(--app-header-h))] p-4 sm:p-6 lg:p-8 bg-[#07090e] text-zinc-100 max-w-6xl mx-auto space-y-6 overflow-x-hidden">
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">
         <div>
@@ -92,7 +92,7 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={() => onNavigateTab('orchestrator')}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
+            className="min-h-11 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
           >
             <span>Tester dans le Chat</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -265,11 +265,11 @@ export const TokenEconomyView: React.FC<TokenEconomyViewProps> = ({
 
       {/* CATALOG PRICING SOURCE TRANSPARENCY */}
       <div className="p-5 rounded-2xl border border-white/10 bg-white/[0.02] space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold text-sm text-white font-mono">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between min-w-0">
+          <h3 className="font-bold text-sm text-white font-mono min-w-0 break-words">
             Catalogue Unifié des Tarifs Réels (Par Million de Tokens)
           </h3>
-          <span className="text-[11px] text-zinc-400 font-mono">
+          <span className="text-[11px] text-zinc-400 font-mono shrink-0">
             Tarifs en USD · actualisés automatiquement chaque mois
           </span>
         </div>

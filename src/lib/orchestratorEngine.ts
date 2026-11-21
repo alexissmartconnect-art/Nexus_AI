@@ -1,3 +1,4 @@
+import { clientTimeZone, isTimeSensitivePrompt } from './liveFreshness';
 import { ApiKeyRecord, Attachment, Message, WebSource, AIProviderId, RequestTelemetry } from '../types';
 import { isCostPromptOpen } from './costGuardClient';
 import { imageRequestExtras } from './studioFree';
@@ -39,6 +40,8 @@ export interface OrchestratorResult {
   webSearchRequested?: boolean;
   /** Vrai si la recherche web native (grounding/plugin) a réellement été appliquée. */
   webSearchApplied?: boolean;
+  /** Recherche web déclenchée automatiquement (question d'actualité). */
+  webSearchAuto?: boolean;
   switchedFrom?: string;
   fallbackReason?: string;
   smartRouteDecision?: SmartRouteDecision;
@@ -65,6 +68,8 @@ export interface OrchestratorOptions {
   apiKeys?: ApiKeyRecord[];
   systemInstruction?: string;
   webSearch?: boolean;
+  /** Chat/ORB : recherche web automatique côté serveur pour les questions d'actualité. */
+  autoWebSearch?: boolean;
   attachments?: Attachment[];
   signal?: AbortSignal;
   enableSubagent?: boolean;
@@ -508,6 +513,8 @@ export interface ServerRunRequest {
   provider?: string;
   model?: string;
   webSearch?: boolean;
+  /** Chat/ORB : le serveur lance la recherche web (Gemini gratuit) si la question porte sur l'actualité. */
+  autoWebSearch?: boolean;
   signal?: AbortSignal;
   userEmail?: string;
   /** Mode Équipe : seul ce fournisseur est tenté (aucune bascule serveur). */
@@ -534,6 +541,9 @@ function serverRunBody(req: ServerRunRequest, stream: boolean): Record<string, u
     ...(req.model ? { model: req.model } : {}),
     apiKeys: clientKeysFor(req.apiKeys),
     ...(req.webSearch ? { webSearch: true } : {}),
+    ...(req.autoWebSearch && !req.webSearch ? { autoWebSearch: true } : {}),
+    // Fuseau de l'utilisateur : le serveur injecte la date et l'heure du moment dans chaque appel.
+    timeZone: clientTimeZone(),
     ...(req.pinnedOnly ? { pinnedOnly: true } : {}),
     ...(req.requireChosenKey && req.model ? { requireChosenKey: true } : {}),
     ...(req.askBeforePaid ? { askBeforePaid: true } : {}),
@@ -575,8 +585,9 @@ function resultFromServer(data: any, req: ServerRunRequest): OrchestratorResult 
     provider,
     usage: { promptTokens, candidatesTokens: completionTokens, totalTokens: usage.totalTokens ?? promptTokens + completionTokens },
     sources: data.webSearch?.sources || [],
-    webSearchRequested: req.webSearch === true || undefined,
+    webSearchRequested: req.webSearch === true || data.webSearch?.requested === true || undefined,
     webSearchApplied: data.webSearch?.applied === true,
+    ...(data.webSearch?.auto === true ? { webSearchAuto: true } : {}),
     ...(switched ? { switchedFrom: req.model, fallbackReason: `Bascule serveur : ${fallbacks[fallbacks.length - 1]?.reason || `${req.provider} indisponible`}` } : {}),
     ...(typeof data.reasoning_content === 'string' ? { reasoning_content: data.reasoning_content } : {}),
   };
@@ -611,6 +622,8 @@ export interface StreamChatOptions {
   firstByteTimeoutMs?: number;
   /** La fiche vient d'un choix de l'utilisateur (pas de l'automatique) : clé absente = erreur claire. */
   explicitChoice?: boolean;
+  /** Chat/ORB : recherche web automatique côté serveur pour les questions d'actualité. */
+  autoWebSearch?: boolean;
 }
 
 const STREAM_CHUNK_IDLE_TIMEOUT_MS = 30_000;
@@ -675,6 +688,8 @@ const OLLAMA_DOWN_HINT = 'Ollama local injoignable. Lancez Ollama et vérifiez O
 export interface StreamServed {
   provider: string;
   model: string;
+  /** Recherche web (explicite ou automatique) : demandée, réellement faite, sources renvoyées. */
+  webSearch?: { requested: boolean; applied: boolean; auto?: boolean; sources: Array<{ title: string; url: string }> };
 }
 
 /**
@@ -740,7 +755,7 @@ export async function streamOrchestratedChat(
     route = {};
   }
   const endpoint = '/api/ai/run';
-  const body = serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens, requireChosenKey: options?.explicitChoice }, true);
+  const body = serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens, requireChosenKey: options?.explicitChoice, autoWebSearch: options?.autoWebSearch }, true);
 
   // Premier octet : le serveur n'ouvre le SSE qu'au premier jeton (ou au repli bloc). On laisse le budget complet
   // de la cascade (sinon on couperait une cascade légitime pour en relancer une seconde).
@@ -801,6 +816,17 @@ export async function streamOrchestratedChat(
         }
         if (typeof data.provider === 'string' && data.provider) served = { provider: data.provider, model: (typeof data.model === 'string' && data.model) || served.model };
         if (data.done && data.telemetry) onTelemetry?.(data.telemetry);
+        if (data.done && data.webSearch && typeof data.webSearch === 'object') {
+          served = {
+            ...served,
+            webSearch: {
+              requested: data.webSearch.requested === true,
+              applied: data.webSearch.applied === true,
+              ...(data.webSearch.auto === true ? { auto: true } : {}),
+              sources: Array.isArray(data.webSearch.sources) ? data.webSearch.sources : [],
+            },
+          };
+        }
       }
     }
     if (receivedChunks === 0 && !signal?.aborted) {
@@ -879,7 +905,8 @@ export async function executeOrchestratedChat(opts: OrchestratorOptions): Promis
   // Cache sémantique (< 10 ms) — jamais pour le web ni les pièces jointes.
   const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const cacheContextKey = buildCacheContextKey(messages, baseSystemInstruction, webSearch);
-  const cacheable = Boolean(lastUserPrompt) && !webSearch && !hasAttachments;
+  // Jamais de cache pour une question dont la réponse dépend du moment (date, météo, actualité…).
+  const cacheable = Boolean(lastUserPrompt) && !webSearch && !hasAttachments && !isTimeSensitivePrompt(lastUserPrompt);
   if (cacheable) {
     const cachedHit = await getCachedResponse(lastUserPrompt, targetModel, undefined, cacheContextKey);
     if (cachedHit) {
@@ -893,7 +920,7 @@ export async function executeOrchestratedChat(opts: OrchestratorOptions): Promis
   const autoPicked = isAuto || isLeadWithDelegation || opts.explicitChoice === false;
   const ask = autoPicked && route.provider && route.model && !isFreeReliableModel(route.provider, route.model) && route.provider !== 'agnes' ? {} : route;
 
-  const result = await runOnServer({ messages, systemInstruction, attachments, apiKeys, ...ask, requireChosenKey: opts.explicitChoice === true && !autoPicked, webSearch, signal, userEmail: opts.userEmail });
+  const result = await runOnServer({ messages, systemInstruction, attachments, apiKeys, ...ask, requireChosenKey: opts.explicitChoice === true && !autoPicked, webSearch, autoWebSearch: opts.autoWebSearch, signal, userEmail: opts.userEmail });
   const latency = Date.now() - t0;
   if (cacheable && result.text) {
     setCachedResponse(lastUserPrompt, result.text, result.model, String(result.provider), result.usage, cacheContextKey);

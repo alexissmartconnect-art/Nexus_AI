@@ -54,7 +54,7 @@ export const PWAInstallBanner: React.FC = () => {
             initial={{ y: 50, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 50, opacity: 0 }}
-            className="fixed bottom-20 md:bottom-6 left-3 right-3 z-40 mx-auto max-w-lg rounded-2xl border border-cyan-500/40 bg-[#0c0e18]/95 p-4 shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-md"
+            className="pwa-install-banner fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-3 right-3 z-40 mx-auto max-w-lg rounded-2xl border border-cyan-500/40 bg-[#0c0e18]/95 p-3 sm:p-4 shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-md"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -80,7 +80,7 @@ export const PWAInstallBanner: React.FC = () => {
 
               <button
                 onClick={handleDismissBanner}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
                 title="Fermer"
               >
                 <X className="h-4 w-4" />
@@ -90,7 +90,7 @@ export const PWAInstallBanner: React.FC = () => {
             <div className="mt-3 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-2.5">
               <button
                 onClick={handleDismissBanner}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+                className="min-h-11 rounded-lg px-3 py-2 text-xs font-medium text-slate-400 hover:text-slate-200"
               >
                 Plus tard
               </button>
@@ -114,7 +114,7 @@ export const PWAInstallBanner: React.FC = () => {
               ) : (
                 <button
                   onClick={() => setShowIOSModal(true)}
-                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-600/30"
+                  className="flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-cyan-600/30"
                 >
                   <Smartphone className="h-4 w-4" />
                   <span>Guide d'Installation</span>

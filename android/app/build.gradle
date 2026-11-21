@@ -1,14 +1,37 @@
 plugins { id 'com.android.application' }
 
+def loadReleaseSigning() {
+    def envFile = new File('/home/box/secrets/nexus-android-keystore.env')
+    def map = [:]
+    if (!envFile.exists()) {
+        return map
+    }
+    envFile.eachLine { line ->
+        def trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#')) {
+            return
+        }
+        def idx = trimmed.indexOf('=')
+        if (idx > 0) {
+            map[trimmed.substring(0, idx)] = trimmed.substring(idx + 1)
+        }
+    }
+    return map
+}
+
+def releaseSigning = loadReleaseSigning()
+def hasReleaseSigning = releaseSigning.NEXUS_RELEASE_STORE_FILE &&
+        file(releaseSigning.NEXUS_RELEASE_STORE_FILE).exists()
+
 android {
     namespace 'com.smartconnect.nexus'
     compileSdk 36
     defaultConfig {
         applicationId 'com.smartconnect.nexus'
         minSdk 26
-        targetSdk 35
-        versionCode 1
-        versionName '1.0.0'
+        targetSdk 36
+        versionCode 2
+        versionName '1.1.0'
     }
     signingConfigs {
         debug {
@@ -17,10 +40,23 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseSigning.NEXUS_RELEASE_STORE_FILE)
+                storePassword releaseSigning.NEXUS_RELEASE_STORE_PASSWORD
+                keyAlias releaseSigning.NEXUS_RELEASE_KEY_ALIAS
+                keyPassword releaseSigning.NEXUS_RELEASE_KEY_PASSWORD
+            }
+        }
     }
     buildTypes {
         debug { }
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 }
 

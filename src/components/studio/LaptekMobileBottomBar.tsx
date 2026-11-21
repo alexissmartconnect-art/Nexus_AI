@@ -62,6 +62,7 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
   return (
     <nav
       aria-label="Navigation mobile principale"
+      style={{ bottom: 'var(--keyboard-inset, 0px)' }}
       className={`fixed bottom-0 left-0 right-0 z-30 lg:hidden border-t backdrop-blur-xl transition-colors select-none safe-area-pb ${
         isDark
           ? 'bg-[#090b11]/95 border-white/10 text-slate-300'
@@ -117,8 +118,7 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
                   onNavigateTab(item.id);
                 }
               }}
-              whileHover={{ scale: 1.08, y: -2 }}
-              whileTap={{ scale: 0.92 }}
+              whileTap={{ scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 400, damping: 22 }}
               className={`relative flex flex-col items-center justify-center flex-1 h-full py-1 px-0.5 rounded-xl transition-colors cursor-pointer ${
                 isActive
@@ -142,11 +142,11 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
               <div className="relative">
                 {hasActiveTask ? (
                   <div className="relative flex items-center justify-center">
-                    <Icon className="h-4 w-4 opacity-40 animate-pulse" />
-                    <Loader2 className="absolute h-4 w-4 animate-spin text-cyan-400" />
+                    <Icon className="h-5 w-5 opacity-40 animate-pulse" />
+                    <Loader2 className="absolute h-5 w-5 animate-spin text-cyan-400" />
                   </div>
                 ) : (
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-5 w-5" />
                 )}
                 {hasActiveTask && (
                   <span className="absolute -top-1 -right-1 flex h-2 w-2">

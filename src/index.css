@@ -39,6 +39,34 @@
 .pt-safe {
   padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
 }
+/* Chrome mobile : encoches, barre du bas, clavier virtuel, cibles 44 px */
+:root {
+  --app-header-h: calc(3.5rem + env(safe-area-inset-top, 0px));
+  --app-bottom-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  --keyboard-inset: 0px;
+}
+@media (min-width: 1024px) {
+  :root { --app-bottom-h: 0px; }
+}
+html, body, #root {
+  overflow-x: hidden;
+  min-height: 100dvh;
+}
+.safe-area-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.safe-area-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.tap-44 {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* Cache la bannière PWA en paysage bas pour laisser la place au contenu */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pwa-install-banner { display: none !important; }
+}
+
 
 /* Custom scrollbar */
 ::-webkit-scrollbar {
