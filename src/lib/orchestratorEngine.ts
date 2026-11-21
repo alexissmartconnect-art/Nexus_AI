@@ -62,6 +62,8 @@ export interface OrchestratorResult {
   qualityNotes?: string[];
   /** Résultats des appels d'outils MCP (`<mcp_call>`) exécutés automatiquement. */
   mcpResults?: McpToolCallOutcome[];
+  /** Trace de raisonnement IFM à rejouer telle quelle (y compris une chaîne vide). */
+  reasoning_content?: string;
 }
 
 export interface OrchestratorOptions {
@@ -297,13 +299,44 @@ export function createAttemptSignal(
   };
 }
 
+/** Identifiant de session opaque et stable, dérivé des id de messages. Jamais un e-mail ni un uid brut. */
+export function sessionIdFromMessages(messages: Message[]): string | undefined {
+  const ids = messages
+    .map((m) => String(m.id || '').trim())
+    .filter((id) => id.length >= 2 && !id.includes('@') && !/\s/.test(id));
+  if (!ids.length) return undefined;
+  let h = 2166136261;
+  for (const id of ids) {
+    for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+    h = Math.imul(h ^ 124, 16777619);
+  }
+  return `s_${(h >>> 0).toString(36).padStart(8, '0')}`;
+}
+
+/** Messages + sessionId prêts pour POST /api/ai/run (rejoue reasoning_content pour IFM). */
+export function buildAiRunClientFields(
+  messages: Message[],
+  systemInstruction?: string,
+  attachments?: Attachment[],
+): { messages: Array<{ role: string; content: any; reasoning_content?: string }>; sessionId?: string } {
+  return { messages: formatStandardMessages(messages, systemInstruction, attachments), sessionId: sessionIdFromMessages(messages) };
+}
+
+function withReasoning(
+  m: Message,
+  entry: { role: string; content: any; reasoning_content?: string },
+): { role: string; content: any; reasoning_content?: string } {
+  if (m.role === 'assistant' && typeof m.reasoning_content === 'string') entry.reasoning_content = m.reasoning_content;
+  return entry;
+}
+
 // Map messages to OpenAI / OpenRouter / Groq / Mistral format
 function formatStandardMessages(
   messages: Message[],
   systemInstruction?: string,
   attachments?: Attachment[]
-): Array<{ role: string; content: any }> {
-  const formatted: Array<{ role: string; content: any }> = [];
+): Array<{ role: string; content: any; reasoning_content?: string }> {
+  const formatted: Array<{ role: string; content: any; reasoning_content?: string }> = [];
 
   if (systemInstruction && systemInstruction.trim()) {
     formatted.push({
@@ -350,15 +383,15 @@ function formatStandardMessages(
         }
       }
 
-      formatted.push({
+      formatted.push(withReasoning(m, {
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: parts.length > 0 ? parts : textContent,
-      });
+      }));
     } else {
-      formatted.push({
+      formatted.push(withReasoning(m, {
         role: m.role === 'assistant' ? 'assistant' : 'user',
         content: textContent,
-      });
+      }));
     }
   });
 
@@ -738,49 +771,16 @@ async function callMistral(
   apiKey: string,
   systemInstruction?: string,
   attachments?: Attachment[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  userEmail?: string,
 ): Promise<OrchestratorResult> {
   const mistralModel =
     /mistral|ministral|codestral|pixtral|magistral/i.test(model)
       ? model.replace('mistral/', '')
       : 'mistral-small-latest';
-
-  const standardMessages = formatStandardMessages(messages, systemInstruction, attachments);
-  const mistralPayload = applyZeroRetentionToPayload('mistral', `${providerApiBase('mistral')}/chat/completions`, {
-    model: mistralModel,
-    messages: standardMessages,
-  });
-
-  const res = await fetch('/api/ai/run', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      endpoint: `${providerApiBase('mistral')}/chat/completions`,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: mistralPayload,
-    }),
-    signal,
-  });
-
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    const msg = data.error?.message || data.error || `Erreur Mistral (${res.status})`;
-    throw new Error(msg);
-  }
-
-  const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
-  return {
-    text,
-    model: mistralModel,
-    provider: 'mistral',
-    usage: {
-      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
-      candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
-      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
-    },
-  };
+  // Via /api/ai/run officiel : un 402 PAID_CONFIRMATION_REQUIRED est intercepté par le
+  // garde-fou, différé pendant la cascade gratuite, et proposé seulement à la fin.
+  return callServerRunProvider('mistral', mistralModel, messages, apiKey, systemInstruction, attachments, signal, userEmail);
 }
 
 // Execute Anthropic
@@ -1035,7 +1035,7 @@ async function callVenice(
 // IFM K2 Horizon, Z.ai GLM et Cloudflare Workers AI : route unique /api/ai/run (clé du Coffre côté serveur).
 // Le fournisseur et le modèle renvoyés sont ceux RÉELLEMENT servis (la cascade serveur peut basculer).
 async function callServerRunProvider(
-  provider: 'ifm' | 'zai' | 'cloudflare',
+  provider: 'ifm' | 'zai' | 'cloudflare' | 'mistral',
   model: string,
   messages: Message[],
   apiKey: string,
@@ -1046,6 +1046,7 @@ async function callServerRunProvider(
 ): Promise<OrchestratorResult> {
   const cleanModel = model.replace(/^zai\//i, '');
   const activeEmail = getActiveUserEmail(userEmail);
+  const { messages: runMessages, sessionId } = buildAiRunClientFields(messages, undefined, attachments);
   const res = await fetch('/api/ai/run', {
     method: 'POST',
     headers: {
@@ -1055,7 +1056,8 @@ async function callServerRunProvider(
     body: JSON.stringify({
       provider,
       model: cleanModel,
-      messages: formatStandardMessages(messages, undefined, attachments),
+      messages: runMessages,
+      ...(sessionId ? { sessionId } : {}),
       ...(systemInstruction ? { systemInstruction } : {}),
       ...(apiKey ? { apiKey } : {}),
     }),
@@ -1068,10 +1070,17 @@ async function callServerRunProvider(
     throw err;
   }
   const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
+  const reasoning =
+    typeof data.reasoning_content === 'string'
+      ? data.reasoning_content
+      : typeof data.choices?.[0]?.message?.reasoning_content === 'string'
+        ? data.choices[0].message.reasoning_content
+        : undefined;
   return {
     text,
     model: typeof data.model === 'string' && data.model ? data.model : cleanModel,
     provider: (typeof data.provider === 'string' && data.provider ? data.provider : provider) as AIProviderId,
+    ...(typeof reasoning === 'string' ? { reasoning_content: reasoning } : {}),
     usage: {
       promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
       candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
@@ -1734,7 +1743,7 @@ export async function executeOrchestratedChat(
       model: targetModel,
       key: mistralKey,
       executor: () =>
-        callMistral(targetModel, messages, mistralKey || '', systemInstruction, attachments, signal),
+        callMistral(targetModel, messages, mistralKey || '', systemInstruction, attachments, signal, opts.userEmail),
     });
   } else if (requestedProvider === 'anthropic') {
     candidates.push({
@@ -1870,7 +1879,8 @@ export async function executeOrchestratedChat(
             mistralKey || '',
             systemInstruction,
             attachments,
-            signal
+            signal,
+            opts.userEmail,
           ),
       });
     } else if ((prioModel.startsWith('qwen/') || prioModel.startsWith('dashscope/')) && qwenKey) {
@@ -2013,7 +2023,8 @@ export async function executeOrchestratedChat(
           mistralKey || '',
           systemInstruction,
           attachments,
-          signal
+          signal,
+          opts.userEmail,
         ),
     });
   }

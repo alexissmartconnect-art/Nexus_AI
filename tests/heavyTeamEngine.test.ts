@@ -169,6 +169,30 @@ describe('runTeam', () => {
     assert.match(line, /4 s/);
     assert.doesNotMatch(line, /%/);
   });
+
+  it('formatTeamProgressLine affiche le titre de la tâche, pas l’id technique', () => {
+    const line = formatTeamProgressLine({
+      taskId: 't1',
+      title: 'Plan du site',
+      provider: 'ifm',
+      status: 'running',
+      step: 'appel en cours',
+      elapsedMs: 1200,
+    });
+    assert.match(line, /Plan du site/);
+    assert.doesNotMatch(line, /\bt1\b/);
+  });
+
+  it('les événements de progression portent le titre de la tâche', async () => {
+    const events: Array<{ taskId: string; title?: string }> = [];
+    await runTeam({
+      tasks: [{ id: 't1', title: 'Architecture', prompt: 'arch' }],
+      runMember: async () => ({ text: 'ok', provider: 'groq', model: 'x' }),
+      availableProviders: [{ provider: 'groq', free: true }],
+      onProgress: (e) => events.push(e),
+    });
+    assert.ok(events.some((e) => e.title === 'Architecture' && e.taskId === 't1'));
+  });
 });
 
 describe('Mentions Chat et liens fournisseurs', () => {
@@ -176,6 +200,7 @@ describe('Mentions Chat et liens fournisseurs', () => {
     assert.equal(parseChatMentions('aide @lourd sur ce dossier').targetMode, 'heavy_team');
     assert.equal(parseChatMentions('@projet-lourd lance ça').targetMode, 'heavy_team');
     assert.equal(parseChatMentions('@equipe-parallele go').targetMode, 'heavy_team');
+    assert.equal(parseChatMentions('@équipe-parallèle go').targetMode, 'heavy_team');
     assert.equal(parseChatMentions('@equipe en relais').targetMode, 'squad_relay');
     assert.equal(parseChatMentions('@consensus').targetMode, 'consensus');
   });

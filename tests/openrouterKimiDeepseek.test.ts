@@ -8,7 +8,7 @@ import { runOrchestrated, candidatesFor, defaultModelFor, AiOrchestratorError } 
 import { AiQuota, MemoryQuotaStore } from '../server/ai/quota';
 import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
 import { resetSharedAiState } from '../server/ai/freeTier';
-import { toOpenRouterSlug, OPENROUTER_REASONING_MIN_TOKENS } from '../server/ai/adapters/openrouter';
+import { toOpenRouterSlug, OPENROUTER_REASONING_MIN_TOKENS, OPENROUTER_FREE_ROUTER_MIN_TOKENS } from '../server/ai/adapters/openrouter';
 import {
   DEEPSEEK_DIRECT_FLASH,
   OPENROUTER_DEEPSEEK_FLASH,
@@ -189,10 +189,21 @@ describe('adapter OpenRouter : Kimi / DeepSeek', () => {
   it('modèles non-raisonnement : max_tokens et corps inchangés', async () => {
     const f = fakeFetch(() => json(200, { model: 'x', choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
     await runOrchestrated(
-      { messages: [{ role: 'user', content: 'Bonjour' }], subject: 'uid:kd3', provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', maxOutputTokens: 50, apiKeys: { openrouter: 'k-or' } } as any,
+      { messages: [{ role: 'user', content: 'Bonjour' }], subject: 'uid:kd3', provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free', maxOutputTokens: 50, apiKeys: { openrouter: 'k-or' } } as any,
       deps(f.impl, {}),
     );
     assert.equal(f.calls[0].body.max_tokens, 50);
     assert.equal(f.calls[0].body.reasoning, undefined);
+  });
+
+  it('routeur openrouter/free : un max_tokens trop bas est relevé pour éviter une réponse vide', async () => {
+    const f = fakeFetch(() => json(200, { model: 'inclusionai/ling-3.2-flash:free', choices: [{ message: { content: 'OK' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    await runOrchestrated(
+      { messages: [{ role: 'user', content: 'Bonjour' }], subject: 'uid:or-free-floor', provider: 'openrouter', model: 'openrouter/free', maxOutputTokens: 16, apiKeys: { openrouter: 'k-or' } } as any,
+      deps(f.impl, {}),
+    );
+    assert.equal(f.calls[0].body.model, 'openrouter/free');
+    assert.equal(f.calls[0].body.max_tokens, OPENROUTER_FREE_ROUTER_MIN_TOKENS);
+    assert.ok(f.calls[0].body.max_tokens > 16);
   });
 });

@@ -212,6 +212,8 @@ export interface Message {
   switchedFrom?: string;
   fallbackReason?: string;
   provider?: string;
+  /** Trace de raisonnement IFM à rejouer telle quelle (y compris une chaîne vide). */
+  reasoning_content?: string;
   teamRole?: string;
   teamStep?: { current: number; total: number; title: string };
   multiResponses?: MessageMultiResponse[];

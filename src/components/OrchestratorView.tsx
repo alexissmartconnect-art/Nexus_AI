@@ -2044,6 +2044,9 @@ Règles :
         id: placeholderMsgId,
         role: 'assistant',
         content: result.text || 'Aucune réponse reçue.',
+        ...(typeof (result as OrchestratorResult).reasoning_content === 'string'
+          ? { reasoning_content: (result as OrchestratorResult).reasoning_content }
+          : {}),
         model: result.model || effectiveExecutionModel,
         provider: (result.provider as string) || (executionModelSpec.provider as string),
         modelEmoji:

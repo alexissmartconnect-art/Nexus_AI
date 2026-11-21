@@ -240,9 +240,16 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   fal: 'collects',
   // IFM : la conversation n'est pas conservée côté serveur (docs.ifm.ai/docs/session-routing.md, session-routing = optimisation sans état).
   ifm: 'zero',
-  // Z.ai : pas d'entraînement sur le contenu sauf accord, pas de conservation du contenu (docs.z.ai, vérifié 2026-11).
+  // Z.ai international (api.z.ai) : pas d'entraînement sur le contenu sauf accord, pas de conservation du contenu (docs.z.ai, vérifié 2026-11).
+  // La région Chine (open.bigmodel.cn) n'offre pas les mêmes garanties : voir retentionOf().
   zai: 'zero',
 };
+
+/** Rétention effective, éventuellement selon la région (Z.ai Chine ≠ ZDR). */
+export function retentionOf(provider: string, region?: string): RetentionClass {
+  if (provider === 'zai' && String(region || '').toLowerCase() === 'china') return 'collects';
+  return PROVIDER_RETENTION[provider] ?? 'collects';
+}
 
 /** Filtre OpenRouter de rétention zéro (source unique). */
 export function openRouterPrivacyProvider(): { data_collection: 'deny'; zdr: true } {
@@ -312,6 +319,8 @@ export function assessRequest(input: {
   env?: NodeJS.ProcessEnv;
   allProviders?: string[];
   paidProviders?: string[];
+  /** Région choisie par l'utilisateur (ex. zai/china : pas de ZDR). */
+  providerRegions?: Partial<Record<string, { region?: string; workspaceId?: string }>>;
 }): PrivacyAssessment {
   const env = input.env ?? process.env;
   const { findings } = redactText(input.text || '');
@@ -333,7 +342,7 @@ export function assessRequest(input: {
   const all = input.allProviders ?? Object.keys(PROVIDER_RETENTION);
   const paid = input.paidProviders ?? paidProvidersFromEnv(env);
   const allowedProviders = all.filter((p) => {
-    const cls = PROVIDER_RETENTION[p] ?? 'collects';
+    const cls = retentionOf(p, input.providerRegions?.[p]?.region);
     if (!zeroRetention) return true;
     if (cls === 'zero') return true;
     // « paid-only » : rétention zéro seulement si l'opérateur déclare un palier payant.

@@ -8,6 +8,8 @@ import { extractOpenRouterWebSources, formatSourcesFooter, openRouterWebPlugin }
 
 /** Plancher de max_tokens pour les modèles à raisonnement (réflexion + réponse). Le coût réel reste borné par le plafond quotidien. */
 export const OPENROUTER_REASONING_MIN_TOKENS = 1024;
+/** Plancher pour le routeur gratuit : un max trop bas (ex. 16) produit une réponse vide (observé en réel le 21/11/2026). */
+export const OPENROUTER_FREE_ROUTER_MIN_TOKENS = 256;
 
 /** `openrouter/vendeur/modèle` (id du catalogue de l'app) → `vendeur/modèle` ; `openrouter/free` et `openrouter/auto` restent tels quels. */
 export function toOpenRouterSlug(model: string): string {
@@ -41,7 +43,12 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   if (privacyFilter) body.provider = privacyFilter;
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.maxOutputTokens !== undefined) {
-    body.max_tokens = reasoning ? Math.max(req.maxOutputTokens, OPENROUTER_REASONING_MIN_TOKENS) : req.maxOutputTokens;
+    const freeRouter = model === 'openrouter/free' || model === 'free';
+    body.max_tokens = reasoning
+      ? Math.max(req.maxOutputTokens, OPENROUTER_REASONING_MIN_TOKENS)
+      : freeRouter
+        ? Math.max(req.maxOutputTokens, OPENROUTER_FREE_ROUTER_MIN_TOKENS)
+        : req.maxOutputTokens;
   }
 
   const { json, headers } = await callJson(ctx, {

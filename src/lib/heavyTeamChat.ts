@@ -127,7 +127,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
       allowPaid,
       signal,
       onProgress: (event) => {
-        if (event.taskId && !titles.has(event.taskId) && event.step) titles.set(event.taskId, event.taskId);
+        if (event.taskId && event.title) titles.set(event.taskId, event.title);
         events.set(`${event.taskId}:${event.roleId || event.provider || ''}`, event);
         statusMsg = buildMessage(statusId, statusBody(brief, events, titles), {
           provider: event.provider || 'équipe',

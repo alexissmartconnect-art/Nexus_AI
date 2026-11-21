@@ -349,6 +349,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     env,
     allProviders: TEXT_PROVIDERS,
     paidProviders,
+    providerRegions: input.providerRegions,
   });
 
   // 2. CLASSIFICATION (réutilise le classifieur du client).

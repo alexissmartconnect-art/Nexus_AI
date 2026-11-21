@@ -37,6 +37,8 @@ export interface TeamAvailableProvider {
 
 export interface TeamProgressEvent {
   taskId: string;
+  /** Libellé affiché (jamais l'identifiant technique t1/t2 si un titre existe). */
+  title?: string;
   roleId?: string;
   provider?: string;
   model?: string;
@@ -231,6 +233,7 @@ async function runOneAttempt(
   const tick = () => Date.now() - started;
   emit(onProgress, {
     taskId: task.id,
+    title: task.title,
     roleId,
     provider: provider.provider,
     model: provider.model,
@@ -254,6 +257,7 @@ async function runOneAttempt(
     }
     emit(onProgress, {
       taskId: task.id,
+    title: task.title,
       roleId,
       provider: out.provider || provider.provider,
       model: out.model || provider.model,
@@ -267,6 +271,7 @@ async function runOneAttempt(
     if (signal?.aborted && isAbortError(err)) {
       emit(onProgress, {
         taskId: task.id,
+    title: task.title,
         roleId,
         provider: provider.provider,
         model: provider.model,
@@ -279,6 +284,7 @@ async function runOneAttempt(
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
     emit(onProgress, {
       taskId: task.id,
+    title: task.title,
       roleId,
       provider: provider.provider,
       model: provider.model,
@@ -308,6 +314,7 @@ async function runTaskWithFallback(
   if (!providers.length) {
     emit(opts.onProgress, {
       taskId: task.id,
+    title: task.title,
       roleId: opts.roleId,
       status: 'error',
       step: 'aucun fournisseur disponible',
@@ -326,6 +333,7 @@ async function runTaskWithFallback(
 
   emit(opts.onProgress, {
     taskId: task.id,
+    title: task.title,
     roleId: opts.roleId,
     status: 'waiting',
     step: 'en attente',
@@ -614,7 +622,7 @@ export function parsePlannedTasks(raw: string | undefined): TeamTaskInput[] {
 
 /** Libellé français d'un événement de progression (statut réel, sans pourcentage inventé). */
 export function formatTeamProgressLine(event: TeamProgressEvent, title?: string): string {
-  const label = title || event.taskId;
+  const label = title || event.title || event.taskId;
   const who = event.provider ? ` · ${event.provider}` : '';
   const sec = Math.max(0, Math.floor(event.elapsedMs / 1000));
   const time = event.status === 'waiting' ? '' : ` — ${sec} s`;
