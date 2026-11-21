@@ -20,7 +20,7 @@ Progression : étapes réelles + temps écoulé, bouton Annuler, jamais de pourc
 - `LANGUAGES` : TS/React, Tailwind, HTML/CSS/JS (aperçu) ; Node et Python **exportés seulement** (`server/`, `scripts/`).
 - `LIBRARIES` : bibliothèques résolues par l'aperçu. `allowedInApps` = rendu réel vérifié par
   `tests/appBuilderLibraries.test.ts` avec les fichiers UMD identiques (même version) installés en devDependencies.
-  - recharts 2.15.4 (UMD), date-fns 3.6.0 (+ locales fr, en-US, en-GB, es, de, it, pt, nl), react-router-dom 6.30.1 (UMD ;
+  - recharts 2.15.4 (UMD), date-fns 3.6.0 (+ locales fr, en-US, en-GB, es, de, it, pt, nl), react-router-dom 6.30.6 (UMD ;
     `BrowserRouter`/`HashRouter` en mémoire dans l'aperçu), zustand (implémentation native, API v5), lucide-react, React.
   - motion / framer-motion et canvas-confetti : imitation statique → **refusés pour les applis**.
   - Toute autre dépendance : refusée explicitement (validation + message au modèle).

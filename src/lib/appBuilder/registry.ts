@@ -77,13 +77,13 @@ export const LIBRARIES: LibraryDef[] = [
     usage: "Dates : import { format, addDays, differenceInDays } from 'date-fns'; import { fr } from 'date-fns/locale'; format(d, 'd MMMM yyyy', { locale: fr }).",
   },
   {
-    id: 'react-router', label: 'React Router (pages)', specifiers: ['react-router-dom', 'react-router'], preview: 'cdn', version: '6.30.1',
+    id: 'react-router', label: 'React Router (pages)', specifiers: ['react-router-dom', 'react-router'], preview: 'cdn', version: '6.30.6',
     scripts: [
-      `${UNPKG}/@remix-run/router@1.23.0/dist/router.umd.min.js`,
-      `${UNPKG}/react-router@6.30.1/dist/umd/react-router.production.min.js`,
-      `${UNPKG}/react-router-dom@6.30.1/dist/umd/react-router-dom.production.min.js`,
+      `${UNPKG}/@remix-run/router@1.23.4/dist/router.umd.min.js`,
+      `${UNPKG}/react-router@6.30.6/dist/umd/react-router.production.min.js`,
+      `${UNPKG}/react-router-dom@6.30.6/dist/umd/react-router-dom.production.min.js`,
     ],
-    global: 'ReactRouterDOM', npm: { 'react-router-dom': '^6.30.1' }, allowedInApps: true,
+    global: 'ReactRouterDOM', npm: { 'react-router-dom': '^6.30.6' }, allowedInApps: true,
     usage: "Plusieurs écrans : import { HashRouter, Routes, Route, Link, useNavigate } from 'react-router-dom'. Utiliser HashRouter.",
     previewNote: "Dans l'aperçu, BrowserRouter et HashRouter fonctionnent en mémoire (adresse non modifiée). L'export garde le routeur choisi.",
   },

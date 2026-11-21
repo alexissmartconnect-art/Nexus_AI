@@ -61,6 +61,19 @@ export default function App() { return <p>{format(addDays(new Date(2026, 0, 1), 
   assert.ok(r.scripts.some((s) => s.includes('date-fns@3.6.0/locale/fr/cdn.min.js')));
 });
 
+test('react-router-dom : version figée 6.30.6 (UMD + @remix-run/router 1.23.4)', () => {
+  const lib = LIBRARIES.find((l) => l.id === 'react-router');
+  assert.ok(lib);
+  assert.equal(lib.version, '6.30.6');
+  assert.equal(lib.npm?.['react-router-dom'], '^6.30.6');
+  assert.deepEqual(lib.scripts, [
+    'https://unpkg.com/@remix-run/router@1.23.4/dist/router.umd.min.js',
+    'https://unpkg.com/react-router@6.30.6/dist/umd/react-router.production.min.js',
+    'https://unpkg.com/react-router-dom@6.30.6/dist/umd/react-router-dom.production.min.js',
+  ]);
+  for (const url of lib.scripts!) assert.doesNotThrow(() => localFileForCdn(url), url);
+});
+
 test('react-router-dom : routes réelles (BrowserRouter fonctionne en mémoire dans un srcdoc)', async () => {
   const r = await renderPreviewInJsdom(app({
     'src/App.tsx': `import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
@@ -71,6 +84,7 @@ export default function App() {
   }));
   assert.equal(r.ok, true, 'error' in r ? r.error : '');
   assert.match(r.text, /Accueil appli/);
+  assert.ok(r.scripts.some((s) => s.includes('react-router-dom@6.30.6')), 'aperçu charge bien React Router 6.30.6');
 });
 
 test('lucide-react : icônes résolues sans erreur', async () => {
