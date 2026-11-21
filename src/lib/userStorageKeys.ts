@@ -47,6 +47,7 @@ export function isProtectedAccountStorageKey(key: string): boolean {
     key.startsWith('cockpit_mcp_servers') ||
     // Historique des conversations : jamais effacé par un reset d'interface.
     /^cockpit_(usr_.+|session_unauth)_conversations$/.test(key) ||
+    /wildcard_library$/.test(key) ||
     key.startsWith('firebase:auth') ||
     key.includes('firebase:authUser') ||
     ['nexus_theme_local_choice', 'laptek_studio_theme', 'nexus_theme_mode'].includes(key) ||

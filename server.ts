@@ -30,6 +30,7 @@ import { createErrorResponseRedactor, installLogRedaction } from './server/secur
 import { isProductionMode } from './server/runtime/mode';
 import { createApiRateLimiter } from './server/middleware/rateLimit';
 import { registerAiRoutes, aiDepsForRequest, quotaSubjectOf, legacyJson } from './server/ai/routes';
+import { registerWildcardRoutes } from './server/wildcard/routes';
 import { registerMediaRoutes } from './server/ai/media';
 import { registerCostRoutes, authorizeOrRespond, costSummary } from './server/cost/routes';
 import { sharedCostGuard } from './server/cost/costGuard';
@@ -263,6 +264,7 @@ app.use(deadModelMiddleware);
 const aiDeps = registerAiRoutes(app);
 registerMediaRoutes(app, aiDeps);
 registerCostRoutes(app, aiDeps);
+registerWildcardRoutes(app, aiDeps);
 
 // Navigateur interne : vrai Chromium (local ou BROWSER_CDP_URL), une session isolée par compte.
 // Sans binaire détecté, /api/browser/status répond « indisponible » avec la procédure — jamais de faux écran.

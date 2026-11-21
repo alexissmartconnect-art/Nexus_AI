@@ -19,6 +19,7 @@ import {
   Video,
   Plug,
   ScanEye,
+  Fingerprint,
 } from 'lucide-react';
 
 export type ToolThemeId = 'web_code' | 'media_audio' | 'ai_agents' | 'prompts_academy' | 'security_system';
@@ -353,6 +354,26 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     target: 'dossier_renseignement',
     tags: ['dossier', 'renseignement', 'enquete', 'personnalite', 'biographie', 'portrait', 'hologramme', 'biométrie', 'tiktok'],
     shortcut: 'J',
+  },
+  {
+    id: 'wildcard_3d',
+    name: 'Wild Card 3D',
+    theme: 'ai_agents',
+    themeLabel: TOOL_THEMES.ai_agents.label,
+    function: 'analyze',
+    functionLabel: TOOL_FUNCTIONS.analyze.label,
+    shortDescription: 'Dossier d’enquête sourcé et carte holographique 3D d’un personnage réel, historique ou fictif.',
+    fullDescription: 'Crée une fiche d’investigation structurée (identité, biographie, sources, historique judiciaire vérifié, personnalité) et une carte 3D holographique exportable en PNG ou PDF. Modes Réel, Historique et Fiction. Bibliothèque et comparaison par compte.',
+    details: ['Trois modes : réel, historique, fiction', 'Faits liés à leurs sources, jamais inventés', 'Carte 3D holographique + export PNG/PDF', 'Bibliothèque et comparaison de deux profils'],
+    capabilities: ['Enquête sourcée', 'Carte 3D', 'Export PNG/PDF', 'Comparaison'],
+    icon: Fingerprint,
+    accentColor: 'text-cyan-300 border-violet-500/40 bg-violet-500/10',
+    bgGradient: 'from-violet-500/15 via-cyan-500/5 to-transparent',
+    badge: '3D',
+    actionType: 'tab',
+    target: 'wildcard',
+    tags: ['wildcard', 'dossier', 'personnage', 'enquete', '3d', 'hologramme', 'carte', 'fiction', 'historique'],
+    shortcut: 'X',
   },
   {
     id: 'orb_voice',

@@ -150,6 +150,7 @@ const ProjectAuditorView = React.lazy(() => import('./components/ProjectAuditorV
 const CreativeStudioView = React.lazy(() => import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })));
 const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
 const DossierRenseignementView = React.lazy(() => import('./components/DossierRenseignementView').then((m) => ({ default: m.DossierRenseignementView })));
+const WildCard3DView = React.lazy(() => import('./components/wildcard/WildCard3DView').then((m) => ({ default: m.WildCard3DView })));
 const ConnectorsView = React.lazy(() => import('./components/ConnectorsView').then((m) => ({ default: m.ConnectorsView })));
 const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((m) => ({ default: m.ApiVaultView })));
 const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
@@ -380,6 +381,11 @@ export default function App() {
       dossier_renseignement: 'dossier_renseignement',
       dossier: 'dossier_renseignement',
       renseignement: 'dossier_renseignement',
+
+      // Wild Card 3D
+      wildcard: 'wildcard',
+      wild_card: 'wildcard',
+      wildcard3d: 'wildcard',
 
       // Prompt Structuré Few-Shot
       structured_prompt: 'structured_prompt',
@@ -1799,6 +1805,14 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'wildcard' && (
+              <WildCard3DView
+                apiKeys={apiKeys}
+                userId={currentUser?.uid || null}
+                onSendToNotes={(title, content) => handleSendToNotes(title, content)}
+              />
+            )}
+
             {activeTab === 'structured_prompt' && (
               <GoogleStudioStructuredPromptView
                 apiKeys={apiKeys}
@@ -1920,6 +1934,8 @@ export default function App() {
               'agent_autonomous',
               'browser_operator',
               'video_viral',
+              'dossier_renseignement',
+              'wildcard',
               'structured_prompt',
               'skills_academy',
               'technical_audit',
