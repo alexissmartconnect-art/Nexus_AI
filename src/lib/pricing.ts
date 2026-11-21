@@ -2163,15 +2163,52 @@ const LIVE_MODEL_CAPABILITIES: ModelCapability[] = [
 ];
 const LIVE_MODEL_PROVIDERS: AIProviderId[] = [
   'gemini', 'google', 'openrouter', 'mistral', 'groq', 'agnes', 'pollinations', 'krea', 'minimax',
-  'anthropic', 'openai', 'deepseek', 'qwen', 'venice', 'other',
+  'anthropic', 'openai', 'deepseek', 'qwen', 'venice', 'ifm', 'zai', 'cloudflare', 'other',
 ];
+
+/**
+ * Fournisseurs « directs » sans liste live côté serveur : leurs fiches du catalogue maître restent toujours
+ * visibles (sinon choisir Agnes / IFM / Cloudflare… disparaissait après une synchro et l'app rebasculait en silence).
+ */
+const ALWAYS_LISTED_DIRECT_PROVIDERS = new Set(['agnes', 'ifm', 'zai', 'cloudflare', 'qwen']);
+
+/** Nom nu d'un modèle pour repérer un doublon direct / OpenRouter (ex. openrouter/z-ai/glm-4.7-flash:free → glm-4.7-flash). */
+function bareModelName(id: string): string {
+  return id.toLowerCase().replace(/^openrouter\//, '').replace(/^[^/]+\//, '').replace(/:free$/, '').replace(/-instruct$/, '');
+}
+
+/**
+ * Fusionne la liste live avec les fiches directes du catalogue maître, sans doublon :
+ * - une fiche `openrouter/…` est TOUJOURS étiquetée OpenRouter (c'est OpenRouter qui est appelé, pas le vendeur) ;
+ * - si le même modèle existe en accès direct (Qwen DashScope, Z.ai GLM…), seule la fiche directe est gardée.
+ */
+export function mergeLiveCatalog(live: ModelSpec[], master: ModelSpec[] = MASTER_MODELS_CATALOG): ModelSpec[] {
+  const out: ModelSpec[] = [];
+  const ids = new Set<string>();
+  const directBare = new Set<string>();
+  const push = (m: ModelSpec) => {
+    if (ids.has(m.id)) return;
+    ids.add(m.id);
+    out.push(m);
+    if (m.provider !== 'openrouter' && m.provider !== 'other') directBare.add(bareModelName(m.id));
+  };
+  const relabelled = live.map((m) => (m.id.toLowerCase().startsWith('openrouter/') && m.provider !== 'openrouter' ? { ...m, provider: 'openrouter' as AIProviderId } : m));
+  for (const m of master) if (ALWAYS_LISTED_DIRECT_PROVIDERS.has(m.provider as string)) push(m);
+  for (const m of relabelled) if (m.provider !== 'openrouter') push(m);
+  for (const m of relabelled) {
+    if (m.provider === 'openrouter' && directBare.has(bareModelName(m.id)) && !/^openrouter\/(free|auto)$/.test(m.id)) continue;
+    push(m);
+  }
+  return out;
+}
 
 /** Normalize the server's provider-specific discovery payload to the ModelSpec UI contract. */
 export function normalizeLiveModelSpec(raw: any): ModelSpec | null {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) return null;
   const id = raw.id.trim();
   const label = String(raw.label || raw.name || id).trim();
-  const provider = LIVE_MODEL_PROVIDERS.includes(raw.provider) ? raw.provider : 'other';
+  // Un identifiant openrouter/… est routé par OpenRouter : le libellé du fournisseur doit le dire (jamais le vendeur).
+  const provider = id.toLowerCase().startsWith('openrouter/') ? 'openrouter' : LIVE_MODEL_PROVIDERS.includes(raw.provider) ? raw.provider : 'other';
   const rawCaps = Array.isArray(raw.caps) ? raw.caps : Array.isArray(raw.capabilities) ? raw.capabilities : [];
   const caps = rawCaps
     .filter((cap: unknown): cap is string => typeof cap === 'string')
@@ -2273,9 +2310,10 @@ export async function syncLiveModelsCatalog(
     }
 
     const data = await res.json();
-    let returnedModels: ModelSpec[] = Array.isArray(data.models)
+    const liveModels: ModelSpec[] = Array.isArray(data.models)
       ? data.models.map(normalizeLiveModelSpec).filter((model: ModelSpec | null): model is ModelSpec => model !== null)
       : [];
+    let returnedModels: ModelSpec[] = liveModels.length > 0 ? mergeLiveCatalog(liveModels) : [];
 
     if (Array.isArray(data.models)) applyLiveLabelsToModels(data.models);
 

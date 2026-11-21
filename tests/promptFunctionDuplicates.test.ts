@@ -59,7 +59,9 @@ describe('Fusion des 3 doublons prompts / workflows / équipes de chat', () => {
     const wf = DEFAULT_AGENT_WORKFLOWS.map((w) => w.id);
     for (const id of ['web-avengers', 'deep-research', 'code-auditor']) assert.ok(!wf.includes(id), id);
     const av = DEFAULT_CHAT_TEAM_PRESETS.find((p) => p.id === 'squad-avengers-fullstack')!;
-    assert.equal(DEFAULT_CHAT_TEAM_PRESETS[0], av);
+    // Défaut = escouade GRATUITE ; Avengers (payante) reste un preset optionnel.
+    assert.equal(DEFAULT_CHAT_TEAM_PRESETS[0].id, 'squad-free-relay');
+    assert.ok(DEFAULT_CHAT_TEAM_PRESETS.indexOf(av) > 0);
     assert.equal(av.members.length, 4);
     const rs = DEFAULT_CHAT_TEAM_PRESETS.find((p) => p.id === 'research-squad')!;
     assert.ok(rs.members.some((m) => /SWOT/.test(m.systemInstruction ?? '')));

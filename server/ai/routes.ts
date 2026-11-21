@@ -250,6 +250,8 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     // Mode Équipe : chaque membre reste sur SON fournisseur (aucune cascade) et sur le palier gratuit.
     // Ces deux drapeaux ne font que restreindre la cascade : aucun risque de dépense ou de contournement.
     ...(body.pinnedOnly === true ? { pinnedOnly: true } : {}),
+    ...(body.requireChosenKey === true ? { requireChosenKey: true } : {}),
+    ...(body.askBeforePaid === true ? { askBeforePaid: true } : {}),
     ...(body.freeOnly === true ? { freeOnly: true } : {}),
     // Priorité personnelle (Réglages > Routeur) : simple ordre de préférence, le palier gratuit d'abord reste appliqué.
     ...(Array.isArray(body.preferredModels)

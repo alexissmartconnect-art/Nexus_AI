@@ -24,10 +24,14 @@ const { resetSharedAiState, CooldownStore } = await import('../server/ai/freeTie
 const { CircuitBreaker } = await import('../src/lib/aiRouter/circuitBreaker.ts');
 const eng = await import('../src/lib/orchestratorEngine.ts');
 const { runTeam, TeamProviderError } = await import('../src/lib/heavyTeamEngine.ts');
+const { mergeLiveCatalog, normalizeLiveModelSpec, MASTER_MODELS_CATALOG } = await import('../src/lib/pricing.ts');
+const { runTeamMemberFreeFirst, isPaidTeamModel } = await import('../src/lib/teamOrchestrator.ts');
+const { DEFAULT_CHAT_TEAM_PRESETS } = await import('../src/data/chatTeamPresets.ts');
+const { isFreeReliableModel } = await import('../src/lib/freeModelPolicy.ts');
 
 const HOSTS: Array<[string, string]> = [
   ['generativelanguage', 'gemini'], ['openrouter.ai', 'openrouter'], ['api.groq.com', 'groq'], ['api.z.ai', 'zai'],
-  ['dashscope', 'qwen'], ['agnes-ai', 'agnes'],
+  ['dashscope', 'qwen'], ['agnes-ai', 'agnes'], ['api.ifm.ai', 'ifm'], ['cloudflare', 'cloudflare'], ['api.openai.com', 'openai'],
 ];
 const VAULT = { gemini: 'test-gem', groq: 'test-groq', openrouter: 'test-or', zai: 'test-zai', qwen: 'test-qwen' };
 const CLIENT_KEYS = Object.entries(VAULT).map(([provider, key], i) => ({ id: `k${i}`, provider, key }));
@@ -35,6 +39,7 @@ const CLIENT_KEYS = Object.entries(VAULT).map(([provider, key], i) => ({ id: `k$
 let failing = new Set<string>();
 let upstream: string[] = [];
 let client: string[] = [];
+let bodies: any[] = [];
 const json = (s: number, b: unknown, h: Record<string, string> = {}) =>
   new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json', ...h } });
 
@@ -58,24 +63,25 @@ g.fetch = (async (url: any, init: any) => {
   const u = String(url);
   client.push(u);
   const body = JSON.parse(String(init?.body || '{}'));
+  bodies.push(body);
   const input = parseRunBody(body);
   const stream = body.stream === true;
   try {
-    const out = await runOrchestrated({ ...input, apiKeys: { ...VAULT, ...(input.apiKeys || {}) }, subject: 'uid:test' }, deps());
+    const out = await runOrchestrated({ ...input, apiKeys: { ...VAULT, ...(input.apiKeys || {}) }, subject: 'uid:test', requirePaidConfirmation: true } as any, deps());
     if (!stream) return json(200, { ...out, choices: [{ message: { role: 'assistant', content: out.text } }] });
     const sse = `data: ${JSON.stringify({ text: out.text, done: false })}\n\ndata: ${JSON.stringify({ ...out, done: true })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   } catch (e: any) {
     const st = e instanceof AiOrchestratorError ? e.status : 500;
     if (stream && st !== 402) return new Response(`data: ${JSON.stringify({ error: e.message, done: true, status: st, code: e.code })}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
-    return json(st, { error: e.message, code: e.code });
+    return json(st, { error: e.message, code: e.code, status: st });
   }
 }) as typeof fetch;
 after(() => { g.fetch = realFetch; });
 
 const msgs = (t: string) => [{ id: `m${Math.random()}`, role: 'user', content: t, time: '' }] as any;
 beforeEach(() => {
-  failing = new Set(); upstream = []; client = [];
+  failing = new Set(); upstream = []; client = []; bodies = [];
   resetSharedAiState(); CircuitBreaker.reset(); mem.clear();
 });
 
@@ -214,5 +220,95 @@ describe('Routes de flux directes : même politique que /api/ai/run', () => {
     const second = gateDirectStream(base) as any;
     assert.equal(second.ok, false);
     assert.equal(second.status, 429);
+  });
+});
+
+describe('Sélecteur de modèles : la fiche choisie = le fournisseur appelé', () => {
+  it('une fiche openrouter/… est étiquetée OpenRouter (jamais le vendeur) et un doublon direct est retiré', () => {
+    const live = [
+      normalizeLiveModelSpec({ id: 'openrouter/qwen/qwen3.8-flash', name: 'Qwen 3.8 Flash', provider: 'qwen' }),
+      normalizeLiveModelSpec({ id: 'openrouter/z-ai/glm-4.7-flash:free', name: 'GLM 4.7 Flash', provider: 'openrouter', freeTier: true }),
+      normalizeLiveModelSpec({ id: 'openrouter/meta-llama/llama-4-scout', name: 'Llama 4 Scout', provider: 'groq' }),
+      normalizeLiveModelSpec({ id: 'groq/openai/gpt-oss-120b', name: 'GPT-OSS 120B', provider: 'groq' }),
+    ].filter(Boolean) as any[];
+    assert.equal(live[2].provider, 'openrouter', 'un modèle routé par OpenRouter ne doit pas s’afficher « Groq »');
+    const merged = mergeLiveCatalog(live);
+    const ids = merged.map((m: any) => m.id);
+    assert.equal(new Set(ids).size, ids.length, 'aucun identifiant en double');
+    assert.ok(!ids.includes('openrouter/qwen/qwen3.8-flash'), 'Qwen direct présent : pas de doublon OpenRouter');
+    assert.ok(!ids.includes('openrouter/z-ai/glm-4.7-flash:free'), 'Z.ai GLM direct présent : pas de doublon OpenRouter');
+    assert.ok(ids.includes('openrouter/meta-llama/llama-4-scout'));
+    for (const p of ['agnes', 'ifm', 'zai', 'cloudflare', 'qwen']) {
+      assert.ok(merged.some((m: any) => m.provider === p), `fiche directe ${p} toujours visible après synchro`);
+    }
+    for (const m of merged) if (String(m.id).startsWith('openrouter/')) assert.equal(m.provider, 'openrouter');
+  });
+
+  it('fiche IFM choisie SANS clé : message clair avec le lien de clé, aucun appel à un autre fournisseur', async () => {
+    const ifm = MASTER_MODELS_CATALOG.find((m: any) => m.provider === 'ifm')!;
+    await assert.rejects(
+      eng.executeOrchestratedChat({ messages: msgs('x'), selectedModel: ifm.id, apiKeys: CLIENT_KEYS as any, suppressMcpTools: true, explicitChoice: true }),
+      (err: any) => {
+        assert.equal(err.code, 'PROVIDER_KEY_MISSING');
+        assert.match(err.message, /Pas de clé IFM/);
+        assert.match(err.message, /https:\/\/platform\.ifm\.ai\/api-keys/);
+        return true;
+      },
+    );
+    assert.deepEqual(upstream, [], 'aucune bascule silencieuse');
+  });
+
+  it('fiche Cloudflare sans clé : lien du jeton Cloudflare et rappel de l’Account ID', async () => {
+    const cf = MASTER_MODELS_CATALOG.find((m: any) => m.provider === 'cloudflare')!;
+    let text = '';
+    await assert.rejects(
+      eng.streamOrchestratedChat('cloudflare', cf.id, msgs('x'), CLIENT_KEYS as any, undefined, (c: string) => { text += c; }, () => {}, undefined, undefined, undefined, { explicitChoice: true }),
+      (err: any) => /dash\.cloudflare\.com\/profile\/api-tokens/.test(err.message) && /Account ID/.test(err.message) && !eng.streamFailureNeedsFallback(err),
+    );
+    assert.equal(client.length, 1);
+    assert.deepEqual(upstream, []);
+  });
+
+  it('fiche Z.ai choisie AVEC clé : c’est bien Z.ai qui répond et qui est affiché', async () => {
+    const r = await eng.executeOrchestratedChat({ messages: msgs('x'), selectedModel: 'glm-4.7-flash', apiKeys: CLIENT_KEYS as any, suppressMcpTools: true, explicitChoice: true });
+    assert.equal(r.provider, 'zai');
+    assert.deepEqual(upstream, ['zai']);
+  });
+
+  it('choix automatique : un payant n’est jamais envoyé comme « modèle choisi »', async () => {
+    await eng.streamOrchestratedChat('openrouter', 'openrouter/anthropic/claude-sonnet-4.5', msgs('x'), CLIENT_KEYS as any, undefined, () => {}, () => {}, undefined, undefined, undefined, { explicitChoice: false });
+    assert.equal(bodies[0].model, undefined);
+    assert.notEqual(upstream[0], 'anthropic');
+  });
+});
+
+describe('Équipe par défaut gratuite, mentions payantes en dernier', () => {
+  it('le preset par défaut ne contient que des modèles gratuits ; Avengers reste en option', () => {
+    const def = DEFAULT_CHAT_TEAM_PRESETS[0];
+    assert.equal(def.id, 'squad-free-relay');
+    for (const m of def.members) assert.equal(isPaidTeamModel(m.modelId), false, m.modelId);
+    assert.ok(DEFAULT_CHAT_TEAM_PRESETS.some((p: any) => p.id === 'squad-avengers-fullstack'));
+    assert.equal(isPaidTeamModel('openrouter/anthropic/claude-sonnet-4.5'), true);
+    assert.equal(isFreeReliableModel('groq', 'groq/qwen/qwen3.8-27b'), true);
+  });
+
+  it('@claude : la cascade gratuite répond d’abord (1 requête, sans modèle payant ni alerte de coût)', async () => {
+    const r = await runTeamMemberFreeFirst({ messages: msgs('x'), selectedModel: 'openrouter/anthropic/claude-sonnet-4.5', apiKeys: CLIENT_KEYS as any });
+    assert.equal(client.length, 1);
+    assert.equal(bodies[0].freeOnly, true);
+    assert.equal(bodies[0].model, undefined);
+    assert.match(r.text, new RegExp(`Réponse de ${r.provider}`));
+  });
+
+  it('@gpt : tous les gratuits en panne → le payant est proposé EN DERNIER, épinglé, avec accord obligatoire', async () => {
+    failing = new Set(Object.keys(VAULT));
+    await assert.rejects(
+      runTeamMemberFreeFirst({ messages: msgs('x'), selectedModel: 'openrouter/openai/gpt-4o-mini', apiKeys: CLIENT_KEYS as any }),
+      (err: any) => err.status === 402 || err.code === 'PAID_CONFIRMATION_REQUIRED',
+    );
+    assert.equal(client.length, 2);
+    assert.equal(bodies[1].askBeforePaid, true);
+    assert.equal(bodies[1].pinnedOnly, true);
+    assert.equal(bodies[1].provider, 'openrouter');
   });
 });

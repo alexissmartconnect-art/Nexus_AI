@@ -970,7 +970,7 @@ async function directStreamSetup(
   const ownKey = Boolean(key);
   if (!key && ALLOW_SERVER_KEY_FALLBACK && opts.serverKey && isServerAdminUser(req)) key = opts.serverKey.trim();
   if (!key) {
-    res.write(`data: ${JSON.stringify({ error: opts.missingKey, done: true })}\n\n`);
+    res.write(`data: ${JSON.stringify({ error: opts.missingKey, code: 'PROVIDER_KEY_MISSING', status: 400, done: true })}\n\n`);
     res.end();
     return null;
   }
@@ -1307,7 +1307,7 @@ app.post('/api/stream/qwen', async (req, res) => {
     const cleanModel = String(model || '').replace(/^qwen\//, '').replace(/^dashscope\//, '') || 'qwen3.8-max';
     const setup = await directStreamSetup(req, res, 'qwen', cleanModel, {
       bodyKey: apiKey, serverKey: isServerAdminUser(req) ? process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY : undefined, messages, systemInstruction,
-      missingKey: 'Clé API DashScope / Qwen manquante. Veuillez renseigner votre DASHSCOPE_API_KEY dans le Coffre.',
+      missingKey: 'Pas de clé Qwen (Alibaba DashScope) dans votre Coffre API. Créez-en une ici : https://modelstudio.console.alibabacloud.com/ap-southeast-1?tab=dashboard#/api-key — aucun autre fournisseur n’a été appelé à sa place.',
     });
     if (!setup) return;
     const { key, gate } = setup;
@@ -4068,14 +4068,10 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
               caps.push('fast');
             }
 
-            let providerId = 'openrouter';
-            if (rawId.startsWith('anthropic/')) providerId = 'anthropic';
-            else if (rawId.startsWith('openai/')) providerId = 'openai';
-            else if (rawId.startsWith('deepseek/')) providerId = 'deepseek';
-            else if (rawId.startsWith('mistralai/') || rawId.startsWith('mistral/')) providerId = 'mistral';
-            else if (rawId.startsWith('google/')) providerId = 'gemini';
-            else if (rawId.startsWith('meta-llama/')) providerId = 'groq';
-            else if (rawId.startsWith('qwen/')) providerId = 'qwen';
+            // Fiche routée par OpenRouter : le fournisseur affiché (et la clé requise) est OpenRouter, le vendeur
+            // n'est qu'une information (sinon « Qwen » OpenRouter doublonnait la fiche Qwen directe).
+            const providerId = 'openrouter';
+            const vendor = rawId.includes('/') ? rawId.split('/')[0] : undefined;
 
             const canonicalId = rawId.startsWith('openrouter/') ? rawId : `openrouter/${rawId}`;
             if (!seenIds.has(canonicalId)) {
@@ -4084,6 +4080,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
                 id: canonicalId,
                 name: raw.name || rawId,
                 provider: providerId,
+                ...(vendor ? { vendor } : {}),
                 tagline: raw.description ? raw.description.slice(0, 90) : `Modèle ${raw.name} via OpenRouter`,
                 description: raw.description || `${raw.name} opéré par OpenRouter.`,
                 maxTokens: contextLength,

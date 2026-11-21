@@ -71,6 +71,11 @@ export interface OrchestratorOptions {
   enableWebSearch?: boolean;
   /** Disable MCP prompt injection and tool execution for parallel comparison modes. */
   suppressMcpTools?: boolean;
+  /**
+   * true = fiche choisie par l'utilisateur (clé absente → message clair, pas de bascule) ;
+   * false = choix automatique (seul un gratuit est proposé au serveur) ; absent = comportement historique.
+   */
+  explicitChoice?: boolean;
   userEmail?: string;
 }
 
@@ -511,6 +516,10 @@ export interface ServerRunRequest {
   pinnedOnly?: boolean;
   /** Palier gratuit uniquement (aucune alerte de coût possible). */
   freeOnly?: boolean;
+  /** Fiche choisie par l'utilisateur : clé absente = message clair, jamais une bascule silencieuse. */
+  requireChosenKey?: boolean;
+  /** Payant proposé en dernier : alerte de coût exigée même sur la clé de l'utilisateur. */
+  askBeforePaid?: boolean;
   maxOutputTokens?: number;
 }
 
@@ -528,6 +537,8 @@ function serverRunBody(req: ServerRunRequest, stream: boolean): Record<string, u
     apiKeys: clientKeysFor(req.apiKeys),
     ...(req.webSearch ? { webSearch: true } : {}),
     ...(req.pinnedOnly ? { pinnedOnly: true } : {}),
+    ...(req.requireChosenKey && req.model ? { requireChosenKey: true } : {}),
+    ...(req.askBeforePaid ? { askBeforePaid: true } : {}),
     ...(req.freeOnly ? { freeOnly: true } : {}),
     ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
     ...(priority ? { preferredModels: priority } : {}),
@@ -595,6 +606,8 @@ export async function runOnServer(req: ServerRunRequest): Promise<OrchestratorRe
 export interface StreamChatOptions {
   maxOutputTokens?: number;
   firstByteTimeoutMs?: number;
+  /** La fiche vient d'un choix de l'utilisateur (pas de l'automatique) : clé absente = erreur claire. */
+  explicitChoice?: boolean;
 }
 
 const STREAM_CHUNK_IDLE_TIMEOUT_MS = 30_000;
@@ -718,6 +731,11 @@ export async function streamOrchestratedChat(
   } catch (err) {
     return fail(err as ServerRunError);
   }
+  // Choix AUTOMATIQUE (explicitChoice === false) : seul un modèle gratuit fiable (ou Agnes) est proposé ; sinon le
+  // serveur choisit lui-même, gratuit d'abord. Un payant décidé par l'automatique passerait pour un choix de l'utilisateur.
+  if (options?.explicitChoice === false && route.provider && route.model && !isFreeReliableModel(route.provider, route.model) && route.provider !== 'agnes') {
+    route = {};
+  }
   const direct = Boolean(route.provider && DIRECT_STREAM_PROVIDERS.has(route.provider));
   const endpoint = direct ? `/api/stream/${route.provider}` : '/api/ai/run';
   const body = direct
@@ -727,7 +745,7 @@ export async function streamOrchestratedChat(
         systemInstruction,
         apiKey: clientKeysFor(apiKeys)[route.provider as string],
       }
-    : serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens }, true);
+    : serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens, requireChosenKey: options?.explicitChoice }, true);
 
   // Premier octet : flux direct = délai court (bascule rapide) ; /api/ai/run n'émet qu'après sa cascade, donc on lui
   // laisse son budget complet (sinon on coupait une cascade légitime pour en relancer une seconde).
@@ -769,7 +787,9 @@ export async function streamOrchestratedChat(
         }
         if (data.error) {
           // Erreur DANS le flux : /api/ai/run a déjà fait sa cascade ; un flux direct, non (une tentative orchestrée reste permise).
-          return fail(new ServerRunError(String(data.error), Number(data.status) || 502, { code: data.code, cascadeDone: !direct }));
+          // Clé absente pour une fiche CHOISIE : on s'arrête là (message clair), sans bascule vers un autre fournisseur.
+          const keyMissingForChoice = data.code === 'PROVIDER_KEY_MISSING' && options?.explicitChoice === true;
+          return fail(new ServerRunError(String(data.error), Number(data.status) || 502, { code: data.code, cascadeDone: !direct || keyMissingForChoice }));
         }
         if (!data.done && data.text) {
           receivedChunks += 1;
@@ -868,10 +888,10 @@ export async function executeOrchestratedChat(opts: OrchestratorOptions): Promis
   // Mode auto : seul un modèle GRATUIT est proposé au serveur ; sinon le serveur choisit lui-même (gratuit d'abord).
   // Jamais de modèle payant décidé par l'automatique : il serait traité comme un choix de l'utilisateur.
   const route = resolveRequestedRoute(targetModel);
-  const autoPicked = isAuto || isLeadWithDelegation;
+  const autoPicked = isAuto || isLeadWithDelegation || opts.explicitChoice === false;
   const ask = autoPicked && route.provider && route.model && !isFreeReliableModel(route.provider, route.model) && route.provider !== 'agnes' ? {} : route;
 
-  const result = await runOnServer({ messages, systemInstruction, attachments, apiKeys, ...ask, webSearch, signal, userEmail: opts.userEmail });
+  const result = await runOnServer({ messages, systemInstruction, attachments, apiKeys, ...ask, requireChosenKey: opts.explicitChoice === true && !autoPicked, webSearch, signal, userEmail: opts.userEmail });
   const latency = Date.now() - t0;
   if (cacheable && result.text) {
     setCachedResponse(lastUserPrompt, result.text, result.model, String(result.provider), result.usage, cacheContextKey);

@@ -17,6 +17,7 @@ import { resolveAnthropicModel } from '../../src/lib/anthropicModels';
 import { QualityGate } from '../../src/lib/aiRouter/qualityGate';
 import type { RouterMessage, RoutingStrategy, TaskIntent } from '../../src/lib/aiRouter/types';
 import { MASTER_MODELS_CATALOG, getUsdToEur } from '../../src/lib/pricing';
+import { providerKeyUrl } from '../../src/lib/providerUrls';
 import { assessRequest, messagesToText, paidProvidersFromEnv, PrivacyRefusalError, redactText, type PrivacyAssessment } from './policy';
 import { PROVIDER_RETENTION } from './policy';
 import type { AiQuota, PeekDecision, QuotaSource } from './quota';
@@ -221,6 +222,10 @@ export interface OrchestratorInput {
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
   /** Seul le modèle épinglé (`provider`+`model`) est tenté : aucune cascade (mini-agent : rôle payant plafonné). */
   pinnedOnly?: boolean;
+  /** Choix explicite d'une fiche : sans clé pour ce fournisseur, erreur claire (lien de clé) au lieu d'une bascule silencieuse. */
+  requireChosenKey?: boolean;
+  /** Mention payante (@claude, @gpt…) proposée APRÈS les gratuits : l'accord explicite est exigé même sur clé perso. */
+  askBeforePaid?: boolean;
   /** Ordre de préférence de l'utilisateur (Réglages > Routeur), appliqué derrière le modèle demandé. */
   preferredModels?: string[];
   /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (coffre : réglages du compte). */
@@ -478,6 +483,13 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = input.freeOnly ? kept.filter((c) => tierOf(c.provider, c.model, env) === 'free') : kept;
   }
 
+  // Fiche choisie explicitement sans clé : message clair, AUCUN autre fournisseur appelé à sa place.
+  if (input.requireChosenKey && (input.model || input.provider)) {
+    const chosen = input.provider ?? inferProvider(redirectDeadModel(input.model as string));
+    const hasKey = Boolean(input.apiKeys?.[chosen] || (chosen !== 'mistral' && deps.serverKeys[chosen]));
+    if (!hasKey) throw new AiOrchestratorError(missingChosenKeyMessage(chosen), 400, 'PROVIDER_KEY_MISSING', []);
+  }
+
   // ÉPINGLAGE (mode Équipe, mini-agent) : seul le fournisseur demandé est tenté, jamais un autre en silence.
   // Filtré par fournisseur (et non « premier de la liste ») : si freeOnly a retiré le modèle épinglé, la liste
   // devient vide et l'erreur est honnête au lieu de basculer chez un autre fournisseur.
@@ -502,6 +514,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const requestedProvider: ProviderId | null = input.provider ?? (input.model ? inferProvider(redirectDeadModel(input.model)) : null);
   const derivedFromChoice = new Set<Candidate>();
   const isUserChoiceOnOwnKey = (c: Candidate): boolean => {
+    if (input.askBeforePaid) return false;
     if (!input.apiKeys?.[c.provider]) return false;
     if (derivedFromChoice.has(c)) return true;
     if (!requestedProvider || c.provider !== requestedProvider) return false;
@@ -829,6 +842,20 @@ export type DirectStreamGate =
       recordFailure: (status: number, retryAfterSec?: number) => void;
     }
   | { ok: false; status: number; code: string; error: string };
+
+const CHOSEN_KEY_LABELS: Partial<Record<string, string>> = {
+  gemini: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter', mistral: 'Mistral', ifm: 'IFM', zai: 'Z.ai (GLM)',
+  cloudflare: 'Cloudflare Workers AI', qwen: 'Qwen (Alibaba DashScope)', agnes: 'Agnes AI', openai: 'OpenAI',
+  anthropic: 'Anthropic (Claude)', deepseek: 'DeepSeek', huggingface: 'Hugging Face',
+};
+
+/** Message français pour une fiche choisie sans clé : nom du fournisseur + lien officiel pour créer la clé. */
+export function missingChosenKeyMessage(provider: string): string {
+  const label = CHOSEN_KEY_LABELS[provider] ?? provider;
+  const url = providerKeyUrl(provider);
+  const extra = provider === 'cloudflare' ? ' (ajoutez aussi votre Account ID dans Réglages)' : '';
+  return `Pas de clé ${label} dans votre Coffre API${extra}.${url ? ` Créez-en une ici : ${url}` : ''} Ou choisissez un autre modèle : aucun autre fournisseur n’a été appelé à sa place.`;
+}
 
 export function gateDirectStream(input: {
   provider: ProviderId;
