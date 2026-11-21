@@ -1,6 +1,14 @@
 import { validateWebSources } from '../../lib/webSourceValidation';
 import { WebProjectFile } from './webStudioTypes';
 import { normalizeProjectPath } from './webStudioParser';
+import { EXPORT_ONLY_DIR_RE, LIBRARIES, libraryForSpecifier, previewScriptsFor } from '../../lib/appBuilder/registry';
+
+/** Globale UMD de chaque import CDN (dérivée du registre unique). */
+const CDN_GLOBALS: Record<string, string> = Object.fromEntries(
+  LIBRARIES.filter((l) => l.preview === 'cdn' && l.global).flatMap((l) =>
+    l.specifiers.map((s) => [s, s === 'date-fns/locale' ? `${l.global}.locale` : (l.global as string)]),
+  ),
+);
 
 /**
  * Moteur d'aperçu HONNÊTE du Web Studio.
@@ -27,7 +35,8 @@ function isPreviewModule(path: string): boolean {
     !NON_MODULE_RE.test(path) &&
     !TYPE_DECL_RE.test(path) &&
     !TEST_FILE_RE.test(path) &&
-    !/(^|\/)(tests?|__tests__|__mocks__|node_modules)\//i.test(path)
+    !/(^|\/)(tests?|__tests__|__mocks__|node_modules)\//i.test(path) &&
+    !EXPORT_ONLY_DIR_RE.test(path)
   );
 }
 
@@ -250,6 +259,22 @@ function emitImportBindings(
       if (imported === 'ReactLenis') bind('__animatePresenceShim', local);
       else if (imported === 'useLenis') bind('(function(){ return null; })', local);
       else bind('__LenisShim', local);
+    }
+  } else if (spec === 'zustand' || spec === 'zustand/vanilla') {
+    // Implémentation complète embarquée (même API que zustand 5 : create, createStore, useStore).
+    if (binding.defaultName) bind('__zustand.create', binding.defaultName);
+    if (binding.namespaceName) bind('__zustand', binding.namespaceName);
+    for (const { imported, local } of binding.named) bind(`__libMember("zustand", __zustand, ${JSON.stringify(imported)})`, local);
+  } else if (libraryForSpecifier(spec)?.preview === 'cdn') {
+    // Bibliothèque UMD officielle chargée par la coque d'aperçu (voir registre appBuilder).
+    const lib = `__lib(${JSON.stringify(spec)})`;
+    const isRouter = spec === 'react-router-dom' || spec === 'react-router';
+    if (binding.defaultName) bind(`(${lib}.default || ${lib})`, binding.defaultName);
+    if (binding.namespaceName) bind(lib, binding.namespaceName);
+    for (const { imported, local } of binding.named) {
+      // Un srcdoc ne peut pas modifier son adresse : les routeurs navigateur fonctionnent en mémoire dans l'aperçu.
+      const member = isRouter && (imported === 'BrowserRouter' || imported === 'HashRouter') ? 'MemoryRouter' : imported;
+      bind(`__libMember(${JSON.stringify(spec)}, ${lib}, ${JSON.stringify(member)})`, local);
     }
   } else if (spec === 'canvas-confetti') {
     if (binding.defaultName) bind('(window.confetti || function(){})', binding.defaultName);
@@ -603,6 +628,49 @@ function __LenisShim() {
 function __stubExport(name) {
   throw new Error('Animation non prise en charge dans cet aperçu : ' + name);
 }
+var __zustand = (function () {
+  function createStore(init) {
+    if (!init) return createStore;
+    var state; var initial; var listeners = new Set();
+    var setState = function (partial, replace) {
+      var next = typeof partial === 'function' ? partial(state) : partial;
+      if (!Object.is(next, state)) {
+        var prev = state;
+        state = (replace != null ? replace : (typeof next !== 'object' || next === null)) ? next : Object.assign({}, state, next);
+        listeners.forEach(function (l) { l(state, prev); });
+      }
+    };
+    var getState = function () { return state; };
+    var getInitialState = function () { return initial; };
+    var subscribe = function (l) { listeners.add(l); return function () { listeners.delete(l); }; };
+    var api = { setState: setState, getState: getState, getInitialState: getInitialState, subscribe: subscribe };
+    initial = state = init(setState, getState, api);
+    return api;
+  }
+  function useStore(api, selector) {
+    var sel = selector || function (s) { return s; };
+    return React.useSyncExternalStore(api.subscribe, function () { return sel(api.getState()); }, function () { return sel(api.getInitialState()); });
+  }
+  function create(init) {
+    if (!init) return create;
+    var api = typeof init === 'function' ? createStore(init) : init;
+    var hook = function (selector) { return useStore(api, selector); };
+    Object.assign(hook, api);
+    return hook;
+  }
+  return { create: create, createStore: createStore, useStore: useStore, default: create };
+})();
+var __LIB_GLOBALS = ${JSON.stringify(CDN_GLOBALS)};
+function __lib(spec) {
+  var path = __LIB_GLOBALS[spec]; var v = window;
+  if (path) path.split('.').forEach(function (k) { v = v && v[k]; });
+  if (!path || !v) throw new Error('Bibliothèque « ' + spec + ' » non chargée dans l’aperçu (script indisponible ou connexion coupée).');
+  return v;
+}
+function __libMember(spec, lib, name) {
+  if (lib[name] === undefined) console.warn('[Aperçu] « ' + name + ' » est absent de ' + spec + '.');
+  return lib[name];
+}
 function __missingExport(spec, name) { throw new Error('Import non pris en charge dans cet aperçu : ' + spec + ' / ' + name); }
 var React = window.React;
 var ReactDOM = window.ReactDOM;
@@ -636,6 +704,7 @@ function composeShell(opts: {
   bundle: string;
   entryPath: string;
   selfBoot: boolean;
+  libScripts?: string[];
 }): string {
   const b64 = toBase64(opts.bundle);
   const boot = `
@@ -680,6 +749,7 @@ function composeShell(opts: {
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.js"></script>
+  ${(opts.libScripts || []).map((u) => `<script src="${u}" crossorigin="anonymous"></script>`).join('\n  ')}
   <style>body { font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; margin: 0; }</style>
   ${opts.customCss.trim() ? `<style type="${/@(tailwind|apply|theme)/.test(opts.customCss) ? 'text/tailwindcss' : 'text/css'}" data-injected-css="true">\n${opts.customCss.replace(/<\/style/gi, '<\\/style')}\n</style>` : ''}
 </head>
@@ -760,7 +830,9 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
     const customCss = normalized
       .filter((f) => f.path.endsWith('.css'))
       .map((f) => `/* --- ${f.path} --- */\n${rewriteRelativeCssUrls(f.content, f.path, rootDir)}`)
-      .join('\n\n');
+      .join('\n\n')
+      // Tailwind v4 (`@import "tailwindcss"`) : déjà fourni par le CDN de l'aperçu.
+      .replace(/^\s*@import\s+["']tailwindcss["'];?\s*$/gm, '');
 
     const fontLinks = normalized
       .filter((f) => /\.html?$/i.test(f.path))
@@ -773,6 +845,7 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
       fontLinks,
       entryPath: entryInfo.entry,
       selfBoot: entryInfo.selfBoot,
+      libScripts: previewScriptsFor(collectExternalImports(modules)),
       bundle: `${RUNTIME_PRELUDE}\n${registry}\n${bootTail}`,
     });
   } catch (err: any) {
@@ -785,6 +858,24 @@ export function buildReactLivePreviewHtml(files: WebProjectFile[], projectName: 
       bundle: `document.getElementById('root').innerHTML = '<div style="padding:2.5rem;font-family:sans-serif"><h1 style="color:#b91c1c">Erreur de préparation de l\\'aperçu</h1><pre style="white-space:pre-wrap">' + ${JSON.stringify(String(err?.message || err))} + '</pre></div>';`,
     });
   }
+}
+
+/** Imports externes (hors fichiers du projet) et noms importés, pour charger les bons scripts d'aperçu. */
+export function collectExternalImports(modules: { content: string }[]): { spec: string; names: string[] }[] {
+  const out: { spec: string; names: string[] }[] = [];
+  const re = /import\s+(?!type\s)([\s\S]*?)\s+from\s*['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]/g;
+  for (const m of modules) {
+    let match: RegExpExecArray | null;
+    re.lastIndex = 0;
+    while ((match = re.exec(m.content)) !== null) {
+      const spec = match[2] || match[3];
+      if (!spec || spec.startsWith('.') || spec.startsWith('/')) continue;
+      const named = (match[1] || '').match(/\{([\s\S]*?)\}/);
+      const names = named ? named[1].split(',').map((p) => p.trim().split(/\s+as\s+/)[0].replace(/^type\s+/, '').trim()).filter(Boolean) : [];
+      out.push({ spec, names });
+    }
+  }
+  return out;
 }
 
 /** Vrai si `pagePath` est la page d'entrée d'un projet Vite/React à compiler (elle doit être rendue par le bundler). */

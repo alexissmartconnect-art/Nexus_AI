@@ -2,7 +2,10 @@ import { parse } from '@babel/parser';
 import type { Node } from '@babel/types';
 import type { WebProjectFile } from '../components/webStudio/webStudioTypes';
 
-const supported = new Set(['react','react-dom','react-dom/client','lucide-react','motion','motion/react','framer-motion','canvas-confetti']);
+import { EXPORT_ONLY_DIR_RE, PREVIEW_SPECIFIERS } from './appBuilder/registry';
+
+/** Imports externes résolus par le mini-bundler : registre unique du créateur d'applis. */
+const supported = PREVIEW_SPECIFIERS;
 function visit(node: Node, fn: (node: Node) => void): void {
   fn(node);
   for (const value of Object.values(node)) {
@@ -24,7 +27,7 @@ function bindingNames(node: Node | null | undefined): string[] {
 export function validateWebSources(files: WebProjectFile[]): string[] {
   const errors: string[] = [];
   const modules = new Map<string, ReturnType<typeof parse>>();
-  for (const file of files.filter(f => /\.[cm]?[jt]sx?$/.test(f.path) &&
+  for (const file of files.filter(f => /\.[cm]?[jt]sx?$/.test(f.path) && !EXPORT_ONLY_DIR_RE.test(f.path) &&
     !/(^|\/)(?:vite|tailwind|postcss|babel|next|jest|playwright|webpack|rollup|eslint)\.config[^/]*$/.test(f.path) &&
     !/\.d\.ts$|\.(?:test|spec)\.[jt]sx?$|(^|\/)(?:tests?|__tests__|node_modules)\//.test(f.path))) {
     try { modules.set(file.path, parse(file.content, {sourceType:'unambiguous', plugins:['jsx', ...(/\.tsx?$/.test(file.path) ? ['typescript' as const] : [])]})); }
