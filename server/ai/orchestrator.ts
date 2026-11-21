@@ -221,6 +221,8 @@ export interface OrchestratorInput {
   excludeCandidates?: Array<{ provider: ProviderId; model: string }>;
   /** Seul le modèle épinglé (`provider`+`model`) est tenté : aucune cascade (mini-agent : rôle payant plafonné). */
   pinnedOnly?: boolean;
+  /** Ordre de préférence de l'utilisateur (Réglages > Routeur), appliqué derrière le modèle demandé. */
+  preferredModels?: string[];
   /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (coffre : réglages du compte). */
   providerRegions?: Partial<Record<string, { region?: string; workspaceId?: string }>>;
 }
@@ -392,6 +394,28 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = [{ provider, model: stripRoutingPrefix(requestedModel, provider) }, ...candidates.filter((c) => !(c.provider === provider && c.model === stripRoutingPrefix(requestedModel, provider)))];
   }
 
+  // 3a'. PRIORITÉ PERSONNELLE : les modèles GRATUITS listés passent juste derrière la tête demandée, dans l'ordre
+  // choisi ; les payants listés restent derrière tous les gratuits (3e), donc toujours soumis à l'accord.
+  const headCount = input.model ? 1 : input.provider ? candidates.filter((c) => c.provider === input.provider).length : 0;
+  let preferredLead = 0;
+  if (input.preferredModels?.length) {
+    const head = candidates.slice(0, headCount);
+    const rest = candidates.slice(headCount);
+    const preferred: Candidate[] = [];
+    for (const raw of input.preferredModels) {
+      const id = redirectDeadModel(raw);
+      const provider = inferProvider(id);
+      const model = stripRoutingPrefix(id, provider);
+      if (!TEXT_PROVIDERS.includes(provider) || tierOf(provider, model, env) !== 'free') continue;
+      if ([...head, ...preferred].some((c) => c.provider === provider && c.model === model)) continue;
+      const existing = rest.find((c) => c.provider === provider && c.model === model);
+      if (existing) preferred.push(existing);
+      else if (input.apiKeys?.[provider] || deps.serverKeys?.[provider]) preferred.push({ provider, model });
+    }
+    candidates = [...head, ...preferred, ...rest.filter((c) => !preferred.includes(c))];
+    preferredLead = preferred.length;
+  }
+
   // 3b. RECHERCHE WEB : les fournisseurs capables (grounding/plugin natif)
   // passent devant — sinon la demande web aboutissait chez un modèle hors-ligne.
   if (input.webSearch) {
@@ -419,7 +443,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // 3e. GRATUIT D'ABORD (sauf MAX_QUALITY, choisi pour la qualité) : le modèle explicitement demandé
   // reste en tête, puis tous les paliers gratuits, puis les payants (derrière le plafond de dépense).
   if (strategy !== 'MAX_QUALITY') {
-    const pinned = input.model ? 1 : input.provider ? candidates.filter((c) => c.provider === input.provider).length : 0;
+    const pinned = headCount + preferredLead;
     candidates = rotateFree(orderFreeCascade(candidates, env, pinned), env, pinned);
   }
 
@@ -454,7 +478,13 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     candidates = input.freeOnly ? kept.filter((c) => tierOf(c.provider, c.model, env) === 'free') : kept;
   }
 
-  if (input.pinnedOnly && input.model) candidates = candidates.slice(0, 1);
+  // ÉPINGLAGE (mode Équipe, mini-agent) : seul le fournisseur demandé est tenté, jamais un autre en silence.
+  // Filtré par fournisseur (et non « premier de la liste ») : si freeOnly a retiré le modèle épinglé, la liste
+  // devient vide et l'erreur est honnête au lieu de basculer chez un autre fournisseur.
+  if (input.pinnedOnly && (input.model || input.provider)) {
+    const pinProvider = input.provider ?? inferProvider(redirectDeadModel(input.model as string));
+    candidates = candidates.filter((c) => c.provider === pinProvider).slice(0, 1);
+  }
 
   await deps.quota.prime(input.subject, [...new Set(candidates.map((c) => c.provider))]);
 
@@ -487,7 +517,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // de dépense s'appliquent ensuite comme pour tout autre candidat.
   const orKeyAvailable = Boolean(input.apiKeys?.openrouter || deps.serverKeys.openrouter);
   const openRouterEquivalentOf = (c: Candidate, why: string): boolean => {
-    if (c.provider !== 'deepseek' || !orKeyAvailable || input.freeOnly) return false;
+    if (c.provider !== 'deepseek' || !orKeyAvailable || input.freeOnly || input.pinnedOnly) return false;
     const target: Candidate = { provider: 'openrouter', model: deepseekDirectToOpenRouter(c.model) };
     const banned = input.excludeCandidates?.some((b) => b.provider === target.provider && b.model === target.model);
     if (banned || candidates.some((x) => x.provider === target.provider && x.model === target.model)) return false;
@@ -782,4 +812,85 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 
 function inferProvider(model: string): ProviderId {
   return (inferProviderFromModelId(model) as ProviderId | null) ?? 'groq';
+}
+
+/**
+ * Routes de flux directes (/api/stream/{anthropic,openai,qwen,agnes}) : elles gardent le vrai streaming token par
+ * token, mais passent par la MÊME politique que la cascade avant tout envoi : refus si la confidentialité l'exige
+ * (rétention zéro), caviardage pour un fournisseur qui collecte, pause partagée (429/crédit) respectée et alimentée.
+ */
+export type DirectStreamGate =
+  | {
+      ok: true;
+      messages: Array<{ role: string; content: unknown }>;
+      systemInstruction?: string;
+      redacted: boolean;
+      /** À appeler sur un échec HTTP amont : alimente la même pause que la cascade (le prochain appel l'évite). */
+      recordFailure: (status: number, retryAfterSec?: number) => void;
+    }
+  | { ok: false; status: number; code: string; error: string };
+
+export function gateDirectStream(input: {
+  provider: ProviderId;
+  model: string;
+  messages: Array<{ role: string; content: unknown }>;
+  systemInstruction?: string;
+  apiKey: string;
+  /** Clé de l'utilisateur (coffre ou corps) : son fournisseur est alors une offre personnelle autorisée. */
+  ownKey: boolean;
+  zeroRetentionPreference?: boolean;
+  env?: NodeJS.ProcessEnv;
+  cooldowns?: CooldownStore;
+}): DirectStreamGate {
+  const env = input.env ?? process.env;
+  const cooldowns = input.cooldowns ?? sharedCooldowns;
+  const messages = Array.isArray(input.messages) ? input.messages : [];
+  const text = messagesToText(messages) + (input.systemInstruction ? `\n${input.systemInstruction}` : '');
+  const assessment = assessRequest({
+    text,
+    zeroRetentionPreference: input.zeroRetentionPreference,
+    env,
+    allProviders: TEXT_PROVIDERS,
+    paidProviders: Array.from(new Set([...paidProvidersFromEnv(env), ...(input.ownKey ? [input.provider] : [])])),
+  });
+  if (!assessment.allowedProviders.includes(input.provider)) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'PRIVACY_NO_COMPLIANT_PROVIDER',
+      error: `Refusé par la politique de confidentialité (niveau ${assessment.level}) : ${input.provider} n'est pas autorisé pour ce contenu. Rien n'a été envoyé.`,
+    };
+  }
+  const paused = cooldowns.active(input.provider, input.apiKey, input.model);
+  if (paused) {
+    return { ok: false, status: 429, code: 'PROVIDER_PAUSED', error: `${input.provider} en pause ${paused.remainingSec} s (${paused.kind}) : ${paused.reason}` };
+  }
+  let redacted = false;
+  const mask = (t: string) => {
+    const r = redactText(t);
+    if (r.text !== t) redacted = true;
+    return r.text;
+  };
+  const collects = PROVIDER_RETENTION[input.provider] === 'collects';
+  const maskContent = (c: unknown): unknown =>
+    typeof c === 'string'
+      ? mask(c)
+      : Array.isArray(c)
+        ? c.map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? { ...part, text: mask((part as { text: string }).text) } : part))
+        : c;
+  return {
+    ok: true,
+    messages: collects ? messages.map((m) => ({ ...m, content: maskContent(m.content) })) : messages,
+    systemInstruction: collects && input.systemInstruction ? mask(input.systemInstruction) : input.systemInstruction,
+    get redacted() {
+      return redacted;
+    },
+    recordFailure: (status: number, retryAfterSec?: number) => {
+      const kind = status === 429 ? 'rate_limit' : status === 402 ? 'credit' : status === 401 || status === 403 ? 'auth' : status === 404 ? 'not_found' : 'http';
+      const plan = cooldownPlan(new AiProviderError(input.provider, kind, `${input.provider} : HTTP ${status}`, { status, retryAfterSec }), env);
+      if (!plan) return;
+      const key = plan.scope === 'account' ? CooldownStore.accountKey(input.provider, input.apiKey) : CooldownStore.key(input.provider, input.apiKey, input.model);
+      cooldowns.set(key, plan.seconds, kind, `${input.provider} : HTTP ${status}`);
+    },
+  };
 }

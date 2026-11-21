@@ -135,10 +135,12 @@ describe('Politique gratuit fiable — serveur', () => {
 });
 
 describe('Politique gratuit fiable — gardes de câblage', () => {
-  it('le moteur client applique la politique avant exécution', () => {
+  it('le moteur client laisse la politique gratuit-d’abord au serveur (aucun payant choisi automatiquement)', () => {
     const engine = read('src/lib/orchestratorEngine.ts');
-    assert.match(engine, /applyFreeFirstPolicy\(candidates/);
-    assert.match(engine, /preserveFirst: !\(isAutoOrUndefined \|\| isLeadWithDelegation\)/);
+    // Cascade unique côté serveur : en mode auto, le client n’envoie un modèle que s’il est gratuit fiable (ou Agnes),
+    // sinon le serveur choisit (gratuit d’abord, payant seulement avec accord explicite).
+    assert.match(engine, /autoPicked && route\.provider && route\.model && !isFreeReliableModel\(route\.provider, route\.model\)/);
+    assert.doesNotMatch(engine, /applyFreeFirstPolicy\(/);
   });
 
   it('priorité par défaut et délégation : aucun modèle payant automatique', () => {

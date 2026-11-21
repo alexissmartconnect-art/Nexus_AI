@@ -1,9 +1,10 @@
 import type { Attachment, ApiKeyRecord, ChatTeamMember, Message } from '../types';
-import { executeOrchestratedChat, type OrchestratorResult } from './orchestratorEngine';
+import { executeOrchestratedChat, runOnServer, ServerRunError, type OrchestratorResult } from './orchestratorEngine';
 import { PROVIDER_METADATA } from './pricing';
 import {
   formatTeamProgressLine,
   planAndRunTeam,
+  TeamProviderError,
   type TeamAvailableProvider,
   type TeamProgressEvent,
   type TeamRunResult,
@@ -98,14 +99,40 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
   let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd' });
   onProgress?.(statusMsg);
 
+  const memberMessages = (prompt: string, provider: string): Message[] => [
+    ...messages.slice(0, -1),
+    { id: `heavy_req_${provider}_${Date.now()}`, role: 'user', content: prompt, time: '', attachments } as Message,
+  ];
+  // Chaque membre reste sur SON fournisseur, palier gratuit uniquement : la concurrence par fournisseur de runTeam
+  // est donc réelle, et un 429 remonte tel quel pour que l'équipe réaffecte la tâche (visible dans la progression).
   const runMember = async (input: { prompt: string; provider: string; model?: string; signal?: AbortSignal }) => {
     const model = input.model || DEFAULT_TEAM_MODELS[input.provider] || input.provider;
-    const result: OrchestratorResult = await executeOrchestratedChat({
-      messages: [
-        ...messages.slice(0, -1),
-        { id: `heavy_req_${input.provider}_${Date.now()}`, role: 'user', content: input.prompt, attachments },
-      ],
-      selectedModel: model,
+    try {
+      const result: OrchestratorResult = await runOnServer({
+        messages: memberMessages(input.prompt, input.provider),
+        attachments,
+        apiKeys,
+        provider: input.provider,
+        model,
+        pinnedOnly: true,
+        freeOnly: true,
+        signal: input.signal || signal,
+        userEmail,
+      });
+      const text = (result.text || '').trim();
+      if (!text) throw new TeamProviderError(input.provider, 'Réponse vide', { code: 'empty' });
+      return { text, provider: result.provider || input.provider, model: result.model || model };
+    } catch (err) {
+      if (err instanceof ServerRunError) throw new TeamProviderError(input.provider, err.message, { status: err.status, code: err.code });
+      throw err;
+    }
+  };
+  // Dernier recours, APRÈS le travail en parallèle et une tâche à la fois : la cascade normale (gratuit d'abord,
+  // payant proposé à la fin avec accord). Une seule alerte de coût à la fois (costGuardClient).
+  const lastResort = async (input: { prompt: string; signal?: AbortSignal }) => {
+    const result = await executeOrchestratedChat({
+      messages: memberMessages(input.prompt, 'cascade'),
+      selectedModel: 'auto',
       apiKeys,
       attachments,
       signal: input.signal || signal,
@@ -114,7 +141,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     });
     const text = (result.text || '').trim();
     if (!text) throw new Error('Réponse vide');
-    return { text, provider: result.provider || input.provider, model: result.model || model };
+    return { text, provider: String(result.provider || 'cascade'), model: result.model };
   };
 
   const started = Date.now();
@@ -123,6 +150,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     outcome = await planAndRunTeam({
       brief,
       runMember,
+      lastResort,
       availableProviders,
       allowPaid,
       signal,

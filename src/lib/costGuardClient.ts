@@ -3,7 +3,7 @@
  *  - `askCostConfirmation` : affiche l'alerte (montant, alternative gratuite, Annuler / Continuer) et renvoie le jeton
  *    à usage unique délivré par le serveur après le clic « Continuer ». Jamais de dépense sans ce clic.
  *  - `installPaidTextConfirmFetch` : intercepte le 402 PAID_CONFIRMATION_REQUIRED de /api/ai/run (chat, Académie…),
- *    demande l'accord, puis rejoue la MÊME requête avec `paidConfirmToken`. Aucun site d'appel à modifier.
+ *    demande l'accord (une alerte à la fois), puis rejoue la requête avec `paidConfirmToken`, épinglée sur le modèle chiffré.
  * Aucune clé ni donnée secrète n'est manipulée ici.
  */
 import type { MediaKind } from './mediaTariffs';
@@ -44,6 +44,22 @@ export type CostPrompter = (p: CostPrompt) => Promise<{ proceed: boolean; caps?:
 let prompter: CostPrompter | null = null;
 export function setCostPrompter(p: CostPrompter | null): void { prompter = p; }
 
+/**
+ * Une seule alerte de coût à la fois (Chat, Équipe, studios) : les demandes suivantes attendent leur tour.
+ * `isCostPromptOpen` est vrai tant qu'une alerte est affichée OU en attente : les délais réseau se suspendent.
+ */
+let promptChain: Promise<unknown> = Promise.resolve();
+let promptsPending = 0;
+export function isCostPromptOpen(): boolean { return promptsPending > 0; }
+function askUser(p: CostPrompt): ReturnType<CostPrompter> {
+  const ask = prompter;
+  if (!ask) return Promise.resolve({ proceed: false });
+  promptsPending += 1;
+  const run = promptChain.then(() => ask(p)).finally(() => { promptsPending -= 1; });
+  promptChain = run.catch(() => undefined);
+  return run;
+}
+
 export class CostRefusedError extends Error {
   constructor(message = 'Génération annulée : rien n’a été facturé.') { super(message); this.name = 'CostRefusedError'; }
 }
@@ -76,7 +92,7 @@ export async function askCostConfirmation(req: CostRequest, f: typeof fetch = fe
   let quote = await fetchQuote(req, f);
   if (quote.free) return { quote };
   if (!prompter) throw new Error('Cette génération est payante et aucune confirmation n’est disponible : rien n’a été lancé.');
-  const answer = await prompter({ quote });
+  const answer = await askUser({ quote });
   if (!answer.proceed) throw new CostRefusedError();
   if (answer.caps) {
     await saveCaps(answer.caps, f);
@@ -94,20 +110,11 @@ function isPaidTextRefusal(status: number, body: any): boolean {
   return (status === 402 || status === 409) && body?.code === 'PAID_CONFIRMATION_REQUIRED' && body?.paid?.quote;
 }
 
-/**
- * Cascade gratuite d'abord : pendant qu'une cascade client essaie encore d'autres fournisseurs (souvent gratuits,
- * avec les clés personnelles de l'utilisateur), un 402 « payant à confirmer » ne doit PAS ouvrir l'alerte de coût :
- * il est seulement compté et remonte comme un échec ordinaire. La cascade ne redemande l'accord qu'en dernier
- * recours, quand plus aucune option gratuite n'a répondu.
- */
-let deferDepth = 0;
-let deferredRefusals = 0;
-export async function withPaidPromptDeferred<T>(fn: () => Promise<T>): Promise<T> {
-  deferDepth += 1;
-  try { return await fn(); } finally { deferDepth -= 1; }
+/** `text:<fournisseur>/<modèle>` (devis serveur) → cible exacte du rejeu, pour ne pas relancer toute la cascade. */
+export function paidTargetFromQuote(modelId: string | undefined): { provider: string; model: string } | null {
+  const m = /^text:([a-z0-9-]+)\/(.+)$/i.exec(String(modelId || ''));
+  return m ? { provider: m[1].toLowerCase(), model: m[2] } : null;
 }
-/** Nombre total de 402 payants différés (comparer avant/après un appel pour savoir s'il en a reçu un). */
-export function deferredPaidRefusalCount(): number { return deferredRefusals; }
 
 const RUN_URL = /^(?:https?:\/\/[^/]+)?\/api\/ai\/run(?:\?|$)/;
 
@@ -124,13 +131,13 @@ export function installPaidTextConfirmFetch(): void {
     if (!RUN_URL.test(url) || res.status !== 402 || !prompter || typeof init?.body !== 'string') return res;
     let body: any;
     try { body = await res.clone().json(); } catch { return res; }
+    // Le serveur ne renvoie ce 402 qu'en FIN de cascade (rien de gratuit n'a répondu) : c'est le seul moment où l'on demande.
     if (!isPaidTextRefusal(res.status, body)) return res;
-    if (deferDepth > 0) { deferredRefusals += 1; return res; }
 
     let payload: any;
     try { payload = JSON.parse(init.body as string); } catch { return res; }
     let paid = body.paid as { quote: CostQuote; confirmToken?: string; code: string };
-    const answer = await prompter({ quote: paid.quote });
+    const answer = await askUser({ quote: paid.quote });
     if (!answer.proceed) return res; // refus utilisateur : le 402 explicite remonte tel quel, rien n'est facturé
     try {
       if (answer.caps) {
@@ -143,7 +150,10 @@ export function installPaidTextConfirmFetch(): void {
         paid = b2.paid;
       }
       if (!paid.confirmToken) return res;
-      return await original(input as RequestInfo, { ...init, body: JSON.stringify({ ...payload, paidConfirmToken: paid.confirmToken }) });
+      // Rejeu ÉPINGLÉ sur le modèle chiffré : une seule requête, pas une nouvelle cascade gratuite déjà épuisée.
+      const target = Array.isArray(payload?.messages) ? paidTargetFromQuote(paid.quote?.modelId) : null;
+      const replay = target ? { ...payload, provider: target.provider, model: target.model, pinnedOnly: true } : payload;
+      return await original(input as RequestInfo, { ...init, body: JSON.stringify({ ...replay, paidConfirmToken: paid.confirmToken }) });
     } catch {
       return res;
     }

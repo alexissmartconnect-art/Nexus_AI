@@ -142,6 +142,7 @@ import {
   executeOrchestratedChat,
   executeOrchestratedChatParallel,
   streamOrchestratedChat,
+  streamFailureNeedsFallback,
   generateMediaImage,
   generateMediaVideo,
   fetchCreditsStatus,
@@ -1911,11 +1912,12 @@ Règles :
       // Try SSE streaming first for sub-second user feedback
       let streamedText = '';
       let isStreamSuccessful = false;
+      let streamServed: { provider: string; model: string } | undefined;
       const placeholderMsgId = `msg_${Date.now()}_resp`;
 
       if (!isWebSearch && currentAttachments.length === 0) {
         try {
-          await streamOrchestratedChat(
+          streamServed = await streamOrchestratedChat(
             executionProviderName,
             effectiveExecutionModel,
             modelMessages,
@@ -1962,7 +1964,9 @@ Règles :
             }
           );
         } catch (streamErr) {
-          console.warn('[SSE Stream Exception] Repli sur orchestration parallèle :', streamErr);
+          // Le serveur a déjà fait toute sa cascade (ou attend un accord payant) : aucun second passage.
+          if (!abortControllerRef.current?.signal.aborted && !streamFailureNeedsFallback(streamErr)) throw streamErr;
+          console.warn('[SSE Stream Exception] Repli sur orchestration :', streamErr);
         }
       }
 
@@ -1992,8 +1996,9 @@ Règles :
           text: userAborted && streamedText.trim()
             ? `${streamedText}\n\n_⏹ Réponse interrompue par l’utilisateur._`
             : streamedText,
-          model: effectiveExecutionModel,
-          provider: executionModelSpec.provider as string,
+          // Libellé = fournisseur RÉELLEMENT servi (cascade serveur), jamais celui demandé.
+          model: streamServed?.model || effectiveExecutionModel,
+          provider: streamServed?.provider || (executionModelSpec.provider as string),
           latency: Date.now() - t0,
         };
       }

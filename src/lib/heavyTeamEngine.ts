@@ -101,6 +101,11 @@ export interface TeamRunOptions {
   concurrencyPerProvider?: number;
   /** Nombre maximal de tâches exécutées en même temps (défaut : 4). */
   maxParallel?: number;
+  /**
+   * Dernier recours pour les tâches en échec, APRÈS le travail en parallèle et UNE tâche à la fois (cascade normale :
+   * gratuit d'abord, payant seulement avec accord). Un refus de payer arrête le dernier recours pour les suivantes.
+   */
+  lastResort?: (input: { prompt: string; taskId: string; signal?: AbortSignal }) => Promise<TeamMemberRunOutput>;
 }
 
 export interface TeamRunResult {
@@ -493,6 +498,29 @@ export async function runTeam(options: TeamRunOptions): Promise<TeamRunResult> {
       }),
     ),
   );
+
+  if (options.lastResort && !signal?.aborted) {
+    for (let i = 0; i < settled.length; i++) {
+      const failedTask = settled[i];
+      if (failedTask.status !== 'error' || signal?.aborted) continue;
+      const task = tasks[i];
+      const started = Date.now();
+      emit(onProgress, { taskId: task.id, title: task.title, status: 'running', step: 'dernier recours (gratuit d\'abord)', elapsedMs: 0 });
+      try {
+        const out = await options.lastResort({ prompt: task.prompt, taskId: task.id, signal });
+        const text = typeof out?.text === 'string' ? out.text.trim() : '';
+        if (!text) throw new Error('Réponse vide : aucun résultat inventé.');
+        settled[i] = { ...failedTask, status: 'done', text, provider: out.provider, model: out.model, attempts: [...failedTask.attempts, { provider: out.provider, model: out.model }], elapsedMs: failedTask.elapsedMs + Date.now() - started, error: undefined };
+        emit(onProgress, { taskId: task.id, title: task.title, provider: out.provider, model: out.model, status: 'done', step: 'terminé', elapsedMs: Date.now() - started });
+      } catch (err) {
+        if (signal?.aborted) break;
+        const message = err instanceof Error ? err.message : 'Erreur inconnue';
+        emit(onProgress, { taskId: task.id, title: task.title, status: 'error', step: 'échec', elapsedMs: Date.now() - started, error: message });
+        // Accord payant refusé (ou plus rien de gratuit) : on ne redemande pas pour chaque tâche suivante.
+        if (/PAID_CONFIRMATION_REQUIRED|payant|402/i.test(`${(err as { code?: string })?.code || ''} ${message}`)) break;
+      }
+    }
+  }
 
   const cancelled = Boolean(signal?.aborted) || settled.some((r) => r.status === 'cancelled');
   const result: TeamRunResult = { results: settled, cancelled };
