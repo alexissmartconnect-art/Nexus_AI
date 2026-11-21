@@ -16,6 +16,17 @@ export const getUserApiKeyStorageKey = (userId?: string | null): string => {
   return `cockpit_api_keys_usr_${userId}`;
 };
 
+/**
+ * Le premier événement Firebase « pas d'utilisateur » (chargement invité) ne doit
+ * pas vider le coffre ni l'historique invité. Un vrai logout (il y avait un compte
+ * authentifié pendant cette session) doit au contraire éviter de recopier les clés
+ * du compte dans le coffre invité.
+ */
+export function shouldClearGuestSessionOnUnauth(hadAuthenticatedUser: boolean): boolean {
+  return hadAuthenticatedUser === true;
+}
+
+
 /** Clé de stockage des serveurs MCP par compte (`cockpit_mcp_servers_usr_<uid>`). */
 export const getMcpServersStorageKey = (userId?: string | null): string => {
   if (!userId) return 'cockpit_mcp_servers_unauth';

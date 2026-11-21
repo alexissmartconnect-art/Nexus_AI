@@ -116,6 +116,7 @@ import {
   ACTIVE_USER_UID_STORAGE_KEY,
   getUserStorageKey,
   getUserApiKeyStorageKey,
+  shouldClearGuestSessionOnUnauth,
 } from './lib/userStorageKeys';
 import {
   applyAccountSettingsToRuntime,
@@ -269,6 +270,7 @@ export default function App() {
   const prevNotesRef = useRef<{ uid: string; items: NoteItem[] } | null>(null);
   const prevPromptsRef = useRef<{ uid: string; items: PromptItem[] } | null>(null);
   const authRunRef = useRef<number>(0);
+  const authHadUserRef = useRef<boolean>(false);
   const retryCloudLoadRef = useRef<(() => void) | null>(null);
 
   // Load and refresh user subscription status
@@ -693,6 +695,7 @@ export default function App() {
       clearTimeout(authSafetyTimer);
       setIsAuthChecking(false);
       if (user) {
+        authHadUserRef.current = true;
         // Bloquer l'auto-sync montant jusqu'à ce que l'hydratation locale + Cloud soit terminée
         isCloudDataLoadedRef.current = false;
         const runId = ++authRunRef.current;
@@ -939,6 +942,15 @@ export default function App() {
         isCloudDataLoadedRef.current = false;
         authRunRef.current += 1;
         hydratedAccountKeyRef.current = 'unauth';
+        const wasLoggedIn = shouldClearGuestSessionOnUnauth(authHadUserRef.current);
+        authHadUserRef.current = false;
+        setCloudSync({ kind: 'ok' });
+        setCurrentUser(null);
+        setUserSubscription(null);
+        if (!wasLoggedIn) {
+          // Chargement invité (Firebase n'a pas de session) : conserver coffre et historique invité.
+          return;
+        }
         // Déconnexion : plus rien des notes/prompts du compte en mémoire, ni de clés partagées sur disque.
         purgeLegacyNotesPrompts(localStorage);
         notesTombstonesRef.current = {};
