@@ -1765,6 +1765,8 @@ export default function App() {
 
             {activeTab === 'holospin' && (
               <HoloSpinStudioView
+                key={currentUser?.uid || 'guest'}
+                apiKeys={apiKeys}
                 userId={currentUser?.uid}
                 onNavigateTab={handleNavigateTab}
               />
