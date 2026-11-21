@@ -1,5 +1,6 @@
 import type { Attachment, ApiKeyRecord, ChatTeamMember, Message } from '../types';
 import { executeOrchestratedChat, runOnServer, ServerRunError, type OrchestratorResult } from './orchestratorEngine';
+import { applyTeamEvent, createTeamProgress, finishTeamProgress, type TeamProgressSnapshot } from './teamProgress';
 import { PROVIDER_METADATA } from './pricing';
 import {
   formatTeamProgressLine,
@@ -96,7 +97,8 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     ['review', 'Relecteur'],
     ['assemble', 'Assembleur'],
   ]);
-  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd' });
+  let progress: TeamProgressSnapshot = createTeamProgress();
+  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd', teamProgress: progress });
   onProgress?.(statusMsg);
 
   const memberMessages = (prompt: string, provider: string): Message[] => [
@@ -157,16 +159,21 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
       onProgress: (event) => {
         if (event.taskId && event.title) titles.set(event.taskId, event.title);
         events.set(`${event.taskId}:${event.roleId || event.provider || ''}`, event);
+        progress = applyTeamEvent(progress, event);
         statusMsg = buildMessage(statusId, statusBody(brief, events, titles), {
           provider: event.provider || 'équipe',
           model: event.model || 'projet-lourd',
+          teamProgress: progress,
         });
         onProgress?.(statusMsg);
       },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
-    const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, { provider: 'équipe' });
+    const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, {
+      provider: 'équipe',
+      teamProgress: finishTeamProgress(progress, signal?.aborted ? 'stopped' : 'failed'),
+    });
     onProgress?.(fail);
     return fail;
   }
@@ -191,6 +198,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     model: first?.model || 'projet-lourd',
     latency: Date.now() - started,
     modelEmoji: (first?.provider && PROVIDER_METADATA[first.provider as keyof typeof PROVIDER_METADATA]?.emoji) || '🛠️',
+    teamProgress: finishTeamProgress(progress, outcome.cancelled ? 'stopped' : done.length ? 'done' : 'failed'),
   });
   onProgress?.(finalMsg);
   return finalMsg;

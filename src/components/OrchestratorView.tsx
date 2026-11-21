@@ -104,6 +104,8 @@ import {
   NoteItem,
 } from '../types';
 import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
+import { TeamProgressPanel } from './progress/TeamProgressPanel';
+import { settleStaleTeamProgress } from '../lib/teamProgress';
 import { MultiApiTeamModal } from './chat/MultiApiTeamModal';
 import { MultiModelMessageCard } from './chat/MultiModelMessageCard';
 import { AnonymityTelemetryModal } from './chat/AnonymityTelemetryModal';
@@ -4146,10 +4148,22 @@ ${transcript}`,
                       </div>
                     )}
 
+                    {/* Progression réelle de l'équipe (projet lourd) : remplace les lignes de statut texte */}
+                    {!isUser && msg.teamProgress && (
+                      <div className="mb-3 min-w-0">
+                        <TeamProgressPanel
+                          snapshot={isGenerating || msg.teamProgress.state !== 'running' ? msg.teamProgress : settleStaleTeamProgress(msg.teamProgress)}
+                          onStop={isGenerating ? () => abortControllerRef.current?.abort() : undefined}
+                        />
+                      </div>
+                    )}
+
                     {/* Formatted Markdown Content */}
-                    <div className="font-normal w-full min-w-0">
-                      <MarkdownRenderer content={msg.content} isUser={isUser} />
-                    </div>
+                    {!(msg.teamProgress && msg.teamProgress.state === 'running' && isGenerating) && (
+                      <div className="font-normal w-full min-w-0">
+                        <MarkdownRenderer content={msg.content} isUser={isUser} />
+                      </div>
+                    )}
 
                     {/* Live Web Artifact Card if web files are detected in message */}
                     {!isUser && (() => {
