@@ -1566,7 +1566,9 @@ export function getStoredApiKeysFromStorage(): ApiKeyRecord[] {
           ingestArray(JSON.parse(userRaw));
         } catch {}
       }
-      if (merged.length > 0) return merged;
+      // Compte connecté : SEULE sa partition est lue. Les anciennes clés partagées / invité d'un autre
+      // utilisateur du même navigateur ne doivent jamais servir à ce compte.
+      return merged;
     }
     for (let i = 0; i < localStorage.length; i++) {
       const storageKey = localStorage.key(i);

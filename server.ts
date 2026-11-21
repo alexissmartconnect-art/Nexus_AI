@@ -6107,7 +6107,9 @@ Rédige directement la réponse formulée par l'assistant, naturelle et percutan
       contents: prompt,
     });
 
-    const reply = response.text?.trim() || 'Message bien reçu, je reviens vers vous dans les meilleurs délais.';
+    const reply = response.text?.trim() || '';
+    // Réponse vide : aucune formule générique inventée à la place de l'IA.
+    if (!reply) return res.status(502).json({ error: 'Réponse IA vide : aucun message envoyé.' });
 
     const newLog: CockpitAgentLogItem = {
       id: `log-${Date.now()}`,
@@ -6178,7 +6180,9 @@ app.all('/api/agent/cockpit/webhook', async (req, res) => {
       return res.json({ status: 'ignored', reason: 'no_text_payload' });
     }
 
-    let reply = 'Merci pour votre message, je reviens vers vous très vite. — Alexis';
+    // Aucune réponse générique inventée : si l'IA échoue, l'échec est journalisé et renvoyé tel quel.
+    let reply = '';
+    let aiError = '';
     try {
       const ai = await getGenAI(undefined, req);
       const tutoiementRule = cockpitAgentState.tutoiement ? 'Tu tutoies la personne.' : 'Tu vouvoies la personne.';
@@ -6200,8 +6204,10 @@ Rédige la réponse de l'assistant :`;
       });
       if (aiRes.text) reply = aiRes.text.trim();
     } catch (aiErr) {
-      console.error('[Cockpit Agent Webhook AI Error]:', aiErr);
+      console.error('[Cockpit Agent Webhook AI Error]:', aiErr instanceof Error ? aiErr.name : 'inconnue');
+      aiError = 'Réponse IA indisponible : aucun message envoyé.';
     }
+    if (!reply && !aiError) aiError = 'Réponse IA vide : aucun message envoyé.';
 
     const newLog: CockpitAgentLogItem = {
       id: `wh-${Date.now()}`,
@@ -6209,12 +6215,15 @@ Rédige la réponse de l'assistant :`;
       channel,
       sender: senderName,
       incoming: incomingText,
-      reply,
-      status: 'success',
-      dispatched: true,
+      reply: reply || aiError,
+      status: reply ? 'success' : 'error',
+      dispatched: Boolean(reply),
     };
     cockpitAgentState.logs.unshift(newLog);
     if (cockpitAgentState.logs.length > 50) cockpitAgentState.logs.pop(); saveCockpitState();
+    if (!reply) {
+      return res.status(502).json({ status: 'error', error: aiError, sender: senderName, timestamp: new Date().toISOString() });
+    }
 
     res.json({
       status: 'ok',

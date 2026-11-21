@@ -398,6 +398,15 @@ function formatStandardMessages(
   return formatted;
 }
 
+/**
+ * /api/ai/run peut basculer côté serveur vers un autre fournisseur gratuit (cascade serveur) : le libellé affiché doit être
+ * celui RÉELLEMENT servi (`data.provider`), jamais le fournisseur demandé.
+ */
+function servedProvider(data: unknown, requested: AIProviderId): AIProviderId {
+  const p = (data as { provider?: unknown } | null)?.provider;
+  return (typeof p === 'string' && p.trim() ? p.trim() : requested) as AIProviderId;
+}
+
 // Execute Gemini
 async function callGemini(
   model: string,
@@ -442,7 +451,7 @@ async function callGemini(
   return {
     text: data.text || '',
     model: data.model || model,
-    provider: 'gemini',
+    provider: servedProvider(data, 'gemini'),
     switchedFrom: data.switched ? model : undefined,
     fallbackReason: data.switched
       ? `Bascule automatique : ${data.model} activé suite à une forte charge sur ${model}`
@@ -600,7 +609,7 @@ async function callOpenRouter(
   return {
     text,
     model: data.model || openRouterModel,
-    provider: 'openrouter',
+    provider: servedProvider(data, 'openrouter'),
     sources: data.webSearch?.sources || [],
     webSearchRequested: enableWebSearch === true || undefined,
     webSearchApplied: data.webSearch?.applied === true,
@@ -694,8 +703,8 @@ async function callGroq(
     const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
     return {
       text,
-      model: groqModel,
-      provider: 'groq',
+      model: (typeof data?.model === 'string' && data.model) || groqModel,
+      provider: servedProvider(data, 'groq'),
       usage: {
         promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
         candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
@@ -754,8 +763,8 @@ async function callOpenAI(
   const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
   return {
     text,
-    model: openaiModel,
-    provider: 'openai',
+    model: (typeof data?.model === 'string' && data.model) || openaiModel,
+    provider: servedProvider(data, 'openai'),
     usage: {
       promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
       candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
@@ -867,7 +876,7 @@ async function callAnthropic(
   return {
     text,
     model: data.model || claudeModel,
-    provider: 'anthropic',
+    provider: servedProvider(data, 'anthropic'),
     usage: {
       promptTokens: promptTok,
       candidatesTokens: complTok,
@@ -915,7 +924,7 @@ async function callDeepSeek(
   return {
     text,
     model: data.model || cleanModel,
-    provider: 'deepseek',
+    provider: servedProvider(data, 'deepseek'),
     usage: {
       promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
       candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
@@ -968,7 +977,7 @@ async function callQwenDashscope(
   return {
     text,
     model: data.model || `qwen/${qwenModel}`,
-    provider: 'qwen',
+    provider: servedProvider(data, 'qwen'),
     usage: {
       promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
       candidatesTokens: data.usage?.candidatesTokens ?? data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
@@ -1148,8 +1157,8 @@ async function callAgnesAI(
     const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
     return {
       text,
-      model: agnesModel,
-      provider: 'agnes',
+      model: (typeof data?.model === 'string' && data.model) || agnesModel,
+      provider: servedProvider(data, 'agnes'),
       usage: {
         promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
         candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,

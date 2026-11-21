@@ -298,6 +298,10 @@ export function normalizeEnvelope(body: any): any {
     webSearch: inner.webSearch ?? inner.enableWebSearch ?? body.webSearch ?? body.enableWebSearch,
     zeroRetention: body.zeroRetention,
     attachments: body.attachments ?? inner.attachments,
+    // Sans ces champs, le rejeu « accord donné » de costGuardClient (paidConfirmToken) était perdu : 402 sans fin.
+    paidConfirmToken: body.paidConfirmToken,
+    sessionId: body.sessionId,
+    conversationId: body.conversationId,
   };
 }
 
