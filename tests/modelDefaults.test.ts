@@ -138,6 +138,7 @@ describe('Déduction du fournisseur', () => {
   it('stripRoutingPrefix garde openrouter/free et retire groq/', () => {
     assert.equal(stripRoutingPrefix('groq/openai/gpt-oss-120b', 'groq'), 'openai/gpt-oss-120b');
     assert.equal(stripRoutingPrefix('openrouter/free', 'openrouter'), 'openrouter/free');
+    assert.equal(stripRoutingPrefix('IFM/K2-Horizon-375B-A23B', 'ifm'), 'IFM/K2-Horizon-375B-A23B');
   });
 });
 
@@ -145,7 +146,7 @@ describe('Orchestrateur serveur : nouvelle cascade', () => {
   it('BALANCED gratuit en premier : IFM, Z.ai, Gemini flash, Groq, lite, réserves, OpenRouter :free, Cloudflare, puis gpt-4o-mini payant en dernier', () => {
     assert.deepEqual(
       candidatesFor('BALANCED', {} as NodeJS.ProcessEnv).map((c) => `${c.provider}:${c.model}`),
-      ['ifm:IFM/K2-Horizon-375B-A23B', 'zai:glm-4.7-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'cloudflare:@cf/meta/llama-3.1-8b-instruct', 'openrouter:openai/gpt-4o-mini']
+      ['ifm:IFM/K2-Horizon-375B-A23B', 'zai:glm-4.7-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'cloudflare:@cf/meta/llama-3.1-8b-instruct-fp8-fast', 'openrouter:openai/gpt-4o-mini']
     );
     for (const s of ['FREE', 'ECO', 'MAX_QUALITY', 'BALANCED'] as const) {
       for (const c of candidatesFor(s, {} as NodeJS.ProcessEnv)) assert.equal(isDeadModel(c.model), false, `${s}: ${c.model}`);

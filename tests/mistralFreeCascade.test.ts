@@ -59,7 +59,7 @@ describe('Cascade gratuite : IFM, Z.ai, Cloudflare — Mistral payant', () => {
       'groq:openai/gpt-oss-120b',
       'gemini:gemini-3.5-flash-lite',
       'openrouter:openrouter/free',
-      'cloudflare:@cf/meta/llama-3.1-8b-instruct',
+      'cloudflare:@cf/meta/llama-3.1-8b-instruct-fp8-fast',
     ]);
     assert.ok(!order.some((x) => x.startsWith('mistral:')));
   });
@@ -68,12 +68,12 @@ describe('Cascade gratuite : IFM, Z.ai, Cloudflare — Mistral payant', () => {
     const u = { promptTokens: 1000, completionTokens: 1000, totalTokens: 2000, measured: true } as any;
     assert.equal(tierOf('ifm', 'IFM/K2-Horizon-375B-A23B', {} as NodeJS.ProcessEnv), 'free');
     assert.equal(tierOf('zai', 'glm-4.7-flash', {} as NodeJS.ProcessEnv), 'free');
-    assert.equal(tierOf('cloudflare', '@cf/meta/llama-3.1-8b-instruct', {} as NodeJS.ProcessEnv), 'free');
+    assert.equal(tierOf('cloudflare', '@cf/meta/llama-3.1-8b-instruct-fp8-fast', {} as NodeJS.ProcessEnv), 'free');
     assert.equal(tierOf('mistral', 'ministral-14b-latest', {} as NodeJS.ProcessEnv), 'paid');
     assert.equal(tierOf('mistral', 'ministral-8b-latest', {} as NodeJS.ProcessEnv), 'paid');
     assert.deepEqual(priceEur('ifm', 'IFM/K2-Horizon-375B-A23B', u), { costEur: 0, known: true });
     assert.deepEqual(priceEur('zai', 'glm-4.7-flash', u), { costEur: 0, known: true });
-    assert.deepEqual(priceEur('cloudflare', '@cf/meta/llama-3.1-8b-instruct', u), { costEur: 0, known: true });
+    assert.deepEqual(priceEur('cloudflare', '@cf/meta/llama-3.1-8b-instruct-fp8-fast', u), { costEur: 0, known: true });
   });
 
   it('429 sur IFM : pause du modèle, bascule sur Z.ai sans le réessayer', async () => {

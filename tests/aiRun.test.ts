@@ -326,6 +326,6 @@ describe('gratuit reste gratuit, inconnu reste inconnu', () => {
     assert.ok(free.length > 0);
     assert.ok(free.every((c) => ['ifm', 'zai', 'groq', 'gemini', 'cloudflare', 'openrouter'].includes(c.provider)));
     assert.ok(!free.some((c) => c.provider === 'mistral'), 'Mistral n’est plus dans la cascade gratuite');
-    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv).at(-1)?.model, '@cf/meta/llama-3.1-8b-instruct', 'le dernier secours FREE est Cloudflare');
+    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv).at(-1)?.model, '@cf/meta/llama-3.1-8b-instruct-fp8-fast', 'le dernier secours FREE est Cloudflare');
   });
 });

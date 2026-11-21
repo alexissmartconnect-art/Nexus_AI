@@ -99,6 +99,6 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
     assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'IFM/K2-Horizon-375B-A23B'), 'IFM K2 Horizon must exist');
     assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'glm-4.7-flash'), 'GLM-4.7-Flash must exist');
     assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'glm-4.6v-flash'), 'GLM-4.6V-Flash must exist');
-    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === '@cf/meta/llama-3.1-8b-instruct'), 'Cloudflare Llama must exist');
+    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === '@cf/meta/llama-3.1-8b-instruct-fp8-fast'), 'Cloudflare Llama must exist');
   });
 });

@@ -1211,8 +1211,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     },
   },
   {
-    id: '@cf/meta/llama-3.1-8b-instruct',
-    label: 'Cloudflare Llama 3.1 8B',
+    id: '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
+    label: 'Cloudflare Llama 3.1 8B (fp8-fast)',
     provider: 'cloudflare',
     caps: ['text', 'fast'],
     tier: 1,

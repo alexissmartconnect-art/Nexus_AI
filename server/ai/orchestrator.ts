@@ -40,6 +40,7 @@ import * as cloudflare from './adapters/cloudflare';
 import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, isZaiFreeModel, orderFreeCascade, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
 import { OPENROUTER_FREE_ROUTER, type OpenRouterCatalog } from './openrouterCatalog';
 import {
+  CLOUDFLARE_LLAMA_8B,
   AGNES_FLASH,
   GEMINI_FLASH,
   GEMINI_FLASH_LITE,
@@ -80,7 +81,7 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'deepseek': return env.AI_MODEL_DEEPSEEK || DEEPSEEK_DIRECT_FLASH;
     case 'qwen': return env.AI_MODEL_QWEN || env.AI_MODEL_QWEN_FREE || 'qwen3.8-flash';
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
-    case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
+    case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || CLOUDFLARE_LLAMA_8B;
     case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
     case 'ifm': return env.AI_MODEL_IFM || 'IFM/K2-Horizon-375B-A23B';
     case 'zai': return env.AI_MODEL_ZAI || 'glm-4.7-flash';
@@ -99,7 +100,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
-  const cfModel = env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
+  const cfModel = env.AI_MODEL_CLOUDFLARE || CLOUDFLARE_LLAMA_8B;
   const ifmModel = env.AI_MODEL_IFM || 'IFM/K2-Horizon-375B-A23B';
   const zaiText = env.AI_MODEL_ZAI || 'glm-4.7-flash';
   const orFree = 'openrouter/free';
@@ -252,6 +253,8 @@ export interface OrchestratorDeps {
   /** Nouvelles tentatives HTTP par appel (défaut 2) et attente injectable (tests). */
   maxAttempts?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Flux mot à mot : appelé à chaque jeton réellement reçu (jamais avant le premier). */
+  onDelta?: (chunk: string) => void;
 }
 
 export interface OrchestratorOutput {
@@ -682,6 +685,8 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         }
       }
     }
+    let streamCommitted = false;
+    let streamedText = '';
     const ctx: AiAdapterContext = {
       decision: assessment,
       apiKey,
@@ -693,17 +698,31 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       ...(input.providerRegions?.[c.provider]
         ? { region: { id: input.providerRegions[c.provider]?.region, workspaceId: input.providerRegions[c.provider]?.workspaceId } }
         : {}),
+      ...(deps.onDelta
+        ? {
+            onDelta: (chunk: string) => {
+              if (!chunk) return;
+              streamCommitted = true;
+              streamedText += chunk;
+              deps.onDelta?.(chunk);
+            },
+          }
+        : {}),
     };
 
     try {
       const result = await dispatchText(req, ctx);
       // 5. CONTRÔLE QUALITÉ — dernier mot avant rendu.
       const gate = QualityGate.evaluate(classification.intent, result.text);
-      if (gate.status === 'FAIL') {
+      if (gate.status === 'FAIL' && !streamCommitted) {
         CircuitBreaker.recordFailure(bk, undefined, gate.notes.join(' '));
         await releaseCost();
         note(c, `Contrôle qualité : ${gate.notes.join(' ')}`);
         continue;
+      }
+      if (gate.status === 'FAIL' && streamCommitted) {
+        // Jetons déjà montrés : on ne bascule pas vers un autre fournisseur (textes mélangés).
+        fallbacks.push({ provider: c.provider, model: req.model, reason: `Contrôle qualité (flux déjà commencé) : ${gate.notes.join(' ')}` });
       }
       CircuitBreaker.recordSuccess(bk);
       // Fenêtre de quota épuisée d'après les en-têtes : pause préventive plutôt qu'un 429 au prochain appel.
@@ -744,6 +763,32 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     } catch (err) {
       await releaseCost();
       if (err instanceof PrivacyRefusalError) throw err;
+      if (streamCommitted && streamedText.trim()) {
+        // Flux interrompu après des jetons : on conserve le partiel, sans basculer (sinon les textes se mélangeraient).
+        CircuitBreaker.recordSuccess(bk);
+        return {
+          text: streamedText,
+          model: req.model,
+          provider: c.provider,
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, measured: false },
+          costEur: 0,
+          tier,
+          privacy: { level: assessment.level, zeroRetention: assessment.zeroRetention, redacted: prepared.redacted, blocked: false },
+          fallbacks: [...fallbacks, { provider: c.provider, model: req.model, reason: 'Flux interrompu : réponse partielle conservée.' }],
+          quota: { quotaSource: 'memory' },
+          intent: classification.intent,
+          strategy,
+          webSearch: { requested: input.webSearch === true, applied: false, sources: [] },
+        };
+      }
+      if (streamCommitted) {
+        throw new AiOrchestratorError(
+          err instanceof Error ? err.message : 'Flux interrompu après les premiers jetons.',
+          502,
+          'STREAM_INTERRUPTED',
+          fallbacks,
+        );
+      }
       let pe = err instanceof AiProviderError ? err : new AiProviderError(c.provider, 'http', err instanceof Error ? err.message : 'Erreur inconnue.');
       // Clé refusée sur une région : on cherche où la clé répond réellement (jamais sur un 403 de quota).
       if (pe.kind === 'auth') {

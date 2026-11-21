@@ -72,6 +72,11 @@ export interface AiAdapterContext {
   cloudflareAccountId?: string;
   /** Région choisie par l'utilisateur pour les fournisseurs à clés régionales (Qwen…). */
   region?: { id?: string; workspaceId?: string };
+  /**
+   * Si fourni, l'adaptateur tente un flux (jetons au fur et à mesure).
+   * N'est appelé qu'après le premier jeton réellement reçu — jamais sur une erreur d'ouverture.
+   */
+  onDelta?: (chunk: string) => void;
 }
 
 /** Usage tel que renvoyé par le fournisseur. measured=false ⇒ aucun chiffre réel fourni. */
