@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ApiKeyRecord, PromptItem } from '../types';
 import { FEATURE_FLAGS, visiblePromptCategories, resolvePromptCategory } from '../lib/featureFlags';
+import { hasVideoChainPrefill, peekVideoChainOpenTab } from '../lib/videoChainPrefill';
 import { MUSIC_UNIFIED_PROMPT_ID, MUSIC_MODES, MUSIC_MODE_EXTRA_VARS } from '../data/mediaPromptCards';
 const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
 const UnifiedVideoGenerator = React.lazy(() => import('./videoStudio/UnifiedVideoGenerator').then(m => ({ default: m.UnifiedVideoGenerator })));
@@ -65,7 +66,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showSunoGuide, setShowSunoGuide] = useState(true);
-  const [showVideoGenerator, setShowVideoGenerator] = useState(false);
+  const [showVideoGenerator, setShowVideoGenerator] = useState(() => hasVideoChainPrefill() || peekVideoChainOpenTab() === 'h3');
   const [isWangpModalOpen, setIsWangpModalOpen] = useState(false);
 
   // New prompt form state
@@ -400,7 +401,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
       <React.Suspense fallback={<p role="status" className="p-4 text-sm text-zinc-400">Chargement du générateur vidéo…</p>}>
       {(showVideoGenerator || activeCategory === 'video') && (
         <div className="animate-in fade-in duration-200">
-          <UnifiedVideoGenerator onSendToOrchestrator={onSendToOrchestrator} onSavePrompt={onAddPrompt} apiKeys={apiKeys} userKey={userKey} />
+          <UnifiedVideoGenerator onSendToOrchestrator={onSendToOrchestrator} onSavePrompt={onAddPrompt} onNavigateTab={onNavigateTab} apiKeys={apiKeys} userKey={userKey} />
         </div>
       )}
       </React.Suspense>

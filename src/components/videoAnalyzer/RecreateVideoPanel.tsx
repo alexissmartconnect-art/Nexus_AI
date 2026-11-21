@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Copy, Check, Clapperboard, Send } from 'lucide-react';
 import type { VideoViralAnalysis } from '../../types/videoAnalysis';
 import { buildRemakePrompts, stashVideoStudioPrefill } from '../../lib/videoRemake';
+import { remakeToChainPrefill, stashVideoChainPrefill } from '../../lib/videoChainPrefill';
 
 /** « Recréer cette vidéo » : prompts FR/EN tirés des seuls faits observés par l'analyse. */
 export const RecreateVideoPanel: React.FC<{ analysis: Partial<VideoViralAnalysis>; onNavigateTab?: (tab: string) => void }> = ({ analysis, onNavigateTab }) => {
@@ -46,6 +47,16 @@ export const RecreateVideoPanel: React.FC<{ analysis: Partial<VideoViralAnalysis
           <button type="button" id="remakeSendToStudio" onClick={() => { stashVideoStudioPrefill(main); setSent(true); onNavigateTab('creative_studio'); }}
             className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:opacity-90">
             <Send className="h-3 w-3" /> {sent ? 'Envoyé au studio vidéo' : 'Envoyer au studio vidéo'}
+          </button>
+        )}
+        {onNavigateTab && (
+          <button type="button" id="remakeOpenMaestro" data-testid="remake-open-maestro" onClick={() => {
+            const prefill = remakeToChainPrefill(result);
+            if (prefill) stashVideoChainPrefill(prefill);
+            onNavigateTab('prompts_notes');
+          }}
+            className="flex items-center gap-1 rounded-lg border border-violet-400/40 bg-violet-500/20 px-2.5 py-1.5 text-[11px] font-bold text-violet-100 hover:bg-violet-500/30">
+            <Send className="h-3 w-3" /> Ouvrir dans Maestro / Hailuo
           </button>
         )}
       </div>

@@ -9,6 +9,7 @@ import {
   CAMERA_MOVES, CameraMove, DEFAULT_FORMAT_ID, MotionStrength, VIDEO_PROMPT_FORMATS,
   allowedDurationsFor, buildModelPrompt, formatForCopy, getVideoPromptFormat,
 } from '../../lib/videoPromptFormats';
+import { visibleVideoPromptFormats } from '../../lib/featureFlags';
 
 interface VideoPromptGeneratorWidgetProps {
   /** « Envoyer au studio » : injecte le prompt dans l'orchestrateur. */
@@ -131,7 +132,7 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
           <label className="flex items-center gap-1.5 text-zinc-300">
             <span className="font-semibold">Modèle</span>
             <select data-testid="cine-target" value={fmt.id} onChange={(e) => pickModel(e.target.value)} className={`${field} w-auto`}>
-              {VIDEO_PROMPT_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+              {visibleVideoPromptFormats(VIDEO_PROMPT_FORMATS).map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
           </label>
           <input ref={fileRef} type="file" accept="image/*" className="hidden" data-testid="cine-image-input"

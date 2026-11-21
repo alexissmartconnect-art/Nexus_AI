@@ -3531,7 +3531,7 @@ ${transcript}`,
                           Audio Suno &amp; LTX
                         </div>
                         <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                          Anonymisation anti-copyright chunks.md &amp; découpe 20s/30s.
+                          Préparation audio pour Suno et découpe de clips 20 s / 30 s.
                         </p>
                       </div>
                     </div>

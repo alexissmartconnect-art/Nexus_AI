@@ -317,7 +317,7 @@ export const LaptekStudioTopBar: React.FC<LaptekStudioTopBarProps> = ({
                   <Table className="h-4 w-4 text-orange-400 shrink-0" />
                   <div className="text-left">
                     <span className="block font-medium">Prompt Structuré</span>
-                    <span className="text-[10px] text-slate-400">Few-Shot Input ➔ Output &amp; Inférence</span>
+                    <span className="text-[10px] text-slate-400">Par exemples : entrée → sortie, puis essai en direct</span>
                   </div>
                 </button>
 

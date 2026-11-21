@@ -1,3 +1,4 @@
+import { migrateH3Prompt, validateHailuoH3Prompt } from './h3StoryPrefill';
 /**
  * Structures de prompts officielles pour LTX-2, MiniMax H3 (Hailuo 3.0) et Suno v6.
  *
@@ -203,18 +204,21 @@ export function validateH3Prompt(text: string, opts: { durationSec?: number } = 
   if (!t) return finish(['Prompt H3 vide.'], warnings);
   if (t.length > H3_LIMITS.maxChars) errors.push(`Prompt trop long : ${t.length} caractères (max ${H3_LIMITS.maxChars}).`);
 
-  const iDesc = t.indexOf('integrated_multimodal_description:');
-  const iSound = t.indexOf('overall_soundscape:');
-  const iMusic = t.indexOf('non_diegetic_music:');
-  if (iDesc < 0) errors.push('Champ integrated_multimodal_description manquant.');
+  const hailuo = validateHailuoH3Prompt(t);
+  const migrated = migrateH3Prompt(t);
+  const iDesc = migrated.search(/(?:detailed_description|integrated_multimodal_description):/);
+  const iSound = migrated.indexOf('overall_soundscape:');
+  const iMusic = migrated.indexOf('non_diegetic_music:');
+  if (hailuo.issues.length && !hailuo.sections.detailed_description) errors.push(...hailuo.issues);
   if (iSound < 0) errors.push('Champ overall_soundscape manquant.');
   if (iMusic < 0) errors.push('Champ non_diegetic_music manquant.');
+  if (!hailuo.sections.detailed_description && iDesc < 0) errors.push('Case « Déroulé détaillé » manquante.');
   if (errors.length) return finish(errors, warnings);
-  if (!(iDesc < iSound && iSound < iMusic)) errors.push('Ordre attendu : integrated_multimodal_description → overall_soundscape → non_diegetic_music.');
+  if (!(iDesc < iSound && iSound < iMusic) && !hailuo.sections.detailed_description) errors.push('Ordre attendu des cases Hailuo incorrect.');
 
-  const desc = t.slice(iDesc + 'integrated_multimodal_description:'.length, iSound).trim();
-  const sound = t.slice(iSound + 'overall_soundscape:'.length, iMusic).trim();
-  const music = t.slice(iMusic + 'non_diegetic_music:'.length).trim();
+  const desc = hailuo.sections.detailed_description || migrated.slice(iDesc, iSound).replace(/^[^:]+:/, '').trim();
+  const sound = hailuo.sections.overall_soundscape || migrated.slice(iSound + 'overall_soundscape:'.length, iMusic).trim();
+  const music = hailuo.sections.non_diegetic_music || migrated.slice(iMusic + 'non_diegetic_music:'.length).trim();
 
   if (!/^\[Shot 1\]/.test(desc)) errors.push('La description doit commencer par [Shot 1] (sans horodatage).');
   const shots = [...desc.matchAll(/\[Shot (\d+)\]\s*(At (\d{2}):(\d{2})\.(\d{3}),)?/g)];

@@ -1,16 +1,21 @@
 import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
 import React, { useEffect, useRef, useState } from 'react';
-import type { ApiKeyRecord } from '../../types';
+import type { ApiKeyRecord, PromptItem } from '../../types';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import {
   H3_DIALOGUE_LANGUAGES, H3_SECTIONS, H3_STORY_SYSTEM, emptyH3Sections, formatH3Sections, prefillH3FromStory, type H3Sections,
 } from '../../lib/h3StoryPrefill';
+import { generateStoryWindows, type StoryWindowsResult } from '../../lib/storyToWindows';
+import { windowsToMaestroSpec } from '../../lib/windowsToMaestro';
+import { takeVideoChainPrefill } from '../../lib/videoChainPrefill';
+import { VideoChainIndicator } from './VideoChainIndicator';
 import {
   MAESTRO_H3_DURATION_OPTIONS,
   MAESTRO_H3_MAX_CHARACTERS,
   MAESTRO_H3_SETTINGS_NOTE,
   canRedescribeAppearance,
   describeMaestroH3Appearance,
+  composeMaestroH3Prompt,
   emptyMaestroH3Prompt,
   newMaestroH3RosterCharacter,
   prefillMaestroH3FromStory,
@@ -46,7 +51,15 @@ function withPictures(roster: RosterDraft[], images: Record<string, string>): Ma
 }
 
 /** Histoire → prompt Maestro (plans minutés) et cases de l'éditeur MiniMax Hailuo H3. */
-function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }) {
+function H3StoryPrefillPanelInner({
+  apiKeys = [],
+  onSavePrompt,
+  onSendToVideoStudio,
+}: {
+  apiKeys?: ApiKeyRecord[];
+  onSavePrompt?: (p: PromptItem) => void;
+  onSendToVideoStudio?: (prompt: string) => void;
+}) {
   const [idea, setIdea] = useCreationDraft('h3-idea', '');
   const [story, setStory, storageError] = useCreationDraft('h3-story', '');
   const [sections, setSections] = useCreationDraft<H3Sections>('h3-sections', emptyH3Sections());
@@ -57,10 +70,14 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
   const [maestroPrompt, setMaestroPrompt] = useCreationDraft('h3-maestro-prompt', '');
   const [maestroWarnings, setMaestroWarnings] = useCreationDraft<string[]>('h3-maestro-warnings', []);
   const [images, setImages] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState<'' | 'story' | 'fill' | 'maestro' | 'vision'>('');
+  const [busy, setBusy] = useState<'' | 'story' | 'fill' | 'maestro' | 'vision' | 'windows'>('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
+  const [saved, setSaved] = useState('');
+  const [sent, setSent] = useState('');
+  const [windowsResult, setWindowsResult] = useState<StoryWindowsResult | null>(null);
+  const [windowQuestion, setWindowQuestion] = useState('');
   const [showTech, setShowTech] = useState(true);
   const [readingId, setReadingId] = useState('');
   const abort = useRef<AbortController | null>(null);
@@ -71,6 +88,22 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
   useEffect(() => () => {
     abort.current?.abort();
     Object.values(describeAbort.current).forEach((c) => c.abort());
+  }, []);
+  useEffect(() => {
+    const prefill = takeVideoChainPrefill();
+    if (!prefill) return;
+    if (prefill.idea) setIdea(prefill.idea);
+    if (prefill.story) setStory(prefill.story);
+    if (prefill.maestroPrompt) setMaestroPrompt(prefill.maestroPrompt);
+    if (prefill.hailuoSections) { setSections(prefill.hailuoSections); setFilled(true); }
+    if (prefill.characters?.length) {
+      setRoster(prefill.characters.slice(0, MAESTRO_H3_MAX_CHARACTERS).map((c, i) => ({
+        ...newMaestroH3RosterCharacter(c.name ? `c${i + 1}` : `c${i + 1}`),
+        name: c.name || '',
+        hairFace: c.appearance || '',
+      })));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- préremplissage unique à l'ouverture
   }, []);
 
   const llm = () => makeClientLlm(apiKeys);
@@ -87,6 +120,10 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
   };
 
   const fillMaestro = async (text: string) => {
+    if (windowsResult?.kind === 'windows' && windowsResult.plan) {
+      applyWindowsPlan(windowsResult);
+      return;
+    }
     setBusy('maestro'); setError('');
     const c = new AbortController(); abort.current = c;
     try {
@@ -96,6 +133,42 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
       setMaestroPrompt(r.prompt); setMaestroWarnings(r.warnings);
     } catch (e) { setError(e instanceof Error ? e.message : 'Remplissage du prompt Maestro impossible.'); }
     finally { setBusy(''); }
+  };
+
+  const applyWindowsPlan = (res: StoryWindowsResult) => {
+    if (res.kind !== 'windows' || !res.plan) return;
+    const spec = windowsToMaestroSpec(res.plan);
+    const r = composeMaestroH3Prompt(spec, duration, withPictures(chars, images));
+    setMaestroPrompt(r.prompt);
+    setMaestroWarnings(r.warnings);
+  };
+
+  const cutWindows = async (text: string, answer?: string) => {
+    const input = answer ? `${text.trim()}\n\n(Précision : ${answer.trim()})` : text;
+    setBusy('windows'); setError('');
+    const c = new AbortController(); abort.current = c;
+    try {
+      const res = await generateStoryWindows(input, {
+        llm: llm(), models: models(), durationSec: duration <= 15 ? duration : 12, language, hasReference: Object.keys(images).length > 0, signal: c.signal,
+      });
+      setWindowsResult(res);
+      if (res.kind === 'question') setWindowQuestion('');
+      else { setWindowQuestion(''); applyWindowsPlan(res); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Découpage en fenêtres impossible.'); }
+    finally { setBusy(''); }
+  };
+
+  const savePrompt = (key: string, title: string, text: string) => {
+    if (!onSavePrompt || !text.trim()) return;
+    onSavePrompt({ id: `p_${key}_${Date.now()}`, cat: 'video', title, model: key === 'maestro' ? 'Maestro' : 'MiniMax H3 / Hailuo', text, isCustom: true, color: 'violet' });
+    setSaved(key);
+    setTimeout(() => setSaved(''), 2000);
+  };
+  const sendStudio = (key: string, text: string) => {
+    if (!onSendToVideoStudio || !text.trim()) return;
+    onSendToVideoStudio(text);
+    setSent(key);
+    setTimeout(() => setSent(''), 2000);
   };
 
   const writeStory = async () => {
@@ -190,7 +263,11 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
 
   return (
     <section data-testid="h3-prefill-panel" className="space-y-3 text-xs">
-      <p className="text-zinc-400">1. Donne un nom et, si tu en as, une image à chaque personnage. 2. Écris une idée (ou colle ton histoire). 3. Le prompt Maestro se remplit tout seul, prêt à copier. Les cases Hailuo restent disponibles plus bas.</p>
+      <VideoChainIndicator
+        current={sent ? 'studio' : (maestroPrompt || filled) ? 'maestro' : (windowsResult || story.trim()) ? 'fenetres' : 'histoire'}
+        done={[...(story.trim() ? ['histoire' as const] : []), ...(windowsResult?.kind === 'windows' ? ['fenetres' as const] : []), ...((maestroPrompt || filled) ? ['maestro' as const] : []), ...(sent ? ['studio' as const] : [])]}
+      />
+      <p className="text-zinc-400">1. Nomme tes personnages (et dépose une image si tu en as). 2. Écris l’histoire. 3. Découpe-la en fenêtres (plans minutés). 4. Récupère le prompt « Pour Maestro » ou « Pour Hailuo », puis copie-le, enregistre-le ou envoie-le au studio vidéo.</p>
       <label className="block space-y-1"><span className="font-semibold text-zinc-300">Durée de l’épisode</span>
         <select data-testid="h3-maestro-duration" value={duration} onChange={(e) => setTotalSec(Number(e.target.value))} className={`${field} w-auto`} disabled={!!busy}>
           {MAESTRO_H3_DURATION_OPTIONS.map((n) => <option key={n} value={n}>{n} s</option>)}
@@ -261,6 +338,10 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
           className="rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 disabled:opacity-50 cursor-pointer">
           {busy === 'fill' ? 'Remplissage des cases…' : filled ? 'Re-remplir les cases Hailuo depuis l’histoire' : 'Remplir les cases Hailuo depuis l’histoire'}
         </button>
+        <button type="button" data-testid="h3-cut-windows" disabled={!!busy || !story.trim()} onClick={() => void cutWindows(story)}
+          className="rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 disabled:opacity-50 cursor-pointer">
+          {busy === 'windows' ? 'Découpage en fenêtres…' : 'Découper l’histoire en fenêtres'}
+        </button>
         {filled && <button type="button" onClick={() => copy('all', formatH3Sections(sections))} className="rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 cursor-pointer">{copied === 'all' ? 'Copié' : 'Copier le prompt Hailuo complet'}</button>}
         <label className="flex items-center gap-1.5 text-zinc-300">Langue des dialogues
           <select data-testid="h3-language" value={language} onChange={(e) => setLanguage(e.target.value)} className={`${field} w-auto`}>
@@ -273,20 +354,44 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
       {(error || storageError) && <p role="alert" className="text-red-400">{error || storageError}</p>}
       {busy === 'fill' && <p role="status" className="text-violet-300">Lecture de l’histoire et remplissage des 6 cases…</p>}
       {busy === 'maestro' && <p role="status" className="text-violet-300">Lecture de l’histoire et remplissage du prompt Maestro…</p>}
+      {busy === 'windows' && <p role="status" className="text-violet-300">Découpage de l’histoire en fenêtres (plans minutés)…</p>}
+      {windowsResult?.kind === 'question' && windowsResult.question && (
+        <div data-testid="h3-windows-question" className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+          <p className="text-amber-200">{windowsResult.question}</p>
+          <textarea value={windowQuestion} onChange={(e) => setWindowQuestion(e.target.value)} rows={2} className={`${field} resize-y`} placeholder="Ta précision" />
+          <button type="button" disabled={!!busy || !windowQuestion.trim()} onClick={() => void cutWindows(story, windowQuestion)} className="rounded-lg bg-violet-600 hover:bg-violet-500 px-3 py-1.5 font-bold text-white disabled:opacity-50 cursor-pointer">Relancer le découpage</button>
+        </div>
+      )}
+      {windowsResult?.kind === 'windows' && windowsResult.windows.length > 0 && (
+        <div data-testid="h3-windows-list" className="space-y-2 rounded-xl border border-white/10 bg-black/20 p-2.5">
+          <p className="font-bold text-zinc-200">Fenêtres ({windowsResult.windows.length}) — elles alimentent les plans Début / Action / Fin du prompt Maestro</p>
+          <ol className="space-y-1.5">
+            {windowsResult.windows.map((w) => (
+              <li key={w.index} className="rounded-lg bg-black/30 p-2">
+                <div className="font-semibold text-zinc-200">{w.heading}{w.durationSec ? ` · ${w.durationSec} s` : ''}</div>
+                <p className="mt-1 whitespace-pre-wrap text-zinc-400">{w.window?.scene || w.text}</p>
+              </li>
+            ))}
+          </ol>
+          {windowsResult.warnings?.length ? <ul className="text-amber-300">{windowsResult.warnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul> : null}
+        </div>
+      )}
       <div className="space-y-1 rounded-xl border border-violet-500/30 bg-black/20 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-bold text-zinc-200">Prompt Maestro (à copier dans Maestro)</span>
+          <span className="font-bold text-violet-200">Pour Maestro <span className="font-normal text-zinc-400">(STYLE &amp; GLOBAL RULES / CHARACTER &amp; ASSETS / SCENE-BY-SCENE)</span></span>
           <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="h3-maestro-empty" className="text-[11px] text-zinc-400 underline cursor-pointer" onClick={() => { const empty = emptyMaestroH3Prompt(duration); setMaestroPrompt(empty.prompt); setMaestroWarnings(empty.warnings); }}>Afficher le modèle vide</button>
-            <button type="button" data-testid="h3-maestro-copy" disabled={!maestroPrompt.trim()} onClick={() => copy('maestro', maestroPrompt)} className="text-[11px] text-zinc-400 underline disabled:opacity-40 cursor-pointer">{copied === 'maestro' ? 'Copié' : 'Copier'}</button>
+            <button type="button" data-testid="h3-maestro-copy" disabled={!maestroPrompt.trim()} onClick={() => copy('maestro', maestroPrompt)} className="rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 font-bold text-zinc-200 disabled:opacity-40 cursor-pointer">{copied === 'maestro' ? 'Copié' : 'Copier'}</button>
+            {onSavePrompt && <button type="button" data-testid="h3-maestro-save" disabled={!maestroPrompt.trim()} onClick={() => savePrompt('maestro', 'Prompt Maestro', maestroPrompt)} className="rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 font-bold text-zinc-200 disabled:opacity-40 cursor-pointer">{saved === 'maestro' ? 'Enregistré' : 'Enregistrer dans les notes'}</button>}
+            {onSendToVideoStudio && <button type="button" data-testid="h3-maestro-send" disabled={!maestroPrompt.trim()} onClick={() => sendStudio('maestro', maestroPrompt)} className="rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-bold text-white disabled:opacity-40 cursor-pointer">{sent === 'maestro' ? 'Envoyé' : 'Envoyer au studio vidéo'}</button>}
           </div>
         </div>
         <textarea data-testid="h3-maestro-prompt" readOnly rows={14} value={maestroPrompt} className={`${field} font-mono resize-y`} placeholder="Le prompt rempli apparaîtra ici." />
         {maestroWarnings.length > 0 && <ul className="space-y-0.5 text-amber-300">{maestroWarnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul>}
         <p className="text-zinc-500">{MAESTRO_H3_SETTINGS_NOTE}</p>
       </div>
-      <details className="rounded-xl border border-white/10 bg-black/20 p-2.5">
-        <summary className="cursor-pointer font-semibold text-zinc-300">Cases officielles Hailuo H3 (facultatif)</summary>
+      <details className="rounded-xl border border-white/10 bg-black/20 p-2.5" open={filled}>
+        <summary className="cursor-pointer font-semibold text-emerald-200">Pour Hailuo <span className="font-normal text-zinc-400">(6 cases officielles, libellés en français)</span></summary>
         <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-3">
           {H3_SECTIONS.map((s, i) => (
             <div key={s.key} className="space-y-1 rounded-xl border border-white/10 bg-black/20 p-2.5">
@@ -299,9 +404,17 @@ function H3StoryPrefillPanelInner({ apiKeys = [] }: { apiKeys?: ApiKeyRecord[] }
             </div>
           ))}
         </div>
-        {filled && <label className="mt-2 block space-y-1"><span className="font-semibold text-zinc-300">Prompt complet Hailuo (à coller tel quel dans H3)</span>
+        {filled && <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-zinc-300">Prompt complet Hailuo (à coller tel quel dans l’éditeur)</span>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" data-testid="h3-hailuo-copy" onClick={() => copy('all', formatH3Sections(sections))} className="rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 font-bold text-zinc-200 cursor-pointer">{copied === 'all' ? 'Copié' : 'Copier'}</button>
+              {onSavePrompt && <button type="button" data-testid="h3-hailuo-save" onClick={() => savePrompt('hailuo', 'Prompt Hailuo H3', formatH3Sections(sections))} className="rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 font-bold text-zinc-200 cursor-pointer">{saved === 'hailuo' ? 'Enregistré' : 'Enregistrer dans les notes'}</button>}
+              {onSendToVideoStudio && <button type="button" data-testid="h3-hailuo-send" onClick={() => sendStudio('hailuo', formatH3Sections(sections))} className="rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 font-bold text-white cursor-pointer">{sent === 'hailuo' ? 'Envoyé' : 'Envoyer au studio vidéo'}</button>}
+            </div>
+          </div>
           <textarea data-testid="h3-full-prompt" readOnly rows={12} value={formatH3Sections(sections)} className={`${field} font-mono resize-y`} />
-        </label>}
+        </div>}
         {warnings.length > 0 && <ul className="mt-2 space-y-0.5 text-amber-300">{warnings.map((w) => <li key={w}>⚠ {w}</li>)}</ul>}
       </details>
     </section>

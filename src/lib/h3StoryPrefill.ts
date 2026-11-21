@@ -178,3 +178,155 @@ export const H3_STORY_SYSTEM = `Tu es scénariste de clips vidéo courts (5 à 1
 export function formatH3Sections(s: H3Sections): string {
   return H3_SECTIONS.filter((x) => s[x.key].trim()).map((x) => `${x.key}:\n${s[x.key].trim()}`).join('\n\n');
 }
+
+/** Alias (clés officielles, libellés FR, ancien format à 3 champs) → case Hailuo. */
+export const H3_SECTION_ALIASES: Record<string, H3SectionKey> = {
+  subject_definitions: 'subject_definitions',
+  personnages: 'subject_definitions',
+  summary: 'summary',
+  'resume de la tache': 'summary',
+  'résumé de la tâche': 'summary',
+  retention_analysis: 'retention_analysis',
+  "ce qu'on garde de l'image": 'retention_analysis',
+  "ce qu’on garde de l’image": 'retention_analysis',
+  detailed_description: 'detailed_description',
+  'deroule detaille (avec dialogues)': 'detailed_description',
+  'déroulé détaillé (avec dialogues)': 'detailed_description',
+  integrated_multimodal_description: 'detailed_description',
+  overall_soundscape: 'overall_soundscape',
+  'sons et ambiance': 'overall_soundscape',
+  non_diegetic_music: 'non_diegetic_music',
+  'musique de fond': 'non_diegetic_music',
+};
+
+const aliasKey = (raw: string): H3SectionKey | undefined => {
+  const k = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  const direct = H3_SECTION_ALIASES[raw.trim()] || H3_SECTION_ALIASES[k];
+  if (direct) return direct;
+  for (const [alias, key] of Object.entries(H3_SECTION_ALIASES)) {
+    const n = alias.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (n === k) return key;
+  }
+  return undefined;
+};
+
+export interface ParsedH3Prompt {
+  sections: H3Sections;
+  /** Instruction d’alignement I2VA éventuelle, avant les cases. */
+  header: string;
+  /** true si l’ancien champ integrated_multimodal_description a été relu. */
+  legacy: boolean;
+}
+
+const SECTION_HEADER = /^(subject_definitions|summary|retention_analysis|detailed_description|overall_soundscape|non_diegetic_music|integrated_multimodal_description|personnages|résumé de la tâche|resume de la tache|ce qu['’]on garde de l['’]image|déroulé détaillé \(avec dialogues\)|deroule detaille \(avec dialogues\)|sons et ambiance|musique de fond)\s*:/i;
+
+/** Relit un prompt Hailuo (6 cases officielles ou ancien format à 3 champs). */
+export function parseH3FormattedPrompt(text: string): ParsedH3Prompt {
+  const sections = emptyH3Sections();
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  let current: H3SectionKey | null = null;
+  const preamble: string[] = [];
+  let legacy = false;
+  const buf: Record<H3SectionKey, string[]> = {
+    subject_definitions: [], summary: [], retention_analysis: [],
+    detailed_description: [], overall_soundscape: [], non_diegetic_music: [],
+  };
+  for (const line of lines) {
+    const m = line.match(SECTION_HEADER);
+    if (m) {
+      const key = aliasKey(m[1]);
+      if (key) {
+        if (/^integrated_multimodal_description$/i.test(m[1].trim())) legacy = true;
+        current = key;
+        const rest = line.slice(m[0].length).trim();
+        if (rest) buf[key].push(rest);
+        continue;
+      }
+    }
+    if (!current) preamble.push(line);
+    else buf[current].push(line);
+  }
+  for (const s of H3_SECTIONS) sections[s.key] = buf[s.key].join('\n').trim();
+  return { sections, header: preamble.join('\n').trim(), legacy };
+}
+
+/** Réécrit un prompt (éventuellement ancien) au format officiel des 6 cases. */
+export function migrateH3Prompt(text: string): string {
+  const { sections, header } = parseH3FormattedPrompt(text);
+  const body = formatH3Sections(sections);
+  return [header, body].filter(Boolean).join('\n\n');
+}
+
+export interface SimpleH3Idea {
+  idea: string;
+  style?: string;
+  cameraSentence?: string;
+  dialogue?: string;
+  dialogueLang?: string;
+  hasImage?: boolean;
+  soundscape?: string;
+  music?: string;
+}
+
+/** Cases Hailuo à partir d’une idée simple (sans inventer de personnage nommé). */
+export function sectionsFromSimpleIdea(i: SimpleH3Idea): H3Sections {
+  const idea = sentence(clean(i.idea) || '');
+  const style = cap(clean(i.style) || 'Cinematic');
+  const cam = clean(i.cameraSentence);
+  const line = clean(i.dialogue)?.replace(/^["«“\s]+|["»”\s]+$/g, '') || '';
+  const lang = clean(i.dialogueLang) || 'French';
+  const talk = line ? ` The subject with a natural voice (S1) says: <d>[${lang}] ${line}</d>` : '';
+  const desc = `[Shot 1] ${style}, ${idea}${cam ? ` ${cam}` : ''}${talk}`.trim();
+  const sections = emptyH3Sections();
+  if (i.hasImage) {
+    sections.subject_definitions = '<Subject 1> is the person in <Picture 1>, preserving their exact identity, facial features, skin tone, hairstyle, body proportions, clothing, footwear, and distinctive accessories.';
+    sections.retention_analysis = '<Subject 1> (appears in [Shot 1]): fully_preserved - their identity, face, hair, proportions, clothing, footwear, and visible accessories remain recognizable and unchanged; only the location, lighting, and action are new.';
+  }
+  if (idea) sections.summary = `[reference generation] ${idea}`;
+  sections.detailed_description = desc;
+  sections.overall_soundscape = sentence(clean(i.soundscape) || 'Ambient sound and physical action sounds matching the scene');
+  const music = clean(i.music);
+  sections.non_diegetic_music = !music || /^n\/?a$/i.test(music) ? 'N/A' : sentence(music);
+  return sections;
+}
+
+export function formatH3PromptWithHeader(sections: H3Sections, header = ''): string {
+  const body = formatH3Sections(sections);
+  return [header.trim(), body].filter(Boolean).join('\n\n');
+}
+
+export interface HailuoValidation {
+  ok: boolean;
+  issues: string[];
+  legacy: boolean;
+  sections: H3Sections;
+}
+
+/** Valide le format Hailuo unifié (6 cases) et accepte encore l’ancien format à 3 champs. */
+export function validateHailuoH3Prompt(text: string): HailuoValidation {
+  const issues: string[] = [];
+  const t = String(text || '').trim();
+  if (!t) return { ok: false, issues: ['Prompt Hailuo vide.'], legacy: false, sections: emptyH3Sections() };
+  const parsed = parseH3FormattedPrompt(t);
+  const { sections, legacy } = parsed;
+  if (!sections.detailed_description.trim()) issues.push('Case « Déroulé détaillé » manquante.');
+  else if (!/\[Shot 1\]/.test(sections.detailed_description)) issues.push('Le déroulé doit contenir [Shot 1].');
+  if (!sections.overall_soundscape.trim()) issues.push('Case « Sons et ambiance » manquante.');
+  if (!sections.non_diegetic_music.trim()) issues.push('Case « Musique de fond » manquante.');
+  const open = (t.match(/<d>/g) || []).length;
+  const close = (t.match(/<\/d>/g) || []).length;
+  if (open !== close) issues.push('Balises <d>…</d> déséquilibrées.');
+  if (open && !/\(S\d\)/.test(t)) issues.push('Dialogue sans identifiant de locuteur (S1).');
+  if (open && !/<d>\[[A-Za-z]+\]/.test(t)) issues.push('Dialogue sans étiquette de langue, ex. <d>[French] …</d>.');
+  return { ok: issues.length === 0, issues, legacy, sections };
+}
+
+function cap(s: string): string {
+  const t = s.trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+function sentence(s: string): string {
+  const t = s.trim();
+  if (!t) return '';
+  return /[.!?…]$/.test(t) ? t : `${t}.`;
+}

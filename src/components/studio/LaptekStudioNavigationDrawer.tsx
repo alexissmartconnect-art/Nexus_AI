@@ -111,7 +111,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
       label: 'Audio Suno & Découpe LTX',
       icon: Music,
       badge: 'Suno / LTX',
-      description: 'Anonymisation anti-copyright et découpe pour clips',
+      description: 'Préparation audio pour Suno et découpe de clips',
     },
     {
       id: 'prompts_notes',
@@ -130,7 +130,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
   ];
 
   const advancedEngineeringItems: NavItem[] = [
-    { id: 'structured_prompt', label: 'Prompt Structuré (Few-Shot)', icon: Table, badge: 'Few-Shot' },
+    { id: 'structured_prompt', label: 'Prompt structuré (par exemples)', icon: Table, badge: 'Exemples' },
     { id: 'arena', label: 'Arène Multi-IA', icon: Columns2, badge: 'Comparatif' },
     { id: 'agent_autonomous', label: 'Agent Smith Autonome', icon: BrainCircuit, badge: 'Agent' },
     {
