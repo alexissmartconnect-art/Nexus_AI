@@ -338,6 +338,25 @@ function sendError(res: Response, err: unknown): void {
   res.status(500).json({ error: msg, code: 'INTERNAL' });
 }
 
+/** Ouvre le flux SSE le plus tard possible (après le premier jeton, ou en repli bloc). Un 402 reste du JSON. */
+function openAiRunSse(res: Response): void {
+  if (res.headersSent) return;
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('Connection', 'keep-alive');
+  const flushHeaders = (res as Response & { flushHeaders?: () => void }).flushHeaders;
+  if (typeof flushHeaders === 'function') flushHeaders.call(res);
+}
+
+function writeAiRunSse(res: Response, payload: unknown): void {
+  openAiRunSse(res);
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  const flush = (res as Response & { flush?: () => void }).flush;
+  if (typeof flush === 'function') flush.call(res);
+}
+
 /** Exécute une requête normalisée et répond en JSON ou en SSE selon Accept. */
 export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, input: OrchestratorInput & { stream: boolean }): Promise<void> {
   const wantsSse = String(req.headers.accept || '').includes('text/event-stream') || input.stream;
@@ -364,6 +383,14 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
     const effectiveSubject = accountCtx.uid ? `uid:${accountCtx.uid}` : subject;
     const accountCf = typeof accountCtx.settings.cloudflareAccountId === 'string' ? accountCtx.settings.cloudflareAccountId.trim() : '';
     const routeDeps = aiDepsForRequest(req, deps, reqAbort.signal);
+    let streamed = false;
+    const onDelta = wantsSse
+      ? (chunk: string) => {
+          if (!chunk || reqAbort.signal.aborted || res.writableEnded) return;
+          streamed = true;
+          writeAiRunSse(res, { text: chunk, done: false });
+        }
+      : undefined;
     const out = await runOrchestrated(
       {
         ...input,
@@ -372,19 +399,19 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
         subject: effectiveSubject,
         sessionId: input.sessionId,
       },
-      { ...routeDeps, cloudflareAccountId: accountCf || (isServerAdminUser(req) ? routeDeps.cloudflareAccountId : undefined) }
+      {
+        ...routeDeps,
+        cloudflareAccountId: accountCf || (isServerAdminUser(req) ? routeDeps.cloudflareAccountId : undefined),
+        ...(onDelta ? { onDelta } : {}),
+      }
     );
     if (!wantsSse) {
       res.json(withCompat(out));
       return;
     }
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.setHeader('Connection', 'keep-alive');
-    // Un seul segment de texte (pas de streaming token par token pour l'instant), puis les métadonnées.
-    res.write(`data: ${JSON.stringify({ text: out.text, done: false })}\n\n`);
-    res.write(`data: ${JSON.stringify({ ...withCompat(out), done: true })}\n\n`);
+    // Aucun jeton en flux : repli en un seul bloc, puis les métadonnées.
+    if (!streamed && out.text) writeAiRunSse(res, { text: out.text, done: false });
+    writeAiRunSse(res, { ...withCompat(out), done: true });
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (err) {

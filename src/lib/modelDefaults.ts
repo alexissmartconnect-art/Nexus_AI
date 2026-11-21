@@ -28,6 +28,8 @@ export const GROQ_GPT_OSS_20B = 'openai/gpt-oss-20b';
 export const GROQ_WHISPER = 'whisper-large-v3-turbo';
 export const OPENROUTER_FALLBACK = 'openai/gpt-4o-mini';
 export const AGNES_FLASH = 'agnes-3.0-flash';
+/** Cloudflare Workers AI : Llama 3.1 8B fp8-fast (l'ancien @cf/meta/llama-3.1-8b-instruct a été retiré, HTTP 410). */
+export const CLOUDFLARE_LLAMA_8B = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 
 /**
  * DeepSeek / Kimi via OpenRouter (relevé réel GET /api/v1/models + appels de test du 27/10/2026,
@@ -184,6 +186,8 @@ export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
   'agnes-1.5-flash': AGNES_FLASH,
   'agnes/agnes-2.0-flash': `agnes/${AGNES_FLASH}`,
   'agnes/agnes-1.5-flash': `agnes/${AGNES_FLASH}`,
+  // Cloudflare : Llama 3.1 8B instruct retiré (HTTP 410, dépréciation 2026-05-30 / catalogue 2026-11-20).
+  '@cf/meta/llama-3.1-8b-instruct': CLOUDFLARE_LLAMA_8B,
 };
 
 /** Remplace un modèle mort par son remplaçant vivant. Renvoie l'entrée telle quelle sinon. */
@@ -245,6 +249,8 @@ export function stripRoutingPrefix(model: string, provider: string): string {
     const m = model.trim();
     return /^openrouter\/.+\//i.test(m) ? m.replace(/^openrouter\//i, '') : model;
   }
+  // L'identifiant officiel IFM inclut le préfixe `IFM/` (IFM/K2-Horizon-…). Le retirer donne un 404/403.
+  if (provider === 'ifm') return model;
   const prefix = `${provider}/`;
   return model.toLowerCase().startsWith(prefix) ? model.slice(prefix.length) : model;
 }

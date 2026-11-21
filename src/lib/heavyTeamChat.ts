@@ -13,7 +13,7 @@ import {
 export const DEFAULT_TEAM_MODELS: Record<string, string> = {
   ifm: 'IFM/K2-Horizon-375B-A23B',
   zai: 'glm-4.7-flash',
-  cloudflare: '@cf/meta/llama-3.1-8b-instruct',
+  cloudflare: '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
   groq: 'groq/openai/gpt-oss-120b',
   gemini: 'gemini-3.5-flash-lite',
   openrouter: 'openrouter/free',

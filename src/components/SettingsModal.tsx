@@ -314,7 +314,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     bgLight: 'bg-orange-400/10',
     keyUrl: providerKeyUrl('cloudflare'),
     tagline: '10 000 Neurons/jour. Créer un jeton API, puis indiquer aussi l’Account ID dans Réglages. Documentation : developers.cloudflare.com/workers-ai/.',
-    modelsSummary: '@cf/meta/llama-3.1-8b-instruct',
+    modelsSummary: '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
     placeholder: 'Jeton API Cloudflare',
     isServerCapable: false,
   },

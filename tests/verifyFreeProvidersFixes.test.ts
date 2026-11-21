@@ -38,7 +38,7 @@ describe('vérification : fournisseurs gratuits', () => {
       return new Response(JSON.stringify({ text: 'ok', provider: body.provider, model: body.model }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as any;
     try {
-      for (const [model, provider] of [['IFM/K2-Horizon-375B-A23B', 'ifm'], ['glm-4.7-flash', 'zai'], ['@cf/meta/llama-3.1-8b-instruct', 'cloudflare']]) {
+      for (const [model, provider] of [['IFM/K2-Horizon-375B-A23B', 'ifm'], ['glm-4.7-flash', 'zai'], ['@cf/meta/llama-3.1-8b-instruct-fp8-fast', 'cloudflare']]) {
         calls.length = 0;
         const r = await executeOrchestratedChat({ messages: [{ id: '1', role: 'user', content: 'salut', time: '' } as any], selectedModel: model, apiKeys: [], suppressMcpTools: true } as any);
         assert.equal(calls[0].provider, provider);

@@ -419,8 +419,6 @@ function formatStandardMessages(
 const SERVER_TEXT_PROVIDERS: ReadonlySet<string> = new Set([
   'openrouter', 'gemini', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek', 'qwen', 'agnes', 'cloudflare', 'huggingface', 'ifm', 'zai',
 ]);
-/** Flux token par token conservés : routes directes, passées côté serveur par la même politique (confidentialité, pauses). */
-const DIRECT_STREAM_PROVIDERS: ReadonlySet<string> = new Set(['anthropic', 'openai', 'qwen', 'agnes']);
 const KEY_ALIASES: Record<string, string[]> = { gemini: ['gemini', 'google'], qwen: ['qwen', 'dashscope'] };
 const AUTO_CHOICES = new Set(['', 'auto', 'smart-auto', 'chef', 'conductor']);
 
@@ -546,9 +544,14 @@ function serverRunBody(req: ServerRunRequest, stream: boolean): Record<string, u
   };
 }
 
-function serverRunHeaders(provider: string | undefined, userEmail?: string): Record<string, string> {
+function serverRunHeaders(provider: string | undefined, userEmail?: string, stream = false): Record<string, string> {
   const email = getActiveUserEmail(userEmail);
-  return { 'Content-Type': 'application/json', ...getZeroRetentionHeaders(provider), ...(email ? { 'x-user-email': email } : {}) };
+  return {
+    'Content-Type': 'application/json',
+    ...getZeroRetentionHeaders(provider),
+    ...(email ? { 'x-user-email': email } : {}),
+    ...(stream ? { Accept: 'text/event-stream' } : {}),
+  };
 }
 
 function errorFromServer(status: number, data: any, fallbackMsg: string): ServerRunError {
@@ -675,8 +678,8 @@ export interface StreamServed {
 }
 
 /**
- * Flux du Chat : UNE requête. Fournisseurs à flux direct (anthropic/openai/qwen/agnes) : vrai streaming, sans bascule
- * (un échec laisse l'appelant faire UNE tentative orchestrée). Tous les autres : /api/ai/run, cascade serveur unique.
+ * Flux du Chat et de l'ORB : UNE requête vers /api/ai/run (cascade serveur unique, jetons au fur et à mesure).
+ * Ollama local reste en direct. Si le flux n'émet rien, le bloc final `done: true` sert de repli.
  */
 export async function streamOrchestratedChat(
   provider: string,
@@ -736,27 +739,19 @@ export async function streamOrchestratedChat(
   if (options?.explicitChoice === false && route.provider && route.model && !isFreeReliableModel(route.provider, route.model) && route.provider !== 'agnes') {
     route = {};
   }
-  const direct = Boolean(route.provider && DIRECT_STREAM_PROVIDERS.has(route.provider));
-  const endpoint = direct ? `/api/stream/${route.provider}` : '/api/ai/run';
-  const body = direct
-    ? {
-        messages: messages.map((m) => ({ role: m.role, content: m.content || '' })),
-        model: route.model,
-        systemInstruction,
-        apiKey: clientKeysFor(apiKeys)[route.provider as string],
-      }
-    : serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens, requireChosenKey: options?.explicitChoice }, true);
+  const endpoint = '/api/ai/run';
+  const body = serverRunBody({ messages, systemInstruction, apiKeys, ...route, maxOutputTokens: options?.maxOutputTokens, requireChosenKey: options?.explicitChoice }, true);
 
-  // Premier octet : flux direct = délai court (bascule rapide) ; /api/ai/run n'émet qu'après sa cascade, donc on lui
-  // laisse son budget complet (sinon on coupait une cascade légitime pour en relancer une seconde).
-  const firstByteTimeoutMs = direct ? options?.firstByteTimeoutMs ?? STREAM_FIRST_BYTE_TIMEOUT_MS : SERVER_RUN_TIMEOUT_MS;
+  // Premier octet : le serveur n'ouvre le SSE qu'au premier jeton (ou au repli bloc). On laisse le budget complet
+  // de la cascade (sinon on couperait une cascade légitime pour en relancer une seconde).
+  const firstByteTimeoutMs = options?.firstByteTimeoutMs ?? SERVER_RUN_TIMEOUT_MS;
   const firstByte = createAttemptSignal(signal, firstByteTimeoutMs, `Aucun premier octet reçu après ${Math.round(firstByteTimeoutMs / 1000)} s.`, isCostPromptOpen);
   let served: StreamServed = { provider: route.provider || provider, model: route.model || model };
   let fullText = '';
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: serverRunHeaders(route.provider, userEmail),
+      headers: serverRunHeaders(route.provider, userEmail, true),
       body: JSON.stringify(body),
       signal: firstByte.signal,
     });
@@ -789,11 +784,18 @@ export async function streamOrchestratedChat(
           // Erreur DANS le flux : /api/ai/run a déjà fait sa cascade ; un flux direct, non (une tentative orchestrée reste permise).
           // Clé absente pour une fiche CHOISIE : on s'arrête là (message clair), sans bascule vers un autre fournisseur.
           const keyMissingForChoice = data.code === 'PROVIDER_KEY_MISSING' && options?.explicitChoice === true;
-          return fail(new ServerRunError(String(data.error), Number(data.status) || 502, { code: data.code, cascadeDone: !direct || keyMissingForChoice }));
+          return fail(new ServerRunError(String(data.error), Number(data.status) || 502, { code: data.code, cascadeDone: true || keyMissingForChoice }));
         }
         if (!data.done && data.text) {
           receivedChunks += 1;
           if (receivedChunks === 1) firstByte.cleanup(); // le flux a démarré : plus de chien de garde
+          fullText += data.text;
+          onChunk?.(data.text);
+        }
+        // Repli : aucun jeton n'est arrivé, le serveur envoie tout dans l'événement final.
+        if (data.done && data.text && receivedChunks === 0) {
+          receivedChunks += 1;
+          firstByte.cleanup();
           fullText += data.text;
           onChunk?.(data.text);
         }
@@ -802,7 +804,7 @@ export async function streamOrchestratedChat(
       }
     }
     if (receivedChunks === 0 && !signal?.aborted) {
-      return fail(new ServerRunError('Aucun contenu textuel généré par le flux.', 502, { cascadeDone: !direct }));
+      return fail(new ServerRunError('Aucun contenu textuel généré par le flux.', 502, { cascadeDone: true }));
     }
     // Connecteurs MCP : exécution automatique des balises <mcp_call> en fin de flux.
     try {

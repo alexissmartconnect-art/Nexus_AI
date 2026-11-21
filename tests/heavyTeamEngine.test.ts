@@ -20,7 +20,7 @@ const FREE: TeamAvailableProvider[] = [
   { provider: 'ifm', model: 'IFM/K2-Horizon-375B-A23B', free: true },
   { provider: 'zai', model: 'glm-4.6v-flash', free: true, supportsVision: true },
   { provider: 'groq', model: 'openai/gpt-oss-120b', free: true },
-  { provider: 'cloudflare', model: '@cf/meta/llama-3.1-8b-instruct', free: true },
+  { provider: 'cloudflare', model: '@cf/meta/llama-3.1-8b-instruct-fp8-fast', free: true },
 ];
 
 function delayed(text: string, provider: string, ms: number, started: string[]): TeamMemberRunner {
