@@ -1,6 +1,6 @@
 import { accountCreation, useCreationDraft } from '../../hooks/useCreationDraft';
 import { ProgressBar } from '../ProgressBar';
-import { takeVideoStudioPrefill } from '../../lib/videoRemake';
+import { takeVideoStudioPrefill, takeVideoStudioPrefillMeta } from '../../lib/videoRemake';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Film,
@@ -84,12 +84,13 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
   )?.key?.trim() || '';
 
   // Mode & Prompt
-  const [mode, setMode] = useState<'text' | 'keyframe' | 'reference'>('text');
+  const prefillMeta = (() => { try { return takeVideoStudioPrefillMeta(); } catch { return null; } })();
+  const [mode, setMode] = useState<'text' | 'keyframe' | 'reference'>(prefillMeta?.mode || (prefillMeta?.imageDataUrl ? 'keyframe' : 'text'));
   // Prompt « Recréer cette vidéo » envoyé par l'Analyseur (lu une fois puis effacé).
   const [prompt, setPrompt] = useState(() => takeVideoStudioPrefill() || '');
   const [seconds, setSeconds] = useState<string>('5');
   const [size, setSize] = useState<'720P' | '1080P' | '1K' | '2K'>('720P');
-  const [aspectRatio, setAspectRatio] = useState<string>('16:9');
+  const [aspectRatio, setAspectRatio] = useState<string>(prefillMeta?.aspectRatio || '16:9');
 
   // Modèle (gratuit par défaut) et catalogue tarifaire du serveur
   const [modelId, setModelId] = useState<string>(FREE_MODEL_ID);
@@ -124,7 +125,7 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
   const [lastFrame, setLastFrame] = useState('');
 
   // Multimodal references
-  const [referenceImages, setReferenceImages] = useState<string[]>([]);
+  const [referenceImages, setReferenceImages] = useState<string[]>(() => prefillMeta?.imageDataUrl ? [prefillMeta.imageDataUrl] : []);
   const [newImageUrl, setNewImageUrl] = useState('');
   const [referenceAudios, setReferenceAudios] = useState<string[]>([]);
   const [newAudioUrl, setNewAudioUrl] = useState('');

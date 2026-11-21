@@ -1,10 +1,16 @@
 import {
   NOT_FOUND,
   STAT_KEYS,
+  type AssessedValue,
   type CardPalette,
   type CharacterCandidate,
   type CharacterMode,
+  type CompetencyAxis,
+  type CompetencyRadar,
   type PhotoFocus,
+  type PsychologicalProfile,
+  type VoiceoverScript,
+  IA_EVAL_LABEL,
   type Contradiction,
   type FinalityStatus,
   type LegalKind,
@@ -21,6 +27,7 @@ import {
   type WildCardProfile,
   type WildCardSource,
 } from './types';
+import { emptyCompetencies, todayAnalysisDate } from './analytics';
 
 const MAX_TEXT = 8000;
 const MAX_LIST = 16;
@@ -207,6 +214,7 @@ function physicalFrom(raw: unknown, fictional: boolean): WildCardPhysical {
     height: normalizeSourced(o.height, fictional),
     weight: normalizeSourced(o.weight, fictional),
     description: normalizeSourced(o.description ?? o.physicalDescription, fictional),
+    posture: normalizeSourced(o.posture ?? o.bodyPosture, fictional),
     portraitUrl: portrait && isAllowedPortrait(portrait) ? portrait : null,
     cardPalette: paletteFrom(o.cardPalette),
     photoFocus: focusFrom(o.photoFocus),
@@ -261,6 +269,76 @@ export function parseCandidates(raw: unknown): CharacterCandidate[] {
     .slice(0, 8);
 }
 
+
+function clampScore(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.min(100, Math.round(value)));
+  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) {
+    return Math.max(0, Math.min(100, Math.round(Number(value))));
+  }
+  return null;
+}
+
+function assessedFrom(raw: unknown, fictional: boolean): AssessedValue {
+  if (typeof raw === 'string') {
+    return { value: asString(raw), justification: fictional ? 'Évaluation IA d’après le canon fictionnel.' : '', sourceIds: [], label: IA_EVAL_LABEL };
+  }
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    value: asString(o.value ?? o.text ?? o.name),
+    justification: asString(o.justification ?? o.explanation ?? o.evidence),
+    sourceIds: asStringList(o.sourceIds),
+    label: IA_EVAL_LABEL,
+  };
+}
+
+function psychologyFrom(raw: unknown, fictional: boolean): PsychologicalProfile {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    archetype: assessedFrom(o.archetype ?? o.characterArchetype, fictional),
+    philosophy: assessedFrom(o.philosophy ?? o.dominantPhilosophy, fictional),
+    philosophyTranslation: assessedFrom(o.philosophyTranslation, fictional),
+  };
+}
+
+function axisFrom(raw: unknown, key: CompetencyAxis['key'], fallbackName: string, scoreRaw: unknown, fictional: boolean): CompetencyAxis {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const name = asString(o.name ?? o.skillName) || fallbackName;
+  const score = clampScore(o.score ?? scoreRaw);
+  return {
+    key,
+    name,
+    score,
+    justification: asString(o.justification ?? o.explanation ?? o.evidence),
+    sourceIds: asStringList(o.sourceIds),
+    label: IA_EVAL_LABEL,
+  };
+}
+
+function competenciesFrom(raw: unknown, fictional: boolean): CompetencyRadar {
+  const empty = emptyCompetencies();
+  if (!raw || typeof raw !== 'object') return empty;
+  const o = raw as Record<string, unknown>;
+  return {
+    skill1: axisFrom(o.skill1, 'skill1', asString(o.skill1Name) || empty.skill1.name, o.skill1Score ?? (o.skill1 && typeof o.skill1 === 'object' ? (o.skill1 as { score?: unknown }).score : undefined), fictional),
+    skill2: axisFrom(o.skill2, 'skill2', asString(o.skill2Name) || empty.skill2.name, o.skill2Score ?? (o.skill2 && typeof o.skill2 === 'object' ? (o.skill2 as { score?: unknown }).score : undefined), fictional),
+    influenceNetwork: axisFrom(o.influenceNetwork, 'influence', asString(o.influenceNetworkName) || empty.influenceNetwork.name, o.influenceNetworkScore, fictional),
+    crisisResilience: axisFrom(o.crisisResilience, 'resilience', asString(o.crisisResilienceName) || empty.crisisResilience.name, o.crisisResilienceScore, fictional),
+  };
+}
+
+function voiceoverFrom(raw: unknown): VoiceoverScript {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    phase1_faceBio: asString(o.phase1_faceBio ?? o.phase1),
+    phase2_skillsProfile: asString(o.phase2_skillsProfile ?? o.phase2),
+    phase3_achievements: asString(o.phase3_achievements ?? o.phase3),
+    phase4_controversies: asString(o.phase4_controversies ?? o.phase4),
+    text: asString(o.text),
+    totalWords: 0,
+    estimatedSeconds: 0,
+  };
+}
+
 export function parseProfileDraft(
   raw: unknown,
   ctx: { mode: CharacterMode; query: string; now?: string; id?: string; webSearchApplied?: boolean; servedProvider?: string | null; servedModel?: string | null },
@@ -306,6 +384,12 @@ export function parseProfileDraft(
     physical: physicalFrom(o.physical, fictional),
     background: backgroundFrom(o.background, fictional),
     personality: personalityFrom(o.personality, fictional),
+    psychology: psychologyFrom(o.psychology, fictional),
+    competencies: competenciesFrom(o.competencies, fictional),
+    voiceover: voiceoverFrom(o.voiceover),
+    classificationCode: asString(o.classificationCode),
+    securityClearance: asString(o.securityClearance),
+    analysisDate: asString(o.analysisDate) || todayAnalysisDate(new Date(now)),
     statistics: STAT_KEYS.map((key) => normalizeStat(byKey.get(key), key, fictional)),
     legal: (Array.isArray(o.legal) ? o.legal : []).map((item) => normalizeLegal(item, fictional)).filter((x): x is LegalRecord => Boolean(x)),
     legalDisclaimer: asString(o.legalDisclaimer),

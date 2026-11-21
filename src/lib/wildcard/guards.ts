@@ -1,3 +1,4 @@
+import { buildVoiceoverScript, decorativeClassification, decorativeClearance, looksLikeEstimate, todayAnalysisDate } from './analytics';
 import {
   FICTION_BANNER,
   LEGAL_NONE_FOUND_NOTE,
@@ -132,11 +133,20 @@ export function applyAntiInventionGuards(profile: WildCardProfile): WildCardProf
     height: enforceSourced(profile.physical.height, 'physical.height', fictional, known, missing),
     weight: enforceSourced(profile.physical.weight, 'physical.weight', fictional, known, missing),
     description: enforceSourced(profile.physical.description, 'physical.description', fictional, known, missing),
+    posture: enforceSourced(profile.physical.posture, 'physical.posture', fictional, known, missing),
     portraitUrl: profile.physical.portraitUrl,
     cardPalette: profile.physical.cardPalette,
     photoFocus: profile.physical.photoFocus,
     photoSource: profile.physical.photoSource || 'none',
   };
+  if (!fictional) {
+    for (const key of ['height', 'weight', 'posture'] as const) {
+      if (looksLikeEstimate(physical[key].value)) {
+        physical[key] = { value: NOT_FOUND, sourceIds: [], verificationStatus: 'unknown', confidence: null };
+        if (!missing.includes(`physical.${key}`)) missing.push(`physical.${key} (estimation écartée)`);
+      }
+    }
+  }
 
   const background = {
     biography: enforceSourced(profile.background.biography, 'background.biography', fictional, known, missing),
@@ -190,23 +200,55 @@ export function applyAntiInventionGuards(profile: WildCardProfile): WildCardProf
   const statistics = enforceStats(profile.statistics, fictional, known, missing);
   const personality = scrubPersonality(profile.personality, fictional);
 
+  const competencies = { ...profile.competencies };
+  for (const key of ['skill1', 'skill2', 'influenceNetwork', 'crisisResilience'] as const) {
+    const axis = { ...competencies[key], label: 'Évaluation IA' as const };
+    if (!fictional && axis.score != null && axis.sourceIds.filter((id) => known.has(id)).length === 0 && !axis.justification.trim()) {
+      axis.score = null;
+      if (!missing.includes(`competencies.${key}`)) missing.push(`competencies.${key} (score sans justification)`);
+    }
+    if (!fictional) axis.sourceIds = axis.sourceIds.filter((id) => known.has(id));
+    competencies[key] = axis;
+  }
+
+  const psychology = {
+    archetype: { ...profile.psychology.archetype, label: 'Évaluation IA' as const },
+    philosophy: { ...profile.psychology.philosophy, label: 'Évaluation IA' as const },
+    philosophyTranslation: { ...profile.psychology.philosophyTranslation, label: 'Évaluation IA' as const },
+  };
+
   const uniqueMissing = [...new Set([...profile.missingFields, ...missing])];
   const staleWarning = !fictional && !profile.webSearchApplied ? true : profile.staleWarning;
 
-  return {
+  let securityClearance = (profile.securityClearance || '').trim();
+  if (!securityClearance || /secret.?d[eé]fense|confidentiel d[eé]fense|top secret|cosmic secret/i.test(securityClearance)) {
+    securityClearance = decorativeClearance(fictional);
+  } else if (!/SANS VALEUR OFFICIELLE/i.test(securityClearance)) {
+    securityClearance = `${securityClearance} — SANS VALEUR OFFICIELLE`;
+  }
+
+  const next: typeof profile = {
     ...profile,
     isFiction: fictional,
     identity,
     physical,
     background,
     personality,
-    statistics,
+    psychology,
+    competencies,
+    classificationCode: profile.classificationCode.trim() || decorativeClassification(profile.mode, profile.id),
+    securityClearance,
+    analysisDate: profile.analysisDate.trim() || todayAnalysisDate(),
     legal,
     legalDisclaimer: fictional ? FICTION_BANNER : profile.legalDisclaimer || REAL_PERSON_BANNER,
     missingFields: uniqueMissing,
     staleWarning,
     synthesis: profile.synthesis.trim() ? profile.synthesis : (fictional ? 'Synthèse non fournie.' : NOT_FOUND),
+    voiceover: profile.voiceover,
+    statistics,
   };
+  next.voiceover = buildVoiceoverScript(next);
+  return next;
 }
 
 export function assertNoInventedConviction(profile: WildCardProfile): void {

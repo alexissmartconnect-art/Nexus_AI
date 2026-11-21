@@ -8,12 +8,20 @@ import {
 } from '../../lib/wildcard/client';
 import { compareProfiles } from '../../lib/wildcard/compare';
 import { exportCardPng, exportProfilePdf, exportProfilePng } from '../../lib/wildcard/exports';
+import { downloadDataUrl, generateDossierInfographic } from '../../lib/wildcard/infographic';
+import { formatAnalysisDateFr } from '../../lib/wildcard/analytics';
+import { FICTIONAL_PRESETS } from '../../lib/wildcard/presets';
 import { pullWildcardCloud, pushWildcardCloud } from '../../lib/wildcard/cloud';
 import { libraryStats, loadLibrary, removeLibraryEntry, upsertLibraryEntry } from '../../lib/wildcard/library';
 import { attachPhotoToProfile, type PreparedPhoto } from '../../lib/wildcard/photo';
 import { WildCardPhotoPicker } from './WildCardPhotoPicker';
+import { WildCardRadar } from './WildCardRadar';
+import { WildCardControversies } from './WildCardControversies';
+import { WildCardVoiceover } from './WildCardVoiceover';
+import { WildCardVideoTab } from './WildCardVideoTab';
 import {
   FICTION_BANNER,
+  IA_EVAL_LABEL,
   NOT_FOUND,
   REAL_PERSON_BANNER,
   STAT_LABELS,
@@ -47,7 +55,18 @@ interface Props {
   apiKeys?: import('../../types').ApiKeyRecord[];
   userId?: string | null;
   onSendToNotes?: (title: string, content: string) => void;
+  onNavigateTab?: (tab: string) => void;
 }
+
+type DossierTab = 'overview' | 'radar' | 'controversies' | 'script' | 'video';
+
+const DOSSIER_TABS: Array<{ id: DossierTab; label: string }> = [
+  { id: 'overview', label: 'Vue d’ensemble' },
+  { id: 'radar', label: 'Radar de compétences' },
+  { id: 'controversies', label: 'Controverses' },
+  { id: 'script', label: 'Script voix off' },
+  { id: 'video', label: 'Vidéo' },
+];
 
 function Banner({ profile }: { profile: WildCardProfile }) {
   return (
@@ -68,7 +87,7 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSendToNotes }) => {
+export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSendToNotes, onNavigateTab }) => {
   const [section, setSection] = useState<Section>('dashboard');
   const [entries, setEntries] = useState<WildCardLibraryEntry[]>(() => loadLibrary(userId));
   const [mode, setMode] = useState<CharacterMode>('fictional');
@@ -79,6 +98,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
   const [error, setError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<CharacterCandidate[]>([]);
   const [profile, setProfile] = useState<WildCardProfile | null>(null);
+  const [dossierTab, setDossierTab] = useState<DossierTab>('overview');
   const [paid, setPaid] = useState<{ message: string; token?: string } | null>(null);
   const [leftId, setLeftId] = useState('');
   const [rightId, setRightId] = useState('');
@@ -96,6 +116,10 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
     return () => { cancelled = true; };
   }, [userId]);
 
+  const geminiKey = useMemo(() => {
+    const rec = (apiKeys || []).find((k) => ['gemini', 'google'].includes(String(k.provider || '').toLowerCase()) && k.key?.trim());
+    return rec?.key?.trim() || '';
+  }, [apiKeys]);
   const stats = useMemo(() => libraryStats(entries), [entries]);
   const recent = entries.slice(0, 6);
   const progress = stepProgress(steps);
@@ -161,10 +185,11 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
 
   const openEntry = (entry: WildCardLibraryEntry) => {
     setProfile(entry.profile);
+    setDossierTab('overview');
     setSection('dossier');
   };
 
-  const handleExport = async (kind: 'png' | 'pdf' | 'card') => {
+  const handleExport = async (kind: 'png' | 'pdf' | 'card' | 'infographic') => {
     if (!profile) return;
     setExporting(kind);
     try {
@@ -175,6 +200,10 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
         await exportCardPng(url, profile.identity.fullName.value);
       }
       if (kind === 'pdf') await exportProfilePdf(profile, captureRef.current?.() || null);
+      if (kind === 'infographic') {
+        const url = await generateDossierInfographic(profile);
+        downloadDataUrl(url, 'wildcard-fiche-biometrique.png');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Export impossible.');
     } finally {
@@ -332,8 +361,28 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
         )}
 
         {section === 'dossier' && profile && (
-          <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(260px,0.9fr)]">
+          <div className="mx-auto flex max-w-6xl flex-col gap-3">
+          <nav className="flex flex-wrap gap-2" data-testid="wildcard-dossier-tabs">
+            {DOSSIER_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDossierTab(tab.id)}
+                className={`min-h-11 rounded-xl px-3 text-sm ${dossierTab === tab.id ? 'bg-cyan-400 font-semibold text-black' : 'border border-white/10 bg-white/5'}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+            <button type="button" className="min-h-11 rounded-xl border border-white/10 bg-white/5 px-3 text-sm" onClick={() => setSection('library')}>Bibliothèque</button>
+          </nav>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(260px,0.9fr)]">
             <div ref={dossierRef} className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-zinc-950 p-4">
+              {dossierTab === 'radar' && <WildCardRadar competencies={profile.competencies} />}
+              {dossierTab === 'controversies' && <WildCardControversies profile={profile} />}
+              {dossierTab === 'script' && <WildCardVoiceover profile={profile} geminiKey={geminiKey} />}
+              {dossierTab === 'video' && <WildCardVideoTab profile={profile} onOpenStudio={onNavigateTab} />}
+              {dossierTab === 'overview' && (
+              <>
               <Banner profile={profile} />
               <div>
                 <div className="text-[10px] uppercase tracking-[0.25em] text-cyan-400">{MODE_LABEL[profile.mode]}</div>
@@ -346,7 +395,30 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
                 <Field label="Nationalité" value={profile.identity.nationality.value} />
                 <Field label="Occupation" value={profile.identity.occupation.value} />
                 <Field label="Fonction" value={profile.identity.currentFunction.value} />
+                <Field label="Taille" value={profile.physical.height.value} />
+                <Field label="Poids" value={profile.physical.weight.value} />
+                <Field label="Posture" value={profile.physical.posture.value} />
               </div>
+              <div className="grid gap-3 sm:grid-cols-2 text-sm">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">Code de classification (décoratif)</div>
+                  <div className="font-mono text-cyan-200">{profile.classificationCode}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">Niveau d’habilitation (décoratif)</div>
+                  <div className="text-zinc-200">{profile.securityClearance}</div>
+                </div>
+                <div className="sm:col-span-2">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">Date d’analyse</div>
+                  <div className="text-zinc-200">{formatAnalysisDateFr(profile.analysisDate) || profile.analysisDate}</div>
+                </div>
+              </div>
+              <h3 className="text-sm font-semibold text-cyan-200">Profil psychologique</h3>
+              <p className="text-[11px] uppercase tracking-wider text-amber-200">{IA_EVAL_LABEL}</p>
+              <Field label="Archétype" value={profile.psychology.archetype.value || NOT_FOUND} />
+              {profile.psychology.archetype.justification && <p className="text-xs text-zinc-400">{profile.psychology.archetype.justification}</p>}
+              <Field label="Philosophie dominante" value={profile.psychology.philosophy.value || NOT_FOUND} />
+              <Field label="Traduction simple" value={profile.psychology.philosophyTranslation.value || NOT_FOUND} />
               <h3 className="text-sm font-semibold text-cyan-200">Enquête documentaire</h3>
               <Field label="Biographie" value={profile.background.biography.value} />
               <Field label="Formation" value={profile.background.education.value} />
@@ -395,6 +467,8 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
               {profile.missingFields.length > 0 && (
                 <p className="text-xs text-zinc-500">Champs non trouvés : {profile.missingFields.join(', ')}</p>
               )}
+              </>
+              )}
             </div>
             <aside className="flex flex-col gap-3">
               <div className="min-h-[360px] rounded-2xl border border-cyan-500/20 bg-zinc-950 p-2">
@@ -423,6 +497,7 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
                 <button type="button" className="min-h-11 rounded-xl bg-cyan-400 px-3 text-sm font-semibold text-black disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('png')}>{exporting === 'png' ? 'Export…' : 'Export PNG'}</button>
                 <button type="button" className="min-h-11 rounded-xl bg-violet-400 px-3 text-sm font-semibold text-black disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('pdf')}>{exporting === 'pdf' ? 'Export…' : 'Export PDF'}</button>
                 <button type="button" className="min-h-11 rounded-xl border border-white/15 px-3 text-sm disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('card')}>PNG de la carte</button>
+                <button type="button" className="min-h-11 rounded-xl border border-cyan-400/40 px-3 text-sm disabled:opacity-60" disabled={!!exporting} onClick={() => void handleExport('infographic')}>{exporting === 'infographic' ? 'Export…' : 'Fiche biométrique PNG'}</button>
                 {onSendToNotes && (
                   <button type="button" className="min-h-11 rounded-xl border border-white/15 px-3 text-sm" onClick={() => onSendToNotes(`Wild Card — ${profile.identity.fullName.value}`, profile.synthesis)}>
                     Envoyer aux notes
@@ -431,11 +506,27 @@ export const WildCard3DView: React.FC<Props> = ({ apiKeys, userId = null, onSend
               </div>
             </aside>
           </div>
+          </div>
         )}
 
         {section === 'library' && (
           <div className="mx-auto max-w-4xl">
             {entries.length === 0 && <p className="text-sm text-zinc-500">La bibliothèque de ce compte est vide.</p>}
+            <div className="mb-4">
+              <h3 className="text-sm font-semibold text-cyan-200">Préréglages fiction</h3>
+              <p className="mb-2 text-xs text-zinc-500">Aucun préréglage de personne réelle : les modèles d’origine mélangeaient des mensurations estimées non sourcées.</p>
+              <ul className="grid gap-3 sm:grid-cols-2">
+                {FICTIONAL_PRESETS.map((e) => (
+                  <li key={e.id} className="flex items-start justify-between gap-3 rounded-2xl border border-violet-400/20 bg-violet-500/10 p-4">
+                    <button type="button" className="flex-1 text-left" onClick={() => { persist(e.profile); setDossierTab('overview'); }}>
+                      <div className="text-[10px] uppercase tracking-wider text-violet-300">Fiction · préréglage</div>
+                      <div className="font-medium">{e.name}</div>
+                      <div className="text-xs text-zinc-400">{e.occupation}</div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
             <ul className="grid gap-3 sm:grid-cols-2">
               {entries.map((e) => (
                 <li key={e.id} className="flex items-start justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">

@@ -1810,6 +1810,7 @@ export default function App() {
                 apiKeys={apiKeys}
                 userId={currentUser?.uid || null}
                 onSendToNotes={(title, content) => handleSendToNotes(title, content)}
+                onNavigateTab={handleNavigateTab}
               />
             )}
 

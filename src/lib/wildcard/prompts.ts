@@ -62,8 +62,28 @@ Réponds UNIQUEMENT avec ce JSON :
     "height": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null},
     "weight": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null},
     "description": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null},
-    "portraitUrl": null
+    "portraitUrl": null,
+    "posture": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null}
   },
+  "psychology": {
+    "archetype": {"value":"","justification":"","sourceIds":[],"label":"Évaluation IA"},
+    "philosophy": {"value":"","justification":"","sourceIds":[],"label":"Évaluation IA"},
+    "philosophyTranslation": {"value":"","justification":"","sourceIds":[],"label":"Évaluation IA"}
+  },
+  "competencies": {
+    "skill1": {"name":"","score":null,"justification":"","sourceIds":[]},
+    "skill2": {"name":"","score":null,"justification":"","sourceIds":[]},
+    "influenceNetwork": {"name":"Réseau d’influence","score":null,"justification":"","sourceIds":[]},
+    "crisisResilience": {"name":"Résilience face aux crises","score":null,"justification":"","sourceIds":[]}
+  },
+  "voiceover": {
+    "phase1_faceBio": "",
+    "phase2_skillsProfile": "",
+    "phase3_achievements": "",
+    "phase4_controversies": ""
+  },
+  "classificationCode": "",
+  "securityClearance": "",
   "background": {
     "biography": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null},
     "education": {"value":"","sourceIds":[],"verificationStatus":"unknown","confidence":null},
@@ -98,6 +118,9 @@ Réponds UNIQUEMENT avec ce JSON :
 }
 
 Pour les statistiques en mode réel ou historique : un score n'est autorisé que s'il a une preuve et des sourceIds. Sinon score=null et evidence="Non trouvé dans les sources".
+Taille, poids et posture : uniquement si une source les donne. N'écris jamais une estimation présentée comme un fait ; utilise "Non trouvé dans les sources".
+Les scores du radar (deux compétences propres au personnage, réseau d'influence, résilience face aux crises) et le profil psychologique (archétype, philosophie, traduction simple) sont des "Évaluation IA" : chaque score ou archétype doit avoir une justification courte. En mode réel ou historique, un score sans justification vaut null.
+Le script voix off a 4 phases (visage/bio, compétences, réalisations, controverses), factuel, sans inventer. classificationCode et securityClearance sont décoratifs (document de travail, sans valeur officielle). N'invente pas une date d'analyse.
 ${SHARED_RULES}`;
 }
 

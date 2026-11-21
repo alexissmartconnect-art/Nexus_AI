@@ -126,10 +126,52 @@ export interface PhotoFocus {
   y: number;
 }
 
+export const IA_EVAL_LABEL = 'Évaluation IA';
+
+export interface AssessedValue {
+  value: string;
+  justification: string;
+  sourceIds: string[];
+  label: typeof IA_EVAL_LABEL;
+}
+
+export interface CompetencyAxis {
+  key: 'skill1' | 'skill2' | 'influence' | 'resilience';
+  name: string;
+  score: number | null;
+  justification: string;
+  sourceIds: string[];
+  label: typeof IA_EVAL_LABEL;
+}
+
+export interface CompetencyRadar {
+  skill1: CompetencyAxis;
+  skill2: CompetencyAxis;
+  influenceNetwork: CompetencyAxis;
+  crisisResilience: CompetencyAxis;
+}
+
+export interface PsychologicalProfile {
+  archetype: AssessedValue;
+  philosophy: AssessedValue;
+  philosophyTranslation: AssessedValue;
+}
+
+export interface VoiceoverScript {
+  totalWords: number;
+  estimatedSeconds: number;
+  text: string;
+  phase1_faceBio: string;
+  phase2_skillsProfile: string;
+  phase3_achievements: string;
+  phase4_controversies: string;
+}
+
 export interface WildCardPhysical {
   height: SourcedValue;
   weight: SourcedValue;
   description: SourcedValue;
+  posture: SourcedValue;
   portraitUrl: string | null;
   cardPalette: CardPalette | null;
   photoFocus: PhotoFocus | null;
@@ -170,6 +212,12 @@ export interface WildCardProfile {
   legalDisclaimer: string;
   contradictions: Contradiction[];
   sources: WildCardSource[];
+  psychology: PsychologicalProfile;
+  competencies: CompetencyRadar;
+  voiceover: VoiceoverScript;
+  classificationCode: string;
+  securityClearance: string;
+  analysisDate: string;
   synthesis: string;
   missingFields: string[];
   webSearchApplied: boolean;
