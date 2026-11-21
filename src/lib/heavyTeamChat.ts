@@ -1,7 +1,6 @@
 import type { Attachment, ApiKeyRecord, ChatTeamMember, Message } from '../types';
 import { executeOrchestratedChat, runOnServer, ServerRunError, type OrchestratorResult } from './orchestratorEngine';
 import { applyTeamEvent, createTeamProgress, finishTeamProgress, type TeamProgressSnapshot } from './teamProgress';
-import { PROVIDER_METADATA } from './pricing';
 import {
   formatTeamProgressLine,
   planAndRunTeam,
@@ -58,6 +57,18 @@ function statusBody(brief: string, events: Map<string, TeamProgressEvent>, title
   return `Équipe — projet lourd\n${brief ? `Demande : ${brief}\n` : ''}${lines.join('\n') || '• préparation…'}`;
 }
 
+const SHORT_TEAM_PROVIDER: Record<string, string> = {
+  gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', cloudflare: 'Cloudflare',
+  qwen: 'Qwen', agnes: 'Agnes', mistral: 'Mistral', openai: 'OpenAI', anthropic: 'Claude', deepseek: 'DeepSeek',
+};
+
+/** En-tête du message d'équipe : « Équipe », suivi des fournisseurs RÉELLEMENT sollicités (jamais un modèle seul). */
+export function teamHeaderLabel(progress?: TeamProgressSnapshot): string {
+  const providers = [...new Set((progress?.tasks || []).map((t) => t.provider).filter((p): p is string => Boolean(p)))];
+  const names = providers.map((p) => SHORT_TEAM_PROVIDER[p] || p).slice(0, 4);
+  return names.length ? `Équipe · ${names.join(', ')}` : 'Équipe';
+}
+
 function buildMessage(id: string, content: string, extra?: Partial<Message>): Message {
   return {
     id,
@@ -65,6 +76,7 @@ function buildMessage(id: string, content: string, extra?: Partial<Message>): Me
     content,
     time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
     teamRole: 'Projet lourd',
+    modelEmoji: '🛠️',
     ...extra,
   };
 }
@@ -98,7 +110,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     ['assemble', 'Assembleur'],
   ]);
   let progress: TeamProgressSnapshot = createTeamProgress();
-  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd', teamProgress: progress });
+  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: teamHeaderLabel(progress), teamProgress: progress });
   onProgress?.(statusMsg);
 
   const memberMessages = (prompt: string, provider: string): Message[] => [
@@ -161,8 +173,8 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
         events.set(`${event.taskId}:${event.roleId || event.provider || ''}`, event);
         progress = applyTeamEvent(progress, event);
         statusMsg = buildMessage(statusId, statusBody(brief, events, titles), {
-          provider: event.provider || 'équipe',
-          model: event.model || 'projet-lourd',
+          provider: 'équipe',
+          model: teamHeaderLabel(progress),
           teamProgress: progress,
         });
         onProgress?.(statusMsg);
@@ -172,6 +184,7 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
     const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, {
       provider: 'équipe',
+      model: teamHeaderLabel(progress),
       teamProgress: finishTeamProgress(progress, signal?.aborted ? 'stopped' : 'failed'),
     });
     onProgress?.(fail);
@@ -192,12 +205,12 @@ export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<
   if (outcome.cancelled && !parts.length) parts.push('Équipe — projet lourd\nAnnulé.');
   if (!parts.length) parts.push('Équipe — projet lourd\nAucune tâche n’a abouti. Aucun résultat n’a été inventé.');
 
-  const first = done[0];
   const finalMsg = buildMessage(statusId, parts.join('\n').trim(), {
-    provider: first?.provider || 'équipe',
-    model: first?.model || 'projet-lourd',
+    // Message d'équipe : l'en-tête dit « Équipe » + fournisseurs réellement servis (détail par tâche dans le panneau).
+    provider: 'équipe',
+    model: teamHeaderLabel(progress),
     latency: Date.now() - started,
-    modelEmoji: (first?.provider && PROVIDER_METADATA[first.provider as keyof typeof PROVIDER_METADATA]?.emoji) || '🛠️',
+    modelEmoji: '🛠️',
     teamProgress: finishTeamProgress(progress, outcome.cancelled ? 'stopped' : done.length ? 'done' : 'failed'),
   });
   onProgress?.(finalMsg);

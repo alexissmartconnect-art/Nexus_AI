@@ -288,9 +288,25 @@ function H3StoryPrefillPanelInner({
               <label className="block space-y-1"><span className="text-zinc-300">Nom (saisi par toi, jamais inventé)</span>
                 <input data-testid={`h3-maestro-name-${c.id}`} value={c.name} onChange={(e) => updateCharacter(c.id, { name: e.target.value })} className={field} placeholder="Ex. Kwark" maxLength={80} />
               </label>
-              <label className="block space-y-1"><span className="text-zinc-300">Image de référence</span>
-                <input data-testid={`h3-maestro-image-${c.id}`} type="file" accept="image/*" className="block w-full text-[11px] text-zinc-400" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; void setImage(c.id, file); }} />
-              </label>
+              <div className="space-y-1">
+                <span className="block text-zinc-300" id={`h3-maestro-image-label-${c.id}`}>Image de référence</span>
+                {/* Bouton de fichier en français : le vrai champ reste dans le label (clavier, lecteur d'écran), visuellement masqué. */}
+                <label className="flex flex-wrap items-center gap-2">
+                  <input
+                    data-testid={`h3-maestro-image-${c.id}`}
+                    type="file"
+                    accept="image/*"
+                    aria-labelledby={`h3-maestro-image-label-${c.id}`}
+                    aria-describedby={`h3-maestro-image-state-${c.id}`}
+                    className="peer sr-only"
+                    onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; void setImage(c.id, file); }}
+                  />
+                  <span aria-hidden="true" className="cursor-pointer rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/10 peer-focus-visible:ring-2 peer-focus-visible:ring-rose-400">
+                    Choisir une photo
+                  </span>
+                  <span id={`h3-maestro-image-state-${c.id}`} className="text-[11px] text-zinc-400">{images[c.id] ? 'Photo ajoutée' : 'Aucun fichier'}</span>
+                </label>
+              </div>
               {images[c.id] && (
                 <div className="flex items-center gap-2">
                   <img src={images[c.id]} alt={`Référence de ${c.name || `personnage ${i + 1}`}`} className="h-16 w-16 rounded-md object-contain" />

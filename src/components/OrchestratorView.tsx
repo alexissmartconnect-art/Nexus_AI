@@ -4359,7 +4359,8 @@ ${transcript}`,
               </div>
 
               <AiActivityProgress
-                isActive={isGenerating}
+                // Équipe en cours : son panneau (TeamProgressPanel) est la SEULE barre visible.
+                isActive={isGenerating && !(currentConv.messages || []).some((m) => m.teamProgress?.state === 'running')}
                 variant="card"
                 label={
                   chatStage === 0

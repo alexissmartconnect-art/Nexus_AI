@@ -97,3 +97,26 @@ describe('TeamProgressPanel : rendu', () => {
     assert.match(html, /truncate/);
   });
 });
+
+describe('Recette : une seule barre, en-tête « Équipe », bouton photo en français', () => {
+  it('en-tête du message d’équipe : « Équipe » + fournisseurs servis, jamais un modèle seul', async () => {
+    const { teamHeaderLabel } = await import('../src/lib/heavyTeamChat');
+    assert.equal(teamHeaderLabel(createTeamProgress(T0)), 'Équipe');
+    assert.equal(teamHeaderLabel(sample()), 'Équipe · Groq, Gemini');
+  });
+
+  it('pendant une équipe, l’ancien indicateur générique est masqué (une seule barre)', async () => {
+    const fs = await import('node:fs');
+    const view = fs.readFileSync('src/components/OrchestratorView.tsx', 'utf8');
+    assert.match(view, /<AiActivityProgress\s+\/\/[^\n]*\n\s*isActive=\{isGenerating && !\(currentConv\.messages \|\| \[\]\)\.some\(\(m\) => m\.teamProgress\?\.state === 'running'\)\}/);
+  });
+
+  it('champ image Maestro : bouton « Choisir une photo » / « Aucun fichier », champ réel accessible', async () => {
+    const fs = await import('node:fs');
+    const panel = fs.readFileSync('src/components/videoStudio/H3StoryPrefillPanel.tsx', 'utf8');
+    assert.match(panel, /Choisir une photo/);
+    assert.match(panel, /'Aucun fichier'/);
+    assert.match(panel, /type="file"[\s\S]{0,200}aria-labelledby=/);
+    assert.match(panel, /className="peer sr-only"/, 'le vrai champ reste focalisable au clavier');
+  });
+});
