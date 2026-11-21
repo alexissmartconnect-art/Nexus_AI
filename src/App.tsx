@@ -69,6 +69,8 @@ import {
   getUserSubscription,
 } from './lib/firebase';
 import { isUserAdmin, UserSubscriptionData } from './types/subscription';
+import { startVisualViewportSync } from './lib/visualViewportInset';
+
 import {
   type CloudSyncStatus,
   type Tombstones,
@@ -170,6 +172,7 @@ export { getUserStorageKey, getUserApiKeyStorageKey };
 
 export default function App() {
   const { isDark, toggleTheme } = useLaptekTheme();
+  useEffect(() => startVisualViewportSync(), []);
   const [activeTab, setActiveTab] = useState<string>('home');
   const [isStudioParamsOpen, setIsStudioParamsOpen] = useState<boolean>(false);
   const [studioParams, setStudioParams] = useState<StudioParametersState>(() => {
@@ -1661,8 +1664,8 @@ export default function App() {
       <div
         className={`flex-1 min-h-0 w-full ${
           ['home', 'orchestrator', 'project_auditor', 'orb'].includes(activeTab)
-            ? `h-[calc(100dvh-3.5rem)] overflow-hidden flex flex-col ${activeTab === 'home' ? 'bg-black' : ''}`
-            : 'pb-20 lg:pb-6'
+            ? `h-[calc(100dvh-var(--app-header-h)-var(--keyboard-inset,0px))] overflow-hidden flex flex-col ${activeTab === 'home' ? 'bg-black' : ''}`
+            : 'pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:pb-6'
         }`}
       >
         <AiAtlasView visible={activeTab === 'ai_atlas'} onOpenChat={() => handleInjectToOrchestrator('/atlas aide')} />
@@ -2257,7 +2260,7 @@ export default function App() {
       {/* Permanent Floating Usage Guide & Assistant Launcher */}
       <button
         onClick={() => setIsUsageGuideOpen(true)}
-        className={`fixed bottom-16 md:bottom-5 right-4 z-40 items-center gap-2 rounded-full border border-cyan-500/40 bg-[#0d101d]/95 px-3.5 py-2 text-xs font-bold text-cyan-200 shadow-xl backdrop-blur-md hover:bg-cyan-600/20 hover:border-cyan-400 hover:scale-105 transition-all group active:scale-95 ${
+        className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 right-4 z-40 min-h-11 items-center gap-2 rounded-full border border-cyan-500/40 bg-[#0d101d]/95 px-3.5 py-2.5 text-xs font-bold text-cyan-200 shadow-xl backdrop-blur-md hover:bg-cyan-600/20 hover:border-cyan-400 hover:scale-105 transition-all group active:scale-95 ${
           activeTab === 'orchestrator' ? 'hidden md:flex' : 'flex'
         }`}
         title="Ouvrir le Guide Pas à Pas & Chat d'Assistance Dédié"

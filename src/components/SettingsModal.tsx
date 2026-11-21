@@ -693,9 +693,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 backdrop-blur-md bg-black/70 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-6 backdrop-blur-md bg-black/70 animate-in fade-in duration-200">
       <div
-        className={`relative flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden rounded-3xl border shadow-2xl transition-colors ${
+        className={`relative flex flex-col w-full max-w-2xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[90vh] overflow-hidden rounded-none sm:rounded-3xl border shadow-2xl transition-colors ${
           isDark
             ? 'border-white/15 bg-[#0b0d17] shadow-violet-950/50 text-slate-100'
             : 'border-slate-200 bg-white shadow-slate-300/40 text-slate-800'
@@ -732,7 +732,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* Theme Toggle Button inside Settings Modal */}
             <button
               onClick={toggleTheme}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex min-h-11 items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                 isDark
                   ? 'border-white/10 bg-white/5 text-amber-300 hover:bg-white/10'
                   : 'border-slate-200 bg-white text-indigo-600 hover:bg-slate-100 shadow-xs'
@@ -753,7 +753,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
             <button
               onClick={handleCloseModal}
-              className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
                 isDark
                   ? 'bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
                   : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-900'

@@ -149,9 +149,7 @@ export const FavoriteToggle: React.FC<FavoriteToggleProps> = ({ active, onClick,
     aria-pressed={active}
     aria-label={active ? 'Retirer des favoris' : 'Épingler en favori'}
     title={active ? 'Retirer des favoris' : 'Épingler en favori (accès prioritaire)'}
-    className={`shrink-0 rounded-lg border p-1 transition-all cursor-pointer ${
-      size === 'sm' ? 'h-6 w-6' : 'h-5 w-5'
-    } ${
+    className={`shrink-0 flex items-center justify-center rounded-lg border p-1 transition-all cursor-pointer h-11 w-11 ${
       active
         ? 'border-amber-400/60 bg-amber-400/15 text-amber-400'
         : isDark

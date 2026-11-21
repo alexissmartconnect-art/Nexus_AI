@@ -26,13 +26,13 @@ export const SavingsCard: React.FC<{ conversations: Conversation[] }> = ({ conve
 
   return (
     <div className="p-5 rounded-2xl border border-emerald-500/20 bg-emerald-950/10 space-y-4" data-testid="savings-card">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="text-sm font-bold text-white flex items-center gap-2">
-          <PiggyBank className="h-4 w-4 text-emerald-400" /> Économies réalisées vs tout en API payante
+      <div className="flex flex-col items-stretch gap-2 min-w-0 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-sm font-bold text-white flex items-center gap-2 min-w-0">
+          <PiggyBank className="h-4 w-4 shrink-0 text-emerald-400" /> Économies réalisées vs tout en API payante
         </h2>
-        <label className="text-xs text-zinc-300 flex items-center gap-2">
-          Référence
-          <select aria-label="Modèle de référence" value={report.reference.id} onChange={(e) => changeRef(e.target.value)} className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-xs text-white">
+        <label className="text-xs text-zinc-300 flex min-w-0 w-full sm:w-auto items-center gap-2">
+          <span className="shrink-0">Référence</span>
+          <select aria-label="Modèle de référence" value={report.reference.id} onChange={(e) => changeRef(e.target.value)} className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-xs text-white min-w-0 flex-1 max-w-full">
             {REFERENCE_PRICES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
           </select>
         </label>

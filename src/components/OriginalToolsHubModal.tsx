@@ -327,7 +327,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6 select-none">
+      <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-6 select-none">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -341,7 +341,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 12 }}
           transition={{ duration: 0.18, ease: 'easeOut' }}
-          className={`relative z-10 flex h-[94vh] max-h-[920px] w-full max-w-7xl flex-col overflow-hidden rounded-3xl border shadow-2xl ${
+          className={`relative z-10 flex h-[100dvh] max-h-[100dvh] w-full max-w-7xl flex-col overflow-hidden rounded-none sm:h-[94vh] sm:max-h-[920px] sm:rounded-3xl border shadow-2xl ${
             isDark
               ? 'border-cyan-500/25 bg-[#0b0d18] text-slate-100 shadow-cyan-950/40'
               : 'border-slate-300 bg-white text-slate-800 shadow-slate-400/30'
@@ -378,7 +378,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={onClose}
-                  className={`rounded-xl p-2 transition-colors cursor-pointer ${surface.muted} hover:${surface.title} ${
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl p-2 transition-colors cursor-pointer ${surface.muted} hover:${surface.title} ${
                     isDark ? 'hover:bg-white/10' : 'hover:bg-slate-200'
                   }`}
                   title="Fermer (Échap)"
@@ -567,7 +567,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                     onClose();
                     onOpenApiVault();
                   }}
-                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     isDark
                       ? 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
                       : 'border-amber-500/40 bg-amber-50 text-amber-700 hover:bg-amber-100'
@@ -583,7 +583,7 @@ export const OriginalToolsHubModal: React.FC<OriginalToolsHubModalProps> = ({
                     onClose();
                     onOpenSettings();
                   }}
-                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     isDark
                       ? 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'

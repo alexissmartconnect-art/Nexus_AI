@@ -3271,7 +3271,7 @@ ${transcript}`,
                     className="relative cursor-pointer group"
                     title={voiceState.status === 'recording' ? "Cliquez pour arrêter l'écoute" : "Cliquez pour dialoguer avec l'Orbe Vocal 3D"}
                   >
-                    <div className="h-48 w-48 sm:h-64 sm:w-64 rounded-full border-2 border-cyan-400/50 bg-black/70 overflow-hidden flex items-center justify-center shadow-2xl shadow-cyan-500/40 group-hover:border-cyan-300 group-hover:shadow-cyan-400/60 transition-all duration-300">
+                    <div className="h-28 w-28 sm:h-48 sm:w-48 lg:h-64 lg:w-64 rounded-full border-2 border-cyan-400/50 bg-black/70 overflow-hidden flex items-center justify-center shadow-2xl shadow-cyan-500/40 group-hover:border-cyan-300 group-hover:shadow-cyan-400/60 transition-all duration-300">
                       <NexusHolographicOrb3D
                         orbState={orbState}
                         audioLevel={audioLevel}

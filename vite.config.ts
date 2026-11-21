@@ -16,8 +16,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Cockpit Multi-IA Pro',
-          short_name: 'Multi-IA',
+          name: 'Nexus',
+          short_name: 'Nexus',
           description: 'Cockpit d\'intelligence artificielle tout-en-un, multi-modèles, mode agent autonome et outils natifs.',
           theme_color: '#090a0f',
           background_color: '#090a0f',
@@ -37,6 +37,12 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
             },
             {
               src: '/pwa-maskable-512x512.png',

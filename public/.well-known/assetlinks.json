@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.smartconnect.nexus",
+      "sha256_cert_fingerprints": [
+        "8D:61:42:FE:6D:31:0E:02:EB:42:8F:C7:1A:EB:E4:69:D4:23:6C:0F:90:DD:31:40:A0:10:BF:64:AB:C3:4F:2B"
+      ]
+    }
+  }
+]
