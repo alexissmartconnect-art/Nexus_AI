@@ -136,6 +136,24 @@ describe('décision serveur (assessRequest)', () => {
     assert.ok(!a.allowedProviders.includes('gemini'));
     assert.ok(!a.allowedProviders.includes('pollinations'));
   });
+
+  it('Z.ai international reste ZDR, la région Chine est exclue quand le ZDR est requis', () => {
+    const intl = assessRequest({
+      text: 'clé sk-' + 'c'.repeat(30),
+      env: {},
+      allProviders: ['zai', 'ifm', 'openrouter'],
+    });
+    assert.ok(intl.allowedProviders.includes('zai'));
+    assert.ok(intl.allowedProviders.includes('ifm'));
+    const china = assessRequest({
+      text: 'clé sk-' + 'c'.repeat(30),
+      env: {},
+      allProviders: ['zai', 'ifm', 'openrouter'],
+      providerRegions: { zai: { region: 'china' } },
+    });
+    assert.ok(!china.allowedProviders.includes('zai'));
+    assert.ok(china.allowedProviders.includes('ifm'));
+  });
 });
 
 describe('OpenRouter : filtre ZDR et erreurs honnêtes', () => {

@@ -38,7 +38,7 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'GROQ_API_KEY',
   },
   mistral: {
-    id: 'mistral', label: 'Mistral', freeTier: true, retention: PROVIDER_RETENTION.mistral,
+    id: 'mistral', label: 'Mistral', freeTier: false, retention: PROVIDER_RETENTION.mistral,
     modalities: ['text'], streaming: false, tools: false, contextTokens: 131_072, keyEnv: 'MISTRAL_API_KEY',
   },
   openai: {
@@ -78,6 +78,14 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
   fal: {
     id: 'fal', label: 'fal.ai', freeTier: false, retention: PROVIDER_RETENTION.fal,
     modalities: ['video'], streaming: false, tools: false, contextTokens: null, keyEnv: 'FAL_KEY',
+  },
+  ifm: {
+    id: 'ifm', label: 'IFM K2 Horizon', freeTier: true, retention: PROVIDER_RETENTION.ifm,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 524_288, keyEnv: 'IFM_API_KEY',
+  },
+  zai: {
+    id: 'zai', label: 'Z.ai GLM', freeTier: true, retention: PROVIDER_RETENTION.zai,
+    modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: 200_000, keyEnv: 'ZAI_API_KEY',
   },
 };
 

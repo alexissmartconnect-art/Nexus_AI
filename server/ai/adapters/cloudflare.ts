@@ -2,46 +2,28 @@ import { providerApiBase } from '../../config/providerUrls';
 import type { AiAdapterContext, AiProviderResult, AiRunRequest } from '../types';
 import { AiProviderError } from '../types';
 import { callJson, requireText } from './common';
+import { runOpenAiCompatible } from './openaiCompat';
 
 const BASE = providerApiBase('cloudflare');
 const AUTH_HINT = 'Vérifiez que le jeton possède la permission « Workers AI » (un jeton de déploiement seul renvoie 403).';
 
 function accountOrThrow(ctx: AiAdapterContext): string {
   if (!ctx.cloudflareAccountId) {
-    throw new AiProviderError('cloudflare', 'config', 'CLOUDFLARE_ACCOUNT_ID non configuré.');
+    throw new AiProviderError('cloudflare', 'config', 'Indiquez l’Account ID Cloudflare dans les Réglages (le jeton API seul ne suffit pas).');
   }
   return ctx.cloudflareAccountId;
 }
 
-/** Texte (Workers AI). */
+/** Texte via l’endpoint compatible OpenAI (Workers AI). */
 export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiProviderResult> {
   const account = accountOrThrow(ctx);
-  const messages = [
-    ...(req.systemInstruction ? [{ role: 'system', content: req.systemInstruction }] : []),
-    ...req.messages.map((m) => ({ role: m.role, content: m.content })),
-  ];
-  const body: Record<string, unknown> = { messages };
-  if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
-  const { json } = await callJson(ctx, {
-    provider: 'cloudflare',
-    url: `${BASE}/${encodeURIComponent(account)}/ai/run/${req.model.split('/').map(encodeURIComponent).join('/')}`,
-    headers: { Authorization: `Bearer ${ctx.apiKey}` },
-    body,
-    authHint: AUTH_HINT,
-  });
-  const text = requireText('cloudflare', json?.result?.response ?? '', req.model);
-  const u = json?.result?.usage;
-  return {
-    text,
-    provider: 'cloudflare',
-    model: req.model,
-    usage: {
-      promptTokens: num(u?.prompt_tokens),
-      completionTokens: num(u?.completion_tokens),
-      totalTokens: num(u?.total_tokens),
-      measured: typeof u?.total_tokens === 'number',
-    },
-  };
+  return runOpenAiCompatible(
+    'cloudflare',
+    `${BASE}/${encodeURIComponent(account)}/ai/v1/chat/completions`,
+    req,
+    ctx,
+    { extraHeaders: {} },
+  );
 }
 
 export interface CloudflareImage {

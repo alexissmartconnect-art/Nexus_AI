@@ -45,6 +45,8 @@ function deps(impl: typeof fetch, extra: Record<string, unknown> = {}, env: Reco
 }
 const input = (extra: Record<string, unknown> = {}) => ({ messages: [{ role: 'user' as const, content: 'bonjour' }], subject: 'ip:test', ...extra });
 const reset = () => { CircuitBreaker.reset(); resetSharedAiState(); };
+const attemptedFallbacks = (fallbacks: Array<{ reason: string; model?: string }>) =>
+  fallbacks.filter((f) => !/Aucune clé disponible/i.test(f.reason));
 
 describe('callJson : classification et tentatives', () => {
   const ctx = (f: typeof fetch, extra: Partial<AiAdapterContext> = {}): AiAdapterContext => ({
@@ -142,7 +144,7 @@ describe('bascule automatique vers le modèle suivant', () => {
       const out = await runOrchestrated(input(), deps(f.impl));
       assert.equal(out.model, 'gemini-3.5-flash-lite');
       assert.equal(out.tier, 'free');
-      assert.equal(out.fallbacks[0].model, 'gemini-3.5-flash');
+      assert.equal(attemptedFallbacks(out.fallbacks)[0].model, 'gemini-3.5-flash');
     });
   }
 
@@ -163,7 +165,7 @@ describe('bascule automatique vers le modèle suivant', () => {
     });
     const out = await runOrchestrated(input(), deps(f.impl));
     assert.equal(out.model, 'gemini-3.5-flash-lite');
-    assert.match(out.fallbacks[0].reason, /Délai dépassé/);
+    assert.match(attemptedFallbacks(out.fallbacks)[0].reason, /Délai dépassé/);
   });
 
   it('chaîne complète : Gemini ×2 épuisés ⇒ Groq gratuit ; tout gratuit KO ⇒ OpenRouter payant en DERNIER', async () => {
@@ -174,7 +176,7 @@ describe('bascule automatique vers le modèle suivant', () => {
       return json(429, { error: { message: 'rate' } }, { 'retry-after': '40' });
     });
     const out = await runOrchestrated(input(), deps(f.impl));
-    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3.5-flash-lite', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
+    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
     assert.equal(out.tier, 'paid');
     assert.ok(out.paidBudget && out.paidBudget.capEur === 0.5);
   });
@@ -242,7 +244,7 @@ describe('pauses par fournisseur + clé + modèle', () => {
     const callsAfterFirst = f.calls.length;
     const out = await runOrchestrated(input(), d);
     assert.equal(out.model, 'gemini-3.5-flash-lite');
-    assert.match(out.fallbacks[0].reason, /En pause 1\d\d s \(rate_limit\)/);
+    assert.match(attemptedFallbacks(out.fallbacks)[0].reason, /En pause 1\d\d s \(rate_limit\)/);
     const flashCalls = f.calls.slice(callsAfterFirst).filter((c: any) => c.body?.model === 'gemini-3.5-flash');
     assert.equal(flashCalls.length, 0, 'le modèle en pause n\'est pas rappelé');
   });

@@ -195,9 +195,9 @@ describe('Audit Regression Suite — Agents 1 to 5', () => {
       assert.equal(tierOf('mistral', 'pixtral-large-latest'), 'paid');
       assert.equal(isFreeReliableModel('mistral', 'mistral-large-latest'), false);
 
-      assert.equal(tierOf('mistral', 'mistral-small-latest'), 'free');
-      assert.equal(tierOf('mistral', 'ministral-8b-latest'), 'free');
-      assert.equal(isFreeReliableModel('mistral', 'codestral-2501'), true);
+      assert.equal(tierOf('mistral', 'mistral-small-latest'), 'paid');
+      assert.equal(tierOf('mistral', 'ministral-8b-latest'), 'paid');
+      assert.equal(isFreeReliableModel('mistral', 'codestral-2501'), false);
     });
 
     it('extracts the first balanced JSON decision even when followed by a second JSON object inside a code fence', async () => {

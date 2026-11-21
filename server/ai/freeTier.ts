@@ -27,6 +27,11 @@ const FREE_AGNES = /^agnes-(image-|video-)?[\d.]+-flash/i;
  * Palier d'un candidat. Un modèle inconnu est PAYANT par prudence (jamais de dépense cachée).
  * Surcharges : AI_AGNES_TIER=free|paid, AI_QWEN_TIER=free|paid.
  */
+/** Modèles Z.ai gratuits (docs.z.ai/guides/overview/pricing : GLM-4.7-Flash, GLM-4.5-Flash, GLM-4.6V-Flash). */
+export function isZaiFreeModel(model: string): boolean {
+  return /^(?:zai\/)?glm-(?:4\.7|4\.5|4\.6v)-flash$/i.test(String(model || '').trim());
+}
+
 export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessEnv = process.env): Tier {
   const m = String(model || '').toLowerCase();
   switch (provider) {
@@ -35,17 +40,17 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'gemini':
       // Le palier gratuit Gemini couvre flash / flash-lite ; les modèles « pro » sont payants.
       return /pro/.test(m) ? 'paid' : 'free';
-    case 'mistral': {
-      const bare = m.replace(/^mistral\//, '');
-      if (/^(mistral-large|mistral-medium|pixtral-large|magistral-medium)/i.test(bare)) {
-        return 'paid';
-      }
-      return 'free';
-    }
+    case 'mistral':
+      // L'offre gratuite Mistral n'inclut plus l'API (2026) : toujours payant, jamais présenté comme gratuit.
+      return 'paid';
     case 'groq':
     case 'cloudflare':
     case 'pollinations':
+    case 'ifm':
       return 'free';
+    case 'zai':
+      // Seuls les modèles « Flash » (pas FlashX) sont gratuits chez Z.ai ; GLM-5.x, 4.6V, FlashX… sont payants.
+      return isZaiFreeModel(m) ? 'free' : 'paid';
     case 'qwen': {
       const forced = (env.AI_QWEN_TIER || '').toLowerCase();
       if (forced === 'free' || forced === 'paid') return forced;
@@ -84,6 +89,44 @@ export function orderFreeFirst<T extends { provider: ProviderId; model: string }
     ...rest.filter((c) => tierOf(c.provider, c.model, env) === 'free'),
     ...rest.filter((c) => tierOf(c.provider, c.model, env) !== 'free'),
   ];
+}
+
+
+/**
+ * Rang dans la cascade gratuite. Seuls les extrêmes sont réordonnés :
+ * ZDR / sans entraînement (≤ 20) d'abord, Cloudflare (≥ 90) en dernier filet
+ * de secours. Le milieu (Gemini, Groq, OpenRouter…) garde l'ordre de candidatesFor
+ * (ex. flash puis flash-lite avant Groq).
+ */
+export const FREE_CASCADE_RANK: Partial<Record<ProviderId, number>> = {
+  ifm: 10,
+  zai: 20,
+  groq: 40,
+  qwen: 50,
+  openrouter: 60,
+  gemini: 80,
+  cloudflare: 90,
+};
+
+export function orderFreeCascade<T extends { provider: ProviderId; model: string }>(
+  candidates: T[],
+  env: NodeJS.ProcessEnv = process.env,
+  pinnedLeading = 0,
+): T[] {
+  const head = candidates.slice(0, pinnedLeading);
+  const rest = candidates.slice(pinnedLeading);
+  const free = rest.filter((c) => tierOf(c.provider, c.model, env) === 'free');
+  const paid = rest.filter((c) => tierOf(c.provider, c.model, env) !== 'free');
+  const front: T[] = [];
+  const mid: T[] = [];
+  const tail: T[] = [];
+  for (const c of free) {
+    const rank = FREE_CASCADE_RANK[c.provider] ?? 70;
+    if (rank <= 20) front.push(c);
+    else if (rank >= 90) tail.push(c);
+    else mid.push(c);
+  }
+  return [...head, ...front, ...mid, ...tail, ...paid];
 }
 
 /** Rotation circulaire des candidats gratuits (répartition de charge, opt-in AI_FREE_ROTATION=round_robin). */

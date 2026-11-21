@@ -1,0 +1,169 @@
+import type { Attachment, ApiKeyRecord, ChatTeamMember, Message } from '../types';
+import { executeOrchestratedChat, type OrchestratorResult } from './orchestratorEngine';
+import { PROVIDER_METADATA } from './pricing';
+import {
+  formatTeamProgressLine,
+  planAndRunTeam,
+  type TeamAvailableProvider,
+  type TeamProgressEvent,
+  type TeamRunResult,
+} from './heavyTeamEngine';
+
+export const DEFAULT_TEAM_MODELS: Record<string, string> = {
+  ifm: 'IFM/K2-Horizon-375B-A23B',
+  zai: 'glm-4.7-flash',
+  cloudflare: '@cf/meta/llama-3.1-8b-instruct',
+  groq: 'groq/openai/gpt-oss-120b',
+  gemini: 'gemini-3.5-flash-lite',
+  openrouter: 'openrouter/free',
+  qwen: 'qwen3.8-flash',
+  agnes: 'agnes-2.5-flash',
+};
+
+const VISION_PROVIDERS = new Set(['zai', 'gemini', 'anthropic', 'openai', 'openrouter']);
+
+export interface HeavyTeamChatOptions {
+  messages: Message[];
+  teamMembers?: ChatTeamMember[];
+  apiKeys?: ApiKeyRecord[];
+  attachments?: Attachment[];
+  signal?: AbortSignal;
+  userEmail?: string;
+  allowPaid?: boolean;
+  onProgress?: (statusMsg: Message) => void;
+}
+
+export function providersFromVault(apiKeys: ApiKeyRecord[] | undefined): TeamAvailableProvider[] {
+  const seen = new Set<string>();
+  const out: TeamAvailableProvider[] = [];
+  for (const key of apiKeys || []) {
+    const provider = String(key.provider || '').trim();
+    if (!provider || !String(key.key || '').trim() || seen.has(provider)) continue;
+    seen.add(provider);
+    const free = !['anthropic', 'openai', 'deepseek', 'mistral', 'huggingface', 'krea', 'minimax', 'fal', 'venice'].includes(provider);
+    out.push({
+      provider,
+      model: DEFAULT_TEAM_MODELS[provider],
+      supportsVision: VISION_PROVIDERS.has(provider) || provider === 'zai',
+      free,
+    });
+  }
+  return out;
+}
+
+function statusBody(brief: string, events: Map<string, TeamProgressEvent>, titles: Map<string, string>): string {
+  const lines = [...events.values()].map((e) => formatTeamProgressLine(e, titles.get(e.taskId)));
+  return `Équipe — projet lourd\n${brief ? `Demande : ${brief}\n` : ''}${lines.join('\n') || '• préparation…'}`;
+}
+
+function buildMessage(id: string, content: string, extra?: Partial<Message>): Message {
+  return {
+    id,
+    role: 'assistant',
+    content,
+    time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+    teamRole: 'Projet lourd',
+    ...extra,
+  };
+}
+
+/**
+ * Accroche Chat : planifie le brief, lance `runTeam`, affiche une ligne de statut réel par membre.
+ */
+export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<Message> {
+  const { messages, apiKeys, attachments, signal, userEmail, allowPaid = false, onProgress, teamMembers } = opts;
+  const brief = ([...messages].reverse().find((m) => m.role === 'user')?.content || '')
+    .replace(/@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle)(?![\p{L}\p{N}_-])/giu, '')
+    .trim();
+  const availableProviders = providersFromVault(apiKeys);
+  const memberOverrides = (teamMembers || []).filter((m) => m.provider && m.modelId);
+  if (memberOverrides.length) {
+    for (const member of memberOverrides) {
+      const provider = String(member.provider);
+      const existing = availableProviders.find((p) => p.provider === provider);
+      if (existing) existing.model = member.modelId;
+      else if (apiKeys?.some((k) => k.provider === provider && k.key?.trim())) {
+        availableProviders.push({ provider, model: member.modelId, free: true, supportsVision: VISION_PROVIDERS.has(provider) });
+      }
+    }
+  }
+
+  const statusId = `msg_heavy_team_${Date.now()}`;
+  const events = new Map<string, TeamProgressEvent>();
+  const titles = new Map<string, string>([
+    ['plan', 'Coordinateur'],
+    ['review', 'Relecteur'],
+    ['assemble', 'Assembleur'],
+  ]);
+  let statusMsg = buildMessage(statusId, statusBody(brief, events, titles), { provider: 'équipe', model: 'projet-lourd' });
+  onProgress?.(statusMsg);
+
+  const runMember = async (input: { prompt: string; provider: string; model?: string; signal?: AbortSignal }) => {
+    const model = input.model || DEFAULT_TEAM_MODELS[input.provider] || input.provider;
+    const result: OrchestratorResult = await executeOrchestratedChat({
+      messages: [
+        ...messages.slice(0, -1),
+        { id: `heavy_req_${input.provider}_${Date.now()}`, role: 'user', content: input.prompt, attachments },
+      ],
+      selectedModel: model,
+      apiKeys,
+      attachments,
+      signal: input.signal || signal,
+      suppressMcpTools: true,
+      userEmail,
+    });
+    const text = (result.text || '').trim();
+    if (!text) throw new Error('Réponse vide');
+    return { text, provider: result.provider || input.provider, model: result.model || model };
+  };
+
+  const started = Date.now();
+  let outcome: TeamRunResult;
+  try {
+    outcome = await planAndRunTeam({
+      brief,
+      runMember,
+      availableProviders,
+      allowPaid,
+      signal,
+      onProgress: (event) => {
+        if (event.taskId && event.title) titles.set(event.taskId, event.title);
+        events.set(`${event.taskId}:${event.roleId || event.provider || ''}`, event);
+        statusMsg = buildMessage(statusId, statusBody(brief, events, titles), {
+          provider: event.provider || 'équipe',
+          model: event.model || 'projet-lourd',
+        });
+        onProgress?.(statusMsg);
+      },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erreur inconnue';
+    const fail = buildMessage(statusId, `Équipe — projet lourd\nÉchec : ${message}`, { provider: 'équipe' });
+    onProgress?.(fail);
+    return fail;
+  }
+
+  const done = outcome.results.filter((r) => r.status === 'done' && r.text);
+  const failed = outcome.results.filter((r) => r.status === 'error');
+  const parts: string[] = [];
+  if (outcome.assembled) parts.push(outcome.assembled);
+  else if (done.length) parts.push(done.map((r) => `### ${r.title}\n${r.text}`).join('\n\n'));
+  if (outcome.review && outcome.assembled) parts.push(`\n---\nRelecture :\n${outcome.review}`);
+  if (failed.length) {
+    parts.push(
+      `\n---\nTâches non rendues (aucun résultat inventé) :\n${failed.map((f) => `• ${f.title} : ${f.error || 'échec'}`).join('\n')}`,
+    );
+  }
+  if (outcome.cancelled && !parts.length) parts.push('Équipe — projet lourd\nAnnulé.');
+  if (!parts.length) parts.push('Équipe — projet lourd\nAucune tâche n’a abouti. Aucun résultat n’a été inventé.');
+
+  const first = done[0];
+  const finalMsg = buildMessage(statusId, parts.join('\n').trim(), {
+    provider: first?.provider || 'équipe',
+    model: first?.model || 'projet-lourd',
+    latency: Date.now() - started,
+    modelEmoji: (first?.provider && PROVIDER_METADATA[first.provider as keyof typeof PROVIDER_METADATA]?.emoji) || '🛠️',
+  });
+  onProgress?.(finalMsg);
+  return finalMsg;
+}

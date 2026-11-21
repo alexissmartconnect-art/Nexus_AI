@@ -83,7 +83,7 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
     (globalThis as any).localStorage = new MemoryStorage();
   });
 
-  it('INITIAL_API_KEYS contient les 9 fournisseurs officiels avec des IDs canoniques k_<provider>', () => {
+  it('INITIAL_API_KEYS contient les fournisseurs officiels avec des IDs canoniques k_<provider>', () => {
     const ids = INITIAL_API_KEYS.map((k) => k.id);
     assert.deepEqual(ids, [
       'k_gemini',
@@ -95,6 +95,9 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       'k_groq',
       'k_qwen',
       'k_agnes',
+      'k_ifm',
+      'k_zai',
+      'k_cloudflare',
     ]);
   });
 

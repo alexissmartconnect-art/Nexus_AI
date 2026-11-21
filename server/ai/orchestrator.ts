@@ -27,6 +27,8 @@ import * as openrouter from './adapters/openrouter';
 import * as groq from './adapters/groq';
 import * as mistral from './adapters/mistral';
 import * as huggingface from './adapters/huggingface';
+import * as ifm from './adapters/ifm';
+import * as zai from './adapters/zai';
 import { HF_DEFAULT_MODEL, sharedHfCatalog } from './huggingfaceCatalog';
 import * as openai from './adapters/openai';
 import * as anthropic from './adapters/anthropic';
@@ -34,7 +36,7 @@ import * as deepseek from './adapters/deepseek';
 import * as qwen from './adapters/qwen';
 import * as agnes from './adapters/agnes';
 import * as cloudflare from './adapters/cloudflare';
-import { CooldownStore, MISTRAL_FREE_MODELS, PaidBudgetGuard, cooldownPlan, estimateCallEur, isMistralFreeModel, orderFreeFirst, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
+import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, isZaiFreeModel, orderFreeCascade, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
 import { OPENROUTER_FREE_ROUTER, type OpenRouterCatalog } from './openrouterCatalog';
 import {
   AGNES_FLASH,
@@ -62,6 +64,8 @@ export const TEXT_PROVIDERS: ProviderId[] = [
   'agnes',
   'cloudflare',
   'huggingface',
+  'ifm',
+  'zai',
 ];
 
 export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
@@ -77,6 +81,8 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'agnes': return env.AI_MODEL_AGNES || AGNES_FLASH;
     case 'cloudflare': return env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
     case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
+    case 'ifm': return env.AI_MODEL_IFM || 'IFM/K2-Horizon-375B-A23B';
+    case 'zai': return env.AI_MODEL_ZAI || 'glm-4.7-flash';
     default: return 'openrouter/free';
   }
 }
@@ -92,12 +98,9 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
-  // Palier gratuit Mistral (plan « Experiment ») : ministral-14b-latest d'abord (open-mistral-nemo est désormais redirigé vers ministral-8b,
-  // constaté le 03/11/2026), puis ministral-8b-latest. Débit bas : un 429 met CE modèle en pause et la cascade passe au suivant.
-  const mistralFree = (env.AI_MODEL_MISTRAL_FREE || MISTRAL_FREE_MODELS.join(','))
-    .split(',').map((m) => m.trim()).filter(Boolean);
-  const mistralFreeCandidates = mistralFree.map((model) => ({ provider: 'mistral' as ProviderId, model }));
   const cfModel = env.AI_MODEL_CLOUDFLARE || '@cf/meta/llama-3.1-8b-instruct';
+  const ifmModel = env.AI_MODEL_IFM || 'IFM/K2-Horizon-375B-A23B';
+  const zaiText = env.AI_MODEL_ZAI || 'glm-4.7-flash';
   const orFree = 'openrouter/free';
   // Repli OpenRouter de la chaîne chat : gpt-4o-mini (≈ 0,15 $/M tokens, testé OK). Mettre
   // AI_MODEL_OPENROUTER_FALLBACK=openrouter/free pour revenir à un repli strictement gratuit.
@@ -108,11 +111,12 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   switch (strategy) {
     case 'FREE':
       return [
+        { provider: 'ifm', model: ifmModel },
+        { provider: 'zai', model: zaiText },
         { provider: 'groq', model: groqModel },
         { provider: 'gemini', model: geminiLite },
-        ...mistralFreeCandidates,
-        { provider: 'cloudflare', model: cfModel },
         { provider: 'openrouter', model: orFree },
+        { provider: 'cloudflare', model: cfModel },
       ];
     case 'ECO':
       return [
@@ -138,12 +142,14 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       // épuiser un seul quota. Groq : 1000 req/j, 8000 tok/min ; Gemini : quota par modèle ; Mistral : vision,
       // seulement si le plan gratuit est actif (sinon pause du compte sur 429 « limite 0 »).
       return [
+        { provider: 'ifm', model: ifmModel },
+        { provider: 'zai', model: zaiText },
         { provider: 'gemini', model: geminiFlash },
-        { provider: 'groq', model: groqModel },
         { provider: 'gemini', model: geminiLite },
-        ...mistralFreeCandidates,
+        { provider: 'groq', model: groqModel },
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
         { provider: 'openrouter', model: orFree },
+        { provider: 'cloudflare', model: cfModel },
         ...(orFallback !== orFree ? [{ provider: 'openrouter' as ProviderId, model: orFallback }] : []),
       ];
   }
@@ -160,7 +166,7 @@ export interface PriceInfo {
  */
 export function priceEur(provider: ProviderId, model: string, usage: AiUsage): PriceInfo {
   // Modèles du palier gratuit Mistral : coût 0 (jamais d'alerte de coût sur la clé personnelle).
-  if (provider === 'mistral' && isMistralFreeModel(model)) return { costEur: 0, known: true };
+  if (provider === 'ifm' || provider === 'cloudflare' || (provider === 'zai' && isZaiFreeModel(model))) return { costEur: 0, known: true };
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
   if (provider === 'huggingface' && !entry) {
@@ -199,6 +205,8 @@ export interface OrchestratorInput {
   /** Clés fournies par l'utilisateur (coffre). Prioritaires sur les clés serveur. */
   apiKeys?: Partial<Record<ProviderId, string>>;
   subject: string;
+  /** Identifiant opaque de conversation (en-tête X-Session-ID pour IFM). Jamais un e-mail ni un uid brut. */
+  sessionId?: string;
   /** Palier gratuit UNIQUEMENT : tout candidat payant est retiré de la cascade (mini-agent : aucune dépense silencieuse). */
   freeOnly?: boolean;
   /**
@@ -257,6 +265,8 @@ export interface OrchestratorOutput {
   strategy: RoutingStrategy;
   /** État réel de la recherche web : demandée, effectivement appliquée, sources retournées. */
   webSearch: { requested: boolean; applied: boolean; sources: Array<{ title: string; url: string }> };
+  /** Trace de raisonnement IFM à rejouer dans l'historique. Peut être "". */
+  reasoning_content?: string;
 }
 
 export class AiOrchestratorError extends Error {
@@ -288,6 +298,8 @@ export async function dispatchText(req: AiRunRequest, ctx: AiAdapterContext): Pr
     case 'agnes': return agnes.run(req, ctx);
     case 'cloudflare': return cloudflare.run(req, ctx);
     case 'huggingface': return huggingface.run(req, ctx);
+    case 'ifm': return ifm.run(req, ctx);
+    case 'zai': return zai.run(req, ctx);
     default:
       throw new AiProviderError(req.provider, 'unsupported', `${req.provider} ne sert pas de texte.`);
   }
@@ -337,6 +349,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     env,
     allProviders: TEXT_PROVIDERS,
     paidProviders,
+    providerRegions: input.providerRegions,
   });
 
   // 2. CLASSIFICATION (réutilise le classifieur du client).
@@ -407,7 +420,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // reste en tête, puis tous les paliers gratuits, puis les payants (derrière le plafond de dépense).
   if (strategy !== 'MAX_QUALITY') {
     const pinned = input.model ? 1 : input.provider ? candidates.filter((c) => c.provider === input.provider).length : 0;
-    candidates = rotateFree(orderFreeFirst(candidates, env, pinned), env, pinned);
+    candidates = rotateFree(orderFreeCascade(candidates, env, pinned), env, pinned);
   }
 
   if (input.freeOnly) candidates = candidates.filter((c) => tierOf(c.provider, c.model, env) === 'free');
@@ -425,9 +438,14 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     const capable = (c: Candidate) =>
       (mediaNeeds.images ? supportsVision(c.provider, c.model) : true) && (mediaNeeds.pdfNeedsNative ? supportsNativePdf(c.provider, c.model) : true);
     const rank = (c: Candidate) =>
-      (c.provider === 'gemini' && supportsVision(c.provider, c.model) ? 0 : supportsNativePdf(c.provider, c.model) && supportsVision(c.provider, c.model) ? 1 : 2) +
+      (c.provider === 'zai' && supportsVision(c.provider, c.model) && tierOf(c.provider, c.model, env) === 'free' ? -1
+        : c.provider === 'gemini' && supportsVision(c.provider, c.model) ? 0
+        : supportsNativePdf(c.provider, c.model) && supportsVision(c.provider, c.model) ? 1 : 2) +
       (tierOf(c.provider, c.model, env) === 'free' ? 0 : 10);
     let kept = candidates.filter(capable);
+    if (mediaNeeds.images && !kept.some((c) => c.provider === 'zai' && supportsVision('zai', c.model))) {
+      kept.unshift({ provider: 'zai', model: env.AI_MODEL_ZAI_VISION || 'glm-4.6v-flash' });
+    }
     if (!kept.some((c) => c.provider === 'gemini' && /flash/i.test(c.model))) kept.unshift({ provider: 'gemini', model: defaultModelFor('gemini', env) });
     if (!kept.some((c) => c.provider === 'openrouter' && c.model === 'openrouter/free')) kept.push({ provider: 'openrouter', model: 'openrouter/free' });
     const pinnedFirst = input.model && kept[0] && capable(candidates[0]) && candidates[0] === kept[0] ? [kept[0]] : [];
@@ -607,6 +625,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       temperature: input.temperature,
       maxOutputTokens: input.maxOutputTokens,
       ...(webUsable ? { webSearch: true } : {}),
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     };
     // OpenRouter gratuit : repli côté serveur sur le catalogue vivant (`models`, 3 max).
     if (c.provider === 'openrouter' && tier === 'free' && deps.freeCatalog) {
@@ -677,6 +696,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
           applied: result.webSearchApplied === true,
           sources: result.sources ?? [],
         },
+        ...(result.reasoning_content !== undefined ? { reasoning_content: result.reasoning_content } : {}),
       };
     } catch (err) {
       await releaseCost();

@@ -18,7 +18,9 @@ export type ProviderId =
   | 'cloudflare'
   | 'pollinations'
   | 'fal'
-  | 'huggingface';
+  | 'huggingface'
+  | 'ifm'
+  | 'zai';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
 /** Pièce jointe binaire (image, PDF) transmise au modèle — base64 sans préfixe data:. */
@@ -35,9 +37,16 @@ export interface ChatMessage {
   content: string;
   /** Pièces jointes binaires du message (images, PDF). Absent = message texte pur. */
   media?: MediaPart[];
+  /**
+   * Trace de raisonnement IFM (K2 Horizon), à renvoyer telle quelle en multi-tours.
+   * Une chaîne vide "" est une valeur valide : ne pas omettre le champ ni envoyer null.
+   */
+  reasoning_content?: string;
 }
 
 export interface AiRunRequest {
+  /** Identifiant opaque de conversation (en-tête X-Session-ID IFM). */
+  sessionId?: string;
   provider: ProviderId;
   model: string;
   messages: ChatMessage[];
@@ -84,6 +93,8 @@ export interface AiProviderResult {
   webSearchApplied?: boolean;
   /** Sources web réellement retournées par le fournisseur (grounding/citations). */
   sources?: Array<{ title: string; url: string }>;
+  /** Trace de raisonnement (IFM) à rejouer dans l'historique. Peut être "". */
+  reasoning_content?: string;
 }
 
 export type AiErrorKind =

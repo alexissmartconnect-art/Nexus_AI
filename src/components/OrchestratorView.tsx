@@ -113,6 +113,7 @@ import {
   executeChatTeamConsensus,
   executeChatTeamArenaCompare,
 } from '../lib/teamOrchestrator';
+import { executeChatHeavyTeam } from '../lib/heavyTeamChat';
 import { parseUploadedDocument } from '../lib/documentExtractor';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
@@ -991,6 +992,8 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     ? 'Conseil'
     : chatExecutionMode === 'arena_compare'
     ? 'Arène'
+    : chatExecutionMode === 'heavy_team'
+    ? 'Projet lourd'
     : 'Équipe';
   const isMobileViewport = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(max-width: 767px)').matches;
@@ -1694,6 +1697,34 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         });
       }
 
+      // 0. PROJET LOURD (équipe parallèle) — ne remplace pas le relais @equipe
+      if (effectiveMode === 'heavy_team') {
+        let currentMessages = [...updatedMessages];
+        const heavyMsg = await executeChatHeavyTeam({
+          messages: updatedMessages,
+          teamMembers: effectiveMembers,
+          apiKeys,
+          attachments: currentAttachments,
+          signal: abortControllerRef.current.signal,
+          userEmail,
+          onProgress: (stepMsg) => {
+            const without = currentMessages.filter((m) => m.id !== stepMsg.id);
+            currentMessages = [...without, stepMsg];
+            onUpdateConversation({
+              ...updatedConv,
+              messages: currentMessages,
+            });
+          },
+        });
+        const without = currentMessages.filter((m) => m.id !== heavyMsg.id);
+        onUpdateConversation({
+          ...updatedConv,
+          messages: [...without, heavyMsg],
+        });
+        setIsGenerating(false);
+        return;
+      }
+
       // 1. SQUAD RELAY / AVENGERS PIPELINE EXECUTION IN MAIN CHAT
       if (effectiveMode === 'squad_relay' && effectiveMembers.length > 0) {
         let currentMessages = [...updatedMessages];
@@ -2013,6 +2044,9 @@ Règles :
         id: placeholderMsgId,
         role: 'assistant',
         content: result.text || 'Aucune réponse reçue.',
+        ...(typeof (result as OrchestratorResult).reasoning_content === 'string'
+          ? { reasoning_content: (result as OrchestratorResult).reasoning_content }
+          : {}),
         model: result.model || effectiveExecutionModel,
         provider: (result.provider as string) || (executionModelSpec.provider as string),
         modelEmoji:
@@ -4425,6 +4459,8 @@ ${transcript}`,
                     ? `⚖️ Consensus (${chatTeamMembers.length})`
                     : chatExecutionMode === 'arena_compare'
                     ? `🥊 Arène (${chatTeamMembers.length})`
+                    : chatExecutionMode === 'heavy_team'
+                    ? '🛠️ Projet lourd'
                     : 'Équipe Multi-IA'}
                 </span>
               </button>
@@ -4546,6 +4582,7 @@ ${transcript}`,
                   {chatExecutionMode === 'squad_relay' && '⚡ Relais Avengers :'}
                   {chatExecutionMode === 'consensus' && '⚖️ Conseil Consensus :'}
                   {chatExecutionMode === 'arena_compare' && '🥊 Arène Multi-IA :'}
+                  {chatExecutionMode === 'heavy_team' && '🛠️ Projet lourd :'}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {chatTeamMembers.map((tm, idx) => (

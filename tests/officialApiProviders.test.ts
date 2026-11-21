@@ -21,10 +21,13 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
     'krea',
     // Hugging Face Inference Providers (routeur compatible OpenAI, jeton BYOK), ajouté le 30/10/2026.
     'huggingface',
+    'ifm',
+    'zai',
+    'cloudflare',
   ];
 
-  test('1. OFFICIAL_PROVIDERS contains strictly the 12 official providers', () => {
-    assert.equal(OFFICIAL_PROVIDERS.length, 12, 'Must contain exactly 12 official providers');
+  test('1. OFFICIAL_PROVIDERS contains the official providers including IFM, Z.ai and Cloudflare', () => {
+    assert.equal(OFFICIAL_PROVIDERS.length, 15, 'Must contain exactly 15 official providers');
     const ids = OFFICIAL_PROVIDERS.map((p) => p.id);
     for (const allowed of allowedProviderIds) {
       assert.ok(ids.includes(allowed as any), `Provider ${allowed} must be present`);
@@ -93,5 +96,9 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
       MASTER_MODELS_CATALOG.some((m) => m.id === 'agnes/agnes-2.5-flash'),
       'Agnes 2.5 Flash must exist'
     );
+    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'IFM/K2-Horizon-375B-A23B'), 'IFM K2 Horizon must exist');
+    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'glm-4.7-flash'), 'GLM-4.7-Flash must exist');
+    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === 'glm-4.6v-flash'), 'GLM-4.6V-Flash must exist');
+    assert.ok(MASTER_MODELS_CATALOG.some((m) => m.id === '@cf/meta/llama-3.1-8b-instruct'), 'Cloudflare Llama must exist');
   });
 });
