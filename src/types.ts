@@ -207,6 +207,8 @@ export interface Message {
   webSearchRequested?: boolean;
   /** Vrai si un outil de recherche web natif a réellement été utilisé. */
   webSearchApplied?: boolean;
+  /** Recherche web lancée automatiquement (question d'actualité détectée par le serveur). */
+  webSearchAuto?: boolean;
   usage?: MessageUsage;
   isStreaming?: boolean;
   switchedFrom?: string;
