@@ -1,5 +1,5 @@
 /* GÉNÉRÉ par scripts/gen-light-theme.mjs — ne pas éditer à la main. */
-/* 652 classes sombres remappées pour le thème clair. */
+/* 657 classes sombres remappées pour le thème clair. */
 html.light [class~="bg-[#030408]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]/70"] { background-color: rgba(248, 250, 252, 0.7); }
@@ -11,6 +11,7 @@ html.light [class~="bg-[#05140e]"] { background-color: rgba(255, 255, 255, 1); }
 html.light [class~="bg-[#06080e]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#06080f]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#06080f]/80"] { background-color: rgba(248, 250, 252, 0.8); }
+html.light [class~="bg-[#06080f]/95"] { background-color: rgba(248, 250, 252, 0.95); }
 html.light [class~="bg-[#060810]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#060813]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#060a14]"] { background-color: rgba(248, 250, 252, 1); }
@@ -22,6 +23,7 @@ html.light [class~="bg-[#07090e]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#07090e]/80"] { background-color: rgba(248, 250, 252, 0.8); }
 html.light [class~="bg-[#070910]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#070912]"] { background-color: rgba(248, 250, 252, 1); }
+html.light [class~="bg-[#070b14]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#08090f]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#080911]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#080a12]"] { background-color: rgba(248, 250, 252, 1); }
@@ -264,6 +266,7 @@ html.light [class~="bg-slate-800"] { background-color: rgba(241, 245, 249, 1); }
 html.light [class~="bg-slate-900"] { background-color: rgba(255, 255, 255, 1); }
 html.light [class~="bg-slate-900/50"] { background-color: rgba(255, 255, 255, 0.7); }
 html.light [class~="bg-slate-950"] { background-color: rgba(248, 250, 252, 1); }
+html.light [class~="bg-slate-950/85"] { background-color: rgba(248, 250, 252, 0.85); }
 html.light [class~="bg-violet-950/10"] { background-color: color-mix(in oklab, var(--color-violet-100) 60%, transparent); }
 html.light [class~="bg-violet-950/15"] { background-color: color-mix(in oklab, var(--color-violet-100) 60%, transparent); }
 html.light [class~="bg-violet-950/20"] { background-color: color-mix(in oklab, var(--color-violet-100) 60%, transparent); }
@@ -491,6 +494,7 @@ html.light [class~="text-cyan-400"] { color: var(--color-cyan-700); }
 html.light [class~="text-cyan-400/70"] { color: var(--color-cyan-700); }
 html.light [class~="text-cyan-400/80"] { color: var(--color-cyan-700); }
 html.light [class~="text-cyan-400/90"] { color: var(--color-cyan-700); }
+html.light [class~="text-cyan-50/90"] { color: var(--color-cyan-700); }
 html.light [class~="text-emerald-100"] { color: var(--color-emerald-700); }
 html.light [class~="text-emerald-100/90"] { color: var(--color-emerald-700); }
 html.light [class~="text-emerald-200"] { color: var(--color-emerald-700); }
@@ -653,6 +657,7 @@ html.light [class~="via-indigo-950/30"] { --tw-gradient-via: var(--color-indigo-
 html.light [class~="via-orange-900/20"] { --tw-gradient-via: var(--color-orange-100); }
 html.light [class~="via-purple-950/20"] { --tw-gradient-via: var(--color-purple-100); }
 html.light [class~="via-rose-900/20"] { --tw-gradient-via: var(--color-rose-100); }
+html.light [class~="via-slate-950"] { --tw-gradient-via: #f8fafc; }
 html.light [class~="via-stone-800"] { --tw-gradient-via: #eef2f7; }
 html.light [class~="via-teal-900/20"] { --tw-gradient-via: var(--color-teal-100); }
 html.light [class~="via-violet-950/20"] { --tw-gradient-via: var(--color-violet-100); }

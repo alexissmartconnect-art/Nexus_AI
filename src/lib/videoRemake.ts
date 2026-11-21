@@ -77,15 +77,41 @@ export function buildRemakePrompts(a: Partial<VideoViralAnalysis> | null | undef
   return { ok: true, fr, en: enPrompt, scenes };
 }
 
-/** Passe le prompt au studio vidéo (lu puis effacé à son ouverture). */
-export function stashVideoStudioPrefill(prompt: string): void {
+export const VIDEO_STUDIO_PREFILL_META_KEY = 'nexus.videoStudio.prefillMeta';
+
+export interface VideoStudioPrefillMeta {
+  imageDataUrl?: string;
+  aspectRatio?: string;
+  mode?: 'text' | 'keyframe' | 'reference';
+}
+
+/** Passe le prompt au studio vidéo (lu puis effacé à son ouverture). Image éventuelle en session, pas dans Firestore. */
+export function stashVideoStudioPrefill(prompt: string, extras?: VideoStudioPrefillMeta): void {
   try { localStorage.setItem(VIDEO_STUDIO_PREFILL_KEY, prompt); } catch { /* stockage indisponible */ }
+  try {
+    if (extras && (extras.imageDataUrl || extras.aspectRatio || extras.mode)) {
+      sessionStorage.setItem(VIDEO_STUDIO_PREFILL_META_KEY, JSON.stringify(extras));
+    } else {
+      sessionStorage.removeItem(VIDEO_STUDIO_PREFILL_META_KEY);
+    }
+  } catch {
+    /* quota image : le prompt seul reste disponible */
+  }
 }
 export function takeVideoStudioPrefill(): string | null {
   try {
     const v = localStorage.getItem(VIDEO_STUDIO_PREFILL_KEY);
     if (v) localStorage.removeItem(VIDEO_STUDIO_PREFILL_KEY);
     return v;
+  } catch { return null; }
+}
+export function takeVideoStudioPrefillMeta(): VideoStudioPrefillMeta | null {
+  try {
+    const raw = sessionStorage.getItem(VIDEO_STUDIO_PREFILL_META_KEY);
+    if (raw) sessionStorage.removeItem(VIDEO_STUDIO_PREFILL_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as VideoStudioPrefillMeta;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch { return null; }
 }
 export function hasVideoStudioPrefill(): boolean {

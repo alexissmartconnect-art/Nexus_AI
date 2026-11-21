@@ -148,8 +148,10 @@ const AutonomousAgentView = React.lazy(() => import('./components/AutonomousAgen
 const ManusBrowserOperatorView = React.lazy(() => import('./components/ManusBrowserOperatorView').then((m) => ({ default: m.ManusBrowserOperatorView })));
 const ProjectAuditorView = React.lazy(() => import('./components/ProjectAuditorView').then((m) => ({ default: m.ProjectAuditorView })));
 const CreativeStudioView = React.lazy(() => import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })));
+const HoloSpinStudioView = React.lazy(() => import('./components/HoloSpinStudioView').then((m) => ({ default: m.HoloSpinStudioView })));
 const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
 const DossierRenseignementView = React.lazy(() => import('./components/DossierRenseignementView').then((m) => ({ default: m.DossierRenseignementView })));
+const WildCard3DView = React.lazy(() => import('./components/wildcard/WildCard3DView').then((m) => ({ default: m.WildCard3DView })));
 const ConnectorsView = React.lazy(() => import('./components/ConnectorsView').then((m) => ({ default: m.ConnectorsView })));
 const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((m) => ({ default: m.ApiVaultView })));
 const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
@@ -353,6 +355,9 @@ export default function App() {
       image_studio: 'creative_studio',
       document_studio: 'creative_studio',
       studio_creatif: 'creative_studio',
+      holospin: 'holospin',
+      holospin_3d: 'holospin',
+      'holospin-3d': 'holospin',
 
       // Audio Suno & LTX
       suno_audio: 'suno_audio',
@@ -380,6 +385,11 @@ export default function App() {
       dossier_renseignement: 'dossier_renseignement',
       dossier: 'dossier_renseignement',
       renseignement: 'dossier_renseignement',
+
+      // Wild Card 3D
+      wildcard: 'wildcard',
+      wild_card: 'wildcard',
+      wildcard3d: 'wildcard',
 
       // Prompt Structuré Few-Shot
       structured_prompt: 'structured_prompt',
@@ -1753,6 +1763,13 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'holospin' && (
+              <HoloSpinStudioView
+                userId={currentUser?.uid}
+                onNavigateTab={handleNavigateTab}
+              />
+            )}
+
             {activeTab === 'suno_audio' && (
               <SunoAudioLtxStudioView
                 apiKeys={apiKeys}
@@ -1796,6 +1813,15 @@ export default function App() {
               <DossierRenseignementView
                 apiKeys={apiKeys}
                 onSendToNotes={handleSendToNotes}
+              />
+            )}
+
+            {activeTab === 'wildcard' && (
+              <WildCard3DView
+                apiKeys={apiKeys}
+                userId={currentUser?.uid || null}
+                onSendToNotes={(title, content) => handleSendToNotes(title, content)}
+                onNavigateTab={handleNavigateTab}
               />
             )}
 
@@ -1916,10 +1942,13 @@ export default function App() {
               'orchestrator',
               'project_auditor',
               'creative_studio',
+              'holospin',
               'suno_audio',
               'agent_autonomous',
               'browser_operator',
               'video_viral',
+              'dossier_renseignement',
+              'wildcard',
               'structured_prompt',
               'skills_academy',
               'technical_audit',
