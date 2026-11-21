@@ -35,7 +35,7 @@ export function resolveImageKeys(src: ImageKeySources): ImageKeyBundle {
     geminiKey: str(src.accountKeys.gemini) || server('gemini') || undefined,
     cloudflareToken: cloudflareToken || undefined,
     cloudflareAccountId: cloudflareAccountId || undefined,
-    openrouterKey: str(src.accountKeys.openrouter) || server('openrouter') || undefined,
+    openrouterKey: str(body.openrouterApiKey) || str(src.accountKeys.openrouter) || server('openrouter') || undefined,
     // Options explicites : jamais activées par défaut côté serveur sans demande ni variable d'environnement.
     allowPublicFree: body.allowPublicFree === true || src.env.AI_IMAGE_PUBLIC_FREE === 'true',
     allowPaid: body.allowPaid === true || src.env.AI_IMAGE_ALLOW_PAID === 'true',

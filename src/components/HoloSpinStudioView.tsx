@@ -13,7 +13,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { runFreeTextModel } from '../lib/chatCompaction';
-import { askCostConfirmation, CostRefusedError, fetchTariffs } from '../lib/costGuardClient';
+import { askCostConfirmation, CostRefusedError, fetchTariffs, type PublicTariff } from '../lib/costGuardClient';
+import type { ApiKeyRecord } from '../types';
+import { getUserStorageKey } from '../lib/userStorageKeys';
+import { loadLocalAccountSettings } from '../lib/accountState';
+import { generateHoloImage, holoKey, holoTextKeys, HoloVideoFailedError, pollHoloVideo, startHoloVideo, uploadHoloReference, type HoloVideoJob } from '../lib/holospin/generation';
 import {
   CAMERA_LENSES,
   DEFAULT_EFFECT_ID,
@@ -42,7 +46,6 @@ import type {
   SupportKind,
   WallpaperFit,
 } from '../lib/holospin/types';
-import { imageRequestExtras } from '../lib/studioFree';
 import { stashVideoStudioPrefill } from '../lib/videoRemake';
 import { HologramFanSimulator } from './holospin/HologramFanSimulator';
 import { SmartphoneSimulator } from './holospin/SmartphoneSimulator';
@@ -73,6 +76,21 @@ interface GeneratedMedia {
 interface HoloSpinStudioViewProps {
   userId?: string | null;
   onNavigateTab?: (tab: string) => void;
+  apiKeys?: ApiKeyRecord[];
+}
+
+interface PendingHoloVideo extends HoloVideoJob {
+  subject: string; targetDevice: string; supportType: SupportKind; promptFr: string;
+}
+const pendingKey = (userId?: string | null) => getUserStorageKey(userId, 'holospin_pending_video');
+function loadPending(userId?: string | null): PendingHoloVideo | null {
+  try {
+    const item = JSON.parse(localStorage.getItem(pendingKey(userId)) || 'null');
+    if (item && typeof item.id === 'string' && typeof item.model === 'string' && typeof item.prompt === 'string'
+      && typeof item.aspectRatio === 'string' && typeof item.subject === 'string' && typeof item.targetDevice === 'string'
+      && typeof item.promptFr === 'string' && (item.supportType === 'fan' || item.supportType === 'smartphone')) return item;
+  } catch { /* stockage indisponible */ }
+  return null;
 }
 
 const TABS: { id: StudioTab; label: string; shortLabel: string }[] = [
@@ -137,7 +155,7 @@ const fieldClass =
 const btnBase =
   'inline-flex items-center justify-center gap-2 min-h-11 rounded-xl px-3 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
 
-export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId = null, onNavigateTab }) => {
+export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId = null, onNavigateTab, apiKeys = [] }) => {
   const [support, setSupport] = useState<SupportKind>('fan');
   const [tab, setTab] = useState<StudioTab>('editor');
   const [fanId, setFanId] = useState(DEFAULT_FAN_ID);
@@ -169,12 +187,30 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [pendingVideo, setPendingVideo] = useState<PendingHoloVideo | null>(() => loadPending(userId));
+  const [videoModels, setVideoModels] = useState<PublicTariff[]>([]);
+  const [videoModelId, setVideoModelId] = useState('agnes:agnes-video-2.5-flash');
+  const agnesKey = holoKey(apiKeys, 'agnes');
+  const selectedVideo = videoModels.find((m) => m.id === videoModelId);
+  const savePending = (job: PendingHoloVideo | null) => {
+    setPendingVideo(job);
+    try { if (job) localStorage.setItem(pendingKey(userId), JSON.stringify(job)); else localStorage.removeItem(pendingKey(userId)); } catch { /* suivi disponible pendant la session */ }
+  };
   const abortRef = useRef<AbortController | null>(null);
   const importUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     setLibrary(loadLibrary(userId));
+    setPendingVideo(loadPending(userId));
   }, [userId]);
+
+  useEffect(() => {
+    let alive = true;
+    fetchTariffs('video').then((list) => {
+      if (alive) setVideoModels(list.filter((m) => m.provider === 'agnes' && (m.durations?.length ? m.durations.includes(5) : (m.minSeconds ?? 0) <= 5 && (m.maxSeconds ?? 999) >= 5)));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(parisClock()), 1000);
@@ -188,6 +224,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   }, [busy, startedAt]);
 
   useEffect(() => () => {
+    abortRef.current?.abort();
     if (importUrlRef.current) URL.revokeObjectURL(importUrlRef.current);
   }, []);
 
@@ -239,14 +276,11 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const endBusy = () => {
     setBusy(null);
     setStartedAt(null);
-    setStatus('');
   };
 
   const stopAll = () => {
     abortRef.current?.abort();
-    abortRef.current = null;
-    endBusy();
-    setStatus('Arrêté.');
+    setStatus(busy === 'video' ? 'Suivi arrêté. Le fournisseur peut continuer la génération ; reprends le suivi si une tâche a été créée.' : 'Arrêt demandé.');
   };
 
   const copyText = async (text: string) => {
@@ -311,6 +345,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
           'Tu es un directeur artistique 3D spécialisé en hologrammes LED et fonds d’écran pop-out. Tu améliores uniquement le prompt anglais. Tu conserves le fond noir #000000, l’absence d’ombre au sol, le support et l’effet demandés. Réponds uniquement par le prompt anglais final, sans guillemets, sans titre et sans commentaire.',
         content: `Dossier :\n${bundle.displayFr}\n\nPrompt actuel :\n${bundle.modelEn}`,
         signal: ctrl.signal,
+        apiKeys: holoTextKeys(apiKeys),
       });
       const clean = text.trim().replace(/^```(?:\w+)?\s*|\s*```$/g, '').trim();
       if (!clean) throw new Error('Le modèle gratuit n’a renvoyé aucun prompt.');
@@ -318,26 +353,20 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
       setStatus('Prompt optimisé (cascade gratuite).');
     } catch (e) {
       if ((e as { name?: string }).name === 'AbortError') return;
+      setStatus('');
       setError(e instanceof Error ? e.message : 'Optimisation impossible pour le moment.');
     } finally {
       endBusy();
     }
   };
 
-  const persistGeneration = (media: GeneratedMedia) => {
+  const persistGeneration = (media: GeneratedMedia, job?: PendingHoloVideo) => {
     const entry: HoloLibraryEntry = {
-      id: newId(),
-      type: media.isVideo ? 'video' : 'image',
-      url: media.url,
-      mimeType: media.mimeType,
-      prompt: media.prompt,
-      promptFr: bundle.displayFr,
-      subject: subject.trim() || 'Sujet',
-      targetDevice: support === 'fan' ? fan.name : phone.name,
-      supportType: support,
-      aspectRatio: exportSpec.aspectRatio,
-      createdAt: new Date().toISOString(),
-      creditInfo: media.creditInfo,
+      id: newId(), type: media.isVideo ? 'video' : 'image', url: media.url, mimeType: media.mimeType,
+      prompt: media.prompt, promptFr: job?.promptFr ?? bundle.displayFr,
+      subject: job?.subject ?? (subject.trim() || 'Sujet'), targetDevice: job?.targetDevice ?? (support === 'fan' ? fan.name : phone.name),
+      supportType: job?.supportType ?? support, aspectRatio: (job?.aspectRatio ?? exportSpec.aspectRatio) as HoloLibraryEntry['aspectRatio'],
+      createdAt: new Date().toISOString(), creditInfo: media.creditInfo,
     };
     setLibrary((prev) => upsertLibraryEntry(userId, prev, entry));
   };
@@ -345,120 +374,83 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const generateImage = async () => {
     const ctrl = beginBusy('image');
     try {
-      const res = await fetch('/api/media/generate-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          ...imageRequestExtras(),
-          prompt: bundle.modelEn,
-          aspectRatio: exportSpec.aspectRatio,
-          images: reference ? [reference.dataUrl] : undefined,
-        }),
-      });
-      const data: unknown = await res.json().catch(() => null);
-      const rec = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
-      if (!res.ok || rec.ok !== true) {
-        throw new Error(typeof rec.error === 'string' ? rec.error : `Génération image impossible (${res.status}).`);
-      }
-      const url = typeof rec.proxyUrl === 'string' && rec.proxyUrl ? rec.proxyUrl : typeof rec.imageUrl === 'string' ? rec.imageUrl : '';
-      if (!url) throw new Error('Aucune image renvoyée.');
-      const media: GeneratedMedia = {
-        url,
-        isVideo: false,
-        mimeType: 'image/png',
-        prompt: bundle.modelEn,
-        creditInfo: typeof rec.creditInfo === 'string' ? rec.creditInfo : undefined,
-      };
+      const accountSettings = loadLocalAccountSettings(userId);
+      const result = await generateHoloImage({ prompt: bundle.modelEn, aspectRatio: exportSpec.aspectRatio,
+        reference: reference?.dataUrl, keys: apiKeys, cloudflareAccountId: accountSettings.cloudflareAccountId,
+        cloudflareApiToken: accountSettings.cloudflareApiToken, signal: ctrl.signal });
+      const media: GeneratedMedia = { url: result.url, isVideo: false, mimeType: 'image/png', prompt: bundle.modelEn, creditInfo: result.creditInfo };
       setGenerated(media);
       persistGeneration(media);
-      setStatus(media.creditInfo || 'Image prête.');
+      setStatus(result.creditInfo || 'Image prête.');
+    } catch (e) {
+      if ((e as { name?: string }).name !== 'AbortError') { setStatus(''); setError(e instanceof Error ? e.message : 'Génération image impossible.'); }
+    } finally { endBusy(); }
+  };
+
+  const followVideo = async (job: PendingHoloVideo, ctrl: AbortController) => {
+    try {
+      const url = await pollHoloVideo({ job, key: agnesKey, signal: ctrl.signal, onStatus: setStatus });
+      const media: GeneratedMedia = { url, isVideo: true, mimeType: 'video/mp4', prompt: job.prompt, creditInfo: job.creditInfo };
+      setGenerated(media);
+      persistGeneration(media, job);
+      savePending(null);
+      setStatus(job.creditInfo || 'Vidéo prête.');
     } catch (e) {
       if ((e as { name?: string }).name === 'AbortError') return;
-      setError(e instanceof Error ? e.message : 'Génération image impossible.');
-    } finally {
-      endBusy();
+      if (e instanceof HoloVideoFailedError) savePending(null);
+      setStatus(e instanceof HoloVideoFailedError ? '' : 'Suivi en pause.');
+      setError(`${e instanceof Error ? e.message : 'Suivi vidéo impossible.'}${e instanceof HoloVideoFailedError ? '' : ' Reprends le suivi de cette tâche sans relancer la génération.'}`);
     }
+  };
+
+  const resumeVideo = async () => {
+    if (!pendingVideo) return;
+    const ctrl = beginBusy('video');
+    try { await followVideo(pendingVideo, ctrl); } finally { endBusy(); }
   };
 
   const generateVideo = async () => {
+    if (pendingVideo) { setError('Une vidéo est déjà en cours : reprends son suivi avant d’en lancer une autre.'); return; }
     const ctrl = beginBusy('video');
+    let sending = false;
     try {
-      const freeBody = {
-        prompt: bundle.modelEn,
-        engine: 'agnes',
-        model: 'agnes-video-2.5-flash',
-        duration: '5s',
-        seconds: 5,
-        aspectRatio: exportSpec.aspectRatio,
-        images: reference ? [reference.dataUrl] : undefined,
-      };
-      let res = await fetch('/api/media/generate-video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify(freeBody),
-      });
-      let data: Record<string, unknown> = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (res.status === 402 || data.code === 'PAID_CONFIRMATION_REQUIRED') {
-        const tariffs = await fetchTariffs('video').catch(() => []);
-        const paid = tariffs.find((t) => !t.free) ?? tariffs[0];
-        if (!paid) throw new Error('Aucun moteur vidéo disponible. Ajoute une clé dans le Coffre, ou réessaie plus tard.');
-        setStatus(`Un service payant serait utilisé : ${paid.label} · environ ${paid.defaultEur.toFixed(2).replace('.', ',')} €. En attente de ton accord…`);
-        const confirmation = await askCostConfirmation({ modelId: paid.id, seconds: 5, resolution: '720p' });
-        res = await fetch('/api/media/generate-video', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            prompt: bundle.modelEn,
-            engine: paid.provider === 'agnes' ? 'agnes' : paid.provider,
-            model: paid.model,
-            duration: '5s',
-            seconds: 5,
-            aspectRatio: exportSpec.aspectRatio,
-            images: reference ? [reference.dataUrl] : undefined,
-            costConfirmToken: confirmation.token,
-          }),
-        });
-        data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      const model = selectedVideo?.model || 'agnes-video-2.5-flash';
+      let token: string | undefined;
+      if (selectedVideo && !selectedVideo.free) {
+        const confirmation = await askCostConfirmation({ modelId: selectedVideo.id, seconds: 5, resolution: '720p' });
+        token = confirmation.token;
       }
-      if (!res.ok || data.ok === false) {
-        throw new Error(typeof data.error === 'string' ? data.error : `Génération vidéo impossible (${res.status}).`);
+      if (ctrl.signal.aborted) return;
+      let referenceUrl: string | undefined;
+      if (reference) {
+        setStatus('Envoi temporaire de la photo de référence…');
+        referenceUrl = await uploadHoloReference(reference.dataUrl, ctrl.signal, window.location.origin);
       }
-      const url = typeof data.videoUrl === 'string' && data.videoUrl
-        ? data.videoUrl
-        : typeof data.downloadUrl === 'string' ? data.downloadUrl : '';
-      if (!url) {
-        const taskId = typeof data.taskId === 'string' ? data.taskId : '';
-        throw new Error(taskId
-          ? 'La vidéo est en cours côté serveur, mais l’adresse n’est pas encore prête. Rouvre le Studio vidéo dans un instant, ou réessaie.'
-          : 'Aucune vidéo renvoyée. Vérifie tes clés dans le Coffre, ou envoie le prompt au Studio vidéo.');
+      const snapshot = { subject: subject.trim() || 'Sujet', targetDevice: support === 'fan' ? fan.name : phone.name,
+        supportType: support, promptFr: bundle.displayFr };
+      setStatus('Création de la tâche vidéo Agnes…');
+      sending = true;
+      const result = await startHoloVideo({ prompt: bundle.modelEn, aspectRatio: exportSpec.aspectRatio, model, seconds: 5,
+        key: agnesKey, referenceUrl, costConfirmToken: token, signal: ctrl.signal });
+      sending = false;
+      if (result.url) {
+        const media: GeneratedMedia = { url: result.url, isVideo: true, mimeType: 'video/mp4', prompt: bundle.modelEn, creditInfo: result.creditInfo };
+        setGenerated(media); persistGeneration(media); setStatus(result.creditInfo || 'Vidéo prête.');
+      } else if (result.job) {
+        const job: PendingHoloVideo = { ...result.job, ...snapshot };
+        savePending(job);
+        await followVideo(job, ctrl);
       }
-      const media: GeneratedMedia = {
-        url,
-        isVideo: true,
-        mimeType: 'video/mp4',
-        prompt: bundle.modelEn,
-        creditInfo: typeof data.creditInfo === 'string' ? data.creditInfo : undefined,
-      };
-      setGenerated(media);
-      persistGeneration(media);
-      setStatus(media.creditInfo || 'Vidéo prête.');
     } catch (e) {
-      if ((e as { name?: string }).name === 'AbortError') return;
-      if (e instanceof CostRefusedError) {
-        setStatus(e.message);
-        return;
-      }
-      setError(e instanceof Error ? e.message : 'Génération vidéo impossible.');
-    } finally {
-      endBusy();
-    }
+      if ((e as { name?: string }).name === 'AbortError') {
+        if (sending) setStatus('Création interrompue : vérifie ton compte Agnes avant de relancer, une tâche a peut-être été créée.');
+      } else if (e instanceof CostRefusedError) setStatus(e.message);
+      else { setStatus(''); setError(e instanceof Error ? e.message : 'Génération vidéo impossible.'); }
+    } finally { endBusy(); }
   };
 
   const sendToStudio = () => {
-    stashVideoStudioPrefill(bundle.modelEn);
+    stashVideoStudioPrefill(bundle.modelEn, { aspectRatio: exportSpec.aspectRatio, ...(reference ? { imageDataUrl: reference.dataUrl, mode: 'reference' as const } : {}) });
     onNavigateTab?.('creative_studio');
   };
 
@@ -667,6 +659,15 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                 </label>
               </div>
 
+              <div className="rounded-2xl border border-violet-500/25 bg-black/40 p-3">
+                <label htmlFor="holo-video-model" className="block text-sm font-semibold text-violet-100">Modèle vidéo Agnes · 5 s / 720p</label>
+                <select id="holo-video-model" className={`${fieldClass} mt-2`} value={videoModelId} disabled={!!busy || !!pendingVideo} onChange={(e) => setVideoModelId(e.target.value)}>
+                  {!videoModels.some((m) => m.id === 'agnes:agnes-video-2.5-flash') && <option value="agnes:agnes-video-2.5-flash">Agnes Video 2.5 Flash · gratuit</option>}
+                  {videoModels.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.free ? 'gratuit' : 'payant (accord requis)'}</option>)}
+                </select>
+                <p className="mt-2 text-xs text-zinc-400">Clé Agnes du Coffre requise. Un modèle payant demande ton accord avant la génération.</p>
+              </div>
+
               <button type="button" onClick={() => void optimizePrompt()} disabled={!!busy} className={`${btnBase} w-full bg-gradient-to-r from-cyan-500 to-violet-500 text-black shadow-[0_0_24px_rgba(34,211,238,0.35)]`}>
                 {busy === 'prompt' ? <Loader2 className="h-4 w-4 animate-spin" /> : <span>Générer / Optimiser le prompt avec toutes les infos</span>}
               </button>
@@ -743,7 +744,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
               <h2 className="text-lg font-semibold text-white">Formats et fond noir</h2>
               <p>Les hélices LED n’affichent que la lumière : un fond noir #000000 devient transparent. Évite les ombres au sol, le brouillard et le décor.</p>
               <p>Export actuel : {exportSpec.formatNote}</p>
-              <p>Les moteurs d’image et de vidéo de Nexus passent par tes routes authentifiées. Les services gratuits sont essayés d’abord. Un service payant n’est lancé qu’après ton accord, avec le montant annoncé.</p>
+              <p>HoloSpin utilise les mêmes routes que les studios image et vidéo. Les préférences de coût du Studio image s’appliquent aux images ; pour une vidéo Agnes payante, un devis et ton accord sont requis avant la génération.</p>
               <p>La bibliothèque est isolée par compte, limitée à 1 Mo, et ne stocke jamais une vidéo en base64.</p>
             </div>
           </div>
@@ -793,21 +794,29 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
             <span className="sm:hidden">Rendu 3D ({exportSpec.aspectRatio})</span>
             <span className="hidden sm:inline">Générer rendu 3D ({exportSpec.aspectRatio})</span>
           </button>
-          <button type="button" disabled={!!busy} onClick={() => void generateVideo()} className={`${btnBase} flex-1 bg-violet-400 text-black shadow-[0_0_24px_rgba(167,139,250,0.35)]`}>
+          {pendingVideo && !busy && <>
+            <button type="button" onClick={() => void resumeVideo()} className={`${btnBase} bg-amber-500 text-black`}>Reprendre le suivi vidéo</button>
+            <button type="button" onClick={() => {
+              if (window.confirm('Abandonner le suivi ? La génération peut continuer chez Agnes et être facturée.')) {
+                savePending(null); setError(''); setStatus('Suivi abandonné ; la tâche peut continuer chez Agnes.');
+              }
+            }} className={`${btnBase} bg-white/10 text-zinc-200`}>Abandonner le suivi</button>
+          </>}
+          <button type="button" disabled={!!busy || !!pendingVideo} onClick={() => void generateVideo()} className={`${btnBase} flex-1 bg-violet-400 text-black shadow-[0_0_24px_rgba(167,139,250,0.35)]`}>
             {busy === 'video' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clapperboard className="h-4 w-4" />}
             <span className="sm:hidden">Animation vidéo</span>
             <span className="hidden sm:inline">Générer animation vidéo</span>
           </button>
           <span className="hidden sm:contents">
-            <button type="button" onClick={() => void copyText(bundle.modelEn)} className={`${btnBase} bg-white/10 text-white`}>{copied ? 'Prompt copié' : 'Copier prompt'}</button>
+            <button type="button" onClick={() => void copyText(activeFormalism)} className={`${btnBase} bg-white/10 text-white`}>{copied ? 'Prompt copié' : 'Copier prompt'}</button>
           </span>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pr-2 text-xs text-zinc-400">
-          <button type="button" onClick={() => void copyText(bundle.modelEn)} className="font-medium text-white underline-offset-2 hover:text-cyan-200 hover:underline sm:hidden">{copied ? 'Prompt copié' : 'Copier prompt'}</button>
+          <button type="button" onClick={() => void copyText(activeFormalism)} className="font-medium text-white underline-offset-2 hover:text-cyan-200 hover:underline sm:hidden">{copied ? 'Prompt copié' : 'Copier prompt'}</button>
           <button type="button" className="underline-offset-2 hover:text-cyan-200 hover:underline" onClick={sendToStudio}>Envoyer au Studio vidéo</button>
-          <button type="button" className="underline-offset-2 hover:text-cyan-200 hover:underline" onClick={() => void exportCurrent()}>Exporter le média ({exportSpec.width}×{exportSpec.height})</button>
-          {status && <span className="text-cyan-300">{status}{elapsed && busy ? ` · ${elapsed}` : ''}</span>}
-          {error && <span className="text-red-300">{error}</span>}
+          <button type="button" className="underline-offset-2 hover:text-cyan-200 hover:underline" onClick={() => void exportCurrent()}>Exporter le média</button>
+          {status && <span role="status" className="text-cyan-300">{status}{elapsed && busy ? ` · ${elapsed}` : ''}</span>}
+          {error && <span role="alert" className="text-red-300">{error}</span>}
         </div>
       </div>
     </div>

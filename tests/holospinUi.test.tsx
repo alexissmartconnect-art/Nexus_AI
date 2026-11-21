@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { JSDOM } from 'jsdom';
+import { registerHooks } from 'node:module';
+import React, { act } from 'react';
+
+// Parcours UI avec fournisseurs simulés : aucun appel externe ni consommation de crédit.
+test('HoloSpin utilise les clés du compte pour le prompt, l’image et le suivi vidéo', async () => {
+  if (!process.env.HOLO_UI_CHILD) {
+    execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/holospinUi.test.tsx'], { env: { ...process.env, HOLO_UI_CHILD: '1' }, timeout: 60000, stdio: 'pipe' });
+    return;
+  }
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://nexus.example/', pretendToBeVisual: true });
+  for (const key of ['window', 'document', 'navigator', 'localStorage', 'sessionStorage', 'Element', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT']) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(dom.window, key) });
+  }
+  registerHooks({ load(url, context, next) {
+    if (url.endsWith('/HologramFanSimulator.tsx') || url.endsWith('/SmartphoneSimulator.tsx')) {
+      return { format: 'module', shortCircuit: true, source: `import React from 'react'; export const HologramFanSimulator = ({mediaUrl, previewLabel}) => React.createElement('div', {id:'preview', 'data-url':mediaUrl || ''}, previewLabel); export const SmartphoneSimulator = HologramFanSimulator;` };
+    }
+    return next(url, context);
+  } });
+  const calls: Array<{ url: string; body: any; headers: any }> = [];
+  const response = (value: any, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+  let polls = 0;
+  const fetchMock: typeof fetch = async (input, init) => {
+    const url = String(input); const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url, body, headers: init?.headers });
+    if (url.startsWith('/api/cost/models')) return response({ models: [
+      { id: 'agnes:agnes-video-2.5-flash', provider: 'agnes', model: 'agnes-video-2.5-flash', label: 'Flash', free: true, durations: [], minSeconds: 4, maxSeconds: 12 },
+      { id: 'agnes:agnes-video-2.5', provider: 'agnes', model: 'agnes-video-2.5', label: 'Pro', free: false, durations: [], minSeconds: 4, maxSeconds: 12 },
+    ] });
+    if (url === '/api/cost/quote') return response({ modelId: 'agnes:agnes-video-2.5', kind: 'video', label: 'Pro', free: false, estimate: { eur: 1, approx: true }, caps: { perGenerationEur: 2, perDayEur: 10 }, spentTodayEur: 0, remainingTodayEur: 10, allowed: true, message: 'Payant' });
+    if (url === '/api/ai/run') return response({ text: 'Optimized robot', tier: 'free' });
+    if (url === '/api/media/generate-image') return response({ ok: true, imageUrl: 'https://cdn.example/image.png', creditInfo: 'Image Agnes' });
+    if (url === '/api/media/generate-video') return response({ ok: true, taskId: 'job123', creditInfo: 'Vidéo Agnes' });
+    if (url.startsWith('/api/media/agnes-video/status')) {
+      polls++;
+      return polls === 1 ? response({ ok: false, error: 'Réseau interrompu' }, 503) : response({ ok: true, status: 'completed', videoUrl: 'https://cdn.example/video.mp4' });
+    }
+    throw new Error(`Requête inattendue : ${url}`);
+  };
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+  const { createRoot } = await import('react-dom/client');
+  const { HoloSpinStudioView } = await import('../src/components/HoloSpinStudioView');
+  const { setCostPrompter } = await import('../src/lib/costGuardClient');
+  const doc = dom.window.document;
+  const root = createRoot(doc.getElementById('root')!);
+  const keys = [
+    { id: 'a', provider: 'agnes' as const, service: 'Agnes', key: 'agnes-test-key', date: '' },
+    { id: 'g', provider: 'google' as const, service: 'Google', key: 'google-test-key', date: '' },
+  ];
+  const button = (text: string) => [...doc.querySelectorAll('button')].find((e) => e.textContent?.includes(text)) as HTMLButtonElement;
+  const waitFor = async (fn: () => boolean, label: string) => { for (let i = 0; i < 100; i++) { if (fn()) return; await act(() => new Promise((r) => setTimeout(r, 10))); } assert.fail(label); };
+  try {
+    await act(async () => root.render(<HoloSpinStudioView userId="user-A" apiKeys={keys} />));
+    await act(async () => button('Générer / Optimiser').click());
+    await waitFor(() => !!calls.find((c) => c.url === '/api/ai/run'), 'appel prompt');
+    assert.equal(calls.find((c) => c.url === '/api/ai/run')?.body.apiKeys.agnes, 'agnes-test-key');
+    await waitFor(() => doc.body.textContent?.includes('Optimized robot') === true, 'prompt optimisé');
+    await act(async () => button('Générer rendu 3D').click());
+    await waitFor(() => doc.getElementById('preview')?.getAttribute('data-url') === 'https://cdn.example/image.png', 'aperçu image');
+    const image = calls.find((c) => c.url === '/api/media/generate-image')!;
+    assert.equal(image.body.customApiKey, 'agnes-test-key');
+    assert.equal(image.headers['x-gemini-api-key'], 'google-test-key');
+    await act(async () => button('Générer animation vidéo').click());
+    await waitFor(() => !!button('Reprendre le suivi vidéo'), 'suivi en pause');
+    const pendingKey = Object.keys(dom.window.localStorage).find((k) => k.includes('user-A') && k.includes('holospin_pending_video'))!;
+    assert.match(dom.window.localStorage.getItem(pendingKey)!, /job123/);
+    assert.doesNotMatch(dom.window.localStorage.getItem(pendingKey)!, /agnes-test-key/);
+    await act(async () => button('Reprendre le suivi vidéo').click());
+    await waitFor(() => doc.getElementById('preview')?.getAttribute('data-url') === 'https://cdn.example/video.mp4', 'aperçu vidéo');
+    assert.equal(dom.window.localStorage.getItem(pendingKey), null);
+    const video = calls.find((c) => c.url === '/api/media/generate-video')!;
+    assert.equal(video.body.customApiKey, 'agnes-test-key'); assert.equal(video.body.prompt, 'Optimized robot');
+    assert.equal(calls.filter((c) => c.url === '/api/media/generate-video').length, 1);
+    const poll = calls.find((c) => c.url.startsWith('/api/media/agnes-video/status'))!;
+    assert.equal(poll.headers['x-api-key'], 'agnes-test-key'); assert.match(poll.url, /video_id=job123/);
+    const libraryKey = Object.keys(dom.window.localStorage).find((k) => k.includes('user-A') && k.includes('holospin') && !k.includes('pending'))!;
+    assert.ok(libraryKey); assert.match(dom.window.localStorage.getItem(libraryKey)!, /video\.mp4/);
+    assert.doesNotMatch(JSON.stringify(dom.window.localStorage), /agnes-test-key/);
+    // Le choix payant ouvre le dialogue du Studio et un refus ne lance aucune nouvelle tâche.
+    let asked = false;
+    setCostPrompter(async () => { asked = true; return { proceed: false }; });
+    const select = doc.getElementById('holo-video-model') as HTMLSelectElement;
+    await waitFor(() => select.options.length === 2, 'catalogue vidéo');
+    await act(async () => { select.value = 'agnes:agnes-video-2.5'; select.dispatchEvent(new dom.window.Event('change', { bubbles: true })); });
+    await act(async () => button('Générer animation vidéo').click());
+    await waitFor(() => asked, 'demande de confirmation');
+    assert.equal(calls.filter((c) => c.url === '/api/media/generate-video').length, 1, 'refus : aucune création supplémentaire');
+    setCostPrompter(null);
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
