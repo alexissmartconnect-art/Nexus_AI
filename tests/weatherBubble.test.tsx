@@ -87,3 +87,24 @@ test('préférences et arguments : stockage invalide ignoré, 7 jours demandés'
   assert.equal(isWeatherArtifact({ kind: 'image' }), false);
   assert.equal(isWeatherArtifact(W), true);
 });
+
+test('pastille (chat) : rien ne flotte sur les messages ; détail au clic, refermé par Échap', async () => {
+  const { root, restore } = await setupDom();
+  localStorage.setItem('nexus_weather_bubble_v1', JSON.stringify({ location: { kind: 'city', city: 'Lyon' }, collapsed: true }));
+  const { WeatherBubble } = await import('../src/components/weather/WeatherBubble');
+  try {
+    await act(async () => root.render(<WeatherBubble variant="chip" fetcher={async () => W} geolocation={null} />));
+    const chip = document.querySelector('[data-testid="weather-chip"]') as HTMLButtonElement;
+    assert.ok(chip, 'pastille rendue');
+    assert.match(chip.getAttribute('aria-label') || '', /Lyon 12°/, 'ville et température même si la bulle était réduite');
+    assert.equal(document.querySelector('[data-testid="weather-bubble"]'), null, 'aucun panneau ouvert par défaut');
+    assert.equal(document.querySelector('.fixed'), null, 'plus de position fixe au-dessus du chat');
+    await click(chip);
+    assert.ok(document.querySelector('[data-testid="weather-bubble"]'), 'détail ouvert au clic');
+    assert.equal(chip.getAttribute('aria-expanded'), 'true');
+    await act(async () => { document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })); });
+    assert.equal(document.querySelector('[data-testid="weather-bubble"]'), null, 'Échap referme');
+  } finally {
+    restore();
+  }
+});

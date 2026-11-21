@@ -81,7 +81,7 @@ describe('refus et ZDR décidés par le serveur', () => {
     const out = await runOrchestrated(input('mot de passe : Hunter22!', { provider: 'openrouter' }), makeDeps(f.impl));
     assert.equal(out.provider, 'openrouter');
     assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0].body.messages[0].content, 'mot de passe : Hunter22!', 'le prompt destiné à un fournisseur sérieux n’est jamais réécrit');
+    assert.equal(f.calls[0].body.messages.find((m: { role: string }) => m.role === 'user').content, 'mot de passe : Hunter22!', 'le prompt destiné à un fournisseur sérieux n’est jamais réécrit');
     assert.equal(out.privacy.level, 'secret');
     assert.equal(out.privacy.zeroRetention, true);
   });

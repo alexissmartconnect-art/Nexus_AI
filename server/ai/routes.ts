@@ -237,6 +237,10 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     // Recherche web explicite de l'utilisateur (bascule « Web Actif ») : noms
     // actuels et hérités acceptés, sinon le drapeau était silencieusement perdu.
     webSearch: body.webSearch === true || body.enableWebSearch === true ? true : undefined,
+    // Chat/ORB : recherche web automatique pour les questions d'actualité (Gemini gratuit uniquement, décidé côté serveur).
+    ...(body.autoWebSearch === true ? { autoWebSearch: true } : {}),
+    // Fuseau de l'utilisateur pour la date injectée (validé côté serveur, repli Europe/Paris).
+    ...(typeof body.timeZone === 'string' ? { timeZone: body.timeZone.slice(0, 64) } : {}),
     // Simple AVIS du client. La décision reste serveur (policy.ts).
     zeroRetentionPreference: typeof body.zeroRetention === 'boolean' ? body.zeroRetention : undefined,
     apiKeys,

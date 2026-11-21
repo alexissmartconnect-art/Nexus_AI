@@ -540,7 +540,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
             queryController.signal,
             userEmail,
             undefined,
-            { maxOutputTokens: VOICE_MAX_OUTPUT_TOKENS, firstByteTimeoutMs: VOICE_FIRST_BYTE_TIMEOUT_MS }
+            { maxOutputTokens: VOICE_MAX_OUTPUT_TOKENS, firstByteTimeoutMs: VOICE_FIRST_BYTE_TIMEOUT_MS, autoWebSearch: true }
           );
           stageTimer.mark('llm_done');
 
