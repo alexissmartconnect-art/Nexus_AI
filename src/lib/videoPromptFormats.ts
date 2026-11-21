@@ -1,4 +1,5 @@
 import { formatH3PromptWithHeader, sectionsFromSimpleIdea } from './h3StoryPrefill';
+import { composeH3MiniPrompt } from './videoPromptSkills';
 /**
  * Gabarits de prompt par modèle vidéo (calibreur).
  * Chaque gabarit suit le guide de prompting officiel du modèle : ordre des blocs,
@@ -117,13 +118,12 @@ function h3Dialogue(i: FormatInput): string {
 }
 
 /**
- * LTX-2.x — paragraphe unique au présent suivant les 6 étapes du guide officiel
- * (docs.ltx.io/api-documentation/implementation-guides/prompting-guide, vérifié 2026-11-04) :
- * 1. Establish the Shot (échelle + genre) · 2. Set the Scene (lumière) · 3. Action chronologique
- * 4. Character (indices physiques) · 5. Caméra relative au sujet · 6. Audio TOUJOURS décrit
- * (ambiance + réplique entre guillemets, langue et delivery précisés). Pas de tags, pas de JSON,
- * pas de saut de ligne. Le guide avertit explicitement de ne PAS coller un prompt écrit pour un
- * autre moteur (Kling/Seedance) : la syntaxe à balises et les shot-lists ne passent pas.
+ * LTX-2.5 — paragraphe unique au présent (guide officiel Lightricks / Wan2GP, 2026-11-21) :
+ * T2V, 6 couches : 1. Shot (plan + objectif) · 2. Scene (décor, lumière) · 3. Character
+ * · 4. Action chronologique · 5. Caméra · 6. Audio toujours décrit.
+ * I2V : ne pas redécrire l'image ; caméra, animation, effets, audio.
+ * Voix off : A calm French male voiceover speaking French, saying: "…".
+ * Pas de tags Stable Diffusion, pas de JSON, pas de saut de ligne.
  */
 function ltxRender(i: FormatInput, cam: string): { prompt: string } {
   const scale = i.shotScale?.trim();
@@ -137,8 +137,13 @@ function ltxRender(i: FormatInput, cam: string): { prompt: string } {
   let audio = bed;
   if (line) {
     const lang = (i.dialogueLang ?? 'French').trim() || 'French';
-    const voice = i.voice?.trim();
-    audio = `${bed}. The character speaks in ${lang}${voice ? `, in a ${voice}` : ''}, saying: "${line}"`;
+    const voice = i.voice?.trim() || 'calm French male';
+    audio = `${bed}. A ${voice} voiceover speaking ${lang}, saying: "${line}"`;
+  }
+  // I2V : ne pas redécrire le plan, le style ou la lumière déjà visibles sur l'image.
+  if (i.hasImage) {
+    const i2vCam = cam ? `${cam.charAt(0).toUpperCase()}${cam.slice(1)} as the subject comes to life` : 'The camera holds as the subject comes to life';
+    return { prompt: join(i2vCam, i.idea, audio) };
   }
   return { prompt: join(establish, light, i.idea, camera, audio) };
 }
@@ -242,6 +247,35 @@ export const VIDEO_PROMPT_FORMATS: readonly ModelFormat[] = [
     },
   },
   {
+    id: 'minimax-h3-wan2gp', label: 'MiniMax H3 Mini (Wan2GP / Pinokio)', order: 'References (si image) → Core Idea & timecodes [0s-3s] → Overall Soundscape & Non-Diegetic Music. Prompt Enhancer off, mode FG',
+    why: 'Guide officiel MiniMax H3 (H3 Mini) & Wan2GP (2026-11-21) : 3 blocs, timecodes, voix off Voiceover (S1) <d>[Fr] …</d>, 2,5 mots/s, I2VA avec @image1 fully_preserved sans redécrire l’image. Dans Wan2GP : Prompt Enhancer désactivé, mode FG pour un prompt multi-blocs.',
+    maxPromptChars: 7000, maxNegativeChars: 0, durations: { min: 4, max: 15 }, aspects: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], audio: true, seed: false, checkedAt: '2026-11-21',
+    sources: [
+      { url: 'https://huggingface.co/MiniMaxAI/MiniMax-H3', title: 'MiniMax H3 – model card' },
+    ],
+    render: (i) => {
+      const line = (i.dialogue ?? '').trim().replace(/^["«“\s]+|["»”\s]+$/g, '');
+      const dur = i.durationSec && i.durationSec >= 4 ? i.durationSec : 10;
+      const mid = Math.round(dur * 0.3);
+      const mid2 = Math.round(dur * 0.7);
+      const cam = i.camera === 'push_in' ? 'Push in with small amplitude at slow speed.' : i.camera === 'pull_out' ? 'Pull out with small amplitude at slow speed.' : i.camera === 'orbit' ? 'Arc shot moving slowly to the right.' : i.camera === 'static' ? 'Static shot.' : '';
+      const prompt = composeH3MiniPrompt({
+        mode: i.hasImage ? 'i2va' : 't2va',
+        durationSec: dur,
+        coreIdea: i.hasImage ? undefined : [i.style, i.idea].filter(Boolean).join('. '),
+        imageRetention: 'fully_preserved',
+        segments: [
+          { startSec: 0, endSec: mid, visual: i.hasImage ? 'The subject comes to life from the first frame.' : i.idea, camera: cam, voiceover: line || undefined },
+          { startSec: mid, endSec: mid2, visual: 'The motion continues with the same subject and lighting.', camera: cam || undefined },
+          { startSec: mid2, endSec: dur, visual: 'The motion settles.', noOnScreenText: true },
+        ],
+        soundscape: 'Ambient sound matching the scene, synchronized with the visible action.',
+        music: 'N/A',
+      });
+      return { prompt };
+    },
+  },
+  {
     id: 'wan-3.0', label: 'Wan 3.0 (Alibaba)', order: 'Entité + Scène + Mouvement + Contrôle esthétique (lumière, plan, caméra) + Stylisation + Son (prose additive) | negative_prompt | seed | prompt_extend=false',
     why: 'Formule officielle Alibaba : Prompt = Entité + Scène + Mouvement + Contrôle esthétique + Stylisation, puis le son (voix = réplique + émotion + ton + débit + timbre + accent). « No background music. » évite une musique inventée. negative_prompt séparé (≤ 500), seed, prompt_extend coupé pour envoyer le texte tel quel.',
     maxPromptChars: 1500, maxNegativeChars: 500, durations: { min: 2, max: 30 }, aspects: ['16:9', '9:16', '1:1', '4:3', '3:4'], audio: true, seed: true, checkedAt: CHECKED,
@@ -279,11 +313,11 @@ export const VIDEO_PROMPT_FORMATS: readonly ModelFormat[] = [
     }),
   },
   {
-    id: 'ltx-2.5', label: 'LTX-2.5 (Lightricks)', order: 'Un seul paragraphe au présent : échelle de plan & genre → lumière du décor → action chronologique + personnage (indices physiques) → caméra relative au sujet → audio TOUJOURS décrit (ambiance + réplique entre guillemets, langue et delivery)',
-    why: 'Guide officiel LTX (6 étapes) : Establish the Shot, Set the Scene (lumière), Describe the Action (verbes au présent), Define the Character (indices physiques), Identify Camera Movement (relative au sujet), Describe the Audio (ambiance + dialogue entre guillemets, langue/accent). 4–8 phrases, un paragraphe, pas de tags ni de JSON. Multi-plans natif 2–4 : coupes nommées en prose, sujet ré-identifié, continuité audio. Ne pas coller un prompt Kling/Seedance tel quel.',
-    maxPromptChars: 5000, maxNegativeChars: 0, durations: [6, 8, 10, 12, 14, 16, 18, 20], aspects: ['16:9', '9:16', '1:1', '3:2', '2:3'], audio: true, seed: true, checkedAt: '2026-11-04',
+    id: 'ltx-2.5', label: 'LTX-2.5 (Lightricks)', order: 'T2V, un paragraphe au présent : Shot → Scene → Character → Action → Camera → Audio (voix off officielle). I2V : caméra, animation, effets, audio — ne pas redécrire l’image',
+    why: 'Guide officiel LTX-2.5 (2026-11-21) : un paragraphe anglais au présent, 4–8 phrases, encodeur Gemma 4 12B (pas de tags 4k/masterpiece). T2V en 6 couches (Shot, Scene, Character, Action, Camera, Audio). I2V : ne pas redécrire l’image, seulement caméra, animation, effets et audio. Voix off : A calm French male voiceover speaking French, saying: "…". Wan2GP Advanced : Two Phases, CFG 5.0, Audio Guidance 7.0, Modality Guidance 3.0, Guidance Rescale 0.7, Sampler Euler.',
+    maxPromptChars: 5000, maxNegativeChars: 0, durations: [6, 8, 10, 12, 14, 16, 18, 20], aspects: ['16:9', '9:16', '1:1', '3:2', '2:3'], audio: true, seed: true, checkedAt: '2026-11-21',
     sources: [
-      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide (6 étapes, multi-plans, audio, « ne pas coller un prompt d’un autre moteur »)' },
+      { url: 'https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide', title: 'LTX Prompting Guide (LTX-2.5, 6 couches T2V / 4 couches I2V)' },
       { url: 'https://docs.ltx.io/models/ltx-2-5/', title: 'LTX-2.5 – limites (durées 6–20 s, formats 16:9/9:16/1:1/3:2/2:3)' },
     ],
     render: (i, cam) => ltxRender(i, cam),

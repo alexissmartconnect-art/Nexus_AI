@@ -1,4 +1,5 @@
 import { SkillItem } from '../types/skills';
+import { H3_CHAT_SKILL, LTX25_CHAT_SKILL } from '../lib/videoPromptSkills';
 
 export const DEFAULT_AI_SKILLS: SkillItem[] = [
   {
@@ -255,4 +256,6 @@ export const DEFAULT_AI_SKILLS: SkillItem[] = [
     updatedAt: '2026-09-15T09:00:00.000Z',
     tags: ['productivite', 'reunion', 'gestion-projet', 'todo'],
   },
+  LTX25_CHAT_SKILL,
+  H3_CHAT_SKILL,
 ];

@@ -67,7 +67,7 @@ describe('Roue à buzz : prompts natifs par plan (calibreur vérifié)', () => {
   it('LTX-2.5 : la réplique est entre guillemets, avec langue et delivery, et l’audio reste présent', () => {
     const shots = buildShotPrompts(s, p, { modelId: 'ltx-2.5', fromFrame: true, vo: 'all' });
     for (const sh of shots) {
-      assert.match(sh.prompt, /speaks in French/, 'langue précisée');
+      assert.match(sh.prompt, /voiceover speaking French/, 'langue précisée (syntaxe officielle LTX-2.5)');
       assert.match(sh.prompt, /saying: "/, 'réplique entre guillemets');
       assert.match(sh.prompt, /ambient sound/i, 'ambiance + dialogue coexistent');
       assert.ok(validateLtxPrompt(sh.prompt).ok, validateLtxPrompt(sh.prompt).issues.join(' | '));

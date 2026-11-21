@@ -15,6 +15,7 @@
 import type { SkillCategory, SkillItem, SkillLevel } from '../types/skills';
 import { SKILL_CATEGORIES } from '../types/skills';
 import { DEFAULT_AI_SKILLS } from '../data/defaultSkills';
+import { isOfficialVideoPromptSkillId, officialSkillFullText } from './videoPromptSkills';
 import { getUserStorageKey } from './userStorageKeys';
 
 export const LEGACY_SKILLS_KEY = 'cockpit_ai_skills_v1';
@@ -362,6 +363,8 @@ function skillToPromptText(skill: SkillItem, maxChars: number): string {
 
 /** Texte d'UNE méthode, pour le bouton « Ouvrir dans le chat » : visible et modifiable avant envoi. */
 export function buildSingleSkillText(skill: SkillItem): string {
+  const official = officialSkillFullText(skill.id);
+  if (official) return `### ${skill.title}\n${official}`;
   return skillToPromptText(skill, SKILL_PROMPT_LIMITS.perSkill);
 }
 

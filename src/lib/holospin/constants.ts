@@ -355,7 +355,7 @@ export const GESTURE_CHIPS: GestureChip[] = [
 
 export const PROMPT_FORMALISMS: PromptFormalism[] = [
   { id: 'standard', label: 'Standard', modelFormatId: null },
-  { id: 'minimax-h3', label: 'Minimax H3', modelFormatId: 'minimax-h3' },
+  { id: 'minimax-h3', label: 'Minimax H3', modelFormatId: 'minimax-h3-wan2gp' },
   { id: 'ltx-2.5', label: 'LTX 2.5', modelFormatId: 'ltx-2.5' },
   { id: 'wan-3.0', label: 'Wan 3.0', modelFormatId: 'wan-3.0' },
   { id: 'agnes-video-2.5', label: 'Agnes Video 2.5', modelFormatId: 'agnes-video-2.5' },
