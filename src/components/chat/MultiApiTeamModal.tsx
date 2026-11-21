@@ -119,7 +119,7 @@ export const MultiApiTeamModal: React.FC<MultiApiTeamModalProps> = ({
             <Zap className="h-3.5 w-3.5 text-amber-400" />
             <span>Mode d'Exécution dans le Chat</span>
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
             {[
               {
                 mode: 'solo' as ChatExecutionMode,
@@ -148,6 +148,13 @@ export const MultiApiTeamModal: React.FC<MultiApiTeamModalProps> = ({
                 icon: '🥊',
                 badge: 'Comparateur',
                 desc: 'Compare les réponses brutes côte à côte dans le chat.',
+              },
+              {
+                mode: 'heavy_team' as ChatExecutionMode,
+                name: 'Projet lourd',
+                icon: '🛠️',
+                badge: 'Parallèle',
+                desc: 'Les API se partagent les tâches en même temps, puis un relecteur assemble le tout.',
               },
             ].map((m) => {
               const isSelected = selectedMode === m.mode;
@@ -372,6 +379,7 @@ export const MultiApiTeamModal: React.FC<MultiApiTeamModalProps> = ({
           <div className="text-[11px] leading-relaxed">
             <strong className="text-violet-200">Astuce Mentions :</strong> Vous pouvez aussi mentionner directement des IA dans vos messages avec{' '}
             <code className="bg-black/40 px-1 py-0.5 rounded text-cyan-300">@equipe</code>,{' '}
+            <code className="bg-black/40 px-1 py-0.5 rounded text-cyan-300">@lourd</code>,{' '}
             <code className="bg-black/40 px-1 py-0.5 rounded text-cyan-300">@gemini</code>,{' '}
             <code className="bg-black/40 px-1 py-0.5 rounded text-cyan-300">@claude</code>,{' '}
             <code className="bg-black/40 px-1 py-0.5 rounded text-cyan-300">@deepseek</code> ou{' '}

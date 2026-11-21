@@ -14,6 +14,9 @@ export type AIProviderId =
   | 'qwen'
   | 'venice'
   | 'huggingface'
+  | 'ifm'
+  | 'zai'
+  | 'cloudflare'
   | 'other';
 
 export type ModelCapability =
@@ -138,7 +141,7 @@ export interface MessageMediaItem {
   timestamp?: string;
 }
 
-export type ChatExecutionMode = 'solo' | 'squad_relay' | 'consensus' | 'arena_compare';
+export type ChatExecutionMode = 'solo' | 'squad_relay' | 'consensus' | 'arena_compare' | 'heavy_team';
 
 export interface ChatTeamMember {
   id: string;

@@ -320,4 +320,28 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     notes: 'Modèles Agnes 2.5 Flash (512k), 2.0 Flash et 3.0 Flash pour raisonnement, co-édition et agents d’élite.',
     date: '01/09/2026',
   },
+  {
+    id: 'k_ifm',
+    provider: 'ifm',
+    service: 'IFM K2 Horizon',
+    key: '',
+    notes: 'API texte gratuite, 10 M tokens/jour. Créer une clé : https://platform.ifm.ai/api-keys',
+    date: '21/11/2026',
+  },
+  {
+    id: 'k_zai',
+    provider: 'zai',
+    service: 'Z.ai (GLM)',
+    key: '',
+    notes: 'GLM-4.7-Flash et GLM-4.6V-Flash gratuits. Créer une clé : https://z.ai/manage-apikey/apikey-list',
+    date: '21/11/2026',
+  },
+  {
+    id: 'k_cloudflare',
+    provider: 'cloudflare',
+    service: 'Cloudflare Workers AI',
+    key: '',
+    notes: 'Filet de secours, 10 000 Neurons/jour. Jeton : https://dash.cloudflare.com/profile/api-tokens — indiquer aussi l’Account ID dans Réglages.',
+    date: '21/11/2026',
+  },
 ];

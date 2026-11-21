@@ -4,7 +4,7 @@
  * Règles (demande explicite de l'utilisateur) :
  * - Les bascules AUTOMATIQUES n'essaient que des modèles gratuits fiables :
  *   Gemini Flash/Lite (palier gratuit AI Studio), Groq (palier gratuit),
- *   Mistral (palier gratuit), Cloudflare Workers AI, modèles OpenRouter
+ *   IFM, Z.ai (GLM), Cloudflare Workers AI, modèles OpenRouter
  *   `:free` / routeur `openrouter/free`. Pollinations n'est plus un secours silencieux (faux succès).
  * - Agnes AI n'est plus un candidat ordinaire : **secours uniquement**
  *   (en toute fin) pour le texte ; inchangé pour les images.
@@ -18,7 +18,7 @@ export const RESCUE_PROVIDER = 'agnes';
 export const FREE_OPENROUTER_MODEL = 'openrouter/free';
 
 /** Fournisseurs avec un palier gratuit fiable pour le chat/analyse texte. */
-export const FREE_RELIABLE_PROVIDERS = ['gemini', 'groq', 'mistral', 'cloudflare'] as const;
+export const FREE_RELIABLE_PROVIDERS = ['ifm', 'zai', 'gemini', 'groq', 'cloudflare'] as const;
 
 function normalize(value: string): string {
   return String(value || '').trim().toLowerCase();
@@ -47,8 +47,8 @@ export function isFreeReliableModel(provider: string, model: string): boolean {
     return !/(^|[-/])pro([-/:]|$)/i.test(m) && !m.includes('pro-preview');
   }
   if (p === 'mistral') {
-    const bare = m.replace(/^mistral\//, '');
-    return !/^(mistral-large|mistral-medium|pixtral-large|magistral-medium)/i.test(bare);
+    // L'offre gratuite Mistral n'inclut plus l'API (2026) : jamais en bascule automatique.
+    return false;
   }
   return (FREE_RELIABLE_PROVIDERS as readonly string[]).includes(p);
 }

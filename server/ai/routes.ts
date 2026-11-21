@@ -37,6 +37,8 @@ const PROVIDERS: ProviderId[] = [
   'cloudflare',
   'fal',
   'huggingface',
+  'ifm',
+  'zai',
 ];
 const STRATEGIES = ['FREE', 'ECO', 'BALANCED', 'MAX_QUALITY'] as const;
 const ROLES: ChatRole[] = ['system', 'user', 'assistant'];
@@ -89,6 +91,8 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
       pollinations: undefined,
       fal: env.FAL_KEY,
       huggingface: env.HF_TOKEN,
+      ifm: env.IFM_API_KEY,
+      zai: env.ZAI_API_KEY,
     };
     for (const p of PROVIDERS) {
       const v = (map[p] || '').trim();
@@ -187,7 +191,12 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     const content = typeof m.content === 'string' ? m.content : contentToText(m.content);
     if (content.length > MAX_CONTENT_CHARS) throw new BadRequest(`messages[${i}] dépasse ${MAX_CONTENT_CHARS} caractères.`);
     const media = role === 'user' ? mediaFromContent(m.content) : [];
-    return media.length ? { role, content, media } : { role, content };
+    const msg: ChatMessage = media.length ? { role, content, media } : { role, content };
+    // IFM : rejouer reasoning_content y compris "" (ne pas omettre, ne pas envoyer null).
+    if (role === 'assistant' && Object.prototype.hasOwnProperty.call(m, 'reasoning_content') && typeof m.reasoning_content === 'string') {
+      msg.reasoning_content = m.reasoning_content;
+    }
+    return msg;
   });
   // Pièces jointes envoyées à part (champ `attachments`) : rattachées au dernier message utilisateur.
   const withMedia = attachMedia(messages, mediaFromAttachments(body.attachments));
@@ -237,12 +246,25 @@ export function parseRunBody(rawBody: any): OrchestratorInput & { stream: boolea
     // (aussi avec une clé personnelle). Le jeton ne s'obtient qu'après l'alerte 402 PAID_CONFIRMATION_REQUIRED.
     requirePaidConfirmation: true,
     paidConfirmToken: typeof body.paidConfirmToken === 'string' && body.paidConfirmToken.trim() ? body.paidConfirmToken.trim().slice(0, 120) : undefined,
+    sessionId: opaqueSessionId(body.sessionId || body.conversationId),
   };
 }
 
+
+/** Identifiant de session opaque (IFM X-Session-ID) : jamais un e-mail, un uid brut ou un nom. */
+export function opaqueSessionId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim().slice(0, 80);
+  if (!v || /@/.test(v) || /\s/.test(v) || v.length < 8) return undefined;
+  if (!/^[A-Za-z0-9_.:-]+$/.test(v)) return undefined;
+  return v;
+}
+
 /** Ajoute le champ OpenAI `choices` pour les anciens appelants (même contenu que `text`). */
-export function withCompat<T extends { text: string }>(out: T): T & { choices: { message: { role: 'assistant'; content: string } }[] } {
-  return { ...out, choices: [{ message: { role: 'assistant', content: out.text } }] };
+export function withCompat<T extends { text: string; reasoning_content?: string }>(out: T): T & { choices: { message: { role: 'assistant'; content: string; reasoning_content?: string } }[] } {
+  const message: { role: 'assistant'; content: string; reasoning_content?: string } = { role: 'assistant', content: out.text };
+  if (out.reasoning_content !== undefined) message.reasoning_content = out.reasoning_content;
+  return { ...out, choices: [{ message }] };
 }
 
 /**
@@ -326,14 +348,17 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
         ? accountCtx.settings.zeroRetentionEnabled
         : undefined;
     const effectiveSubject = accountCtx.uid ? `uid:${accountCtx.uid}` : subject;
+    const accountCf = typeof accountCtx.settings.cloudflareAccountId === 'string' ? accountCtx.settings.cloudflareAccountId.trim() : '';
+    const routeDeps = aiDepsForRequest(req, deps, reqAbort.signal);
     const out = await runOrchestrated(
       {
         ...input,
         apiKeys: mergedApiKeys,
         zeroRetentionPreference: effectiveZeroRetention,
         subject: effectiveSubject,
+        sessionId: input.sessionId,
       },
-      aiDepsForRequest(req, deps, reqAbort.signal)
+      { ...routeDeps, cloudflareAccountId: accountCf || (isServerAdminUser(req) ? routeDeps.cloudflareAccountId : undefined) }
     );
     if (!wantsSse) {
       res.json(withCompat(out));
@@ -377,6 +402,8 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
 export function inferProviderFromModel(model: string | undefined): ProviderId {
   const m = String(model || '').toLowerCase();
   if (m.startsWith('@cf/')) return 'cloudflare';
+  if (m.startsWith('ifm/') || m.includes('k2-horizon')) return 'ifm';
+  if (m.startsWith('glm-') || m.startsWith('zai/')) return 'zai';
   if (m.startsWith('huggingface/')) return 'huggingface';
   if (m.startsWith('gemini')) return 'gemini';
   if (m.startsWith('claude')) return 'anthropic';

@@ -7,7 +7,10 @@ export function toOpenAiMessages(req: AiRunRequest, opts: { pdfAsFile?: boolean 
   if (req.systemInstruction) out.push({ role: 'system', content: req.systemInstruction });
   for (const m of req.messages) {
     if (!m.media?.length || m.role !== 'user') {
-      out.push({ role: m.role, content: m.content });
+      const row: { role: string; content: unknown; reasoning_content?: string } = { role: m.role, content: m.content };
+      // IFM : rejouer reasoning_content y compris une chaîne vide (ne pas envoyer null, ne pas omettre).
+      if (m.role === 'assistant' && m.reasoning_content !== undefined) row.reasoning_content = m.reasoning_content;
+      out.push(row);
       continue;
     }
     // Pièces jointes : images en image_url ; PDF en bloc `file` (OpenRouter) — sinon seul le texte extrait voyage.
@@ -23,14 +26,26 @@ export function toOpenAiMessages(req: AiRunRequest, opts: { pdfAsFile?: boolean 
 }
 
 /** Appel générique à une API de chat compatible OpenAI (Groq, Mistral). */
+export interface OpenAiCompatOptions {
+  defaultTemperature?: number;
+  defaultTopP?: number;
+  extraHeaders?: Record<string, string>;
+  /** Retire un seul \n en tête du texte (réponses IFM K2 Horizon). */
+  stripLeadingNewline?: boolean;
+  includeReasoning?: boolean;
+}
+
 export async function runOpenAiCompatible(
   provider: ProviderId,
   url: string,
   req: AiRunRequest,
-  ctx: AiAdapterContext
+  ctx: AiAdapterContext,
+  opts: OpenAiCompatOptions = {},
 ): Promise<AiProviderResult> {
   const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req), stream: false };
   if (req.temperature !== undefined) body.temperature = req.temperature;
+  else if (opts.defaultTemperature !== undefined) body.temperature = opts.defaultTemperature;
+  if (opts.defaultTopP !== undefined) body.top_p = opts.defaultTopP;
   if (req.maxOutputTokens !== undefined) body.max_tokens = req.maxOutputTokens;
   // gpt-oss (Groq) est un modèle à raisonnement : les jetons de réflexion comptent dans max_tokens. Mesuré en réel :
   // plafond 350 + effort par défaut → réponse coupée (finish_reason=length), effort « low » → réponse complète en ~0,3 s.
@@ -39,10 +54,13 @@ export async function runOpenAiCompatible(
   const { json, headers } = await callJson(ctx, {
     provider,
     url,
-    headers: { Authorization: `Bearer ${ctx.apiKey}` },
+    headers: { Authorization: `Bearer ${ctx.apiKey}`, ...(opts.extraHeaders || {}) },
     body,
   });
-  const text = requireText(provider, contentToText(json?.choices?.[0]?.message?.content), req.model);
+  let text = requireText(provider, contentToText(json?.choices?.[0]?.message?.content), req.model);
+  if (opts.stripLeadingNewline && text.startsWith('\n')) text = text.slice(1);
+  const rawReasoning = json?.choices?.[0]?.message?.reasoning_content;
+  const reasoning_content = opts.includeReasoning && typeof rawReasoning === 'string' ? rawReasoning : undefined;
   const u = json?.usage;
   const measured = typeof u?.total_tokens === 'number';
   return {
@@ -56,6 +74,7 @@ export async function runOpenAiCompatible(
       measured,
     },
     rateLimit: { remaining: parseRemaining(headers), retryAfterSec: parseResetSec(headers) },
+    ...(reasoning_content !== undefined ? { reasoning_content } : {}),
   };
 }
 

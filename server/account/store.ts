@@ -35,6 +35,9 @@ const OFFICIAL_PROVIDERS = new Set([
   'qwen',
   'agnes',
   'huggingface',
+  'ifm',
+  'zai',
+  'cloudflare',
 ]);
 
 function normalizeProvider(rawProvider?: string, rawId?: string): string {
@@ -50,6 +53,9 @@ function normalizeProvider(rawProvider?: string, rawId?: string): string {
     return 'qwen';
   }
   if (p === 'hf' || p === 'hugging face' || p === 'hugging-face' || id === 'k_hf') return 'huggingface';
+  if (p === 'ifm' || p === 'k2' || p === 'k2-horizon' || p === 'k2horizon' || id === 'k_ifm') return 'ifm';
+  if (p === 'zai' || p === 'z.ai' || p === 'z-ai' || p === 'zhipu' || p === 'glm' || id === 'k_zai') return 'zai';
+  if (p === 'cloudflare' || p === 'workers-ai' || p === 'workersai' || id === 'k_cloudflare') return 'cloudflare';
   if (OFFICIAL_PROVIDERS.has(p)) return p;
   for (const official of OFFICIAL_PROVIDERS) {
     if (id === `k_${official}`) return official;

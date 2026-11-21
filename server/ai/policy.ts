@@ -238,6 +238,10 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   pollinations: 'collects',
   cloudflare: 'collects',
   fal: 'collects',
+  // IFM : la conversation n'est pas conservée côté serveur (docs.ifm.ai/docs/session-routing.md, session-routing = optimisation sans état).
+  ifm: 'zero',
+  // Z.ai : pas d'entraînement sur le contenu sauf accord, pas de conservation du contenu (docs.z.ai, vérifié 2026-11).
+  zai: 'zero',
 };
 
 /** Filtre OpenRouter de rétention zéro (source unique). */

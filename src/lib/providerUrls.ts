@@ -178,10 +178,41 @@ export const PROVIDER_URLS = {
       },
     },
   },
+  ifm: {
+    apiBase: 'https://api.ifm.ai/v1',
+    keyUrl: 'https://platform.ifm.ai/api-keys',
+    docsUrl: 'https://docs.ifm.ai/docs/quickstart.md',
+    pricingUrl: 'https://docs.ifm.ai/docs/limits.md',
+  },
+  zai: {
+    apiBase: 'https://api.z.ai/api/paas/v4',
+    keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+    docsUrl: 'https://docs.z.ai/guides/develop/http/introduction',
+    pricingUrl: 'https://docs.z.ai/guides/overview/pricing',
+    extraHosts: ['open.bigmodel.cn'],
+    defaultRegion: 'international',
+    regions: {
+      international: {
+        id: 'international',
+        label: 'International (z.ai)',
+        apiBase: 'https://api.z.ai/api/paas/v4',
+        consoleUrl: 'https://z.ai/manage-apikey/apikey-list',
+        probeUrl: 'https://api.z.ai/api/paas/v4/models',
+      },
+      china: {
+        id: 'china',
+        label: 'Chine (open.bigmodel.cn)',
+        apiBase: 'https://open.bigmodel.cn/api/paas/v4',
+        consoleUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
+        probeUrl: 'https://open.bigmodel.cn/api/paas/v4/models',
+      },
+    },
+  },
   cloudflare: {
     apiBase: 'https://api.cloudflare.com/client/v4/accounts',
     keyUrl: 'https://dash.cloudflare.com/profile/api-tokens',
-    docsUrl: 'https://developers.cloudflare.com/workers-ai/get-started/rest-api/',
+    docsUrl: 'https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/',
+    pricingUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
   },
   fal: {
     apiBase: 'https://queue.fal.run',
@@ -198,7 +229,7 @@ export const CLOUDFLARE_TOKEN_HELP_URL = 'https://developers.cloudflare.com/fund
 /** Console Workers AI (l'Account ID figure dans l'URL et dans « Workers & Pages > Vue d'ensemble »). */
 export const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/';
 
-/** Fournisseurs asiatiques à clé régionale (documentation, menu et tests). Kimi/Zhipu : non intégrés à l'app. */
+/** Fournisseurs asiatiques à clé régionale (documentation, menu et tests). Kimi (Moonshot) : non intégré. Z.ai / Zhipu : intégré sous l'identifiant « zai » (ci-dessus). */
 export const NOT_YET_INTEGRATED_REGIONAL_PROVIDERS = {
   moonshot: {
     international: { api: 'https://api.moonshot.ai/v1', console: 'https://platform.kimi.ai/console/api-keys' },
@@ -285,6 +316,16 @@ export function providerKeyUrl(provider: string, region?: unknown): string {
   const regionId = normalizeProviderRegion(provider, region);
   if (regionId && spec.regions) return (spec.regions[regionId] as ProviderRegionSpec).consoleUrl;
   return spec.keyUrl;
+}
+
+/** Documentation officielle du fournisseur. */
+export function providerDocsUrl(provider: string): string {
+  return SPECS[canonical(provider)]?.docsUrl ?? '';
+}
+
+/** Page tarifaire officielle, si publiée. */
+export function providerPricingUrl(provider: string): string {
+  return SPECS[canonical(provider)]?.pricingUrl ?? '';
 }
 
 export function regionLabel(provider: string, region: unknown): string {

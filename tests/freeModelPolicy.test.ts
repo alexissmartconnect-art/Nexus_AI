@@ -46,7 +46,9 @@ describe('Politique gratuit fiable — classification', () => {
     assert.equal(isFreeReliableModel('gemini', 'gemini-3.1-flash-lite'), true);
     assert.equal(isFreeReliableModel('gemini', 'gemini-3.1-pro-preview'), false);
     assert.equal(isFreeReliableModel('groq', 'llama-3.3-70b-versatile'), true);
-    assert.equal(isFreeReliableModel('mistral', 'codestral-2501'), true);
+    assert.equal(isFreeReliableModel('mistral', 'codestral-2501'), false);
+    assert.equal(isFreeReliableModel('ifm', 'IFM/K2-Horizon-375B-A23B'), true);
+    assert.equal(isFreeReliableModel('zai', 'glm-4.7-flash'), true);
     assert.equal(isFreeReliableModel('openai', 'gpt-4o'), false);
     assert.equal(isFreeReliableModel('anthropic', 'claude-3-7-sonnet'), false);
     assert.equal(isFreeReliableModel('deepseek', 'deepseek-chat'), false);

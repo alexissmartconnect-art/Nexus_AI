@@ -324,7 +324,8 @@ describe('gratuit reste gratuit, inconnu reste inconnu', () => {
   it('candidats : la stratégie FREE ne contient aucun modèle payant ajouté par défaut', () => {
     const free = candidatesFor('FREE', {} as NodeJS.ProcessEnv);
     assert.ok(free.length > 0);
-    assert.ok(free.every((c) => ['groq', 'gemini', 'mistral', 'cloudflare', 'openrouter'].includes(c.provider)));
-    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv).at(-1)?.model, 'openrouter/free', 'le dernier secours FREE reste le modèle gratuit OpenRouter');
+    assert.ok(free.every((c) => ['ifm', 'zai', 'groq', 'gemini', 'cloudflare', 'openrouter'].includes(c.provider)));
+    assert.ok(!free.some((c) => c.provider === 'mistral'), 'Mistral n’est plus dans la cascade gratuite');
+    assert.equal(candidatesFor('FREE', {} as NodeJS.ProcessEnv).at(-1)?.model, '@cf/meta/llama-3.1-8b-instruct', 'le dernier secours FREE est Cloudflare');
   });
 });

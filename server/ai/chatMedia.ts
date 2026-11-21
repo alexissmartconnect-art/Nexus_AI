@@ -152,6 +152,8 @@ export function supportsVision(provider: ProviderId, model: string): boolean {
       return /gpt-4o|gpt-4\.1|gpt-5|o3|o4/.test(m);
     case 'anthropic':
       return true;
+    case 'zai':
+      return /4\.6v|4-6v|vl|vision/i.test(m);
     default:
       return false;
   }

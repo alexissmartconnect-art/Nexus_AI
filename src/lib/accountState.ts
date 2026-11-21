@@ -66,6 +66,9 @@ export const OFFICIAL_PROVIDER_IDS = [
   'groq',
   'qwen',
   'agnes',
+  'ifm',
+  'zai',
+  'cloudflare',
 ] as const;
 
 export type OfficialProviderId = (typeof OFFICIAL_PROVIDER_IDS)[number];
@@ -139,6 +142,15 @@ export function normalizeProviderId(rawProvider?: string, rawId?: string): AIPro
   }
   if (p === 'dashscope' || p === 'alibaba' || p === 'qwen' || id === 'k_qwen') {
     return 'qwen';
+  }
+  if (p === 'ifm' || p === 'k2' || p === 'k2-horizon' || p === 'k2horizon' || id === 'k_ifm') {
+    return 'ifm';
+  }
+  if (p === 'zai' || p === 'z.ai' || p === 'z-ai' || p === 'zhipu' || p === 'glm' || id === 'k_zai') {
+    return 'zai';
+  }
+  if (p === 'cloudflare' || p === 'workers-ai' || p === 'workersai' || id === 'k_cloudflare') {
+    return 'cloudflare';
   }
   if (OFFICIAL_PROVIDER_SET.has(p)) {
     return p as OfficialProviderId;
