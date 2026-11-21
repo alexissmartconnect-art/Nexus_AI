@@ -12,12 +12,14 @@ import { DEFAULT_STARTER_FILES } from './webStarter';
 import { BTN_SECONDARY } from './webStudioUi';
 import { getSiteAssets, setSiteAssets } from './siteAssetStore';
 import { isStarterProject } from './webStarter';
-import { loadWebProject, saveWebProject, webProjectStorageKey, type WebProjectSnapshot } from './webProjectStorage';
+import { loadWebProject, saveWebProject, webProjectStorageKey, type WebProjectKind, type WebProjectSnapshot } from './webProjectStorage';
 
 interface WebFactoryStudioViewProps {
   apiKeys?: ApiKeyRecord[];
   userId?: string | null;
   initialMode?: WebFactoryMode;
+  /** `app` : créateur d'applis (sauvegarde séparée par compte, mêmes aperçu/export/historique). */
+  kind?: WebProjectKind;
 }
 
 const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
@@ -32,17 +34,18 @@ const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
  * Les anciens outils s'ouvrent depuis « Plus d'outils », avec un bouton retour.
  * Le studio reste monté pendant qu'un outil est ouvert : rien n'est perdu.
  */
-export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiKeys = [], userId, initialMode = 'chat_sandbox' }) => {
+export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiKeys = [], userId, initialMode = 'chat_sandbox', kind = 'site' }) => {
+  const isApp = kind === 'app';
   const [currentMode, setCurrentMode] = useState<WebFactoryMode>(initialMode === 'export' ? 'chat_sandbox' : initialMode);
   const [projectFiles, setProjectFiles] = useState<WebProjectFile[]>(DEFAULT_STARTER_FILES);
-  const [projectName, setProjectName] = useState<string>('Mon site');
+  const [projectName, setProjectName] = useState<string>(isApp ? 'Mon appli' : 'Mon site');
   const [revisions, setRevisions] = useState<WebProjectRevision[]>([]);
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
   const [saveError, setSaveError] = useState('');
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [storageDisabled, setStorageDisabled] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const storageKey = webProjectStorageKey(userId);
+  const storageKey = webProjectStorageKey(userId, kind);
   const latest = useRef<WebProjectSnapshot | null>(null);
   const mounted = useRef(false);
   const generation = useRef(0);
@@ -121,7 +124,7 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#080a14] text-white">
       {saveStatus === 'loading' ? <div role="status" className="p-4 text-sm text-zinc-300">Restauration du projet local…</div> : restoreFailed ? <div role="alert" className="space-y-3 p-4 text-sm text-red-200"><p>Impossible de restaurer le projet : {saveError}. La sauvegarde existante n’a pas été remplacée.</p><button className={BTN_SECONDARY} onClick={() => setReloadKey(n => n + 1)}>Réessayer</button> <button className={BTN_SECONDARY} onClick={() => { setSiteAssets(null); setStorageDisabled(true); setRestoreFailed(false); }}>Continuer sans sauvegarde locale</button></div> : <>
-      <div role={saveStatus === 'error' ? 'alert' : 'status'} className={`shrink-0 px-4 py-1 text-xs ${saveStatus === 'error' ? 'bg-red-950 text-red-200' : 'bg-[#0d101c] text-zinc-400'}`}>{saveStatus === 'saving' ? 'Sauvegarde locale en cours…' : saveStatus === 'error' ? `Sauvegarde locale impossible : ${saveError}. Exporte ton site en ZIP pour le conserver.` : 'Sauvegarde locale sur cet appareil · export ZIP recommandé'}{saveStatus === 'error' && !storageDisabled && <button className="ml-2 underline" onClick={() => setProjectFiles(f => [...f])}>Réessayer</button>}</div>
+      <div role={saveStatus === 'error' ? 'alert' : 'status'} className={`shrink-0 px-4 py-1 text-xs ${saveStatus === 'error' ? 'bg-red-950 text-red-200' : 'bg-[#0d101c] text-zinc-400'}`}>{saveStatus === 'saving' ? 'Sauvegarde locale en cours…' : saveStatus === 'error' ? `Sauvegarde locale impossible : ${saveError}. Exporte ton site en ZIP pour le conserver.` : `Sauvegarde locale de ${isApp ? 'ton appli' : 'ton site'} sur cet appareil (par compte) · export ZIP recommandé`}{saveStatus === 'error' && !storageDisabled && <button className="ml-2 underline" onClick={() => setProjectFiles(f => [...f])}>Réessayer</button>}</div>
       {!inStudio && (
         <div className="flex shrink-0 items-center gap-3 border-b border-white/10 bg-[#0d101c] px-4 py-2.5">
           <button onClick={() => setCurrentMode('chat_sandbox')} className={BTN_SECONDARY}>
@@ -141,10 +144,11 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
           revisions={revisions}
           onRevisionsChange={setRevisions}
           apiKeys={apiKeys}
-          onOpenBuilder={() => setCurrentMode('builder')}
-          onOpenCloner={() => setCurrentMode('cloner')}
-          onOpenAuditor={() => setCurrentMode('auditor')}
-          onOpenPremiumGenerator={() => setCurrentMode('premium_generator')}
+          kind={kind}
+          onOpenBuilder={isApp ? undefined : () => setCurrentMode('builder')}
+          onOpenCloner={isApp ? undefined : () => setCurrentMode('cloner')}
+          onOpenAuditor={isApp ? undefined : () => setCurrentMode('auditor')}
+          onOpenPremiumGenerator={isApp ? undefined : () => setCurrentMode('premium_generator')}
         />
       </div>
 

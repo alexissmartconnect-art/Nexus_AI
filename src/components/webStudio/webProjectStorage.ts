@@ -10,7 +10,12 @@ type StoredAsset = { path: string; size: number; mime: string; crc?: string; blo
 type StoredProject = { writeId?: string; version: 1; files: WebProjectFile[]; name: string; revisions: WebProjectRevision[]; assets: { entries: StoredAsset[]; entryPath: string | null; webRoot: string; totalBytes: number } | null };
 const queues = new Map<string, Promise<void>>();
 const assetSnapshots = new WeakMap<SiteAssetState, Promise<StoredAsset[]>>();
-export const webProjectStorageKey = (uid?: string | null) => uid ? `user:${uid}` : 'guest';
+export type WebProjectKind = 'site' | 'app';
+/** Clé par compte ; les applis ont leur propre emplacement (jamais d'écrasement du site). */
+export const webProjectStorageKey = (uid?: string | null, kind: WebProjectKind = 'site') => {
+  const base = uid ? `user:${uid}` : 'guest';
+  return kind === 'app' ? `app:${base}` : base;
+};
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

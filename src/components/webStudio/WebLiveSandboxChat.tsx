@@ -24,6 +24,10 @@ import { generateCompleteProjectFiles } from '../../lib/webCloneGenerator';
 import { generateSiteFromPrompt, makeVisionDescriber, makeWebChat } from './webStudioSimpleGenerator';
 import { addSiteBinaryAssets, materializeIllustrations, prepareAttachments, validateAttachments } from './siteMedia';
 import { fetchSignedProxyUrl } from '../../lib/imageProxy';
+import { AppBuildError, buildApp, iterateApp, projectNameOf, type AppPlan, type AppProgressEvent, type RenderCheck } from '../../lib/appBuilder/pipeline';
+import { createMonoAgentEngine } from '../../lib/appBuilder/engine';
+import { AppBuildProgress } from './AppBuildProgress';
+import { AppCreateHero } from './AppCreateHero';
 
 /** Illustration générée → Blob via le proxy signé du serveur (annulable immédiatement par AbortSignal). */
 async function fetchIllustration(url: string, signal?: AbortSignal): Promise<Blob | null> {
@@ -52,6 +56,7 @@ import {
   friendlyAiError,
   isAbortError,
   modelBadge,
+  projectNameFromPrompt,
   runWithModelChain,
   webModelChain,
 } from '../../lib/webStudioFree';
@@ -69,6 +74,8 @@ interface WebLiveSandboxChatProps {
   onOpenCloner?: () => void;
   onOpenBuilder?: () => void;
   onOpenPremiumGenerator?: () => void;
+  /** `app` : créateur d'applis (plan → code → aperçu → corrections bornées). Même studio, même aperçu. */
+  kind?: 'site' | 'app';
 }
 
 type StudioTab = 'create' | 'edit' | 'export';
@@ -94,7 +101,10 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   onOpenCloner,
   onOpenBuilder,
   onOpenPremiumGenerator,
+  kind = 'site',
 }) => {
+  const isApp = kind === 'app';
+  const noun = isApp ? 'appli' : 'site';
   const [tab, setTab] = useState<StudioTab>(() => (isStarterProject(files) ? 'create' : 'edit'));
   const [showCode, setShowCode] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -106,8 +116,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const [activeRoleMode, setActiveRoleMode] = useState<RoleMode>('moa_full');
 
   const activeUid = typeof localStorage !== 'undefined' ? localStorage.getItem(ACTIVE_USER_UID_STORAGE_KEY) : null;
-  const heroDraftKey = getUserStorageKey(activeUid, 'web_studio_hero_draft');
-  const editDraftKey = getUserStorageKey(activeUid, 'web_studio_edit_draft');
+  const heroDraftKey = getUserStorageKey(activeUid, isApp ? 'app_builder_hero_draft' : 'web_studio_hero_draft');
+  const editDraftKey = getUserStorageKey(activeUid, isApp ? 'app_builder_edit_draft' : 'web_studio_edit_draft');
 
   const [heroInput, setHeroInput] = useState(() => {
     try { return (typeof localStorage !== 'undefined' && localStorage.getItem(heroDraftKey)) || ''; } catch { return ''; }
@@ -125,6 +135,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const lastHealthy = useRef<WebProjectFile[] | null>(null);
   const previousHealthy = useRef<WebProjectFile[] | null>(null);
   const [canRestoreHealthy, setCanRestoreHealthy] = useState(false);
+  const [appEvents, setAppEvents] = useState<AppProgressEvent[]>([]);
+  const [appPlan, setAppPlan] = useState<AppPlan | null>(null);
   useEffect(() => {
     if (!isProcessing) return;
     const timer = setInterval(() => setElapsed(Math.floor((Date.now()-startedAt.current)/1000)),1000);
@@ -363,6 +375,106 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     }
   };
 
+  // ---------------------------------------------------------------- Créateur d'applis
+  /** Applique les fichiers et attend le PREMIER RENDU RÉEL signalé par l'aperçu (ou son erreur console). */
+  const renderAndWait: RenderCheck = (next, signal) => new Promise((resolve) => {
+    if (signal?.aborted) { resolve({ ok: false, error: 'Opération annulée.' }); return; }
+    setTab('edit');
+    setShowHistory(false);
+    const timer = setTimeout(() => {
+      if (pendingRender.current?.files === next) pendingRender.current = null;
+      resolve({ ok: false, error: 'Délai de rendu dépassé (30 s) : aucun premier rendu reçu.' });
+    }, 30000);
+    pendingRender.current = {
+      files: next,
+      resolve: () => { clearTimeout(timer); resolve({ ok: true }); },
+      reject: (e) => { clearTimeout(timer); resolve({ ok: false, error: e.message.replace(/^Aperçu en erreur : /, '') }); },
+    };
+    onFilesChange(next);
+  });
+
+  const onAppProgress = (e: AppProgressEvent) => {
+    setAppEvents((prev) => [...prev, e]);
+    if (e.plan) setAppPlan(e.plan);
+    setStatus(e.label);
+  };
+
+  const appFailureMessage = (err: unknown) =>
+    isAbortError(err) ? 'Opération annulée. Le code déjà reçu reste visible.' : err instanceof AppBuildError ? err.message : friendlyAiError(err);
+
+  const handleCreateApp = async (prompt: string) => {
+    if (isProcessing || !prompt.trim() || (hasProject && !window.confirm('Remplacer l’appli actuelle ? Exporte-la d’abord en ZIP pour la conserver.'))) return;
+    const ac = beginRun();
+    setAppEvents([]);
+    setAppPlan(null);
+    const before = files;
+    try {
+      const engine = createMonoAgentEngine({ chat: makeWebChat(apiKeys), selectedModel });
+      const result = await buildApp({ prompt, engine, render: renderAndWait, signal: ac.signal, onProgress: onAppProgress, fallbackName: projectNameFromPrompt(prompt) });
+      const name = result.plan?.name || projectNameFromPrompt(prompt);
+      clearSiteAssets();
+      onProjectNameChange?.(name);
+      const badge = modelBadge(result.provider, result.model);
+      setUsed(badge);
+      setRevisions([{ id: uid(), timestamp: Date.now(), prompt, model: badge.label, files: clone(result.files), summary: result.summary }]);
+      const notes = [
+        result.plan?.refusedLibraries.length ? `Non disponibles dans l’aperçu, donc non utilisées : ${result.plan.refusedLibraries.join(', ')}.` : '',
+        result.corrections ? `${result.corrections} correction${result.corrections > 1 ? 's' : ''} automatique${result.corrections > 1 ? 's' : ''} après une erreur réelle.` : '',
+        'Premier rendu reçu. Teste les boutons et les formulaires : ce n’est pas une validation complète.',
+      ].filter(Boolean);
+      setChatMessages([
+        { id: uid(), role: 'user', content: prompt, timestamp: Date.now() },
+        { id: uid(), role: 'assistant', content: `${result.summary}\n\nFichiers : ${result.files.filter((f) => f.path.startsWith('src/')).map((f) => f.path).join(', ')}\n\n${notes.join('\n')}`, timestamp: Date.now(), modelUsed: result.model, providerUsed: result.provider, modifiedFiles: result.files.map((f) => f.path) },
+      ]);
+      setOperationOutcome('Premier rendu reçu. Vérifie le fonctionnement de l’appli.');
+      setHeroInput('');
+      setShowCode(false);
+    } catch (err) {
+      const message = appFailureMessage(err);
+      setOperationOutcome(message);
+      if (filesRef.current === before) { setTab('create'); setCreateError(message); }
+      else addMessage({ role: 'system', content: `${message}\nLe code affiché n’a pas de rendu confirmé : décris le problème dans le chat ou ouvre le Code.` });
+    } finally {
+      endRun();
+    }
+  };
+
+  const handleIterateApp = async (text: string) => {
+    const target = activeVisualSelection;
+    addMessage({ role: 'user', content: target ? `[Cible : <${target.tagName.toLowerCase()}>] ${text}` : text });
+    const ac = beginRun();
+    setAppEvents([]);
+    setAppPlan(null);
+    const before = files;
+    try {
+      const engine = createMonoAgentEngine({ chat: makeWebChat(apiKeys), selectedModel });
+      const instruction = target ? `${text}\n(Élément ciblé : <${target.tagName.toLowerCase()}> ${String(target.text || '').slice(0, 120)} ${target.selector})` : text;
+      const result = await iterateApp({ instruction, files, name: projectNameOf(files, projectName), engine, render: renderAndWait, signal: ac.signal, onProgress: onAppProgress });
+      const badge = modelBadge(result.provider, result.model);
+      setUsed(badge);
+      setActiveVisualSelection(null);
+      addRevision(text, badge.label, result.files, result.summary);
+      addMessage({
+        role: 'assistant',
+        content: `${result.summary}${result.corrections ? `\n\n${result.corrections} correction${result.corrections > 1 ? 's' : ''} automatique${result.corrections > 1 ? 's' : ''} après une erreur réelle.` : ''}\nPremier rendu reçu.`,
+        modelUsed: result.model,
+        providerUsed: result.provider,
+        modifiedFiles: result.files.filter((f) => !before.some((b) => b.path === f.path && b.content === f.content)).map((f) => f.path),
+      });
+      setOperationOutcome('Premier rendu reçu. Vérifie le résultat.');
+    } catch (err) {
+      const message = appFailureMessage(err);
+      setOperationOutcome(message);
+      if (filesRef.current !== before) {
+        addRevision(`Avant : ${text}`, 'Sauvegarde', before, 'Version précédente');
+        setCanRestoreHealthy(!!lastHealthy.current && lastHealthy.current !== filesRef.current);
+      }
+      addMessage({ role: 'system', content: message });
+    } finally {
+      endRun();
+    }
+  };
+
   const handleHeroSubmit = () => {
     const intent = detectIntent(heroInput);
     if (intent.kind === 'clone') void handleDirectClone(intent.url, intent.extra || undefined);
@@ -373,7 +485,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   const handleSendMessage = async (text: string) => {
     if (!text || isProcessing) return;
     const intent = detectIntent(text);
-    if (intent.kind === 'clone') {
+    if (intent.kind === 'clone' && !isApp) {
       await handleDirectClone(intent.url, intent.extra || undefined);
       return;
     }
@@ -382,6 +494,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       setHeroInput(text);
       return;
     }
+    if (isApp) { await handleIterateApp(text); return; }
     const target = activeVisualSelection;
     addMessage({ role: 'user', content: target ? `[Cible : <${target.tagName.toLowerCase()}>] ${text}` : text });
     const ac = beginRun();
@@ -533,7 +646,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     setShowHistory(false);
   };
 
-  const tools: ToolAction[] = [
+  const allTools: ToolAction[] = [
     { id: 'pick', label: 'Choisir un élément à modifier', hint: 'Clique sur une partie du site pour la cibler dans le chat.', icon: TOOL_ICONS.pick, disabled: !hasProject, onSelect: () => { setTab('edit'); setShowHistory(false); setIsInspectorActive(true); } },
     { id: 'history', label: `Historique des versions${revisions.length ? ` (${revisions.length})` : ''}`, hint: 'Revenir à une version précédente de ton site.', icon: TOOL_ICONS.history, disabled: revisions.length === 0, onSelect: () => { setTab('edit'); setShowHistory(true); } },
     { id: 'quick', label: 'Vérification rapide', hint: 'Sécurité, mobile et accessibilité, en quelques secondes.', icon: TOOL_ICONS.quickAudit, disabled: !hasProject, onSelect: handleRunAuditInChat },
@@ -545,12 +658,14 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     { id: 'react', label: 'Site React 19 avec modules', hint: 'Stripe, rendez-vous, contact : un projet React complet.', icon: TOOL_ICONS.react, disabled: !onOpenPremiumGenerator, onSelect: () => onOpenPremiumGenerator?.() },
   ];
 
+  const tools = isApp ? allTools.filter((t) => ['pick', 'history', 'quick'].includes(t.id)) : allTools;
+
   const renderEditBody = () => {
     if (!hasProject) {
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-sm text-zinc-300">Il n'y a pas encore de site à modifier.</p>
-          <button onClick={() => setTab('create')} className={BTN_PRIMARY}><Sparkles className="h-4 w-4" /> Créer mon site</button>
+          <p className="text-sm text-zinc-300">Il n'y a pas encore {isApp ? 'd’appli' : 'de site'} à modifier.</p>
+          <button onClick={() => setTab('create')} className={BTN_PRIMARY}><Sparkles className="h-4 w-4" /> Créer mon {noun}</button>
         </div>
       );
     }
@@ -650,7 +765,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#080a14]">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0d101c] px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-4">
-          <span className="max-w-[220px] truncate text-sm font-bold text-white" title={projectName}>{hasProject ? projectName : 'Nouveau site'}</span>
+          <span className="max-w-[220px] truncate text-sm font-bold text-white" title={projectName}>{hasProject ? projectName : isApp ? 'Nouvelle appli' : 'Nouveau site'}</span>
           <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/10 bg-white/5 p-0.5" role="tablist" aria-label="Étapes">
             {TABS.map((t) => (
               <button
@@ -683,13 +798,17 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {(isProcessing || operationOutcome) && <div role="status" className="shrink-0 border-b border-white/10 p-2 text-xs text-zinc-200">{isProcessing ? `${status || 'Traitement…'} · ${elapsed} s` : operationOutcome}</div>}
+        {isApp && isProcessing && <AppBuildProgress events={appEvents} elapsed={elapsed} plan={appPlan} onCancel={cancelRun} />}
+        {((isProcessing && !isApp) || (!isProcessing && operationOutcome)) && <div role="status" className="shrink-0 border-b border-white/10 p-2 text-xs text-zinc-200">{isProcessing ? `${status || 'Traitement…'} · ${elapsed} s` : operationOutcome}</div>}
         {canRestoreHealthy && <button className="p-2 text-xs text-amber-300" onClick={() => {
           if (!lastHealthy.current) return;
           addRevision('Code reçu avant restauration', 'Sauvegarde', files, 'Conservation de la tentative');
           onFilesChange(lastHealthy.current); setCanRestoreHealthy(false);
         }}>Restaurer le dernier projet ayant affiché un rendu (nouveau code conservé dans l’historique)</button>}
-        {tab === 'create' && (
+        {tab === 'create' && isApp && (
+          <AppCreateHero value={heroInput} onChange={setHeroInput} onSubmit={() => void handleCreateApp(heroInput)} busy={isProcessing} error={createError} />
+        )}
+        {tab === 'create' && !isApp && (
           <WebCreateHero
             value={heroInput}
             onChange={setHeroInput}
@@ -722,11 +841,11 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
         {tab === 'export' && (
           <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto px-4 py-10">
             <div className="w-full max-w-lg space-y-4">
-              <h2 className="text-lg font-bold text-white">Exporter mon site</h2>
+              <h2 className="text-lg font-bold text-white">Exporter mon {noun}</h2>
               {hasProject ? (
                 <WebExportPanel files={files} projectName={projectName} />
               ) : (
-                <p className="text-sm text-zinc-400">Crée d'abord un site, il pourra ensuite être exporté.</p>
+                <p className="text-sm text-zinc-400">Crée d'abord {isApp ? 'une appli' : 'un site'}, {isApp ? 'elle' : 'il'} pourra ensuite être exporté{isApp ? 'e' : ''}.</p>
               )}
             </div>
           </div>
