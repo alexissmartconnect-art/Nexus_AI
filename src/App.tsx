@@ -148,6 +148,7 @@ const AutonomousAgentView = React.lazy(() => import('./components/AutonomousAgen
 const ManusBrowserOperatorView = React.lazy(() => import('./components/ManusBrowserOperatorView').then((m) => ({ default: m.ManusBrowserOperatorView })));
 const ProjectAuditorView = React.lazy(() => import('./components/ProjectAuditorView').then((m) => ({ default: m.ProjectAuditorView })));
 const CreativeStudioView = React.lazy(() => import('./components/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })));
+const HoloSpinStudioView = React.lazy(() => import('./components/HoloSpinStudioView').then((m) => ({ default: m.HoloSpinStudioView })));
 const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
 const DossierRenseignementView = React.lazy(() => import('./components/DossierRenseignementView').then((m) => ({ default: m.DossierRenseignementView })));
 const WildCard3DView = React.lazy(() => import('./components/wildcard/WildCard3DView').then((m) => ({ default: m.WildCard3DView })));
@@ -354,6 +355,9 @@ export default function App() {
       image_studio: 'creative_studio',
       document_studio: 'creative_studio',
       studio_creatif: 'creative_studio',
+      holospin: 'holospin',
+      holospin_3d: 'holospin',
+      'holospin-3d': 'holospin',
 
       // Audio Suno & LTX
       suno_audio: 'suno_audio',
@@ -1759,6 +1763,13 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'holospin' && (
+              <HoloSpinStudioView
+                userId={currentUser?.uid}
+                onNavigateTab={handleNavigateTab}
+              />
+            )}
+
             {activeTab === 'suno_audio' && (
               <SunoAudioLtxStudioView
                 apiKeys={apiKeys}
@@ -1931,6 +1942,7 @@ export default function App() {
               'orchestrator',
               'project_auditor',
               'creative_studio',
+              'holospin',
               'suno_audio',
               'agent_autonomous',
               'browser_operator',

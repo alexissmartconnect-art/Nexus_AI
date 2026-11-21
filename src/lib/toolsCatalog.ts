@@ -20,6 +20,7 @@ import {
   Plug,
   ScanEye,
   Fingerprint,
+  Fan,
 } from 'lucide-react';
 
 export type ToolThemeId = 'web_code' | 'media_audio' | 'ai_agents' | 'prompts_academy' | 'security_system';
@@ -294,6 +295,26 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     target: 'creative_studio',
     tags: ['image', 'visuel', 'photo', 'flux', 'art', 'graphisme', 'document', 'design'],
     shortcut: 'V',
+  },
+  {
+    id: 'holospin',
+    name: 'HoloSpin 3D',
+    theme: 'media_audio',
+    themeLabel: TOOL_THEMES.media_audio.label,
+    function: 'create',
+    functionLabel: TOOL_FUNCTIONS.create.label,
+    shortDescription: 'Studio de prompts et de rendus 3D pour hélices LED et fonds d’écran pop-out.',
+    fullDescription: 'Tu choisis un sujet, éventuellement une photo, et un effet où il sort de l’écran. Le simulateur montre le jaillissement sur une hélice LED ou un téléphone, le prompt est calé pour chaque moteur, puis l’image ou la vidéo est générée sur fond noir au bon format. Les services gratuits passent en premier.',
+    details: ['Simulateur hélice LED et téléphone 3D', 'Huit effets pop-out et prompts par moteur', 'Photo de référence et export au format du support', 'Gratuit d’abord, accord avant tout payant'],
+    capabilities: ['Hélice LED', 'Fond d’écran 3D', 'Prompts vidéo', 'Bibliothèque par compte'],
+    icon: Fan,
+    accentColor: 'text-cyan-400 border-cyan-500/40 bg-cyan-500/10',
+    bgGradient: 'from-cyan-500/15 via-violet-500/5 to-transparent',
+    badge: '3D',
+    actionType: 'tab',
+    target: 'holospin',
+    tags: ['hologramme', 'hélice', 'led', 'pop-out', '3d', 'fond d’écran', 'prompt', 'vidéo'],
+    shortcut: 'X',
   },
   {
     id: 'suno_audio',
