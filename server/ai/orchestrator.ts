@@ -36,7 +36,7 @@ import * as deepseek from './adapters/deepseek';
 import * as qwen from './adapters/qwen';
 import * as agnes from './adapters/agnes';
 import * as cloudflare from './adapters/cloudflare';
-import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, orderFreeCascade, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
+import { CooldownStore, PaidBudgetGuard, cooldownPlan, estimateCallEur, isZaiFreeModel, orderFreeCascade, rotateFree, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
 import { OPENROUTER_FREE_ROUTER, type OpenRouterCatalog } from './openrouterCatalog';
 import {
   AGNES_FLASH,
@@ -166,7 +166,7 @@ export interface PriceInfo {
  */
 export function priceEur(provider: ProviderId, model: string, usage: AiUsage): PriceInfo {
   // Modèles du palier gratuit Mistral : coût 0 (jamais d'alerte de coût sur la clé personnelle).
-  if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare') return { costEur: 0, known: true };
+  if (provider === 'ifm' || provider === 'cloudflare' || (provider === 'zai' && isZaiFreeModel(model))) return { costEur: 0, known: true };
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
   if (provider === 'huggingface' && !entry) {

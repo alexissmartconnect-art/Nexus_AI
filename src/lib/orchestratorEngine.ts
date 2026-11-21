@@ -1032,6 +1032,54 @@ async function callVenice(
 }
 
 // Execute Agnes AI (Unified Multimodal & Agents) via Secure Anonymizing Proxy
+// IFM K2 Horizon, Z.ai GLM et Cloudflare Workers AI : route unique /api/ai/run (clé du Coffre côté serveur).
+// Le fournisseur et le modèle renvoyés sont ceux RÉELLEMENT servis (la cascade serveur peut basculer).
+async function callServerRunProvider(
+  provider: 'ifm' | 'zai' | 'cloudflare',
+  model: string,
+  messages: Message[],
+  apiKey: string,
+  systemInstruction?: string,
+  attachments?: Attachment[],
+  signal?: AbortSignal,
+  userEmail?: string
+): Promise<OrchestratorResult> {
+  const cleanModel = model.replace(/^zai\//i, '');
+  const activeEmail = getActiveUserEmail(userEmail);
+  const res = await fetch('/api/ai/run', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(activeEmail ? { 'x-user-email': activeEmail } : {}),
+    },
+    body: JSON.stringify({
+      provider,
+      model: cleanModel,
+      messages: formatStandardMessages(messages, undefined, attachments),
+      ...(systemInstruction ? { systemInstruction } : {}),
+      ...(apiKey ? { apiKey } : {}),
+    }),
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    const err = new Error(data.error?.message || data.error || `Erreur ${provider} (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  const text = (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '';
+  return {
+    text,
+    model: typeof data.model === 'string' && data.model ? data.model : cleanModel,
+    provider: (typeof data.provider === 'string' && data.provider ? data.provider : provider) as AIProviderId,
+    usage: {
+      promptTokens: data.usage?.promptTokens ?? data.usage?.prompt_tokens ?? 0,
+      candidatesTokens: data.usage?.completionTokens ?? data.usage?.completion_tokens ?? 0,
+      totalTokens: data.usage?.totalTokens ?? data.usage?.total_tokens ?? 0,
+    },
+  };
+}
+
 async function callAgnesAI(
   model: string,
   messages: Message[],
@@ -1572,6 +1620,9 @@ export async function executeOrchestratedChat(
   else if (targetModel.startsWith('venice/') || targetModel.includes('venice') || targetModel === 'venice-uncensored') requestedProvider = 'venice';
   else if (targetModel.startsWith('agnes/') || targetModel.includes('agnes')) requestedProvider = 'agnes';
   else if (targetModel.includes('gemini')) requestedProvider = 'gemini';
+  else if (/^ifm\//i.test(targetModel) || /k2-horizon/i.test(targetModel)) requestedProvider = 'ifm';
+  else if (/^(?:zai\/)?glm-/i.test(targetModel)) requestedProvider = 'zai';
+  else if (targetModel.startsWith('@cf/')) requestedProvider = 'cloudflare';
 
   // Build the execution chain candidates
   interface Candidate {
@@ -1596,7 +1647,17 @@ export async function executeOrchestratedChat(
   const agnesKey = findApiKey(apiKeys, 'agnes');
 
   // Add Primary requested provider first
-  if (requestedProvider === 'venice') {
+  if (requestedProvider === 'ifm' || requestedProvider === 'zai' || requestedProvider === 'cloudflare') {
+    const serverProvider = requestedProvider;
+    const serverKey = findApiKey(apiKeys, serverProvider);
+    candidates.push({
+      provider: serverProvider,
+      model: targetModel,
+      key: serverKey,
+      executor: () =>
+        callServerRunProvider(serverProvider, targetModel, messages, serverKey || '', systemInstruction, attachments, signal, opts.userEmail),
+    });
+  } else if (requestedProvider === 'venice') {
     candidates.push({
       provider: 'venice',
       model: targetModel,

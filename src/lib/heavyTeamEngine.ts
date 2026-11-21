@@ -263,7 +263,8 @@ async function runOneAttempt(
     });
     return { text, provider: out.provider || provider.provider, model: out.model || provider.model };
   } catch (err) {
-    if (isAbortError(err)) {
+    // Annulation = signal de l'utilisateur uniquement ; un délai fournisseur (« aborted ») est une erreur ordinaire.
+    if (signal?.aborted && isAbortError(err)) {
       emit(onProgress, {
         taskId: task.id,
         roleId,
@@ -299,7 +300,7 @@ async function runTaskWithFallback(
     signal?: AbortSignal;
     onProgress?: TeamRunOptions['onProgress'];
     roleId?: string;
-    acquire: (provider: string) => Promise<() => void>;
+    acquire: (providers: string[]) => Promise<{ provider: string; release: () => void }>;
   },
 ): Promise<TeamTaskResult> {
   const started = Date.now();
@@ -331,16 +332,22 @@ async function runTaskWithFallback(
     elapsedMs: 0,
   });
 
-  for (let i = 0; i < providers.length; i++) {
-    const provider = providers[i];
+  // Chaque fournisseur est essayé au plus une fois (pas de boucle infinie). À chaque essai, on prend le
+  // premier fournisseur du classement qui a une place libre : les tâches se répartissent entre les API
+  // au lieu de faire la queue derrière la première.
+  const remaining = [...providers];
+  while (remaining.length) {
+    let provider: TeamAvailableProvider | undefined;
     try {
       throwIfAborted(opts.signal);
-      const release = await opts.acquire(provider.provider);
+      const slot = await opts.acquire(remaining.map((p) => p.provider));
+      const idx = remaining.findIndex((p) => p.provider === slot.provider);
+      provider = remaining.splice(idx, 1)[0];
       let out: TeamMemberRunOutput;
       try {
         out = await runOneAttempt(task, provider, role, opts.runMember, opts.signal, opts.onProgress, opts.roleId);
       } finally {
-        release();
+        slot.release();
       }
       return {
         taskId: task.id,
@@ -353,7 +360,7 @@ async function runTaskWithFallback(
         elapsedMs: Date.now() - started,
       };
     } catch (err) {
-      if (isAbortError(err)) {
+      if (opts.signal?.aborted) {
         return {
           taskId: task.id,
           title: task.title,
@@ -364,10 +371,12 @@ async function runTaskWithFallback(
         };
       }
       const message = err instanceof Error ? err.message : 'Erreur inconnue';
-      const reassigned = isRateLimitError(err) && i < providers.length - 1;
-      attempts.push({ provider: provider.provider, model: provider.model, error: message, reassigned });
-      if (reassigned) continue;
-      if (i < providers.length - 1) continue;
+      const reassigned = isRateLimitError(err) && remaining.length > 0;
+      if (provider) attempts.push({ provider: provider.provider, model: provider.model, error: message, reassigned });
+      if (!provider) {
+        return { taskId: task.id, title: task.title, status: 'error', attempts, elapsedMs: Date.now() - started, error: message };
+      }
+      if (remaining.length) continue;
       return {
         taskId: task.id,
         title: task.title,
@@ -402,28 +411,33 @@ function createLimiter(concurrencyPerProvider: number, maxParallel: number, sign
   const canTake = (provider: string) =>
     globalCount < maxParallel && (inFlight.get(provider) || 0) < concurrencyPerProvider;
 
-  const acquire = (provider: string): Promise<() => void> =>
+  /** Réserve une place chez le premier fournisseur disponible de la liste (ordre = préférence). */
+  const acquire = (providers: string[]): Promise<{ provider: string; release: () => void }> =>
     new Promise((resolve, reject) => {
       const tryAcquire = () => {
         if (signal?.aborted) {
           reject(Object.assign(new Error('Annulé'), { name: 'AbortError' }));
           return;
         }
-        if (!canTake(provider)) {
+        const provider = providers.find((p) => canTake(p));
+        if (!provider) {
           waiters.push(tryAcquire);
           return;
         }
         globalCount += 1;
         inFlight.set(provider, (inFlight.get(provider) || 0) + 1);
         let released = false;
-        resolve(() => {
-          if (released) return;
-          released = true;
-          globalCount = Math.max(0, globalCount - 1);
-          const n = (inFlight.get(provider) || 1) - 1;
-          if (n <= 0) inFlight.delete(provider);
-          else inFlight.set(provider, n);
-          wake();
+        resolve({
+          provider,
+          release: () => {
+            if (released) return;
+            released = true;
+            globalCount = Math.max(0, globalCount - 1);
+            const n = (inFlight.get(provider) || 1) - 1;
+            if (n <= 0) inFlight.delete(provider);
+            else inFlight.set(provider, n);
+            wake();
+          },
         });
       };
       tryAcquire();

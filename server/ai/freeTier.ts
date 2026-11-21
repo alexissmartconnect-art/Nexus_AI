@@ -27,6 +27,11 @@ const FREE_AGNES = /^agnes-(image-|video-)?[\d.]+-flash/i;
  * Palier d'un candidat. Un modèle inconnu est PAYANT par prudence (jamais de dépense cachée).
  * Surcharges : AI_AGNES_TIER=free|paid, AI_QWEN_TIER=free|paid.
  */
+/** Modèles Z.ai gratuits (docs.z.ai/guides/overview/pricing : GLM-4.7-Flash, GLM-4.5-Flash, GLM-4.6V-Flash). */
+export function isZaiFreeModel(model: string): boolean {
+  return /^(?:zai\/)?glm-(?:4\.7|4\.5|4\.6v)-flash$/i.test(String(model || '').trim());
+}
+
 export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessEnv = process.env): Tier {
   const m = String(model || '').toLowerCase();
   switch (provider) {
@@ -42,8 +47,10 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'cloudflare':
     case 'pollinations':
     case 'ifm':
-    case 'zai':
       return 'free';
+    case 'zai':
+      // Seuls les modèles « Flash » (pas FlashX) sont gratuits chez Z.ai ; GLM-5.x, 4.6V, FlashX… sont payants.
+      return isZaiFreeModel(m) ? 'free' : 'paid';
     case 'qwen': {
       const forced = (env.AI_QWEN_TIER || '').toLowerCase();
       if (forced === 'free' || forced === 'paid') return forced;

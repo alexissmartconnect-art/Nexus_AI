@@ -2,14 +2,14 @@ import type { AiAdapterContext, AiProviderResult, AiRunRequest, ProviderId } fro
 import { callJson, contentToText, parseRemaining, parseResetSec, requireText } from './common';
 
 /** Messages au format OpenAI (system inclus si fourni). */
-export function toOpenAiMessages(req: AiRunRequest, opts: { pdfAsFile?: boolean } = {}): { role: string; content: unknown }[] {
+export function toOpenAiMessages(req: AiRunRequest, opts: { pdfAsFile?: boolean; includeReasoning?: boolean } = {}): { role: string; content: unknown }[] {
   const out: { role: string; content: unknown }[] = [];
   if (req.systemInstruction) out.push({ role: 'system', content: req.systemInstruction });
   for (const m of req.messages) {
     if (!m.media?.length || m.role !== 'user') {
       const row: { role: string; content: unknown; reasoning_content?: string } = { role: m.role, content: m.content };
       // IFM : rejouer reasoning_content y compris une chaîne vide (ne pas envoyer null, ne pas omettre).
-      if (m.role === 'assistant' && m.reasoning_content !== undefined) row.reasoning_content = m.reasoning_content;
+      if (opts.includeReasoning && m.role === 'assistant' && m.reasoning_content !== undefined) row.reasoning_content = m.reasoning_content;
       out.push(row);
       continue;
     }
@@ -42,7 +42,7 @@ export async function runOpenAiCompatible(
   ctx: AiAdapterContext,
   opts: OpenAiCompatOptions = {},
 ): Promise<AiProviderResult> {
-  const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req), stream: false };
+  const body: Record<string, unknown> = { model: req.model, messages: toOpenAiMessages(req, { includeReasoning: opts.includeReasoning }), stream: false };
   if (req.temperature !== undefined) body.temperature = req.temperature;
   else if (opts.defaultTemperature !== undefined) body.temperature = opts.defaultTemperature;
   if (opts.defaultTopP !== undefined) body.top_p = opts.defaultTopP;

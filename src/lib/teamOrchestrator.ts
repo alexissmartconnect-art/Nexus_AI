@@ -38,7 +38,7 @@ export function parseChatMentions(text: string): MentionParsingResult {
 
   // @equipe-parallele / @lourd avant @equipe, sinon includes('@equipe') les capturerait.
   if (
-    /@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle)\b/.test(lower)
+    /@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle)(?![\p{L}\p{N}_-])/u.test(lower)
   ) {
     hasMentions = true;
     targetMode = 'heavy_team';
@@ -70,7 +70,7 @@ export function parseChatMentions(text: string): MentionParsingResult {
 
   // Clean prompt by removing leading/isolated @mentions if needed, or keep for context
   const cleanPrompt = text
-    .replace(/@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle|equipe|avengers|squad|relais|consensus|debat|conseil|arene|compare|versus|gemini|claude|deepseek|mistral|codestral|groq|llama|openai|gpt)\b/gi, '')
+    .replace(/@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle|equipe|avengers|squad|relais|consensus|debat|conseil|arene|compare|versus|gemini|claude|deepseek|mistral|codestral|groq|llama|openai|gpt)(?![\p{L}\p{N}_])/giu, '')
     .trim();
 
   return {

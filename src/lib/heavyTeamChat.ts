@@ -72,7 +72,9 @@ function buildMessage(id: string, content: string, extra?: Partial<Message>): Me
  */
 export async function executeChatHeavyTeam(opts: HeavyTeamChatOptions): Promise<Message> {
   const { messages, apiKeys, attachments, signal, userEmail, allowPaid = false, onProgress, teamMembers } = opts;
-  const brief = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+  const brief = ([...messages].reverse().find((m) => m.role === 'user')?.content || '')
+    .replace(/@(?:projet-lourd|projetlourd|lourd|equipe-parallele|équipe-parallèle)(?![\p{L}\p{N}_-])/giu, '')
+    .trim();
   const availableProviders = providersFromVault(apiKeys);
   const memberOverrides = (teamMembers || []).filter((m) => m.provider && m.modelId);
   if (memberOverrides.length) {
