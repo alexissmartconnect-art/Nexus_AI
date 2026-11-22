@@ -30,7 +30,7 @@ describe('FileQuotaStore : les budgets survivent à un redémarrage', () => {
     await a.save(old, { ...EMPTY_COUNTER, costEur: 9 });
     await a.save(caps, { ...EMPTY_COUNTER, calls: 1, promptTokens: 2000, completionTokens: 5000 });
     const file = path.join(dir, 'counters.json');
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600); // POSIX only : les bits de mode n'existent pas sur Windows
     assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
     const b = new FileQuotaStore(dir);
     assert.equal(await b.load(old), null);
