@@ -1,3 +1,5 @@
+import { normalizeVaultProviderId as normalizeProviderId } from '../lib/vaultProvider';
+import { loadLocalAccountSettings } from '../lib/accountState';
 import React, { useState, useRef, useEffect } from 'react';
 import { User } from 'firebase/auth';
 import {
@@ -216,7 +218,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       const isOpenRouterRecord =
         k.id === 'k_openrouter' ||
         (k.service && k.service.toLowerCase().includes('openrouter')) ||
-        (k.key && k.key.trim().startsWith('sk-or-'));
+        (k.key && k.key.trim().startsWith('sk-or-') && !['ifm', 'zai', 'cloudflare', 'huggingface'].includes(k.provider));
 
       if (isOpenRouterRecord && k.provider !== 'openrouter') {
         const repaired: ApiKeyRecord = {
@@ -516,38 +518,6 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     }
   };
 
-  // Robust Provider Normalization Helper
-  const normalizeProviderId = (provOrService?: string, keyVal: string = ''): AIProviderId => {
-    const p = (provOrService || '').toLowerCase().trim();
-    const k = (keyVal || '').trim();
-
-    // 1. Key patterns (highest priority for unambiguous tokens)
-    if (/^sk-or-/i.test(k)) return 'openrouter';
-    if (/^sk-ant-/i.test(k)) return 'anthropic';
-    if (/^sk-proj-/i.test(k)) return 'openai';
-    if (/^gsk_/i.test(k)) return 'groq';
-    if (/^(AIza|AQ\.)/i.test(k)) return 'gemini';
-    if (/^ZNC/i.test(k)) return 'mistral';
-    if (/^agn_/i.test(k)) return 'agnes';
-
-    // 2. Service & provider keyword matching
-    if (p === 'openrouter' || p.includes('openrouter')) return 'openrouter';
-    if (p === 'gemini' || p === 'google' || p.includes('gemini') || p.includes('google')) return 'gemini';
-    if (p === 'anthropic' || p.includes('anthropic') || (p.includes('claude') && !p.includes('openrouter'))) return 'anthropic';
-    if (p === 'openai' || p.includes('openai') || (p.includes('chatgpt') && !p.includes('openrouter'))) return 'openai';
-    if (p === 'deepseek' || (p.includes('deepseek') && !p.includes('openrouter'))) return 'deepseek';
-    if (p === 'qwen' || p.includes('qwen') || p.includes('dashscope') || p.includes('alibaba')) return 'qwen';
-    if (p === 'agnes' || p.includes('agnes')) return 'agnes';
-    if (p === 'groq' || p.includes('groq')) return 'groq';
-    if (p === 'mistral' || p.includes('mistral') || p.includes('codestral')) return 'mistral';
-    if (p === 'venice' || p.includes('venice')) return 'venice';
-    if (p === 'pollinations' || p.includes('pollinations')) return 'pollinations';
-    if (p === 'krea' || p.includes('krea')) return 'krea';
-    if (p === 'minimax' || p.includes('minimax')) return 'minimax';
-
-    return 'openrouter';
-  };
-
   const detectKeyMismatch = (provider: string, key: string, service?: string): { message: string; targetProvider?: AIProviderId } | null => {
     const k = (key || '').trim();
     const prov = (provider || '').toLowerCase();
@@ -791,6 +761,8 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           body: JSON.stringify({
             provider: pId,
             apiKey: key,
+            region: loadLocalAccountSettings(currentUser?.uid).providerRegions?.[pId]?.region,
+            cloudflareAccountId: pId === 'cloudflare' ? loadLocalAccountSettings(currentUser?.uid).cloudflareAccountId : undefined,
           }),
         });
 
@@ -1146,7 +1118,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
     showToast('📋 Clé API copiée dans le presse-papier !');
   };
 
-  const handlePingTest = async (record: ApiKeyRecord) => {
+  const handlePingTest = async (record: ApiKeyRecord, runInference = false) => {
     setPingResults((prev) => ({
       ...prev,
       [record.id]: { ok: false, checking: true },
@@ -1158,6 +1130,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       const isMaskedOnly = /^[\u2022\u25CF\*\.\-\s_]+$/.test(rawKey) || rawKey === '••••••••••••';
       const cleanKey = isMaskedOnly ? '' : rawKey;
 
+      const settings = loadLocalAccountSettings(currentUser?.uid);
       const t0 = Date.now();
       const res = await fetch('/api/health/provider', {
         method: 'POST',
@@ -1167,7 +1140,10 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         },
         body: JSON.stringify({
           provider: effectiveProvider,
-          apiKey: cleanKey,
+          apiKey: cleanKey || (effectiveProvider === 'cloudflare' && !/[\u2022\u25CF\u2026*]/.test(settings.cloudflareApiToken || '') ? settings.cloudflareApiToken : undefined),
+          region: settings.providerRegions?.[effectiveProvider]?.region,
+          cloudflareAccountId: effectiveProvider === 'cloudflare' ? settings.cloudflareAccountId : undefined,
+          runInference: runInference && (effectiveProvider === 'ifm' || effectiveProvider === 'zai'),
         }),
       });
 
@@ -2103,7 +2079,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                           ) : ping?.ok ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
                               <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400" />
-                              {hasRealKey ? 'Validée & Active' : 'Passerelle Serveur Active'}
+                              {k.provider === 'cloudflare' ? 'Accès Workers AI (lecture)' : hasRealKey ? 'Validée & Active' : 'Passerelle Serveur Active'}
                             </span>
                           ) : ping && !ping.ok && (ping.state ?? 'rejected') === 'rejected' ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-300">
@@ -2115,7 +2091,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                               {ping.state === 'no_balance' ? 'Clé valide • solde insuffisant'
                                 : ping.state === 'masked' ? 'Clé masquée : à ressaisir'
                                 : ping.state === 'no_key' ? 'Aucune clé à tester'
-                                : 'Non testée (erreur serveur/réseau)'}
+                                : 'Non testée'}
                             </span>
                           ) : hasRealKey ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
@@ -2224,7 +2200,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                       )}
 
                       <button
-                        onClick={() => handlePingTest(k)}
+                        onClick={() => handlePingTest(k, true)}
                         disabled={ping?.checking}
                         className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                           ping?.ok
@@ -2235,7 +2211,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                               : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
                             : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
                         } disabled:opacity-50`}
-                        title="Tester la validité de cette clé auprès du fournisseur"
+                        title="Tester auprès du fournisseur ; IFM et Z.ai utilisent une courte requête sur le quota du modèle gratuit"
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${ping?.checking ? 'animate-spin text-cyan-400' : 'text-cyan-400'}`} />
                         <span className="hidden sm:inline">{ping?.checking ? 'Test...' : 'Diagnostiquer'}</span>
@@ -2282,6 +2258,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                   </div>
 
                   {/* Dedicated Full-Width Diagnostic Alert Banner (Prevents layout overflow) */}
+                  {(k.provider === 'ifm' || k.provider === 'zai') && <p className="text-[11px] text-zinc-400">Diagnostiquer lance une courte requête sur le modèle gratuit et utilise votre quota.</p>}
                   {ping && !ping.ok && (
                     <div className={`w-full rounded-xl border p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-in fade-in ${(ping.state ?? 'rejected') === 'rejected' ? 'border-red-500/30 bg-red-950/25 text-red-200' : 'border-amber-500/30 bg-amber-950/20 text-amber-200'}`}>
                       <div className="flex items-start gap-2.5 min-w-0">

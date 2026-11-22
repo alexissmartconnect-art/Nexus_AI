@@ -39,6 +39,7 @@ import {
 } from '../lib/holospin/constants';
 import { downloadUrlAsFile, resolveExportSpec, triggerDownload } from '../lib/holospin/export';
 import { loadLibrary, removeLibraryEntry, upsertLibraryEntry } from '../lib/holospin/library';
+import { automaticGeometry, effectProfile } from '../lib/holospin/effectProfiles';
 import { buildHoloPrompt, findEffect, findFan, findPhone, formalismText } from '../lib/holospin/prompt';
 import type {
   HoloLibraryEntry,
@@ -163,8 +164,8 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const [effectId, setEffectId] = useState(DEFAULT_EFFECT_ID);
   const [intensity, setIntensity] = useState(1.45);
   const [subject, setSubject] = useState('androïde chrome blanc');
-  const [geometry, setGeometry] = useState('doigts articulés, paume, lentilles oculaires lumineuses, plaques de carénage');
-  const [gesture, setGesture] = useState('Tape trois fois à la vitre');
+  const [geometryOverride, setGeometryOverride] = useState<string | null>(null);
+  const [gesture, setGesture] = useState('');
   const [lensId, setLensId] = useState('24mm');
   const [lightingId, setLightingId] = useState('cyber_neon_glow');
   const [engineId, setEngineId] = useState('unreal');
@@ -179,7 +180,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const [localImport, setLocalImport] = useState<LocalImport | null>(null);
   const [generated, setGenerated] = useState<GeneratedMedia | null>(null);
   const [formalismId, setFormalismId] = useState('standard');
-  const [promptOverride, setPromptOverride] = useState<string | null>(null);
+  const [promptOverride, setPromptOverride] = useState<{ text: string; inputKey: string } | null>(null);
   const [library, setLibrary] = useState<HoloLibraryEntry[]>(() => loadLibrary(userId));
   const [busy, setBusy] = useState<BusyKind>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -231,11 +232,14 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const fan = findFan(fanId);
   const phone = findPhone(phoneId);
   const effect = findEffect(effectId);
+  const autoGeometry = automaticGeometry(effectId, support);
+  const geometry = geometryOverride ?? autoGeometry.fr;
   const exportSpec = resolveExportSpec({ support, deviceId: support === 'fan' ? fanId : phoneId, subject, kind: 'image' });
 
   const promptInput: HoloPromptInput = useMemo(() => ({
     subject,
     geometry,
+    geometryEnglish: geometryOverride === null ? autoGeometry.en : undefined,
     gesture,
     effectId,
     lightingId,
@@ -248,13 +252,10 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     zeroShadow,
     hasReference: !!reference,
     aspectRatio: support === 'fan' ? fan.aspectRatio : phone.exportRatio,
-  }), [subject, geometry, gesture, effectId, lightingId, lensId, engineId, support, fanId, phoneId, intensity, blackBackground, zeroShadow, reference, fan.aspectRatio, phone.exportRatio]);
+  }), [subject, geometry, geometryOverride, autoGeometry.en, gesture, effectId, lightingId, lensId, engineId, support, fanId, phoneId, intensity, blackBackground, zeroShadow, reference, fan.aspectRatio, phone.exportRatio]);
 
-  const bundle = useMemo(() => {
-    const built = buildHoloPrompt(promptInput);
-    if (promptOverride) return { ...built, modelEn: promptOverride, formalisms: { ...built.formalisms, standard: promptOverride } };
-    return built;
-  }, [promptInput, promptOverride]);
+  const promptInputKey = JSON.stringify(promptInput);
+  const bundle = useMemo(() => buildHoloPrompt(promptInput, promptOverride?.inputKey === promptInputKey ? promptOverride.text : undefined), [promptInput, promptOverride, promptInputKey]);
 
   const activeFormalism = formalismText(bundle, formalismId);
   const mediaUrl = generated?.url || localImport?.url || reference?.dataUrl || null;
@@ -326,8 +327,8 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     const preset = HOLO_PRESETS.find((p) => p.id === id);
     if (!preset) return;
     setSubject(preset.subject);
-    setGeometry(preset.geometry);
-    setGesture(preset.gesture);
+    setGeometryOverride(null);
+    setGesture('');
     setEffectId(preset.effectId);
     setLightingId(preset.lightingId);
     setEngineId(preset.engineId);
@@ -349,7 +350,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
       });
       const clean = text.trim().replace(/^```(?:\w+)?\s*|\s*```$/g, '').trim();
       if (!clean) throw new Error('Le modèle gratuit n’a renvoyé aucun prompt.');
-      setPromptOverride(clean);
+      setPromptOverride({ text: clean, inputKey: promptInputKey });
       setStatus('Prompt optimisé (cascade gratuite).');
     } catch (e) {
       if ((e as { name?: string }).name === 'AbortError') return;
@@ -483,10 +484,10 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
             <p className="mt-0.5 hidden text-xs text-zinc-400 sm:block">Prompts et rendus 3D pour hélices LED et fonds d’écran pop-out.</p>
           </div>
           <div className="flex rounded-2xl border border-cyan-500/30 bg-black/40 p-1 shadow-[0_0_30px_rgba(6,182,212,0.15)]">
-            <button type="button" className={`${btnBase} flex-1 px-4 ${support === 'fan' ? 'bg-cyan-500 text-black shadow-[0_0_20px_rgba(34,211,238,0.45)]' : 'text-cyan-200 hover:bg-white/5'}`} onClick={() => setSupport('fan')} aria-pressed={support === 'fan'}>
+            <button type="button" className={`${btnBase} flex-1 px-4 ${support === 'fan' ? 'bg-cyan-500 text-black shadow-[0_0_20px_rgba(34,211,238,0.45)]' : 'text-cyan-200 hover:bg-white/5'}`} onClick={() => { setSupport('fan'); setGeometryOverride(null); setGesture(''); setPromptOverride(null); }} aria-pressed={support === 'fan'}>
               <Fan className="h-4 w-4" /> Hélice LED
             </button>
-            <button type="button" className={`${btnBase} flex-1 px-4 ${support === 'smartphone' ? 'bg-violet-500 text-black shadow-[0_0_20px_rgba(167,139,250,0.45)]' : 'text-violet-200 hover:bg-white/5'}`} onClick={() => setSupport('smartphone')} aria-pressed={support === 'smartphone'}>
+            <button type="button" className={`${btnBase} flex-1 px-4 ${support === 'smartphone' ? 'bg-violet-500 text-black shadow-[0_0_20px_rgba(167,139,250,0.45)]' : 'text-violet-200 hover:bg-white/5'}`} onClick={() => { setSupport('smartphone'); setGeometryOverride(null); setGesture(''); setPromptOverride(null); }} aria-pressed={support === 'smartphone'}>
               <Smartphone className="h-4 w-4" /> Smartphone Pop-Out
             </button>
           </div>
@@ -514,7 +515,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
               <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
                 {support === 'fan' ? (
                   <>
-                    <button type="button" className={`${btnBase} text-xs ${showBlades ? 'bg-cyan-500/20 text-cyan-100' : 'bg-white/5 text-zinc-400'}`} onClick={() => setShowBlades((v) => !v)}>Pales {showBlades ? 'on' : 'off'}</button>
+                    <button type="button" className={`${btnBase} text-xs ${showBlades ? 'bg-cyan-500/20 text-cyan-100' : 'bg-white/5 text-zinc-400'}`} onClick={() => setShowBlades((v) => !v)}>Pales simulées {showBlades ? 'on' : 'off'}</button>
                     <button type="button" className={`${btnBase} text-xs ${spinning ? 'bg-cyan-500/20 text-cyan-100' : 'bg-white/5 text-zinc-400'}`} onClick={() => setSpinning((v) => !v)}>{spinning ? `${fan.rpm} RPM` : 'Pause'}</button>
                     <span className="rounded-full border border-cyan-500/30 px-2 py-1 text-[10px] uppercase tracking-wide text-cyan-300">{fan.name}</span>
                   </>
@@ -528,6 +529,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                   </>
                 )}
               </div>
+              <p className="px-2 text-[11px] text-zinc-400">{support === 'fan' ? 'Aperçu simulé : le téléchargement reste le média original, sans masque ni redimensionnement.' : 'Aperçu simulé du fond d’écran.'}</p>
               <div className="relative flex h-[min(36dvh,300px)] min-h-[240px] shrink-0 items-center justify-center overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
                 {support === 'fan' ? (
                   <HologramFanSimulator
@@ -589,12 +591,12 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => { setEffectId(item.id); setPromptOverride(null); }}
+                      onClick={() => { setEffectId(item.id); setGeometryOverride(null); setGesture(''); setPromptOverride(null); }}
                       className={`${btnBase} justify-start px-3 text-left ${effectId === item.id ? 'border border-cyan-400/50 bg-cyan-500/15 text-white' : 'border border-transparent bg-white/5 text-zinc-300 hover:bg-white/10'}`}
                     >
                       <span className="flex-1">
-                        <span className="block text-sm font-semibold">{item.label}</span>
-                        <span className="block text-[11px] font-normal text-zinc-400">{item.description}</span>
+                        <span className="block text-sm font-semibold">{support === 'fan' ? effectProfile(item.id).fanLabel : item.label}</span>
+                        <span className="block text-[11px] font-normal text-zinc-400">{support === 'fan' ? effectProfile(item.id).fanDescription : item.description}</span>
                       </span>
                       <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] uppercase tracking-wide text-cyan-300">{EFFECT_CATEGORY_LABEL[item.category]}</span>
                     </button>
@@ -619,13 +621,14 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                   <input className={`${fieldClass} mt-1`} value={subject} onChange={(e) => { setSubject(e.target.value); setPromptOverride(null); }} placeholder="Ex. SUV compact, androïde, basket technique…" />
                 </label>
                 <label className="block text-xs text-zinc-400">Pièces / géométrie
-                  <textarea className={`${fieldClass} mt-1 min-h-20 resize-y`} value={geometry} onChange={(e) => { setGeometry(e.target.value); setPromptOverride(null); }} placeholder="Capot, jantes, grilles, mains, éclats…" />
+                  <textarea className={`${fieldClass} mt-1 min-h-20 resize-y`} value={geometry} onChange={(e) => { setGeometryOverride(e.target.value); setPromptOverride(null); }} placeholder="Capot, jantes, grilles, mains, éclats…" />
                 </label>
+                <p className="text-[11px] text-zinc-400">{geometryOverride === null ? 'Géométrie automatique selon l’effet et le support.' : 'Géométrie personnalisée.'} <button type="button" className="text-cyan-300 underline" onClick={() => { setGeometryOverride(null); setPromptOverride(null); }}>Rétablir automatique</button></p>
                 <label className="block text-xs text-zinc-400">Action spécifique ou geste
                   <input className={`${fieldClass} mt-1`} value={gesture} onChange={(e) => { setGesture(e.target.value); setPromptOverride(null); }} placeholder="Décris le geste librement" />
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {GESTURE_CHIPS.map((chip) => (
+                  {GESTURE_CHIPS.filter((chip) => support === 'smartphone' || ['approach', 'spin'].includes(chip.id)).map((chip) => (
                     <button key={chip.id} type="button" className={`${btnBase} h-9 min-h-9 px-2.5 text-xs ${gesture === chip.label ? 'bg-violet-500/25 text-violet-100' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}`} onClick={() => { setGesture(chip.label); setPromptOverride(null); }}>
                       {chip.label}
                     </button>
@@ -650,11 +653,11 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                   </select>
                 </label>
                 <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-200">
-                  <input type="checkbox" checked={blackBackground} onChange={(e) => setBlackBackground(e.target.checked)} className="accent-cyan-400" />
+                  <input type="checkbox" disabled={support === 'fan'} checked={support === 'fan' || blackBackground} onChange={(e) => setBlackBackground(e.target.checked)} className="accent-cyan-400" />
                   Fond noir #000000
                 </label>
                 <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-200 sm:col-span-2">
-                  <input type="checkbox" checked={zeroShadow} onChange={(e) => setZeroShadow(e.target.checked)} className="accent-cyan-400" />
+                  <input type="checkbox" disabled={support === 'fan'} checked={support === 'fan' || zeroShadow} onChange={(e) => setZeroShadow(e.target.checked)} className="accent-cyan-400" />
                   Zéro ombre au sol
                 </label>
               </div>
@@ -742,8 +745,9 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
           <div className="overflow-auto p-4 text-sm leading-relaxed text-zinc-300">
             <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-cyan-500/20 bg-black/30 p-5">
               <h2 className="text-lg font-semibold text-white">Formats et fond noir</h2>
-              <p>Les hélices LED n’affichent que la lumière : un fond noir #000000 devient transparent. Évite les ombres au sol, le brouillard et le décor.</p>
-              <p>Export actuel : {exportSpec.formatNote}</p>
+              <p>Pour les hélices, le noir est non lumineux, mais pas un canal de transparence. L’aperçu est une simulation : aucune profondeur physique ni compatibilité matérielle n’est garantie. Évite ombres, brouillard et décor.</p>
+              <p>La simulation masque les coins pour une hélice simple et respecte les proportions mur ou totem. Le téléchargement est le média original, sans masque, redimensionnement ni conversion : vérifie son format et adapte-le dans le logiciel du fabricant.</p>
+              <p>Profil cible indicatif : {exportSpec.formatNote}</p>
               <p>HoloSpin utilise les mêmes routes que les studios image et vidéo. Les préférences de coût du Studio image s’appliquent aux images ; pour une vidéo Agnes payante, un devis et ton accord sont requis avant la génération.</p>
               <p>La bibliothèque est isolée par compte, limitée à 1 Mo, et ne stocke jamais une vidéo en base64.</p>
             </div>

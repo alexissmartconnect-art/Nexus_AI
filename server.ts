@@ -1,3 +1,4 @@
+import { checkNewProviderHealth } from './server/ai/newProviderHealth';
 import 'dotenv/config';
 import { trustProxySetting } from './server/runtime/trustProxy';
 import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
@@ -399,6 +400,26 @@ app.post('/api/health/provider', async (req, res) => {
       error: 'La valeur enregistrée est un masque d’affichage (••••), pas une vraie clé : ressaisissez la clé dans le Coffre (ou réimportez une sauvegarde faite avant le masquage).',
     });
   }
+    if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare') {
+      const account = await resolveRequestAccountContext(req).catch(() => null);
+      const serverEnv = provider === 'ifm' ? process.env.IFM_API_KEY : provider === 'zai' ? process.env.ZAI_API_KEY : process.env.CLOUDFLARE_API_TOKEN;
+      const selectedKey = (typeof apiKey === 'string' && apiKey.trim()) ||
+        (provider === 'cloudflare' && typeof account?.settings?.cloudflareApiToken === 'string' ? account.settings.cloudflareApiToken.trim() : '') ||
+        (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) ? serverEnv?.trim() : '') || '';
+      if (looksMaskedSecret(selectedKey)) return res.status(400).json({ ok: false, status: 'masked_key', provider, error: 'La valeur est un masque, pas une clé : ressaisissez-la dans le Coffre.' });
+      const regions = account?.settings?.providerRegions as Record<string, { region?: string }> | undefined;
+      const result = await checkNewProviderHealth({
+        provider, apiKey: selectedKey,
+        region: typeof req.body?.region === 'string' ? req.body.region : regions?.[provider]?.region,
+        cloudflareAccountId: (typeof req.body?.cloudflareAccountId === 'string' && req.body.cloudflareAccountId.trim()) ||
+          (typeof account?.settings?.cloudflareAccountId === 'string' ? account.settings.cloudflareAccountId.trim() : '') ||
+          (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) ? process.env.CLOUDFLARE_ACCOUNT_ID : undefined),
+        runInference: req.body?.runInference === true,
+        fetchImpl: fetch,
+      });
+      return res.json(result);
+    }
+
     if (provider === 'gemini' || provider === 'google') {
       let key = isValidGeminiApiKey(apiKey) ? apiKey.trim() : undefined;
       let isServerKey = false;
@@ -946,7 +967,7 @@ app.post('/api/health/provider', async (req, res) => {
       });
     }
 
-    return res.json({ ok: true, provider, timestamp: Date.now() });
+    return res.json({ ok: false, status: 'unreachable', provider, error: 'Diagnostic non disponible pour ce fournisseur : aucune vérification effectuée.' });
   } catch (err: any) {
     logServerError('[api]', err);
     return res.status(500).json({ ok: false, status: 'server_error', error: safeErrorMessage(err, 'Erreur interne du serveur.') });

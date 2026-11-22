@@ -106,6 +106,8 @@ export interface PromptFormalism {
 export interface HoloPromptInput {
   subject: string;
   geometry: string;
+  /** Version anglaise de la géométrie automatique ; absente en mode personnalisé. */
+  geometryEnglish?: string;
   gesture: string;
   effectId: string;
   lightingId: string;

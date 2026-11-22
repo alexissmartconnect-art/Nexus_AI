@@ -8,7 +8,9 @@ import React, { act } from 'react';
 // Parcours UI avec fournisseurs simulés : aucun appel externe ni consommation de crédit.
 test('HoloSpin utilise les clés du compte pour le prompt, l’image et le suivi vidéo', async () => {
   if (!process.env.HOLO_UI_CHILD) {
-    execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/holospinUi.test.tsx'], { env: { ...process.env, HOLO_UI_CHILD: '1' }, timeout: 60000, stdio: 'pipe' });
+    const env: NodeJS.ProcessEnv = { ...process.env, HOLO_UI_CHILD: '1' };
+    delete env.NODE_TEST_CONTEXT;
+    execFileSync(process.execPath, ['--require', './tests/setup/noExternalNetwork.cjs', '--import', 'tsx', '--test', '--test-force-exit', 'tests/holospinUi.test.tsx'], { env, timeout: 60000, stdio: 'pipe' });
     return;
   }
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://nexus.example/', pretendToBeVisual: true });
@@ -73,13 +75,33 @@ test('HoloSpin utilise les clés du compte pour le prompt, l’image et le suivi
     await waitFor(() => doc.getElementById('preview')?.getAttribute('data-url') === 'https://cdn.example/video.mp4', 'aperçu vidéo');
     assert.equal(dom.window.localStorage.getItem(pendingKey), null);
     const video = calls.find((c) => c.url === '/api/media/generate-video')!;
-    assert.equal(video.body.customApiKey, 'agnes-test-key'); assert.equal(video.body.prompt, 'Optimized robot');
+    assert.equal(video.body.customApiKey, 'agnes-test-key'); assert.match(video.body.prompt, /^Optimized robot, geometry and details:/); assert.match(video.body.prompt, /LED DISPLAY SOURCE CONTENT:/); assert.match(image.body.prompt, /centered circular active display area/);
     assert.equal(calls.filter((c) => c.url === '/api/media/generate-video').length, 1);
     const poll = calls.find((c) => c.url.startsWith('/api/media/agnes-video/status'))!;
     assert.equal(poll.headers['x-api-key'], 'agnes-test-key'); assert.match(poll.url, /video_id=job123/);
     const libraryKey = Object.keys(dom.window.localStorage).find((k) => k.includes('user-A') && k.includes('holospin') && !k.includes('pending'))!;
     assert.ok(libraryKey); assert.match(dom.window.localStorage.getItem(libraryKey)!, /video\.mp4/);
     assert.doesNotMatch(JSON.stringify(dom.window.localStorage), /agnes-test-key/);
+    // La géométrie suit l’effet et le support, reste modifiable puis peut être rétablie.
+    const geometry = () => [...doc.querySelectorAll('textarea')].find((e) => e.parentElement?.textContent?.includes('Pièces / géométrie'))!;
+    assert.match(geometry().value, /zone de contact/);
+    await act(async () => button('Vue éclatée').click());
+    assert.match(geometry().value, /Composants propres au sujet/);
+    assert.doesNotMatch(doc.body.textContent!, /Optimized robot/);
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => { setter.call(geometry(), 'pièce personnelle'); geometry().dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+    assert.equal(geometry().value, 'pièce personnelle');
+    await act(async () => button('Rétablir automatique').click());
+    assert.match(geometry().value, /Composants propres au sujet/);
+    await act(async () => button('Smartphone').click());
+    assert.match(geometry().value, /format vertical/);
+    assert.match(doc.body.textContent!, /PHONE WALLPAPER OUTPUT/);
+    await act(async () => button('Générer rendu 3D').click());
+    await waitFor(() => calls.filter((c) => c.url === '/api/media/generate-image').length === 2, 'image smartphone');
+    const phoneImage = calls.filter((c) => c.url === '/api/media/generate-image')[1];
+    assert.equal(phoneImage.body.aspectRatio, '9:16');
+    assert.match(phoneImage.body.prompt, /PHONE WALLPAPER OUTPUT/);
+    assert.doesNotMatch(phoneImage.body.prompt, /LED DISPLAY SOURCE CONTENT/);
     // Le choix payant ouvre le dialogue du Studio et un refus ne lance aucune nouvelle tâche.
     let asked = false;
     setCostPrompter(async () => { asked = true; return { proceed: false }; });
