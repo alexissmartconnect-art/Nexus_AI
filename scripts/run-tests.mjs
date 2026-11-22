@@ -36,9 +36,14 @@ if (files.length === 0) {
 
 const extraArgs = process.argv.slice(2);
 const tsxCli = join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+// Windows : la ligne de commande est plafonnée à ~8191 caractères — passer 200+ chemins
+// absolus en arguments fait échouer le spawn (ENAMETOOLONG). On laisse le runner Node
+// (>= 21, la suite exige >= 22) étendre lui-même les globs, en relatif depuis cwd=root.
+const globTs = 'tests/**/*.test.ts';
+const globTsx = 'tests/**/*.test.tsx';
 const child = spawn(
   process.execPath,
-  [tsxCli, '--require', join(testsDir, 'setup', 'noExternalNetwork.cjs'), '--test', '--test-force-exit', ...extraArgs, ...files],
+  [tsxCli, '--require', join(testsDir, 'setup', 'noExternalNetwork.cjs'), '--test', '--test-force-exit', ...extraArgs, globTs, globTsx],
   {
     cwd: root,
     stdio: 'inherit',
