@@ -11,6 +11,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -686,7 +687,7 @@ Texte sans appel.`;
   });
 
   it('l’orchestrateur est bien branché sur le pont MCP (contrôle source)', () => {
-    const root = new URL('..', import.meta.url).pathname;
+    const root = fileURLToPath(new URL('..', import.meta.url));
     const src = fs.readFileSync(path.join(root, 'src/lib/orchestratorEngine.ts'), 'utf-8');
     assert.ok(src.includes('buildActiveMcpToolsSystemPrompt'));
     assert.ok(src.includes('executePendingMcpCallsInResponse'));
