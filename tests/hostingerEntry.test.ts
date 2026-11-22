@@ -11,7 +11,13 @@ const entry = join(root, 'dist', 'server.cjs');
 
 test('build:server produit le relais dist/server.cjs attendu par Hostinger', () => {
   if (!existsSync(join(root, 'build', 'server.cjs'))) {
-    execFileSync('npm', ['run', 'build:server'], { cwd: root, stdio: 'ignore' });
+    // Node ≥ 24 sur Windows refuse de spawn `npm` (.cmd) sans shell : build direct via esbuild (mêmes args que build:server).
+    execFileSync(process.execPath, [
+      join(root, 'node_modules', 'esbuild', 'bin', 'esbuild'),
+      'server.ts', '--bundle', '--platform=node', '--format=cjs',
+      '--packages=external', '--sourcemap=external', '--outfile=build/server.cjs',
+    ], { cwd: root, stdio: 'ignore' });
+    execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'ignore' });
   } else {
     execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'ignore' });
   }
