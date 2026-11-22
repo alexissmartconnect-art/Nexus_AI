@@ -44,9 +44,12 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            while IFS= read -r line; do
-              echo "::error::Test en échec : $line"
-            done < <(grep -E '^[[:space:]]*not ok [0-9]+' "$RUNNER_TEMP/nexus-tests.log" | head -30)
+            while IFS=: read -r number line; do
+              context=$(sed -n "${number},$((number+32))p" "$RUNNER_TEMP/nexus-tests.log")
+              context=${context//%/%25}
+              context=${context//$'\n'/%0A}
+              echo "::error::Test en échec : $context"
+            done < <(grep -nE '^[[:space:]]*not ok [0-9]+' "$RUNNER_TEMP/nexus-tests.log" | head -5)
             exit "$status"
           fi
 
