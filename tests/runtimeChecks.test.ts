@@ -28,7 +28,7 @@ test('release builds install the lockfile and exclude secrets from Docker build 
 test('strict video verification fails rather than silently passing when its server is unavailable', () => {
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'test', NEXUS_TEST: '1', STRICT_VIDEO_DEPS: '1', TEST_SERVER_URL: 'http://127.0.0.1:1' };
   delete env.NODE_TEST_CONTEXT; // A separate test runner, not a recursively registered suite.
-  const result = spawnSync(process.execPath, ['node_modules/tsx/dist/cli.mjs', '--test', 'tests/pythonVideoAgent.test.ts'], {
+  const result = spawnSync(process.execPath, ['node_modules/tsx/dist/cli.mjs', '--test', '--test-reporter=tap', 'tests/pythonVideoAgent.test.ts'], {
     env,
     encoding: 'utf8', timeout: 30000,
   });
