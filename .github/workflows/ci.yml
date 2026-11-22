@@ -28,10 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Node 26 : la version sous laquelle la suite a été vérifiée (engines : >=22.14.0).
+      # Node 22 : aligné sur .nvmrc et engines.node (>=22.14.0).
       - uses: actions/setup-node@v5
         with:
-          node-version: 26
+          node-version: '22'
           cache: npm
 
       - name: Install
