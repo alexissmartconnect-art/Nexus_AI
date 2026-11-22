@@ -1,0 +1,47 @@
+# CI Nexus-III : types + builds + suite de tests, sur Linux et Windows.
+# Windows est volontairement dans la matrice : la suite y a déjà pris des
+# chemins CRLF/0600/spawn exotiques (cf. PR #110/#111) — on la garde sous
+# surveillance des deux côtés.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # Node 26 : la version sous laquelle la suite a été vérifiée (engines : >=22.14.0).
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Types (tsc --noEmit)
+        run: npm run lint
+
+      - name: Build (vite + esbuild)
+        run: npm run build
+
+      - name: Tests
+        run: npm test
