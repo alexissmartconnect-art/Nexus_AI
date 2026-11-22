@@ -39,14 +39,14 @@ export function isMoreTab(tab: StudioTab): boolean {
 // ---------------------------------------------------------------------------
 
 export interface ImagePrefs {
-  /** Autorise le service public gratuit Pollinations (filigrane) si les clés gratuites sont indisponibles. */
+  /** Ancienne préférence conservée pour compatibilité ; ne lance plus Pollinations. */
   allowPublicFree: boolean;
   /** Autorise le dernier secours payant (plafonné côté serveur). Désactivé par défaut. */
   allowPaid: boolean;
 }
 
 export const IMAGE_PREFS_KEY = 'nexus_image_free_prefs_v1';
-export const DEFAULT_IMAGE_PREFS: ImagePrefs = { allowPublicFree: true, allowPaid: false };
+export const DEFAULT_IMAGE_PREFS: ImagePrefs = { allowPublicFree: false, allowPaid: false };
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 

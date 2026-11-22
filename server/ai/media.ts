@@ -1,6 +1,6 @@
 /**
  * Images et vidéos.
- *  - POST /api/ai/image : chaîne gratuite d'abord (Agnes 2.0/2.1/2.5, Cloudflare FLUX, Gemini, Pollinations opt-in), payant OpenRouter en dernier recours plafonné (prompt masqué).
+ *  - POST /api/ai/image : chaîne gratuite d'abord (Agnes, Cloudflare FLUX, Gemini), payant OpenRouter en dernier recours plafonné (prompt masqué).
  *  - POST /api/ai/video : fal Kling, tâche ASYNCHRONE ; GET /api/ai/video/:taskId pour le suivi.
  *
  * Règle media (choix explicite, à valider) : un prompt d'image est court et n'est pas une conversation.
@@ -71,7 +71,7 @@ export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
     });
     const fallbacks: Array<{ provider: string; reason: string }> = [];
 
-    // Gratuit d'abord (Agnes, Cloudflare FLUX, Gemini, Pollinations si autorisé), payant en dernier et plafonné.
+    // Gratuit d'abord (Agnes, Cloudflare FLUX, Gemini), payant en dernier et plafonné.
     try {
       const safePrompt = guardThirdPartyPrompt(prompt);
       const out = await generateImageChain({

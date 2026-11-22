@@ -29,8 +29,9 @@ describe('chaîne image (gratuit d\'abord, payant en dernier)', () => {
 
   it('ordre complet : tous les gratuits avant le payant, payant en tout dernier', () => {
     const steps = imageChainSteps({ agnesKey: 'a', geminiKey: 'g', cloudflareToken: 'c', cloudflareAccountId: 'acc', openrouterKey: 'o', allowPublicFree: true, allowPaid: true }, {});
-    assert.deepEqual(steps.map((s) => s.provider), ['agnes', 'agnes', 'agnes', 'cloudflare', 'gemini', 'pollinations', 'openrouter']);
-    assert.deepEqual(steps.map((s) => s.tier), ['free', 'free', 'free', 'free', 'free', 'free', 'paid']);
+    assert.deepEqual(steps.map((s) => s.provider), ['agnes', 'agnes', 'agnes', 'cloudflare', 'gemini', 'openrouter']);
+    assert.deepEqual(steps.map((s) => s.tier), ['free', 'free', 'free', 'free', 'free', 'paid']);
+    assert.equal(tierOf('pollinations', 'flux', {}), 'paid');
   });
 
   it('Agnes image est GRATUIT (jamais compté comme payant), sauf surcharge opérateur', () => {
@@ -54,17 +55,10 @@ describe('chaîne image (gratuit d\'abord, payant en dernier)', () => {
     assert.ok(out.image.startsWith('data:'));
   });
 
-  it('Pollinations : jamais appelé sans autorisation, étiqueté filigrane quand autorisé', async () => {
-    const png = Buffer.alloc(2000, 1);
-    const handler = (u: string) => (u.includes('pollinations') ? new Response(png, { status: 200, headers: { 'content-type': 'image/png' } }) : json(500, {}));
-    const off = chain(handler);
-    await assert.rejects(off.run(), ImageChainError);
-    assert.ok(!off.calls.some((x) => x.url.includes('pollinations')));
-    const on = chain(handler, { allowPublicFree: true });
-    const out = await on.run();
-    assert.equal(out.provider, 'pollinations');
-    assert.equal(out.watermark, true);
-    assert.equal(out.tier, 'free');
+  it('ancien choix Pollinations public : aucun appel ni fausse gratuité, même si la préférence était activée', async () => {
+    const c = chain(() => json(500, {}), { allowPublicFree: true });
+    await assert.rejects(c.run(), ImageChainError);
+    assert.ok(!c.calls.some((x) => x.url.includes('pollinations')));
   });
 
   it('étape payante : refusée sans autorisation, sous plafond, comptée dans le budget', async () => {
@@ -158,13 +152,14 @@ describe('garde-fous du code serveur', () => {
     }
     return out;
   };
-  it('Pollinations n\'est appelé que depuis la chaîne image, derrière allowPublicFree', () => {
+  it('Pollinations n’utilise plus l’ancien service public et exige un accord explicite', () => {
     for (const f of ['server.ts', ...walk('server')]) {
       const src = readFileSync(f, 'utf8');
-      if (/(?:image|text)\.pollinations\.ai\//.test(src)) assert.ok(f.endsWith('imageChain.ts'), `${f} appelle Pollinations hors chaîne`);
+      assert.doesNotMatch(src, /(?:image|text)\.pollinations\.ai\//, f);
     }
     const chainSrc = readFileSync('server/ai/imageChain.ts', 'utf8');
-    assert.ok(/if \(input\.allowPublicFree\) add\('pollinations'/.test(chainSrc));
+    assert.doesNotMatch(chainSrc, /add\('pollinations'/);
+    assert.match(readFileSync('server.ts', 'utf8'), /pollinationsCostConsent !== true/);
   });
   it('server.ts : aucun fetch nu sans délai (tous passent par fetchT / safeFetch)', () => {
     const src = readFileSync('server.ts', 'utf8');

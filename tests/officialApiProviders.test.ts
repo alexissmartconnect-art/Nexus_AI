@@ -24,10 +24,11 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
     'ifm',
     'zai',
     'cloudflare',
+    'pollinations',
   ];
 
-  test('1. OFFICIAL_PROVIDERS contains the official providers including IFM, Z.ai and Cloudflare', () => {
-    assert.equal(OFFICIAL_PROVIDERS.length, 15, 'Must contain exactly 15 official providers');
+  test('1. OFFICIAL_PROVIDERS contains the official providers including Pollinations', () => {
+    assert.equal(OFFICIAL_PROVIDERS.length, 16, 'Must contain exactly 16 official providers');
     const ids = OFFICIAL_PROVIDERS.map((p) => p.id);
     for (const allowed of allowedProviderIds) {
       assert.ok(ids.includes(allowed as any), `Provider ${allowed} must be present`);

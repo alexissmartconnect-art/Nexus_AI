@@ -1,5 +1,7 @@
 import type { ApiKeyRecord } from '../../types';
 import { imageRequestExtras } from '../studioFree';
+import { isPlaceholderSecret } from '../accountState';
+import { isZeroRetentionActive } from '../zeroRetention';
 
 const TEXT_PROVIDERS = ['openrouter', 'gemini', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek', 'qwen', 'agnes', 'huggingface', 'ifm', 'zai', 'cloudflare'] as const;
 const ALIASES: Record<string, string[]> = { gemini: ['gemini', 'google'], qwen: ['qwen', 'dashscope'], anthropic: ['anthropic', 'claude'], huggingface: ['huggingface', 'hf'] };
@@ -7,8 +9,8 @@ const ALIASES: Record<string, string[]> = { gemini: ['gemini', 'google'], qwen: 
 /** Only keys of the current account passed by the parent, never an unrelated browser session. */
 export function holoKey(keys: ApiKeyRecord[], provider: string): string {
   const aliases = ALIASES[provider] || [provider];
-  return keys.find((k) => aliases.includes(String(k.provider).toLowerCase()) && k.key?.trim())?.key.trim()
-    || keys.find((k) => aliases.some((a) => String(k.service || '').toLowerCase().includes(a)) && k.key?.trim())?.key.trim()
+  return keys.find((k) => aliases.includes(String(k.provider).toLowerCase()) && !isPlaceholderSecret(k.key))?.key.trim()
+    || keys.find((k) => aliases.some((a) => String(k.service || '').toLowerCase().includes(a)) && !isPlaceholderSecret(k.key))?.key.trim()
     || '';
 }
 export function holoTextKeys(keys: ApiKeyRecord[]): Record<string, string> {
@@ -21,18 +23,22 @@ async function responseJson(res: Response): Promise<Record<string, any>> {
 }
 
 export async function generateHoloImage(opts: {
-  prompt: string; aspectRatio: string; reference?: string; keys: ApiKeyRecord[]; cloudflareAccountId?: string; cloudflareApiToken?: string; signal: AbortSignal; fetcher?: Fetcher;
+  prompt: string; aspectRatio: string; reference?: string; keys: ApiKeyRecord[]; cloudflareAccountId?: string; cloudflareApiToken?: string;
+  imageProvider?: 'auto' | 'pollinations'; pollinationsConsent?: boolean; signal: AbortSignal; fetcher?: Fetcher;
 }): Promise<{ url: string; creditInfo?: string }> {
   const agnes = holoKey(opts.keys, 'agnes');
   const gemini = holoKey(opts.keys, 'gemini');
   const openrouter = holoKey(opts.keys, 'openrouter');
   const cloudflare = opts.cloudflareApiToken?.trim() || holoKey(opts.keys, 'cloudflare');
+  const pollinations = holoKey(opts.keys, 'pollinations');
+  if (opts.imageProvider === 'pollinations' && !opts.pollinationsConsent) throw new Error('Confirme les frais possibles de Pollinations avant de générer.');
   const res = await (opts.fetcher ?? fetch)('/api/media/generate-image', {
     method: 'POST', signal: opts.signal,
-    headers: { 'Content-Type': 'application/json', ...(gemini ? { 'x-gemini-api-key': gemini } : {}) },
-    body: JSON.stringify({ ...imageRequestExtras(), engine: 'auto', prompt: opts.prompt, aspectRatio: opts.aspectRatio,
-      ...(agnes ? { customApiKey: agnes } : {}), ...(openrouter ? { openrouterApiKey: openrouter } : {}),
-      ...(cloudflare ? { cloudflareApiToken: cloudflare } : {}), ...(opts.cloudflareAccountId?.trim() ? { cloudflareAccountId: opts.cloudflareAccountId.trim() } : {}),
+    headers: { 'Content-Type': 'application/json', ...(opts.imageProvider !== 'pollinations' && gemini ? { 'x-gemini-api-key': gemini } : {}) },
+    body: JSON.stringify({ ...imageRequestExtras(), engine: opts.imageProvider || 'auto', prompt: opts.prompt, aspectRatio: opts.aspectRatio,
+      ...(opts.imageProvider === 'pollinations' ? { pollinationsCostConsent: opts.pollinationsConsent === true, zeroRetentionPreference: isZeroRetentionActive(), ...(pollinations ? { pollinationsApiKey: pollinations } : {}) } : {}),
+      ...(opts.imageProvider !== 'pollinations' && agnes ? { customApiKey: agnes } : {}), ...(opts.imageProvider !== 'pollinations' && openrouter ? { openrouterApiKey: openrouter } : {}),
+      ...(opts.imageProvider !== 'pollinations' && cloudflare ? { cloudflareApiToken: cloudflare } : {}), ...(opts.imageProvider !== 'pollinations' && opts.cloudflareAccountId?.trim() ? { cloudflareAccountId: opts.cloudflareAccountId.trim() } : {}),
       ...(opts.reference ? { images: [opts.reference] } : {}) }),
   });
   const data = await responseJson(res);

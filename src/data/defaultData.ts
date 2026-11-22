@@ -344,4 +344,12 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     notes: 'Filet de secours, 10 000 Neurons/jour. Jeton : https://dash.cloudflare.com/profile/api-tokens — indiquer aussi l’Account ID dans Réglages.',
     date: '21/11/2026',
   },
+  {
+    id: 'k_pollinations',
+    provider: 'pollinations',
+    service: 'Pollinations',
+    key: '',
+    notes: 'Clé secrète sk_ ; génération d’image dans HoloSpin avec accord explicite et frais possibles.',
+    date: '21/11/2026',
+  },
 ];

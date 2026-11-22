@@ -45,9 +45,10 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
       return 'paid';
     case 'groq':
     case 'cloudflare':
-    case 'pollinations':
     case 'ifm':
       return 'free';
+    case 'pollinations':
+      return 'paid';
     case 'zai':
       // Seuls les modèles « Flash » (pas FlashX) sont gratuits chez Z.ai ; GLM-5.x, 4.6V, FlashX… sont payants.
       return isZaiFreeModel(m) ? 'free' : 'paid';

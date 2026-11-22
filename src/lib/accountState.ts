@@ -69,6 +69,7 @@ export const OFFICIAL_PROVIDER_IDS = [
   'ifm',
   'zai',
   'cloudflare',
+  'pollinations',
 ] as const;
 
 export type OfficialProviderId = (typeof OFFICIAL_PROVIDER_IDS)[number];

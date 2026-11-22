@@ -1,4 +1,5 @@
 import { checkNewProviderHealth } from './server/ai/newProviderHealth';
+import { checkPollinationsKey, generatePollinationsImage, PollinationsImageError } from './server/ai/pollinations';
 import 'dotenv/config';
 import { trustProxySetting } from './server/runtime/trustProxy';
 import { deadModelMiddleware } from './server/ai/deadModelMiddleware';
@@ -400,6 +401,9 @@ app.post('/api/health/provider', async (req, res) => {
       error: 'La valeur enregistrée est un masque d’affichage (••••), pas une vraie clé : ressaisissez la clé dans le Coffre (ou réimportez une sauvegarde faite avant le masquage).',
     });
   }
+    if (provider === 'pollinations') {
+      return res.json(await checkPollinationsKey(apiKey, fetch));
+    }
     if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare') {
       const account = await resolveRequestAccountContext(req).catch(() => null);
       const serverEnv = provider === 'ifm' ? process.env.IFM_API_KEY : provider === 'zai' ? process.env.ZAI_API_KEY : process.env.CLOUDFLARE_API_TOKEN;
@@ -5156,6 +5160,30 @@ app.post('/api/media/generate-image', async (req, res) => {
       isAdmin: isServerAdminUser(req),
       env: process.env,
     });
+    if (engine === 'pollinations') {
+      const preference = typeof accountCtx.settings.zeroRetentionEnabled === 'boolean'
+        ? accountCtx.settings.zeroRetentionEnabled : req.body.zeroRetentionPreference === false ? false : undefined;
+      const privacy = assessRequest({ text: prompt, env: process.env, zeroRetentionPreference: preference, allProviders: ['pollinations'] });
+      if (!privacy.allowedProviders.includes('pollinations')) {
+        return res.status(403).json({ ok: false, code: 'PRIVACY_REFUSED', error: 'Pollinations ne garantit pas la rétention zéro exigée. Aucune donnée envoyée. Modifiez les réglages de confidentialité si votre serveur l’autorise, ou choisissez un fournisseur compatible.' });
+      }
+      if (req.body.pollinationsCostConsent !== true) {
+        return res.status(400).json({ ok: false, error: 'Confirmez l’utilisation de Pollinations et les frais possibles avant de lancer la génération.' });
+      }
+      const pollinationsKey = (typeof req.body.pollinationsApiKey === 'string' && req.body.pollinationsApiKey.trim()) || accountCtx.apiKeys.pollinations || '';
+      if (looksMaskedSecret(pollinationsKey)) return res.status(400).json({ ok: false, error: 'Saisissez la véritable clé Pollinations, pas un masque.' });
+      const images = Array.isArray(req.body.images) ? req.body.images : req.body.image ? [req.body.image] : [];
+      if (images.length > 1 || (images.length === 1 && typeof images[0] !== 'string')) return res.status(400).json({ ok: false, error: 'Pollinations accepte ici une seule photo de référence.' });
+      try {
+        const result = await generatePollinationsImage({ key: pollinationsKey, prompt: cleanPrompt, width, height, reference: images[0] });
+        return res.json({ ok: true, imageUrl: result.image, prompt: cleanPrompt, engine: 'pollinations', model: result.model,
+          aspectRatio, tier: 'paid', freeTier: false, watermark: false, costEur: null,
+          creditInfo: 'Pollinations · tarif et solde selon votre compte (coût non mesuré par Nexus)' });
+      } catch (error) {
+        if (error instanceof PollinationsImageError) return res.status(error.status).json({ ok: false, error: error.message });
+        throw error;
+      }
+    }
     const agnesKey = (isAgnesEngine && userKey) || keys.agnesKey || '';
     let geminiKey = keys.geminiKey || '';
     try {
@@ -5207,7 +5235,7 @@ app.post('/api/media/generate-image', async (req, res) => {
       }
     }
 
-    // Chaîne réelle (gratuit d'abord, payant plafonné en dernier). Pollinations seulement si allowPublicFree. Aucun faux succès.
+    // Chaîne réelle (gratuit d'abord, payant plafonné en dernier). Pollinations est sélectionné explicitement ci-dessus.
     try {
       const out = await generateImageChain({
         prompt: cleanPrompt, width, height, aspectRatio,

@@ -62,7 +62,7 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     modalities: ['text'], streaming: false, tools: false, contextTokens: 512_000, keyEnv: 'AGNES_API_KEY',
   },
   pollinations: {
-    id: 'pollinations', label: 'Pollinations (public, image uniquement)', freeTier: true, retention: PROVIDER_RETENTION.pollinations,
+    id: 'pollinations', label: 'Pollinations (images avec clé et accord)', freeTier: false, retention: PROVIDER_RETENTION.pollinations,
     modalities: ['image'], streaming: false, tools: false, contextTokens: null, keyEnv: '',
   },
   cloudflare: {
