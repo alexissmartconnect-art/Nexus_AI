@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 // @ts-ignore module .mjs sans types
 import { collectTokens, renderCss, GENERATED_CSS } from '../scripts/light-theme-lib.mjs';
 
@@ -35,7 +35,7 @@ test('pas de fond sombre en style inline dans les composants (hors HTML d’aper
       const f = join(d, e);
       if (statSync(f).isDirectory()) walk(f);
       else if (/\.tsx$/.test(e)) {
-        const rel = f.slice(root.length + 1);
+        const rel = f.slice(root.length + 1).split(sep).join('/'); // normaliser en / : allow-list POSIX, checkout Windows
         if (allow.has(rel)) continue;
         const src = readFileSync(f, 'utf8');
         const re = /background(?:Color)?\s*:\s*['"`](#(?:0|1)[0-9a-fA-F]{2,5}|rgba?\(\s*(?:[0-3]?\d)\s*,\s*(?:[0-3]?\d)\s*,)/g;
