@@ -10,7 +10,7 @@ test('HoloSpin utilise les clés du compte pour le prompt, l’image et le suivi
   if (!process.env.HOLO_UI_CHILD) {
     const env: NodeJS.ProcessEnv = { ...process.env, HOLO_UI_CHILD: '1' };
     delete env.NODE_TEST_CONTEXT;
-    execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tests/holospinUi.test.tsx'], { env, timeout: 60000, stdio: 'pipe' });
+    execFileSync(process.execPath, ['--require', './tests/setup/noExternalNetwork.cjs', '--import', 'tsx', '--test', '--test-force-exit', 'tests/holospinUi.test.tsx'], { env, timeout: 60000, stdio: 'pipe' });
     return;
   }
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://nexus.example/', pretendToBeVisual: true });
