@@ -164,6 +164,9 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   const [effectId, setEffectId] = useState(DEFAULT_EFFECT_ID);
   const [intensity, setIntensity] = useState(1.45);
   const [subject, setSubject] = useState('androïde chrome blanc');
+  const [characterInstructions, setCharacterInstructions] = useState('');
+  const [imageProvider, setImageProvider] = useState<'auto' | 'pollinations'>('auto');
+  const [pollinationsConsent, setPollinationsConsent] = useState(false);
   const [geometryOverride, setGeometryOverride] = useState<string | null>(null);
   const [gesture, setGesture] = useState('');
   const [lensId, setLensId] = useState('24mm');
@@ -238,6 +241,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
 
   const promptInput: HoloPromptInput = useMemo(() => ({
     subject,
+    characterInstructions,
     geometry,
     geometryEnglish: geometryOverride === null ? autoGeometry.en : undefined,
     gesture,
@@ -252,7 +256,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     zeroShadow,
     hasReference: !!reference,
     aspectRatio: support === 'fan' ? fan.aspectRatio : phone.exportRatio,
-  }), [subject, geometry, geometryOverride, autoGeometry.en, gesture, effectId, lightingId, lensId, engineId, support, fanId, phoneId, intensity, blackBackground, zeroShadow, reference, fan.aspectRatio, phone.exportRatio]);
+  }), [subject, characterInstructions, geometry, geometryOverride, autoGeometry.en, gesture, effectId, lightingId, lensId, engineId, support, fanId, phoneId, intensity, blackBackground, zeroShadow, reference, fan.aspectRatio, phone.exportRatio]);
 
   const promptInputKey = JSON.stringify(promptInput);
   const bundle = useMemo(() => buildHoloPrompt(promptInput, promptOverride?.inputKey === promptInputKey ? promptOverride.text : undefined), [promptInput, promptOverride, promptInputKey]);
@@ -270,7 +274,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     setStartedAt(Date.now());
     setNowTs(Date.now());
     setError('');
-    setStatus(kind === 'prompt' ? 'Optimisation du prompt…' : kind === 'image' ? 'Génération de l’image, services gratuits d’abord…' : 'Génération de la vidéo, service gratuit d’abord…');
+    setStatus(kind === 'prompt' ? 'Optimisation du prompt…' : kind === 'image' ? (imageProvider === 'pollinations' ? 'Génération Pollinations en cours ; frais possibles…' : 'Génération de l’image, services gratuits d’abord…') : 'Génération de la vidéo, service gratuit d’abord…');
     return c;
   };
 
@@ -281,7 +285,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
 
   const stopAll = () => {
     abortRef.current?.abort();
-    setStatus(busy === 'video' ? 'Suivi arrêté. Le fournisseur peut continuer la génération ; reprends le suivi si une tâche a été créée.' : 'Arrêt demandé.');
+    setStatus(busy === 'video' ? 'Suivi arrêté. Le fournisseur peut continuer la génération ; reprends le suivi si une tâche a été créée.' : busy === 'image' && imageProvider === 'pollinations' ? 'Arrêt demandé. Pollinations peut continuer et facturer la génération ; vérifie ton historique avant de relancer.' : 'Arrêt demandé.');
   };
 
   const copyText = async (text: string) => {
@@ -343,7 +347,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     try {
       const text = await runFreeTextModel({
         systemInstruction:
-          'Tu es un directeur artistique 3D spécialisé en hologrammes LED et fonds d’écran pop-out. Tu améliores uniquement le prompt anglais. Tu conserves le fond noir #000000, l’absence d’ombre au sol, le support et l’effet demandés. Réponds uniquement par le prompt anglais final, sans guillemets, sans titre et sans commentaire.',
+          'Tu es un directeur artistique 3D spécialisé en hologrammes LED et fonds d’écran pop-out. Améliore le prompt anglais en conservant toutes les modifications demandées pour le sujet, ses vêtements, son thème et sa posture. La photo sert de référence sans empêcher les changements explicitement demandés. Conserve le support et l’effet demandés. Réponds uniquement par le prompt anglais final, sans guillemets, sans titre et sans commentaire. Tu ne vois pas la photo pendant cette étape.',
         content: `Dossier :\n${bundle.displayFr}\n\nPrompt actuel :\n${bundle.modelEn}`,
         signal: ctrl.signal,
         apiKeys: holoTextKeys(apiKeys),
@@ -373,12 +377,16 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   };
 
   const generateImage = async () => {
+    if (imageProvider === 'pollinations' && !pollinationsConsent) {
+      setError('Confirme les frais possibles et l’envoi de la photo à Pollinations avant la génération.');
+      return;
+    }
     const ctrl = beginBusy('image');
     try {
       const accountSettings = loadLocalAccountSettings(userId);
       const result = await generateHoloImage({ prompt: bundle.modelEn, aspectRatio: exportSpec.aspectRatio,
         reference: reference?.dataUrl, keys: apiKeys, cloudflareAccountId: accountSettings.cloudflareAccountId,
-        cloudflareApiToken: accountSettings.cloudflareApiToken, signal: ctrl.signal });
+        cloudflareApiToken: accountSettings.cloudflareApiToken, imageProvider, pollinationsConsent, signal: ctrl.signal });
       const media: GeneratedMedia = { url: result.url, isVideo: false, mimeType: 'image/png', prompt: bundle.modelEn, creditInfo: result.creditInfo };
       setGenerated(media);
       persistGeneration(media);
@@ -620,6 +628,10 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                 <label className="block text-xs text-zinc-400">Sujet
                   <input className={`${fieldClass} mt-1`} value={subject} onChange={(e) => { setSubject(e.target.value); setPromptOverride(null); }} placeholder="Ex. SUV compact, androïde, basket technique…" />
                 </label>
+                <label className="block text-xs text-zinc-400">Modifier le personnage ou le sujet
+                  <textarea className={`${fieldClass} mt-1 min-h-20 resize-y`} value={characterInstructions} maxLength={1500} onChange={(e) => { setCharacterInstructions(e.target.value); setPromptOverride(null); }} placeholder="Ex. garde son visage, habille-la en mère Noël, décorations de Noël, debout les bras ouverts…" />
+                </label>
+                <p className="text-[11px] text-zinc-400">Ces instructions sont ajoutées au prompt final, même après optimisation IA. La photo est envoyée au générateur d’image, pas à l’optimiseur de texte.</p>
                 <label className="block text-xs text-zinc-400">Pièces / géométrie
                   <textarea className={`${fieldClass} mt-1 min-h-20 resize-y`} value={geometry} onChange={(e) => { setGeometryOverride(e.target.value); setPromptOverride(null); }} placeholder="Capot, jantes, grilles, mains, éclats…" />
                 </label>
@@ -662,6 +674,21 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                 </label>
               </div>
 
+              <div className="rounded-2xl border border-pink-500/25 bg-black/40 p-3">
+                <label htmlFor="holo-image-provider" className="block text-sm font-semibold text-pink-300">Fournisseur du rendu image</label>
+                <select id="holo-image-provider" className={`${fieldClass} mt-2`} value={imageProvider} disabled={!!busy} onChange={(e) => { setImageProvider(e.target.value as 'auto' | 'pollinations'); setPollinationsConsent(false); }}>
+                  <option value="auto">Automatique · services habituels</option>
+                  <option value="pollinations">Pollinations · clé personnelle</option>
+                </select>
+                {imageProvider === 'pollinations' && (
+                  <label className="mt-2 flex items-start gap-2 text-xs text-amber-200">
+                    <input type="checkbox" checked={pollinationsConsent} onChange={(e) => setPollinationsConsent(e.target.checked)} className="mt-0.5" />
+                    <span>J’accepte l’envoi du prompt et de la photo à Pollinations et les frais possibles sur mon compte. Le coût dépend du modèle et n’est pas mesuré ni plafonné par Nexus. Vérifie ton solde et les autorisations du jeton.</span>
+                  </label>
+                )}
+                {imageProvider === 'pollinations' && <p className="mt-2 text-xs text-zinc-400">Clé secrète sk_ du Coffre requise. Avec une photo : retouche GPT Image 1 Mini ; sans photo : FLUX.1 Schnell. Aucun repli automatique après un échec. Pollinations est refusé si la rétention zéro est exigée ; selon la configuration du serveur, ce réglage peut ne pas être désactivable.</p>}
+              </div>
+
               <div className="rounded-2xl border border-violet-500/25 bg-black/40 p-3">
                 <label htmlFor="holo-video-model" className="block text-sm font-semibold text-violet-100">Modèle vidéo Agnes · 5 s / 720p</label>
                 <select id="holo-video-model" className={`${fieldClass} mt-2`} value={videoModelId} disabled={!!busy || !!pendingVideo} onChange={(e) => setVideoModelId(e.target.value)}>
@@ -691,7 +718,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
                   ))}
                 </div>
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-black/60 p-3 text-[11px] leading-relaxed text-cyan-50/90">{activeFormalism}</pre>
-                <p className="mt-2 text-[11px] text-zinc-500">Le texte français ci-dessus est pour toi. Les moteurs reçoivent la version anglaise.</p>
+                <p className="mt-2 text-[11px] text-zinc-500">Le prompt destiné aux moteurs est affiché ici ; tes instructions libres sont conservées telles que saisies.</p>
               </div>
 
               <label className={`${btnBase} w-full border border-dashed border-violet-500/30 bg-violet-500/5 text-violet-100`}>

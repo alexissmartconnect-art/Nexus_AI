@@ -42,14 +42,31 @@ test('route réelle de diagnostic : chaque fournisseur reçoit sa propre clé et
     assert.equal((await check({ provider: 'cloudflare', apiKey })).status, 'unreachable');
     const cf = await check({ provider: 'cloudflare', apiKey, cloudflareAccountId: '0123456789abcdef0123456789abcdef' });
     assert.equal(cf.status, 'valid'); assert.match(cf.message, /permission Write/);
+    assert.equal((await check({ provider: 'pollinations', apiKey: 'sk_fictif_pollinations' })).status, 'valid');
+    assert.equal((await check({ provider: 'pollinations', apiKey: 'pk_test' })).status, 'invalid');
     assert.equal((await check({ provider: 'fournisseur-inconnu', apiKey })).status, 'unreachable');
+    const imageBody = { engine: 'pollinations', pollinationsApiKey: 'sk_fictif_pollinations', prompt: 'robot rouge', aspectRatio: '1:1', zeroRetentionPreference: false };
+    const imageReq = async (body: unknown) => fetch(`http://127.0.0.1:${port}/api/media/generate-image`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await imageReq(imageBody)).status, 400, 'pas de génération sans accord');
+    assert.equal((await imageReq({ ...imageBody, zeroRetentionPreference: true, pollinationsCostConsent: true })).status, 403, 'la rétention zéro est respectée');
+    const imageResponse = await imageReq({ ...imageBody, pollinationsCostConsent: true });
+    const imageResult = await imageResponse.json();
+    assert.equal(imageResponse.status, 200, JSON.stringify(imageResult));
+    assert.equal(imageResult.engine, 'pollinations'); assert.equal(imageResult.tier, 'paid'); assert.equal(imageResult.costEur, null);
+    const ref = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(128, 1)]).toString('base64');
+    const editedResponse = await imageReq({ ...imageBody, pollinationsCostConsent: true, images: [`data:image/png;base64,${ref}`] });
+    const editedResult = await editedResponse.json();
+    assert.equal(editedResponse.status, 200, JSON.stringify(editedResult));
+    assert.equal(editedResult.model, 'openai/gpt-image-1-mini');
     // La route de chat utilise réellement la région et le jeton Workers AI des réglages de ce compte.
     const headers = { 'content-type': 'application/json', 'x-account-uid': 'compte-test' };
     const save = await fetch(`http://127.0.0.1:${port}/api/account/state`, { method: 'POST', headers, body: JSON.stringify({
-      apiKeys: [{ id: 'k_zai', provider: 'zai', key: apiKey }, { id: 'k_ifm', provider: 'ifm', key: apiKey }],
-      settings: { providerRegions: { zai: { region: 'china' } }, cloudflareAccountId: '0123456789abcdef0123456789abcdef', cloudflareApiToken: apiKey },
+      apiKeys: [{ id: 'k_zai', provider: 'zai', key: apiKey }, { id: 'k_ifm', provider: 'ifm', key: apiKey }, { id: 'k_pollinations', provider: 'pollinations', key: 'sk_fictif_pollinations' }],
+      settings: { zeroRetentionEnabled: false, providerRegions: { zai: { region: 'china' } }, cloudflareAccountId: '0123456789abcdef0123456789abcdef', cloudflareApiToken: apiKey },
     }) });
     assert.equal(save.status, 200);
+    const fromVault = await fetch(`http://127.0.0.1:${port}/api/media/generate-image`, { method: 'POST', headers, body: JSON.stringify({ engine: 'pollinations', pollinationsCostConsent: true, prompt: 'robot rouge' }) });
+    assert.equal(fromVault.status, 200, await fromVault.text());
     for (const [provider, model] of [['ifm', 'IFM/K2-Horizon-375B-A23B'], ['zai', 'glm-4.7-flash'], ['cloudflare', '@cf/meta/llama-3.1-8b-instruct-fp8-fast']]) {
       const response = await fetch(`http://127.0.0.1:${port}/api/ai/run`, { method: 'POST', headers, body: JSON.stringify({
         provider, model, pinnedOnly: true, freeOnly: true, zeroRetention: false, messages: [{ role: 'user', content: 'Bonjour' }],

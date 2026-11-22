@@ -763,18 +763,7 @@ Directives de composition :
                 <p className="text-[11px] text-zinc-300">
                   L’appli essaie d’abord les services gratuits (Agnes, Cloudflare FLUX, Gemini) et vous indique celui qui a servi.
                 </p>
-                <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={imagePrefs.allowPublicFree}
-                    onChange={(e) => updateImagePrefs({ allowPublicFree: e.target.checked })}
-                  />
-                  <span>
-                    Si aucun service gratuit avec clé n’est disponible, utiliser le service public gratuit Pollinations
-                    <span className="text-zinc-500"> (image avec filigrane ; votre texte est envoyé à un service public, sans vos secrets).</span>
-                  </span>
-                </label>
+                <p className="text-[11px] text-zinc-400">Pollinations nécessite une clé secrète et une autorisation explicite ; il est disponible pour le rendu image dans HoloSpin.</p>
                 <label className="flex items-start gap-2 text-[11px] text-zinc-300 cursor-pointer">
                   <input
                     type="checkbox"

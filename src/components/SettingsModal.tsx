@@ -1,4 +1,4 @@
-import { interpretKeyHealth } from '../lib/keyHealthClient';
+import { interpretKeyHealth, type KeyHealthUiState } from '../lib/keyHealthClient';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -305,6 +305,20 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     isServerCapable: false,
   },
   {
+    id: 'pollinations',
+    name: 'Pollinations',
+    badge: 'Solde Pollen / frais possibles',
+    emoji: '🌸',
+    color: 'text-pink-300',
+    borderColor: 'border-pink-400/30',
+    bgLight: 'bg-pink-400/10',
+    keyUrl: providerKeyUrl('pollinations'),
+    tagline: 'Clé secrète sk_ requise (pk_ est une clé d’application). La génération peut débiter le solde Pollen ou le solde payant : vérifiez les tarifs et les permissions sur Pollinations.',
+    modelsSummary: 'Images et retouche dans HoloSpin avec accord explicite',
+    placeholder: 'sk_… (clé secrète Pollinations)',
+    isServerCapable: false,
+  },
+  {
     id: 'cloudflare',
     name: 'Cloudflare Workers AI',
     badge: 'Filet de secours gratuit',
@@ -389,6 +403,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       string,
       {
         ok: boolean;
+        state: KeyHealthUiState;
         message: string;
         latency?: number;
         remainingCredits?: number | null;
@@ -479,11 +494,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return clean;
   };
 
+  const clearCloudflareTest = () => {
+    setTestResults((prev) => {
+      const next = { ...prev };
+      delete next.cloudflare;
+      return next;
+    });
+  };
+
+  const cloudflareAccountIdValid = (value: string) => /^[a-f0-9]{32}$/i.test(value.trim());
+  const showCloudflareAccountIdError = () => {
+    setTestResults((prev) => ({
+      ...prev,
+      cloudflare: {
+        ok: false, state: 'not_tested', message: 'Account ID requis',
+        error: 'Renseignez un Account ID Cloudflare valide : 32 caractères hexadécimaux. La clé n’a pas été testée.',
+        timestamp: Date.now(),
+      },
+    }));
+  };
+
+  // Enregistre uniquement l'identifiant ; ne pas écraser les autres réglages ni les secrets du compte.
+  const saveCloudflareAccountId = () => {
+    const accountId = cloudflareAccountId.trim();
+    const updated = saveLocalAccountSettings(currentUser?.uid, { cloudflareAccountId: accountId });
+    if (currentUser?.uid) void syncAccountStateToServer(currentUser.uid, { settings: { cloudflareAccountId: accountId } });
+    window.dispatchEvent(new CustomEvent('cockpit_account_settings_changed', { detail: updated }));
+  };
+
   const handleTestKey = async (providerId: string, runInference = false) => {
+    if (providerId === 'cloudflare' && !cloudflareAccountIdValid(cloudflareAccountId)) {
+      showCloudflareAccountIdError();
+      return;
+    }
+    // La route de chat lit l'identifiant sauvegardé, pas uniquement celui envoyé au diagnostic.
+    if (providerId === 'cloudflare') saveCloudflareAccountId();
     const rawKey = (keyDrafts[providerId] || '').trim();
     const apiKey = cleanKeyInput(rawKey) || (providerId === 'cloudflare' ? cleanKeyInput(cloudflareApiToken) : '');
     if (rawKey && cleanKeyInput(rawKey)) {
-      handleSaveProviderKey(providerId);
+      handleSaveProviderKey(providerId, providerId === 'cloudflare');
     }
     setTestingProvider(providerId);
     try {
@@ -508,6 +557,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ...prev,
         [providerId]: {
           ok: verdict.ok,
+          state: verdict.state,
           message: verdict.ok
             ? (data?.message || 'Clé validée avec succès')
             : verdict.state === 'rejected' ? 'Clé refusée par le fournisseur'
@@ -524,6 +574,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ...prev,
         [providerId]: {
           ok: false,
+          state: 'not_tested',
           message: 'Erreur de connexion',
           error: err?.message || 'Impossible de joindre le serveur',
           timestamp: Date.now(),
@@ -540,7 +591,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsTestingAll(false);
   };
 
-  const handleSaveProviderKey = (providerId: string) => {
+  const handleSaveProviderKey = (providerId: string, accountIdAlreadySaved = false) => {
+    if (providerId === 'cloudflare' && !accountIdAlreadySaved) {
+      if (cloudflareAccountId.trim() && !cloudflareAccountIdValid(cloudflareAccountId)) {
+        showCloudflareAccountIdError();
+        return;
+      }
+      saveCloudflareAccountId();
+      if (!cloudflareAccountId.trim()) showCloudflareAccountIdError();
+    }
     const draft = cleanKeyInput(keyDrafts[providerId] || '');
     const existing = findProviderKeyRecord(apiKeys, providerId);
     const meta = OFFICIAL_PROVIDERS.find((p) => p.id === providerId);
@@ -1373,14 +1432,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       statusBadge = (
                         <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                           <CheckCircle2 className="h-3 w-3" />
-                          Opérationnel {testRes.latency ? `(${testRes.latency} ms)` : ''}
+                          {provider.id === 'cloudflare' ? 'Accès lecture confirmé' : provider.id === 'pollinations' ? 'Clé active' : 'Opérationnel'} {testRes.latency ? `(${testRes.latency} ms)` : ''}
                         </span>
                       );
                     } else {
                       statusBadge = (
                         <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-500/40">
                           <AlertCircle className="h-3 w-3" />
-                          Erreur de validation
+                          {testRes.state === 'rejected' ? 'Clé refusée' : testRes.state === 'no_balance' ? 'Solde insuffisant' : testRes.message === 'Account ID requis' ? 'Account ID requis' : 'Non testé'}
                         </span>
                       );
                     }
@@ -1477,6 +1536,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       )}
 
+                      {provider.id === 'cloudflare' && (
+                        <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/30 p-2" data-testid="cloudflare-account-config">
+                          <label htmlFor="cloudflare-provider-account-id" className="block text-[11px] font-semibold text-zinc-200">
+                            Cloudflare Account ID (requis pour le texte et les images)
+                          </label>
+                          <input
+                            id="cloudflare-provider-account-id"
+                            type="text"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={cloudflareAccountId}
+                            onChange={(e) => { setCloudflareAccountId(e.target.value); clearCloudflareTest(); }}
+                            placeholder="32 caractères hexadécimaux"
+                            aria-describedby="cloudflare-account-id-help"
+                            className="w-full rounded-md border border-white/15 bg-black/50 px-2 py-1.5 text-xs font-mono text-white placeholder-zinc-500"
+                          />
+                          <p id="cloudflare-account-id-help" className="text-[10px] text-zinc-400">
+                            Différent du jeton API. Enregistré avec la clé ou lors du test.{' '}
+                            <a href={CLOUDFLARE_ACCOUNT_ID_HELP_URL} target="_blank" rel="noreferrer" className="text-cyan-300 hover:underline">Où trouver l’Account ID ?</a>
+                          </p>
+                        </div>
+                      )}
+
                       {/* Key Input & Controls */}
                       <div className="space-y-1.5">
                         <div className="relative flex items-center">
@@ -1486,6 +1568,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onChange={(e) => {
                               const val = e.target.value;
                               setKeyDrafts((prev) => ({ ...prev, [provider.id]: val }));
+                              setTestResults((prev) => { const next = { ...prev }; delete next[provider.id]; return next; });
                             }}
                             placeholder={provider.placeholder}
                             className="w-full rounded-xl border border-white/15 bg-black/40 pl-3 pr-24 py-2 text-xs font-mono text-white placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
@@ -1746,13 +1829,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <input
                       type="text"
                       value={cloudflareAccountId}
-                      onChange={(e) => setCloudflareAccountId(e.target.value)}
-                      placeholder="Optionnel..."
+                      onChange={(e) => { setCloudflareAccountId(e.target.value); clearCloudflareTest(); }}
+                      placeholder="32 caractères hexadécimaux"
                       className="w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white font-mono"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="block text-[10px] text-zinc-400">Cloudflare API Token (Images)</label>
+                    <label className="block text-[10px] text-zinc-400">Cloudflare API Token (images et texte si aucun jeton dans le Coffre)</label>
                     <a href={providerKeyUrl('cloudflare')} target="_blank" rel="noreferrer" className="block text-[10px] text-cyan-300 hover:underline">Créer le jeton (permission Workers AI)</a>
                     <input
                       type="password"

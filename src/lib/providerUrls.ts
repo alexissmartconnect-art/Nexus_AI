@@ -141,9 +141,9 @@ export const PROVIDER_URLS = {
     docsUrl: 'https://docs.venice.ai/',
   },
   pollinations: {
-    apiBase: 'https://image.pollinations.ai',
-    keyUrl: 'https://pollinations.ai/',
-    docsUrl: 'https://pollinations.ai/',
+    apiBase: 'https://gen.pollinations.ai',
+    keyUrl: 'https://enter.pollinations.ai/keys',
+    docsUrl: 'https://github.com/pollinations/pollinations/blob/main/APIDOCS.md',
   },
   /** Krea : API documentée `POST /generate/image/{vendor}/{model}` + `GET /jobs/{id}`. */
   krea: {

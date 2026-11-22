@@ -93,7 +93,7 @@ const THEME_DEFINITIONS: ThemeDefinition[] = [
     label: '💰 100% Gratuits & Économiques',
     emoji: '💰',
     tagline: 'Zéro coût ou tarif dérisoire',
-    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 3.5 Flash, Ollama, Pollinations.',
+    description: 'Modèles accessibles sans quota payant : Routeur Gratuit OpenRouter (openrouter/free), Gemini 3.5 Flash et Ollama.',
     cap: 'all',
     sort: 'price_asc',
     recommendedModelId: 'openrouter/free',
@@ -276,7 +276,7 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
 
   // Check which providers user has keys for
   const hasProviderKey = (provider: AIProviderId | string): boolean => {
-    if (provider === 'pollinations') return true;
+    if (provider === 'pollinations') return false;
     const p = provider.toLowerCase();
     // Gemini operates out-of-the-box via native server fallback
     if (p === 'gemini' || p === 'google') return true;

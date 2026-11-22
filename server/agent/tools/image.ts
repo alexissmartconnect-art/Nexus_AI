@@ -1,5 +1,5 @@
 /**
- * generate_image : chaîne GRATUITE uniquement (Agnes, Cloudflare, Gemini ; Pollinations si autorisé).
+ * generate_image : chaîne GRATUITE uniquement (Agnes, Cloudflare, Gemini).
  * Jamais de dépense implicite : l'étape payante (OpenRouter) n'existe qu'avec l'option « repli payant »
  * activée par l'utilisateur ET après sa confirmation explicite, avec le coût estimé affiché.
  */

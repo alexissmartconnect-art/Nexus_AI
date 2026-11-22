@@ -105,6 +105,8 @@ export interface PromptFormalism {
 
 export interface HoloPromptInput {
   subject: string;
+  /** Modifications libres du sujet ou de la photo : vêtements, thème, posture, etc. */
+  characterInstructions?: string;
   geometry: string;
   /** Version anglaise de la géométrie automatique ; absente en mode personnalisé. */
   geometryEnglish?: string;

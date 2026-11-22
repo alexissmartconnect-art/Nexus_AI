@@ -89,6 +89,13 @@ export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string
   const geometry = input.geometry.trim();
   const geometryEn = (input.geometryEnglish ?? input.geometry).trim();
   const gesture = input.gesture.trim();
+  const modifications = input.characterInstructions?.trim() || '';
+  const referenceInstruction = input.hasReference
+    ? modifications
+      ? 'use the attached reference as the starting subject, preserve recognizable identity and features except where the requested changes explicitly require a modification; apply all requested changes to clothing, theme, pose or appearance'
+      : 'faithfully match the provided reference photograph in appearance, colors and silhouette'
+    : '';
+  const modificationInstruction = modifications ? `USER-REQUESTED SUBJECT CHANGES (take precedence over preserving the original appearance): ${modifications}` : '';
 
   const bgFr = [
     input.support === 'fan' || input.blackBackground ? 'fond noir #000000' : null,
@@ -97,6 +104,7 @@ export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string
 
   const displayFr = [
     `Sujet : ${subject}`,
+    modifications ? `Modifications du personnage / sujet : ${modifications}` : null,
     geometry ? `Pièces / géométrie : ${geometry}` : null,
     `Effet : ${input.support === 'fan' ? effectProfile(effect.id).fanLabel : effect.label} (${EFFECT_CATEGORY_LABEL[effect.category]})`,
     gesture ? `Geste / action : ${gesture}` : null,
@@ -106,14 +114,15 @@ export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string
     `Fond : ${bgFr}`,
     `Support : ${device.fr}`,
     `Intensité de jaillissement : ${intensity.toFixed(2).replace('.', ',')}×`,
-    input.hasReference ? 'Photo de référence : oui, à respecter fidèlement' : 'Photo de référence : non',
+    input.hasReference ? (modifications ? 'Photo de référence : oui, conserver le sujet sauf modifications demandées' : 'Photo de référence : oui, à respecter fidèlement') : 'Photo de référence : non',
   ].filter(Boolean).join('\n');
 
   const parts = [
     input.support === 'fan' ? `isolated three-dimensional-looking subject [${subject}] for LED display content` : `three-dimensional-looking lock-screen wallpaper featuring [${subject}]`,
     geometryEn ? `geometry and details: ${geometryEn}` : null,
-    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference),
-    input.hasReference && input.support === 'fan' ? 'faithfully match the provided reference photograph in appearance, colors and silhouette' : null,
+    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference && !modifications),
+    referenceInstruction || null,
+    modificationInstruction || null,
     gesture ? `specific action or gesture: ${gesture}` : null,
     input.support === 'smartphone' ? effect.motionNote : null,
     lens.text,
@@ -127,8 +136,9 @@ export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string
 
   // L'optimiseur peut omettre l'effet, la géométrie ou la référence : les réappliquer.
   const optimizedParts = [optimizedPrompt?.trim(), geometryEn ? `geometry and details: ${geometryEn}` : null,
-    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference),
-    input.hasReference ? 'faithfully match the provided reference photograph in appearance, colors and silhouette' : null,
+    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference && !modifications),
+    referenceInstruction || null,
+    modificationInstruction || null,
     gesture ? `specific action or gesture: ${gesture}` : null].filter(Boolean).join(', ');
   const modelEn = enforceSupportConstraints(input, (optimizedPrompt?.trim() ? optimizedParts : parts.join(', ')).replace(/\s+/g, ' ').trim());
 
@@ -151,7 +161,7 @@ export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string
       shotScale: 'medium close-up',
       audioBed: 'silent cinematic void, subtle glass contact if relevant, no music',
     });
-    formalisms[form.id] = `${formatForCopy(result)}\n\n${supportConstraints(input)}`;
+    formalisms[form.id] = `${formatForCopy(result)}${modificationInstruction ? `\n\n${modificationInstruction}` : ''}\n\n${supportConstraints(input)}`;
   }
 
   return { displayFr, modelEn, formalisms };

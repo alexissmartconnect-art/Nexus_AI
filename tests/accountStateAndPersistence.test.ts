@@ -98,6 +98,7 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       'k_ifm',
       'k_zai',
       'k_cloudflare',
+      'k_pollinations',
     ]);
   });
 

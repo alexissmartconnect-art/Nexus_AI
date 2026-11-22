@@ -72,7 +72,7 @@
     "whisper-large-v3-turbo"
   ],
   "unverifiable": {
-    "_doc": "Identifiants qu'aucun /models gratuit ne liste (pas de clé, ou endpoint vidéo/démo). À revoir à la main.",
+    "_doc": "Identifiants non vérifiés en direct avec nos clés (ou endpoint vidéo/démo). Pollinations openai/gpt-image-1-mini est documenté comme modèle de retouche par défaut : https://github.com/pollinations/pollinations/blob/main/APIDOCS.md. À revoir à la main.",
     "ids": [
       "claude-sonnet-5-5",
       "mistral/ministral-8b-latest",
@@ -80,7 +80,8 @@
       "x-ai/grok-imagine-video-1.5-lite",
       "agnes-demo-1",
       "glm-4.7-flash",
-      "glm-4.6v-flash"
+      "glm-4.6v-flash",
+      "openai/gpt-image-1-mini"
     ]
   },
   "matchers": {

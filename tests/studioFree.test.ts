@@ -40,9 +40,9 @@ describe('Studio créatif : menu simplifié', () => {
 });
 
 describe('Préférences image', () => {
-  it('par défaut : service public gratuit autorisé (avec filigrane), payant refusé', () => {
+  it('par défaut : aucun Pollinations public ni recours payant', () => {
     assert.deepEqual(loadImagePrefs(memStore()), DEFAULT_IMAGE_PREFS);
-    assert.deepEqual(imageRequestExtras(DEFAULT_IMAGE_PREFS), { allowPublicFree: true, allowPaid: false });
+    assert.deepEqual(imageRequestExtras(DEFAULT_IMAGE_PREFS), { allowPublicFree: false, allowPaid: false });
   });
 
   it('enregistre et relit les choix ; une valeur corrompue retombe sur les défauts', () => {

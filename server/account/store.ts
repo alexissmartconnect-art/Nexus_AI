@@ -38,6 +38,7 @@ const OFFICIAL_PROVIDERS = new Set([
   'ifm',
   'zai',
   'cloudflare',
+  'pollinations',
 ]);
 
 function normalizeProvider(rawProvider?: string, rawId?: string): string {

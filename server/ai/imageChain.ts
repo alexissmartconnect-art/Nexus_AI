@@ -5,7 +5,6 @@
  *     1. Agnes agnes-image-2.0-flash → 2.1-flash → 2.5-flash (gratuit en promotion, 10 req/min en 1K)
  *     2. Cloudflare Workers AI FLUX.1 schnell (gratuit, jeton Workers AI + Account ID requis)
  *     3. Gemini image (palier gratuit de la clé, souvent à quota nul sur les comptes facturés)
- *     4. Pollinations FLUX — UNIQUEMENT si `allowPublicFree` (service public, filigrane, prompt non confidentiel)
  *   PAYANT en dernier recours, jamais par défaut :
  *     5. OpenRouter google/gemini-3.1-flash-lite-image (~0,03 €/image, rétention zéro) si `allowPaid`
  *        ET si le plafond quotidien (AI_PAID_BUDGET_EUR_PER_DAY, 0,50 € par défaut) le permet.
@@ -18,7 +17,7 @@
  * - Si tout échoue : ImageChainError en français avec chaque tentative. Aucun faux succès, aucun repli caché.
  */
 import { providerApiBase } from '../config/providerUrls';
-import { assessRequest, guardThirdPartyPrompt, openRouterPrivacyProvider } from './policy';
+import { assessRequest, openRouterPrivacyProvider } from './policy';
 import { callJson } from './adapters/common';
 import { generateImage as cloudflareImage } from './adapters/cloudflare';
 import { CooldownStore, PaidBudgetGuard, cooldownPlan, sharedCooldowns, sharedPaidBudget, tierOf, type Tier } from './freeTier';
@@ -29,7 +28,6 @@ import { getUsdToEur } from '../../src/lib/pricing';
 export const GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 export const AGNES_IMAGE_TERTIARY = 'agnes-image-2.5-flash';
 export const CLOUDFLARE_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
-export const POLLINATIONS_IMAGE_MODEL = 'flux';
 export const OPENROUTER_IMAGE_MODEL = 'google/gemini-3.1-flash-lite-image';
 /** Estimation haute (€) d'une image payante OpenRouter, avant d'engager l'appel. Mesuré : ~0,031 €. */
 export const PAID_IMAGE_ESTIMATE_EUR = 0.04;
@@ -80,7 +78,7 @@ export interface ImageChainInput {
   cloudflareToken?: string;
   cloudflareAccountId?: string;
   openrouterKey?: string;
-  /** Autorise le service public Pollinations (filigrane, prompt envoyé en clair). Défaut : non. */
+  /** Ancienne option conservée pour compatibilité ; ne lance plus Pollinations. */
   allowPublicFree?: boolean;
   /** Autorise l'étape payante de dernier recours (sous plafond quotidien). Défaut : non. */
   allowPaid?: boolean;
@@ -134,7 +132,8 @@ export function imageChainSteps(input: ImageStepInput, env: NodeJS.ProcessEnv = 
   if (input.inputImages?.length) return steps;
   if (input.cloudflareToken && input.cloudflareAccountId) add('cloudflare', CLOUDFLARE_IMAGE_MODEL, input.cloudflareToken);
   if (input.geminiKey) add('gemini', GEMINI_IMAGE_MODEL, input.geminiKey);
-  if (input.allowPublicFree) add('pollinations', POLLINATIONS_IMAGE_MODEL, 'public');
+  // L’ancien accès public Pollinations n’est plus une génération gratuite authentifiée.
+  // Le nouveau service est uniquement accessible par sélection et consentement explicites dans HoloSpin.
   if (input.allowPaid && input.openrouterKey) steps.push({ provider: 'openrouter', model: OPENROUTER_IMAGE_MODEL, key: input.openrouterKey, tier: 'paid', label: labelOf('openrouter', OPENROUTER_IMAGE_MODEL) });
   return steps;
 }
@@ -171,32 +170,6 @@ function openRouterRequest(step: ImageStep, input: ImageChainInput) {
   };
 }
 
-async function pollinationsImage(input: ImageChainInput, ctx: AiAdapterContext): Promise<string> {
-  const w = Math.min(Math.max(Math.round(input.width) || 1024, 256), 1536);
-  const h = Math.min(Math.max(Math.round(input.height) || 1024, 256), 1536);
-  // Service public : le prompt est masqué ici même si l'appelant l'a déjà fait (garde idempotent).
-  const safePrompt = guardThirdPartyPrompt(input.prompt.slice(0, 900));
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(safePrompt)}?model=${POLLINATIONS_IMAGE_MODEL}&width=${w}&height=${h}&nologo=true`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ctx.timeoutMs);
-  try {
-    const res = await ctx.fetchImpl(url, { signal: controller.signal });
-    if (res.status === 429) throw new AiProviderError('pollinations', 'rate_limit', 'Pollinations : limite atteinte (HTTP 429).', { status: 429 });
-    if (!res.ok) throw new AiProviderError('pollinations', 'http', `Pollinations a répondu HTTP ${res.status}.`, { status: res.status });
-    const type = (res.headers.get('content-type') || '').toLowerCase();
-    if (!type.startsWith('image/')) throw new AiProviderError('pollinations', 'empty', 'Pollinations n’a pas renvoyé une image.');
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length < 1000) throw new AiProviderError('pollinations', 'empty', 'Pollinations a renvoyé une image vide.');
-    return `data:${type.split(';')[0]};base64,${bytes.toString('base64')}`;
-  } catch (err: any) {
-    if (err instanceof AiProviderError) throw err;
-    if (err?.name === 'AbortError') throw new AiProviderError('pollinations', 'timeout', 'Délai dépassé pour Pollinations.');
-    throw new AiProviderError('pollinations', 'network', `Connexion à Pollinations impossible : ${err?.message || 'erreur réseau'}.`);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Disjoncteur : échecs techniques consécutifs par étape (par store de pauses). */
 const streaks = new WeakMap<CooldownStore, Map<string, number>>();
 const TECHNICAL_KINDS = new Set(['http', 'timeout', 'network', 'empty']);
@@ -228,7 +201,7 @@ export async function generateImageChain(input: ImageChainInput): Promise<ImageC
     throw new ImageChainError(
       edit
         ? 'La retouche d’image nécessite une clé Agnes (seul Agnes sait modifier une image existante). Ajoutez-la dans le Coffre API.'
-        : 'Aucun générateur d’image disponible. Ajoutez une clé gratuite (Agnes, Cloudflare Workers AI ou Gemini) dans le Coffre API, ou activez le service public gratuit Pollinations.',
+        : 'Aucun générateur d’image disponible. Ajoutez une clé gratuite (Agnes, Cloudflare Workers AI ou Gemini) dans le Coffre API, ou utilisez Pollinations explicitement dans HoloSpin avec une clé et votre accord.',
       [],
       400
     );
@@ -268,8 +241,6 @@ export async function generateImageChain(input: ImageChainInput): Promise<ImageC
       if (step.provider === 'cloudflare') {
         const out = await cloudflareImage(input.prompt, step.model, ctx);
         image = `data:${out.mime};base64,${out.bytes.toString('base64')}`;
-      } else if (step.provider === 'pollinations') {
-        image = await pollinationsImage(input, ctx);
       } else {
         const req = step.provider === 'agnes' ? agnesRequest(step, input) : step.provider === 'openrouter' ? openRouterRequest(step, input) : geminiRequest(step, input);
         const { json } = await callJson(ctx, { provider: step.provider, url: req.url, headers: req.headers, body: req.body });

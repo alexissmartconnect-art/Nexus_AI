@@ -46,6 +46,22 @@ describe('HoloSpin — génération de prompt', () => {
     assert.match(bundle.modelEn, /reference photograph/i);
   });
 
+  it('applique les modifications de la photo avant et après optimisation sur les deux supports', () => {
+    const changes = 'robe de mère Noël rouge, thème de Noël, bras ouverts';
+    for (const support of ['fan', 'smartphone'] as const) {
+      for (const optimized of [undefined, 'Optimized subject']) {
+        const bundle = buildHoloPrompt({ ...base(), support, hasReference: true, characterInstructions: changes }, optimized);
+        assert.ok(bundle.displayFr.includes(changes));
+        assert.ok(bundle.modelEn.includes(changes));
+        assert.match(bundle.modelEn, /preserve recognizable identity/);
+        assert.doesNotMatch(bundle.modelEn, /faithfully match the provided reference photograph in appearance, colors and silhouette/);
+        for (const form of PROMPT_FORMALISMS) assert.ok(formalismText(bundle, form.id).includes(changes), form.id);
+      }
+    }
+    const plain = buildHoloPrompt({ ...base(), hasReference: true });
+    assert.match(plain.modelEn, /faithfully match/);
+  });
+
   it('expose un formalisme par moteur cible', () => {
     const bundle = buildHoloPrompt(base());
     for (const form of PROMPT_FORMALISMS) {
