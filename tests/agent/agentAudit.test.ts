@@ -41,7 +41,7 @@ describe('mini-agent : journal d’audit et masquage', () => {
     const file = audit.fileFor('uid-A');
     assert.match(path.basename(file), /^[0-9a-f]{64}\.jsonl$/);
     assert.ok(!file.includes('uid-A'));
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600); // POSIX only : les bits de mode n'existent pas sur Windows
     assert.ok(fs.statSync(file).size < 1000);
     assert.notEqual(new AgentAudit({ dir, secret: () => 'autre' }).fileFor('uid-A'), file, 'dépend du secret');
     assert.notEqual(audit.fileFor('uid-B'), file);

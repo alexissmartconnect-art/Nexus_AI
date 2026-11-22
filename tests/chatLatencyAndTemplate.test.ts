@@ -2,6 +2,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { formatLatencyMs } from '../src/lib/formatLatency';
 import { createAttemptSignal, withMcpToolsPromptOnce } from '../src/lib/orchestratorEngine';
 import { dedupeSystemTemplate, parseRunBody } from '../server/ai/routes';
@@ -11,7 +12,7 @@ import { CircuitBreaker } from '../src/lib/aiRouter/circuitBreaker';
 import { resetSharedAiState } from '../server/ai/freeTier';
 import type { ProviderId } from '../server/ai/types';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
 
 describe('Affichage de la latence du chat (fin du « 112296ms » brut)', () => {

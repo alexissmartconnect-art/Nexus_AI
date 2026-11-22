@@ -1,0 +1,7 @@
+# Fin de ligne canonique : LF partout (tous les blobs du dépôt sont LF ;
+# certains tests comparent les fichiers octet par octet).
+* text=auto eol=lf
+
+# Les fichiers batch Windows doivent rester en CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
