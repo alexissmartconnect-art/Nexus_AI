@@ -378,6 +378,10 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
       ...(accountCtx.apiKeys as Partial<Record<ProviderId, string>>),
       ...(input.apiKeys || {}),
     };
+    // Le jeton Workers AI peut aussi être enregistré dans les réglages image du même compte.
+    if (!mergedApiKeys.cloudflare && typeof accountCtx.settings.cloudflareApiToken === 'string' && accountCtx.settings.cloudflareApiToken.trim()) {
+      mergedApiKeys.cloudflare = accountCtx.settings.cloudflareApiToken.trim();
+    }
     const effectiveZeroRetention =
       input.zeroRetentionPreference !== undefined
         ? input.zeroRetentionPreference
@@ -399,6 +403,7 @@ export async function handleRun(req: Request, res: Response, deps: AiRouteDeps, 
       {
         ...input,
         apiKeys: mergedApiKeys,
+        providerRegions: { ...sanitizeProviderRegions(accountCtx.settings.providerRegions), ...sanitizeProviderRegions(input.providerRegions) },
         zeroRetentionPreference: effectiveZeroRetention,
         subject: effectiveSubject,
         sessionId: input.sessionId,

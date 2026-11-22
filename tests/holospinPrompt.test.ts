@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { HOLO_PRESETS, POP_OUT_EFFECTS, PROMPT_FORMALISMS } from '../src/lib/holospin/constants';
 import { buildHoloPrompt, formalismText } from '../src/lib/holospin/prompt';
+import { automaticGeometry, EFFECT_PROFILES } from '../src/lib/holospin/effectProfiles';
 import type { HoloPromptInput } from '../src/lib/holospin/types';
 
 const base = (): HoloPromptInput => ({
@@ -25,7 +26,7 @@ describe('HoloSpin — génération de prompt', () => {
   it('écrit un résumé français et un prompt anglais calé sur le support', () => {
     const bundle = buildHoloPrompt(base());
     assert.match(bundle.displayFr, /Sujet : compact crossover SUV/);
-    assert.match(bundle.displayFr, /Toc-toc à la vitre/);
+    assert.match(bundle.displayFr, /Toc-toc sur plan invisible/);
     assert.match(bundle.displayFr, /Hélice 65 cm/);
     assert.match(bundle.displayFr, /1,45×/);
     assert.match(bundle.displayFr, /fond noir #000000/);
@@ -77,5 +78,38 @@ describe('HoloSpin — génération de prompt', () => {
     assert.doesNotMatch(ltx, /\n/);
     assert.match(ltx, /as the subject comes to life/i);
     assert.doesNotMatch(ltx, /A medium close-up shot/);
+  });
+});
+
+
+describe('HoloSpin — profils par support et effet', () => {
+  it('définit une géométrie et une action LED pour chacun des effets', () => {
+    assert.deepEqual(Object.keys(EFFECT_PROFILES).sort(), POP_OUT_EFFECTS.map((effect) => effect.id).sort());
+    for (const effect of POP_OUT_EFFECTS) {
+      const geometry = automaticGeometry(effect.id, 'fan');
+      const fan = buildHoloPrompt({ ...base(), effectId: effect.id, gesture: '', geometry: geometry.fr, geometryEnglish: geometry.en });
+      const phone = buildHoloPrompt({ ...base(), effectId: effect.id, support: 'smartphone', deviceId: 'phone_universal_9_16', gesture: '', geometry: automaticGeometry(effect.id, 'smartphone').fr });
+      assert.match(fan.modelEn, /LED DISPLAY SOURCE CONTENT/);
+      assert.match(fan.modelEn, /circular safe zone/);
+      assert.match(fan.modelEn, /#000000/);
+      assert.ok(fan.modelEn.includes(EFFECT_PROFILES[effect.id].fanAction));
+      assert.match(phone.modelEn, /PHONE WALLPAPER OUTPUT/);
+      assert.doesNotMatch(phone.modelEn, /LED DISPLAY SOURCE CONTENT/);
+      assert.notEqual(geometry.fr, automaticGeometry(effect.id, 'smartphone').fr);
+    }
+    assert.match(automaticGeometry('extreme_burst', 'fan').fr, /Composants/);
+    assert.match(automaticGeometry('orbit_levitate', 'fan').fr, /Sujet complet/);
+  });
+  it('garde les proportions mur et totem, noir obligatoire et consignes après optimisation dans tous les formalismes', () => {
+    for (const [deviceId, ratio] of [['holo_wall_16_9', '16:9'], ['totem_9_16', '9:16']] as const) {
+      const b = buildHoloPrompt({ ...base(), deviceId, aspectRatio: ratio, blackBackground: false, zeroShadow: false, gesture: '' }, 'Optimized subject');
+      assert.match(b.displayFr, /fond noir #000000/);
+      for (const form of PROMPT_FORMALISMS) {
+        const text = formalismText(b, form.id);
+        assert.match(text, /Optimized subject/);
+        assert.ok(text.includes(`${ratio} rectangular canvas`));
+        assert.doesNotMatch(text, /circular safe zone/);
+      }
+    }
   });
 });

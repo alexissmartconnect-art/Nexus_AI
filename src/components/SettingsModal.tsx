@@ -285,7 +285,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     borderColor: 'border-blue-500/30',
     bgLight: 'bg-blue-500/10',
     keyUrl: providerKeyUrl('ifm'),
-    tagline: 'API texte gratuite (K2 Horizon). Créer une clé sur platform.ifm.ai/api-keys. 10 M tokens/jour, reprise à 01:00 Europe/Paris. Pas d’images en entrée.',
+    tagline: 'API texte gratuite (K2 Horizon). Créer une clé sur platform.ifm.ai/api-keys. 10 M tokens/jour, réinitialisation à 00:00 UTC. Pas d’images en entrée.',
     modelsSummary: 'IFM/K2-Horizon-375B-A23B',
     placeholder: 'Clé API IFM',
     isServerCapable: false,
@@ -299,7 +299,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     borderColor: 'border-emerald-500/30',
     bgLight: 'bg-emerald-500/10',
     keyUrl: providerKeyUrl('zai'),
-    tagline: 'GLM-4.7-Flash (texte) et GLM-4.6V-Flash (vision), gratuits. Clé : z.ai/manage-apikey/apikey-list. Région Chine optionnelle (clés non interchangeables).',
+    tagline: 'GLM-4.7-Flash (texte) et GLM-4.6V-Flash (vision), gratuits. Clé : z.ai/manage-apikey/apikey-list. Région Chine optionnelle (clés non interchangeables). Utiliser une clé API standard : le Coding Plan a une API distincte.',
     modelsSummary: 'glm-4.7-flash, glm-4.6v-flash',
     placeholder: 'Clé API Z.ai',
     isServerCapable: false,
@@ -313,7 +313,7 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     borderColor: 'border-orange-400/30',
     bgLight: 'bg-orange-400/10',
     keyUrl: providerKeyUrl('cloudflare'),
-    tagline: '10 000 Neurons/jour. Créer un jeton API, puis indiquer aussi l’Account ID dans Réglages. Documentation : developers.cloudflare.com/workers-ai/.',
+    tagline: '10 000 Neurons/jour (reset 00:00 UTC). Au-delà, un forfait Cloudflare payant peut être facturé : Nexus ne mesure pas ce quota. Créer un jeton Workers AI, puis indiquer l’Account ID dans Réglages. Documentation : developers.cloudflare.com/workers-ai/.',
     modelsSummary: '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
     placeholder: 'Jeton API Cloudflare',
     isServerCapable: false,
@@ -479,10 +479,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return clean;
   };
 
-  const handleTestKey = async (providerId: string) => {
+  const handleTestKey = async (providerId: string, runInference = false) => {
     const rawKey = (keyDrafts[providerId] || '').trim();
-    const apiKey = cleanKeyInput(rawKey);
-    if (apiKey) {
+    const apiKey = cleanKeyInput(rawKey) || (providerId === 'cloudflare' ? cleanKeyInput(cloudflareApiToken) : '');
+    if (rawKey && cleanKeyInput(rawKey)) {
       handleSaveProviderKey(providerId);
     }
     setTestingProvider(providerId);
@@ -498,6 +498,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           apiKey: apiKey || undefined,
           region: providerHasRegions(providerId) ? regionFor(providerId) : undefined,
           workspaceId: providerRegions[providerId]?.workspaceId || undefined,
+          cloudflareAccountId: providerId === 'cloudflare' ? cloudflareAccountId.trim() : undefined,
+          runInference: runInference && (providerId === 'ifm' || providerId === 'zai'),
         }),
       });
       const data = await res.json().catch(() => null);
@@ -1540,7 +1542,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => handleTestKey(provider.id)}
+                              onClick={() => handleTestKey(provider.id, true)}
                               disabled={isTesting}
                               className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                                 testRes?.ok
@@ -1549,7 +1551,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   ? 'border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20'
                                   : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
                               } disabled:opacity-50`}
-                              title="Tester la connectivité de cette API"
+                              title={provider.id === 'ifm' || provider.id === 'zai' ? 'Une courte requête sur le modèle gratuit utilisera votre quota.' : 'Tester la connectivité de cette API'}
                             >
                               <RefreshCw className={`h-3 w-3 ${isTesting ? 'animate-spin' : ''}`} />
                               <span>{isTesting ? 'Test...' : 'Tester / Valider'}</span>
@@ -1739,7 +1741,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <div className="space-y-1">
-                    <label className="block text-[10px] text-zinc-400">Cloudflare Account ID (Images)</label>
+                    <label className="block text-[10px] text-zinc-400">Cloudflare Account ID (Texte et images)</label>
                     <a href={CLOUDFLARE_ACCOUNT_ID_HELP_URL} target="_blank" rel="noreferrer" className="block text-[10px] text-cyan-300 hover:underline">Où trouver l’Account ID ?</a>
                     <input
                       type="text"

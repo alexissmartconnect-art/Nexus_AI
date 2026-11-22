@@ -95,9 +95,19 @@ export function triggerDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** Le fichier téléchargé est le média brut : ne pas lui attribuer les dimensions cibles. */
+export function rawMediaFilename(filename: string, mimeType: string): string {
+  const extensions: Record<string, string> = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+    'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+  };
+  const ext = extensions[mimeType.toLowerCase().split(';')[0].trim()] ?? 'bin';
+  return `${filename.replace(/-\d+x\d+(?=\.[^.]+$)/i, '').replace(/\.[^.]+$/, '')}-original.${ext}`;
+}
+
 export async function downloadUrlAsFile(url: string, filename: string): Promise<void> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Téléchargement impossible (${res.status}).`);
   const blob = await res.blob();
-  triggerDownload(blob, filename);
+  triggerDownload(blob, rawMediaFilename(filename, blob.type));
 }

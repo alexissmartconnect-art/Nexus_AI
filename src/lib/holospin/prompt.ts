@@ -1,4 +1,5 @@
 import { buildModelPrompt, formatForCopy } from '../videoPromptFormats';
+import { effectProfile } from './effectProfiles';
 import {
   CAMERA_LENSES,
   EFFECT_CATEGORY_LABEL,
@@ -45,7 +46,7 @@ function deviceLine(input: HoloPromptInput): { fr: string; en: string; aspect: s
     const fan = findFan(input.deviceId);
     return {
       fr: `${fan.name} (profil type), ${fan.targetResolution}, ${fan.aspectRatio}, ${fan.framerate} fps`,
-      en: `calibrated for a typical ${fan.diameterCm}cm holographic LED fan display (${fan.bladeCount} blades, ${fan.targetResolution}, ${fan.aspectRatio}, ${fan.framerate} fps). These figures are generic profile values, not a verified brand specification`,
+      en: `source content for a typical ${fan.diameterCm}cm LED display (${fan.aspectRatio}); hardware details are target metadata, not objects to depict`,
       aspect: fan.aspectRatio,
     };
   }
@@ -60,8 +61,24 @@ function deviceLine(input: HoloPromptInput): { fr: string; en: string; aspect: s
 const DEFAULT_NEGATIVE =
   'background scenery, floor, ground plane, contact shadow, ambient fog, text, watermark, logo overlay, crowded background';
 
+/** Contraintes de composition appliquées aussi après optimisation IA et aux formalismes. */
+export function supportConstraints(input: HoloPromptInput): string {
+  if (input.support === 'smartphone') {
+    return 'PHONE WALLPAPER OUTPUT: vertical 9:16 image or video filling the canvas, compose for a lock screen with clear space for the clock and interface; do not draw a phone mockup, hands holding a device, interface text or a border unless explicitly requested as the subject';
+  }
+  const fan = findFan(input.deviceId);
+  const zone = fan.aspectRatio === '1:1'
+    ? 'square 1:1 canvas, centered circular active display area; keep the entire subject and all visible fragments inside a circular safe zone with a clear margin, pure black corners and everything outside the circle'
+    : `${fan.aspectRatio} rectangular canvas for a multi-fan wall or vertical display; center the complete subject with a clear margin inside the display area`;
+  return `LED DISPLAY SOURCE CONTENT: ${zone}; pure black background #000000, isolated luminous subject with strong clear silhouette, no floor, shadow, scenery or haze; create depth only by perspective and lighting within the usable display area, never place content outside the physical display; do not render the display hardware, blades, hub, LEDs, bezel or frame unless part of the requested subject; no watermark or overlay text; not a photo of the display`;
+}
+
+export function enforceSupportConstraints(input: HoloPromptInput, prompt: string): string {
+  return `${prompt.trim()}, ${supportConstraints(input)}`;
+}
+
 /** Construit le résumé FR (affichage) et le prompt EN (moteurs), plus les formalismes par moteur. */
-export function buildHoloPrompt(input: HoloPromptInput): HoloPromptBundle {
+export function buildHoloPrompt(input: HoloPromptInput, optimizedPrompt?: string): HoloPromptBundle {
   const subject = input.subject.trim() || 'the subject';
   const effect = findEffect(input.effectId);
   const lens = findLens(input.lensId);
@@ -70,17 +87,18 @@ export function buildHoloPrompt(input: HoloPromptInput): HoloPromptBundle {
   const intensity = clampIntensity(input.intensity);
   const device = deviceLine(input);
   const geometry = input.geometry.trim();
+  const geometryEn = (input.geometryEnglish ?? input.geometry).trim();
   const gesture = input.gesture.trim();
 
   const bgFr = [
-    input.blackBackground ? 'fond noir #000000' : null,
-    input.zeroShadow ? 'zéro ombre au sol' : null,
+    input.support === 'fan' || input.blackBackground ? 'fond noir #000000' : null,
+    input.support === 'fan' || input.zeroShadow ? 'zéro ombre au sol' : null,
   ].filter(Boolean).join(', ') || 'fond libre';
 
   const displayFr = [
     `Sujet : ${subject}`,
     geometry ? `Pièces / géométrie : ${geometry}` : null,
-    `Effet : ${effect.label} (${EFFECT_CATEGORY_LABEL[effect.category]})`,
+    `Effet : ${input.support === 'fan' ? effectProfile(effect.id).fanLabel : effect.label} (${EFFECT_CATEGORY_LABEL[effect.category]})`,
     gesture ? `Geste / action : ${gesture}` : null,
     `Objectif : ${lens.label}`,
     `Éclairage : ${lighting.label}`,
@@ -92,21 +110,27 @@ export function buildHoloPrompt(input: HoloPromptInput): HoloPromptBundle {
   ].filter(Boolean).join('\n');
 
   const parts = [
-    `3D holographic display ${input.support === 'fan' ? 'animation' : 'lock-screen wallpaper'}, featuring [${subject}]`,
-    geometry ? `distinct geometry and parts: ${geometry}` : null,
-    effect.promptTemplate(subject, input.hasReference),
+    input.support === 'fan' ? `isolated three-dimensional-looking subject [${subject}] for LED display content` : `three-dimensional-looking lock-screen wallpaper featuring [${subject}]`,
+    geometryEn ? `geometry and details: ${geometryEn}` : null,
+    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference),
+    input.hasReference && input.support === 'fan' ? 'faithfully match the provided reference photograph in appearance, colors and silhouette' : null,
     gesture ? `specific action or gesture: ${gesture}` : null,
-    effect.motionNote,
+    input.support === 'smartphone' ? effect.motionNote : null,
     lens.text,
     lighting.text,
     engine.text,
     `pop-out intensity ${intensity.toFixed(2)}x`,
-    input.blackBackground ? 'isolated on a pure pitch black background (#000000)' : null,
-    input.zeroShadow ? 'zero background shadows, no floor contact shadow, no ground plane' : null,
+    input.support === 'fan' || input.blackBackground ? 'isolated on a pure pitch black background (#000000)' : null,
+    input.support === 'fan' || input.zeroShadow ? 'zero background shadows, no floor contact shadow, no ground plane' : null,
     device.en,
   ].filter((p): p is string => !!p);
 
-  const modelEn = parts.join(', ').replace(/\s+/g, ' ').trim();
+  // L'optimiseur peut omettre l'effet, la géométrie ou la référence : les réappliquer.
+  const optimizedParts = [optimizedPrompt?.trim(), geometryEn ? `geometry and details: ${geometryEn}` : null,
+    input.support === 'fan' ? effectProfile(effect.id).fanAction : effect.promptTemplate(subject, input.hasReference),
+    input.hasReference ? 'faithfully match the provided reference photograph in appearance, colors and silhouette' : null,
+    gesture ? `specific action or gesture: ${gesture}` : null].filter(Boolean).join(', ');
+  const modelEn = enforceSupportConstraints(input, (optimizedPrompt?.trim() ? optimizedParts : parts.join(', ')).replace(/\s+/g, ' ').trim());
 
   const formalisms: Record<string, string> = {};
   for (const form of PROMPT_FORMALISMS) {
@@ -127,7 +151,7 @@ export function buildHoloPrompt(input: HoloPromptInput): HoloPromptBundle {
       shotScale: 'medium close-up',
       audioBed: 'silent cinematic void, subtle glass contact if relevant, no music',
     });
-    formalisms[form.id] = formatForCopy(result);
+    formalisms[form.id] = `${formatForCopy(result)}\n\n${supportConstraints(input)}`;
   }
 
   return { displayFr, modelEn, formalisms };

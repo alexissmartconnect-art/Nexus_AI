@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveExportSpec } from '../src/lib/holospin/export';
+import { rawMediaFilename, resolveExportSpec } from '../src/lib/holospin/export';
 
 describe('HoloSpin — formats d’export', () => {
   it('exporte une hélice 65 cm en 1024×1024 carré', () => {
@@ -41,4 +41,10 @@ describe('HoloSpin — formats d’export', () => {
     assert.equal(spec.height, 2868);
     assert.equal(spec.aspectRatio, '9:16');
   });
+});
+
+it('nomme le média original sans prétendre avoir redimensionné ou converti', () => {
+  assert.equal(rawMediaFilename('holospin-objet-1024x1024.png', 'image/jpeg'), 'holospin-objet-original.jpg');
+  assert.equal(rawMediaFilename('holospin-objet-1280x720.mp4', 'video/webm'), 'holospin-objet-original.webm');
+  assert.equal(rawMediaFilename('holospin-objet-1024x1024.png', ''), 'holospin-objet-original.bin');
 });
