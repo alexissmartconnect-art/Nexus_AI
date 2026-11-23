@@ -145,11 +145,11 @@ function writeMcpServers(uid: string, servers: McpServerRecord[]): McpServerReco
   return servers;
 }
 
-function resolveMcpFetch(req: Request): typeof fetch {
-  const injected = (req.app.locals.mcpFetchImpl || req.app.locals.aiDeps?.fetchImpl) as
-    | typeof fetch
-    | undefined;
-  return typeof injected === 'function' ? injected : fetch;
+function resolveMcpFetch(req: Request): typeof fetch | undefined {
+  // Le fetch IA par défaut est globalThis.fetch : l'utiliser ici contournerait
+  // l'épinglage DNS MCP. Seul le transport explicitement injecté pour les tests le remplace.
+  const injected = req.app.locals.mcpFetchImpl as typeof fetch | undefined;
+  return typeof injected === 'function' ? injected : undefined;
 }
 
 /** Anti-SSRF côté DNS : le nom d'hôte ne doit résoudre que vers des IP publiques. */
@@ -213,7 +213,20 @@ export function registerMcpRoutes(app: Express): void {
       sendMcpError(res, err);
       return;
     }
-    const authToken = typeof body.authToken === 'string' ? body.authToken.trim() : '';
+    const suppliedToken = typeof body.authToken === 'string' ? body.authToken.trim() : '';
+    let existing: McpServerRecord[];
+    try { existing = readMcpServers(uid); } catch (err) { sendVaultError(res, err); return; }
+    const requestedId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined;
+    const byId = existing.find((s) => s.id === requestedId);
+    if (byId && byId.url !== url) {
+      res.status(400).json({ ok: false, error: 'L’adresse ne correspond pas au connecteur enregistré. Ajoutez un nouveau connecteur.' });
+      return;
+    }
+    const previous = byId || existing.find((s) => s.url === url);
+    let authToken = suppliedToken;
+    try {
+      if (!authToken && previous) authToken = (await freshToken(req, uid, previous)) || '';
+    } catch (err) { sendMcpError(res, err); return; }
     const fetchImpl = resolveMcpFetch(req);
     try {
       await assertPublicDns(req, url);
@@ -224,24 +237,17 @@ export function registerMcpRoutes(app: Express): void {
 
     let discovered: Awaited<ReturnType<typeof discoverMcpServer>>;
     try {
-      discovered = await discoverMcpServer({ url, authToken, fetchImpl });
+      discovered = await discoverMcpServer({ url, authToken, fetchImpl, lookup: req.app.locals.mcpLookup });
     } catch (err) {
       sendMcpError(res, err);
       return;
     }
 
     const now = Date.now();
-    let existing: McpServerRecord[];
-    try {
-      existing = readMcpServers(uid);
-    } catch (err) {
-      sendVaultError(res, err);
-      return;
+    if (!suppliedToken && previous?.authKind === 'oauth') {
+      try { existing = readMcpServers(uid); } catch (err) { sendVaultError(res, err); return; }
     }
-    const requestedId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined;
-    const previous =
-      existing.find((s) => s.id === requestedId) ||
-      existing.find((s) => s.url === url);
+    const current = existing.find((s) => s.id === previous?.id) || previous;
     const record: McpServerRecord = {
       id: previous?.id || requestedId || `mcp_${now}_${Math.random().toString(36).slice(2, 8)}`,
       name:
@@ -261,11 +267,11 @@ export function registerMcpRoutes(app: Express): void {
       discoveredAt: now,
       createdAt: previous?.createdAt || now,
       updatedAt: now,
-      authKind: authToken ? 'token' : previous?.authKind || (previous?.authToken ? 'token' : 'none'),
+      authKind: suppliedToken ? 'token' : previous?.authKind || (previous?.authToken ? 'token' : 'none'),
       // Un nouveau jeton collé remplace une ancienne connexion OAuth.
-      refreshToken: authToken ? undefined : previous?.refreshToken,
-      expiresAt: authToken ? undefined : previous?.expiresAt,
-      oauthClient: authToken ? undefined : previous?.oauthClient,
+      refreshToken: suppliedToken ? undefined : current?.refreshToken,
+      expiresAt: suppliedToken ? undefined : current?.expiresAt,
+      oauthClient: suppliedToken ? undefined : current?.oauthClient,
       status: 'ok',
       statusDetail: `Connecté · ${discovered.tools.length} outil(s) disponible(s).`,
       checkedAt: now,
@@ -369,7 +375,7 @@ export function registerMcpRoutes(app: Express): void {
     const fetchImpl = resolveMcpFetch(req);
     try {
       await assertPublicDns(req, url);
-      const result = await callMcpTool({ url, authToken, tool, args, fetchImpl });
+      const result = await callMcpTool({ url, authToken, tool, args, fetchImpl, lookup: req.app.locals.mcpLookup });
       res.json({
         ok: !result.isError,
         uid,
@@ -418,7 +424,7 @@ export function registerMcpRoutes(app: Express): void {
     try {
       await assertPublicDns(req, rec.url);
       const token = await freshToken(req, uid, rec);
-      const d = await discoverMcpServer({ url: rec.url, authToken: token, fetchImpl: resolveMcpFetch(req) });
+      const d = await discoverMcpServer({ url: rec.url, authToken: token, fetchImpl: resolveMcpFetch(req), lookup: req.app.locals.mcpLookup });
       const latest = readMcpServers(uid).find((s) => s.id === rec.id) || rec;
       const known = new Set((latest.tools || []).map((t) => t.name));
       // Nouveaux outils : désactivés par défaut s'il existe déjà une liste blanche.
@@ -537,7 +543,7 @@ export function registerMcpRoutes(app: Express): void {
     try {
       const deps = oauthDeps(req);
       const tok = await exchangeCode(p.client, code, p.verifier, p.redirectUri, deps);
-      const d = await discoverMcpServer({ url: p.url, authToken: tok.accessToken, fetchImpl: resolveMcpFetch(req) });
+      const d = await discoverMcpServer({ url: p.url, authToken: tok.accessToken, fetchImpl: resolveMcpFetch(req), lookup: req.app.locals.mcpLookup });
       const now = Date.now();
       const servers = readMcpServers(p.uid);
       const prev = servers.find((s) => s.id === p.serverId) || servers.find((s) => s.url === p.url);

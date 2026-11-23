@@ -10,6 +10,8 @@
  */
 
 import { redactSecrets } from '../security/redact';
+import { defaultPinnedFetch, isSafeUrl, resolvePublicAddresses, type HostLookup } from '../security/ssrf';
+import { isIP } from 'node:net';
 
 export interface McpToolDefinition {
   name: string;
@@ -105,6 +107,8 @@ export function validateMcpServerUrl(rawUrl: string): string {
   } catch {
     throw new McpSsrfError(`URL du serveur MCP invalide : ${trimmed.slice(0, 120)}`);
   }
+  if (parsed.username || parsed.password) throw new McpSsrfError('Les identifiants dans l’URL MCP sont interdits.');
+  if (!isSafeUrl(parsed.toString())) throw new McpSsrfError('Adresse MCP locale, privée ou non sécurisée interdite.');
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new McpSsrfError(`Protocole interdit (${parsed.protocol}) : seuls http(s) sont autorisés.`);
   }
@@ -182,10 +186,53 @@ function parseJsonRpcPayload(rawBody: string, contentType: string): JsonRpcRespo
   }
 }
 
+// Les flux SSE peuvent rester ouverts après la réponse JSON-RPC. Lire les
+// événements progressivement et libérer la connexion dès que notre id arrive.
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+async function readMcpResponse(res: Response, id: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const sse = res.ok && (res.headers.get('content-type') || '').includes('text/event-stream');
+  let raw = '';
+  let pending = '';
+  let bytes = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) throw new McpError('Réponse MCP trop volumineuse.', 'MCP_INVALID_RESPONSE');
+      const chunk = decoder.decode(value, { stream: true });
+      raw += chunk;
+      if (sse) {
+        pending += chunk;
+        let boundary: RegExpExecArray | null;
+        while ((boundary = /\r?\n\r?\n|\r\r/.exec(pending))) {
+          const event = pending.slice(0, boundary.index);
+          pending = pending.slice(boundary.index + boundary[0].length);
+          const data = event.split(/\r\n|\r|\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n');
+          try {
+            const message = JSON.parse(data) as JsonRpcResponse;
+            if (message?.jsonrpc === '2.0' && message.id === id && (message.result !== undefined || message.error !== undefined)) {
+              return `data: ${JSON.stringify(message)}\n\n`;
+            }
+          } catch { /* ping ou autre événement */ }
+        }
+      }
+    }
+    return raw + decoder.decode();
+  } finally {
+    // Ne pas attendre un serveur qui ne termine jamais son flux.
+    void reader.cancel().catch(() => {});
+  }
+}
+
 interface McpTransportOptions {
   url: string;
   authToken?: string;
   fetchImpl?: typeof fetch;
+  lookup?: HostLookup;
   timeoutMs?: number;
   sessionId?: string;
   /** Version négociée à l'initialize ; portée par l'en-tête MCP-Protocol-Version des requêtes suivantes. */
@@ -203,21 +250,25 @@ async function postMcpWithSafeRedirects(
   initialUrl: string,
   headers: Record<string, string>,
   payload: string,
-  fetchImpl: typeof fetch,
+  fetchImpl: typeof fetch | undefined,
   signal: AbortSignal,
-  onRedirectUrl?: (url: string) => Promise<void>
+  lookup?: HostLookup
 ): Promise<Response> {
   let currentUrl = validateMcpServerUrl(initialUrl);
   const initialOrigin = new URL(currentUrl).origin;
-  let currentHeaders = { ...headers };
+  const currentHeaders = { ...headers };
   for (let hop = 0; hop <= 3; hop++) {
-    const res = await fetchImpl(currentUrl, {
-      method: 'POST',
-      headers: currentHeaders,
-      body: payload,
-      redirect: 'manual',
-      signal,
-    });
+    // Les tests peuvent injecter un transport ; en production, épingler l'adresse
+    // DNS validée à chaque saut pour empêcher le DNS rebinding et les SSRF.
+    let addresses: string[] = [];
+    if (!fetchImpl || lookup) {
+      try { addresses = await resolvePublicAddresses(new URL(currentUrl).hostname, lookup); }
+      catch { throw new McpSsrfError('Résolution DNS MCP impossible ou adresse privée refusée.'); }
+    }
+    const init: RequestInit = { method: 'POST', headers: currentHeaders, body: payload, redirect: 'manual', signal };
+    const res = fetchImpl
+      ? await fetchImpl(currentUrl, init)
+      : await defaultPinnedFetch(currentUrl, init, { address: addresses[0], family: isIP(addresses[0]) === 6 ? 6 : 4 });
     if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308) {
       return res;
     }
@@ -227,12 +278,12 @@ async function postMcpWithSafeRedirects(
     const loc = res.headers?.get?.('location') || '';
     if (!loc) return res;
     const nextUrl = validateMcpServerUrl(new URL(loc, currentUrl).toString());
-    if (onRedirectUrl) await onRedirectUrl(nextUrl);
     if (new URL(nextUrl).origin !== initialOrigin) {
-      // Ne jamais faire suivre le jeton d'authentification vers une autre origine lors d'une redirection.
-      const { Authorization: _dropAuth, ...rest } = currentHeaders;
-      currentHeaders = rest;
+      // Le corps peut contenir des arguments privés : ne pas le transmettre ailleurs.
+      void res.body?.cancel().catch(() => {});
+      throw new McpError('Redirection MCP vers une autre origine refusée.', 'MCP_HTTP_ERROR', res.status);
     }
+    void res.body?.cancel().catch(() => {});
     currentUrl = nextUrl;
   }
   throw new McpError('Redirection MCP invalide.', 'MCP_HTTP_ERROR');
@@ -244,7 +295,7 @@ async function rpcCall(
   opts: McpTransportOptions
 ): Promise<McpTransportOutcome> {
   const url = validateMcpServerUrl(opts.url);
-  const fetchImpl = opts.fetchImpl || fetch;
+  const fetchImpl = opts.fetchImpl;
   const id = rpcIdCounter++;
   const body: Record<string, unknown> = { jsonrpc: '2.0', id, method };
   if (params !== undefined) body.params = params;
@@ -270,10 +321,10 @@ async function rpcCall(
   let res: Response;
   let rawBody: string;
   try {
-    res = await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal);
+    res = await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal, opts.lookup);
     // Le délai couvre aussi la lecture du corps : un serveur qui renvoie les en-têtes
     // puis bloque le corps ne doit pas geler l'appel indéfiniment.
-    rawBody = await res.text();
+    rawBody = await readMcpResponse(res, id);
   } catch (err: any) {
     if (err instanceof McpSsrfError || err instanceof McpError) throw err;
     throw new McpError(
@@ -295,14 +346,12 @@ async function rpcCall(
   }
 
   const messages = parseJsonRpcPayload(rawBody, res.headers?.get?.('content-type') || '');
-  const matched =
-    messages.find((m) => m && m.id === id) ||
-    messages.find((m) => m && (m.result !== undefined || m.error !== undefined)) ||
-    null;
+  const matched = messages.find((m) => m && m.jsonrpc === '2.0' && m.id === id && (m.result !== undefined || m.error !== undefined)) || null;
+  if (!matched) throw new McpError(`Réponse MCP invalide ou sans réponse à ${method}. Vérifiez l’adresse du serveur.`, 'MCP_INVALID_RESPONSE');
 
   if (matched?.error) {
     throw new McpError(
-      `Erreur JSON-RPC du serveur MCP (${matched.error.code ?? 'n/a'}) : ${matched.error.message || 'erreur inconnue'}`,
+      `Erreur JSON-RPC du serveur MCP (${matched.error.code ?? 'n/a'}) : ${redactSecrets(matched.error.message || 'erreur inconnue', token ? [token] : [])}`,
       'MCP_RPC_ERROR'
     );
   }
@@ -315,7 +364,7 @@ async function rpcNotify(
   opts: McpTransportOptions
 ): Promise<void> {
   const url = validateMcpServerUrl(opts.url);
-  const fetchImpl = opts.fetchImpl || fetch;
+  const fetchImpl = opts.fetchImpl;
   const body: Record<string, unknown> = { jsonrpc: '2.0', method };
   if (params !== undefined) body.params = params;
   const headers: Record<string, string> = {
@@ -332,7 +381,8 @@ async function rpcNotify(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS);
   try {
-    await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal);
+    const res = await postMcpWithSafeRedirects(url, headers, JSON.stringify(body), fetchImpl, controller.signal, opts.lookup);
+    void res.body?.cancel().catch(() => {});
   } catch {
     // Notification best-effort : l'initialisation reste valide côté client.
   } finally {
@@ -359,6 +409,9 @@ async function initializeSession(opts: McpTransportOptions): Promise<{
     serverInfo?: McpServerInfo;
     protocolVersion?: string;
   };
+  if (!result || typeof result !== 'object' || !result.protocolVersion || !result.serverInfo) {
+    throw new McpError('Réponse initialize MCP invalide.', 'MCP_INVALID_RESPONSE');
+  }
   // Le serveur peut négocié une autre version que celle demandée : on la retient pour la session.
   const negotiated =
     typeof result.protocolVersion === 'string' && result.protocolVersion.trim()
@@ -410,12 +463,14 @@ export async function discoverMcpServer(opts: {
   url: string;
   authToken?: string;
   fetchImpl?: typeof fetch;
+  lookup?: HostLookup;
   timeoutMs?: number;
 }): Promise<McpDiscoverResult> {
   const base: McpTransportOptions = {
     url: opts.url,
     authToken: opts.authToken,
     fetchImpl: opts.fetchImpl,
+    lookup: opts.lookup,
     timeoutMs: opts.timeoutMs,
   };
   const { serverInfo, sessionId, protocolVersion } = await initializeSession(base);
@@ -431,6 +486,7 @@ export async function discoverMcpServer(opts: {
     if (cursor !== undefined) params.cursor = cursor;
     const list = await rpcCall('tools/list', params, { ...base, sessionId, protocolVersion });
     const result = (list.response?.result || {}) as { tools?: unknown; nextCursor?: unknown };
+    if (!Array.isArray(result.tools)) throw new McpError('Liste des outils MCP invalide.', 'MCP_INVALID_RESPONSE');
     for (const t of normalizeTools(result.tools)) {
       if (!seenNames.has(t.name)) {
         seenNames.add(t.name);
@@ -454,6 +510,7 @@ export async function callMcpTool(opts: {
   tool: string;
   args?: Record<string, unknown>;
   fetchImpl?: typeof fetch;
+  lookup?: HostLookup;
   timeoutMs?: number;
 }): Promise<McpToolCallResult> {
   const toolName = String(opts.tool || '').trim();
@@ -464,6 +521,7 @@ export async function callMcpTool(opts: {
     url: opts.url,
     authToken: opts.authToken,
     fetchImpl: opts.fetchImpl,
+    lookup: opts.lookup,
     timeoutMs: opts.timeoutMs,
   };
   const { sessionId, protocolVersion } = await initializeSession(base);
@@ -472,7 +530,10 @@ export async function callMcpTool(opts: {
     { name: toolName, arguments: opts.args && typeof opts.args === 'object' ? opts.args : {} },
     { ...base, sessionId, protocolVersion }
   );
-  const result = (call.response?.result || {}) as { content?: unknown; isError?: unknown };
+  if (!call.response?.result || typeof call.response.result !== 'object' || Array.isArray(call.response.result)) {
+    throw new McpError('Résultat d’outil MCP invalide.', 'MCP_INVALID_RESPONSE');
+  }
+  const result = call.response.result as { content?: unknown; isError?: unknown };
   return {
     tool: toolName,
     content: result.content ?? call.response?.result ?? null,

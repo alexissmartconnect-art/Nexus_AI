@@ -49,8 +49,8 @@ const WRITE = /^(create|update|delete|remove|send|post|write|edit|add|set|move|m
 /** Outil en lecture seule ? Annotation MCP d'abord, sinon le nom. Dans le doute : écriture (donc confirmation). */
 export function isReadOnlyTool(tool: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }): boolean {
   const a = tool.annotations;
+  if (a?.destructiveHint === true || a?.readOnlyHint === false) return false;
   if (a?.readOnlyHint === true) return true;
-  if (a?.readOnlyHint === false || a?.destructiveHint === true) return false;
   const words = tool.name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().split(/[_\-.\s]+/).filter(Boolean);
   if (words.some((w) => WRITE.test(w) && !READ.has(w))) return false;
   return READ.has(words[0]) || READ.has(words[1]);

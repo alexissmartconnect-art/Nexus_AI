@@ -16,7 +16,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 async function call(path: string, init: RequestInit = {}) {
   const res = await fetch(path, { ...init, headers: accountHeaders(resolveActiveAccountUid()) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || data?.error || `Erreur ${res.status}`);
+  if (!res.ok || data?.ok === false) throw new Error(data?.detail || data?.message || data?.error || `Erreur ${res.status}`);
   return data;
 }
 
@@ -71,7 +71,7 @@ export default function McpConnectorsPanel() {
   const run = async (key: string, fn: () => Promise<string | void>) => {
     setBusy(key); setNotice(null);
     try { const msg = await fn(); if (msg) setNotice({ ok: true, text: msg }); await refresh(); }
-    catch (e: any) { setNotice({ ok: false, text: e.message }); }
+    catch (e: any) { await refresh(); setNotice({ ok: false, text: e.message }); }
     finally { setBusy(null); }
   };
 
