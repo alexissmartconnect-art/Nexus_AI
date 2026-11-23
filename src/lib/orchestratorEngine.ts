@@ -593,27 +593,64 @@ function resultFromServer(data: any, req: ServerRunRequest): OrchestratorResult 
   };
 }
 
-/** UN appel à /api/ai/run (JSON). Le serveur fait la cascade ; le 402 « payant » est géré par l'intercepteur d'accord. */
+/** Statuts transitoires du proxy/gateway : la cascade serveur tourne encore, un nouvel essai peut aboutir. */
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+/** Délais avant chaque nouvel essai (ms). Au-delà, l'erreur remonte à la chaîne de modèles. */
+const TRANSIENT_RETRY_DELAYS_MS = [1200, 2500];
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(createUserAbortError()); return; }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(createUserAbortError()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * UN appel à /api/ai/run (JSON). Le serveur fait la cascade ; le 402 « payant » est géré par l'intercepteur d'accord.
+ * Une réponse 502/503/504 SANS JSON = coupure du proxy en cours de cascade (le serveur n'a rien tranché) :
+ * on réessaie avec un court délai au lieu d'échouer aussitôt. Un JSON d'erreur = décision serveur, jamais réessayé ici.
+ */
 export async function runOnServer(req: ServerRunRequest): Promise<OrchestratorResult> {
-  if (req.signal?.aborted) throw createUserAbortError();
-  const attempt = createAttemptSignal(req.signal, SERVER_RUN_TIMEOUT_MS, 'Délai dépassé : le serveur IA ne répond pas.', isCostPromptOpen);
-  try {
-    const res = await fetch('/api/ai/run', {
-      method: 'POST',
-      headers: serverRunHeaders(req.provider, req.userEmail),
-      body: JSON.stringify(serverRunBody(req, false)),
-      signal: attempt.signal,
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || data.error) throw errorFromServer(res.status, data, `Réponse invalide du serveur IA (HTTP ${res.status}).`);
-    return resultFromServer(data, req);
-  } catch (err) {
+  let lastError: unknown;
+  for (let attemptIdx = 0; attemptIdx <= TRANSIENT_RETRY_DELAYS_MS.length; attemptIdx++) {
     if (req.signal?.aborted) throw createUserAbortError();
-    if (attempt.timedOut()) throw new ServerRunError(`Délai dépassé (${Math.round(SERVER_RUN_TIMEOUT_MS / 1000)} s) : le serveur IA n'a pas répondu.`, 504, { cascadeDone: false });
-    throw err;
-  } finally {
-    attempt.cleanup();
+    const attempt = createAttemptSignal(req.signal, SERVER_RUN_TIMEOUT_MS, 'Délai dépassé : le serveur IA ne répond pas.', isCostPromptOpen);
+    try {
+      const res = await fetch('/api/ai/run', {
+        method: 'POST',
+        headers: serverRunHeaders(req.provider, req.userEmail),
+        body: JSON.stringify(serverRunBody(req, false)),
+        signal: attempt.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) {
+        const err = errorFromServer(res.status, data, `Réponse invalide du serveur IA (HTTP ${res.status}).`);
+        if (data === null && TRANSIENT_GATEWAY_STATUSES.has(res.status) && attemptIdx < TRANSIENT_RETRY_DELAYS_MS.length) {
+          lastError = err;
+          await sleepAbortable(TRANSIENT_RETRY_DELAYS_MS[attemptIdx], req.signal);
+          continue;
+        }
+        throw err;
+      }
+      return resultFromServer(data, req);
+    } catch (err) {
+      if (req.signal?.aborted) throw createUserAbortError();
+      if (attempt.timedOut()) throw new ServerRunError(`Délai dépassé (${Math.round(SERVER_RUN_TIMEOUT_MS / 1000)} s) : le serveur IA n'a pas répondu.`, 504, { cascadeDone: false });
+      if (err instanceof ServerRunError) throw err;
+      // Coupure réseau brève (fetch rejeté sans réponse) : même traitement que le proxy.
+      if (attemptIdx < TRANSIENT_RETRY_DELAYS_MS.length && err instanceof TypeError) {
+        lastError = err;
+        await sleepAbortable(TRANSIENT_RETRY_DELAYS_MS[attemptIdx], req.signal);
+        continue;
+      }
+      throw err;
+    } finally {
+      attempt.cleanup();
+    }
   }
+  throw lastError ?? new ServerRunError('Réponse invalide du serveur IA.', 504, { cascadeDone: false });
 }
 
 /** Options facultatives du flux (voix : réponse courte, repli rapide). */

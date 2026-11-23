@@ -399,8 +399,10 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     setStatus(e.label);
   };
 
+  // WebStudioAiError porte déjà un message français final (runWithModelChain) : ne pas le retraduire,
+  // sinon friendlyAiError re-préfixe (« La génération a échoué : La génération a échoué : … »).
   const appFailureMessage = (err: unknown) =>
-    isAbortError(err) ? 'Opération annulée. Le code déjà reçu reste visible.' : err instanceof AppBuildError ? err.message : friendlyAiError(err);
+    isAbortError(err) ? 'Opération annulée. Le code déjà reçu reste visible.' : err instanceof AppBuildError || err instanceof WebStudioAiError ? err.message : friendlyAiError(err);
 
   const handleCreateApp = async (prompt: string) => {
     if (isProcessing || !prompt.trim() || (hasProject && !window.confirm('Remplacer l’appli actuelle ? Exporte-la d’abord en ZIP pour la conserver.'))) return;

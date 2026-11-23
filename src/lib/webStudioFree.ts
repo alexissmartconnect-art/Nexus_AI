@@ -140,9 +140,15 @@ export function isAbortError(err: unknown): boolean {
   return !!e && (e.name === 'AbortError' || /aborted|annul/i.test(String(e.message || '')));
 }
 
+/** Préfixe déjà ajouté par un premier passage : friendlyAiError doit rester idempotent. */
+const GENERATION_FAILED_PREFIX = 'La génération a échoué :';
+
 /** Traduit une erreur technique en phrase française actionnable (sans jamais inventer de succès). */
 export function friendlyAiError(err: unknown): string {
-  const raw = String((err as { message?: string } | null)?.message ?? err ?? '').trim();
+  let raw = String((err as { message?: string } | null)?.message ?? err ?? '').trim();
+  // Une erreur déjà traduite (WebStudioAiError de runWithModelChain, ou un message déjà préfixé)
+  // ne doit jamais être re-préfixée : « La génération a échoué : La génération a échoué : … ».
+  while (raw.startsWith(GENERATION_FAILED_PREFIX)) raw = raw.slice(GENERATION_FAILED_PREFIX.length).trim();
   if (isAbortError(err)) return 'Génération annulée.';
   if (/aucun fournisseur ia/i.test(raw)) {
     return 'Aucun modèle n’a pu répondre pour le moment. Vérifiez vos clés dans le Coffre API (une clé gratuite Gemini, Groq ou OpenRouter suffit), puis réessayez.';
@@ -156,10 +162,13 @@ export function friendlyAiError(err: unknown): string {
   if (/vide|empty|aucun fichier|aucune? modification|exploitable/i.test(raw)) {
     return 'Le modèle n’a pas renvoyé de site exploitable. Reformulez votre demande en une ou deux phrases, ou réessayez.';
   }
+  if (/\b50[234]\b|délai d’attente dépassé|gateway timeout|bad gateway|service unavailable|réponse invalide du serveur ia/i.test(raw)) {
+    return 'Le serveur IA a mis trop de temps à répondre (délai dépassé, erreur 504). Réessaie dans un instant — si ça persiste, reformule ta demande en une phrase plus courte.';
+  }
   if (/failed to fetch|network|réseau|timeout|timed out|ECONN|abort/i.test(raw)) {
     return 'Connexion impossible avec le service IA. Vérifiez votre connexion internet puis réessayez.';
   }
-  return raw ? `La génération a échoué : ${raw.slice(0, 220)}` : 'La génération a échoué pour une raison inconnue.';
+  return raw ? `${GENERATION_FAILED_PREFIX} ${raw.slice(0, 220)}` : 'La génération a échoué pour une raison inconnue.';
 }
 
 export interface ChainRunOutcome<T> {

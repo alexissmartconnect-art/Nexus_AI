@@ -114,6 +114,22 @@ describe('Usine Web : erreurs et gabarits', () => {
     assert.match(friendlyAiError(new Error('Réponse vide du modèle.')), /Reformulez/);
     assert.match(friendlyAiError(new Error('Failed to fetch')), /Connexion impossible/);
   });
+  it('504 / délai serveur : message clair, jamais « Réponse invalide » brut', () => {
+    assert.match(friendlyAiError(new Error('Réponse invalide du serveur IA (HTTP 504).')), /délai dépassé/i);
+    assert.match(friendlyAiError(new Error('Délai d’attente dépassé (timeout Groq LPU)')), /délai dépassé/i);
+    assert.match(friendlyAiError(new Error('HTTP 503 Service Unavailable')), /délai dépassé/i);
+  });
+  it('idempotent : une erreur déjà traduite n’est jamais re-préfixée (bug capture : « La génération a échoué : La génération a échoué : »)', () => {
+    const once = friendlyAiError(new Error('Réponse invalide du serveur IA (HTTP 504).'));
+    const twice = friendlyAiError(new Error(once));
+    assert.equal(twice, once);
+    assert.equal((twice.match(/La génération a échoué/g) || []).length, 0, 'le message 504 ne porte plus le préfixe générique');
+    const generic = friendlyAiError(new Error('boom inconnu'));
+    assert.equal(friendlyAiError(new Error(generic)), generic);
+    assert.equal((generic.match(/La génération a échoué/g) || []).length, 1);
+    // Une erreur déjà préfixée à la main reste stable.
+    assert.equal(friendlyAiError(new Error('La génération a échoué : La génération a échoué : boom')), 'La génération a échoué : boom');
+  });
   it('déduit le type de site', () => {
     assert.equal(autoSiteCategory('site pour mon restaurant italien'), 'restaurant');
     assert.equal(autoSiteCategory('boutique en ligne de bougies'), 'ecommerce');

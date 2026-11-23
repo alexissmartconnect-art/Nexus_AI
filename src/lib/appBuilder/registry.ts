@@ -217,6 +217,21 @@ export const SKILLS: SkillDef[] = [
     always: true, triggers: [],
     guide: "Projet Vite + React + TypeScript exportable tel quel : imports relatifs sans extension, export default App dans src/App.tsx, un composant par fichier, noms explicites, aucun fichier inutile.",
   },
+  {
+    id: 'motion-design', title: 'Motion design fluide (style MotionSites)',
+    always: true, triggers: [],
+    guide: "Le site doit paraître VIVANT, comme les sites MotionSites : transitions CSS/Tailwind sur chaque interaction (hover, focus, press : scale/translate subtils), apparitions en fondu + glissement (keyframes ou transition au montage), micro-animations sur les boutons et cartes, compteurs ou barres animés quand il y a des chiffres. Uniquement transform et opacity (GPU, jamais de layout), durées 150–300 ms, easing ease-out, respect de prefers-reduced-motion (media query dans src/index.css). Aucune bibliothèque d'animation : CSS + Tailwind animate-*/transition-* uniquement.",
+  },
+  {
+    id: 'webmaster-quality', title: 'Qualité webmaster professionnelle',
+    always: true, triggers: [],
+    guide: "HTML sémantique (<header>, <main>, <nav>, <section>, <footer>, un seul <h1>), titre de page posé via useEffect (document.title) et meta description en commentaire en tête de src/App.tsx pour l'export. Performance : aucune bibliothèque inutile, images en lazy avec alt, pas de texte de remplissage ni « lorem ipsum » — données d'exemple réalistes et marquées « exemple ». Cohérence visuelle : échelle typographique et espacements réguliers (même rayon, mêmes ombres), palette limitée à 2–3 couleurs + neutres, icônes Lucide uniquement (jamais d'emoji comme icône). Responsive vérifié : mobile 360 px → desktop large, sans défilement horizontal.",
+  },
+  {
+    id: 'visual-polish', title: 'Finition visuelle premium',
+    triggers: [/design|beau|joli|moderne|premium|élégant|elegant|vitrine|landing|site web|site|boutique|portfolio|restaurant|saas|anim|motion/i],
+    guide: "Finition soignée : dégradés subtils et contrastes francs, cartes avec bordure fine et ombre douce, en-têtes avec hiérarchie claire (titre, sous-titre, action), états vides/loading/erreur dessinés (squelettes ou icône + message), boutons primaires et secondaires bien différenciés, focus visible au clavier. Un écran d'accueil qui donne envie en 3 secondes : titre fort, bénéfice clair, appel à l'action visible sans défilement.",
+  },
 ];
 
 export function detectSkills(text: string): SkillDef[] {
