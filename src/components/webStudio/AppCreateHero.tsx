@@ -4,6 +4,7 @@ import { LIBRARIES } from '../../lib/appBuilder/registry';
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from './webStudioUi';
 
 const IDEAS = [
+  'Site vitrine premium avec animations fluides style MotionSites',
   'Suivi de mes dépenses du mois avec un graphique par catégorie',
   'Liste de tâches avec priorités, filtres et sauvegarde sur l’appareil',
   'Calculateur de devis pour un artisan, avec export du récapitulatif',
@@ -45,7 +46,7 @@ export const AppCreateHero: React.FC<{ value: string; onChange: (v: string) => v
             <button key={idea} type="button" disabled={busy} onClick={() => onChange(idea)} className={BTN_SECONDARY}>{idea}</button>
           ))}
         </div>
-        <p className="text-center text-[11px] text-zinc-500">Inclus d’office : TypeScript, Tailwind, {included.join(', ')}. Export ZIP prêt pour Vite.</p>
+        <p className="text-center text-[11px] text-zinc-500">Inclus d’office : TypeScript, Tailwind, {included.join(', ')}, animations fluides style MotionSites et finition webmaster pro. Export ZIP prêt pour Vite.</p>
       </div>
     </div>
   );

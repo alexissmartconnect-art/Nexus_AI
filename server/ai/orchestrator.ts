@@ -352,6 +352,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // unitaire pouvaient empiler plusieurs minutes avant la moindre réponse.
   const startedAt = Date.now();
   const deadlineMs = Number(env.AI_ORCHESTRATOR_DEADLINE_MS) > 0 ? Number(env.AI_ORCHESTRATOR_DEADLINE_MS) : 90_000;
+  // Grâce : après la deadline douce, la cascade ne s'arrête plus — chaque candidat restant
+  // est essayé avec une part équitable du budget restant (jamais « aucun modèle disponible »
+  // alors qu'il en restait). Seul le plafond dur (deadline + grâce) borne le temps total.
+  const graceMs = Number(env.AI_ORCHESTRATOR_GRACE_MS) > 0 ? Number(env.AI_ORCHESTRATOR_GRACE_MS) : 60_000;
+  const hardDeadlineMs = deadlineMs + graceMs;
   const strategy: RoutingStrategy = input.strategy ?? 'BALANCED';
   // FRAÎCHEUR : date/heure du moment dans CHAQUE appel (tous fournisseurs, flux, membres d'équipe, agent),
   // placée APRÈS la consigne système pour garder un préfixe stable (cache de prompt des fournisseurs).
@@ -529,6 +534,7 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   const promptChars = fullText.length;
   const fallbacks: FallbackRecord[] = [];
   const triedNoted = new Set<string>();
+  let lateBudgetNoted = false;
   let paidRefusal: CostGuardError | null = null;
   let networkAttempts = 0;
   // CHOIX EXPLICITE DE L'UTILISATEUR + SA PROPRE CLÉ : l'appel est facturé par SON fournisseur, il l'a demandé :
@@ -633,12 +639,19 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       continue;
     }
 
-    // 4e. BUDGET TEMPS — après la première vraie tentative réseau, on n'empile
-    // plus de fournisseurs lents au-delà de la deadline globale.
+    // 4e. BUDGET TEMPS — la deadline douce ne coupe plus la cascade : après elle, chaque
+    // candidat restant est tenté avec une part équitable du budget restant (voir attemptTimeoutMs).
+    // Seul le plafond dur arrête la boucle : jamais de « aucun modèle disponible » prématuré
+    // alors que des candidats n'ont pas encore été essayés.
     const elapsedMs = Date.now() - startedAt;
-    if (networkAttempts > 0 && elapsedMs >= deadlineMs) {
-      note(c, `Budget temps global atteint (${Math.round(deadlineMs / 1000)} s) : cascade interrompue pour répondre sans attente supplémentaire.`);
+    const fmtBudget = (ms: number) => (ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`);
+    if (networkAttempts > 0 && elapsedMs >= hardDeadlineMs) {
+      note(c, `Plafond temps global atteint (${fmtBudget(hardDeadlineMs)}) : cascade interrompue.`);
       break;
+    }
+    if (networkAttempts > 0 && elapsedMs >= deadlineMs && !lateBudgetNoted) {
+      lateBudgetNoted = true;
+      note(c, `Budget temps dépassé (${fmtBudget(deadlineMs)}) : tentative express sur les candidats restants.`);
     }
     // 4f. CONFIRMATION PAYANTE (routes utilisateur) : estimation + jeton à usage unique + plafonds par utilisateur,
     // y compris avec une clé personnelle. Jamais de dépense sans cela.
@@ -674,7 +687,16 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
       if (costAuth) await costGuard.release(input.subject, costAuth).catch(() => undefined);
     };
     networkAttempts += 1;
-    const attemptTimeoutMs = Math.max(1_000, Math.min(deps.timeoutMs, deadlineMs - elapsedMs));
+    // Délai par tentative : avant la deadline douce, le budget restant (plafonné par deps.timeoutMs).
+    // Après : part équitable du budget dur restant entre les candidats restants — un fournisseur
+    // lent ne peut plus affamer les suivants (plancher 3 s, jamais plus de la moitié du budget
+    // restant sauf pour le dernier candidat, qui hérite de tout ce qui reste).
+    const remainingCandidates = Math.max(1, candidates.length - candidates.indexOf(c));
+    const remainingHardMs = Math.max(0, hardDeadlineMs - (Date.now() - startedAt));
+    const remainingSoftMs = deadlineMs - (Date.now() - startedAt);
+    const attemptTimeoutMs = remainingSoftMs > 0
+      ? Math.max(1_000, Math.min(deps.timeoutMs, remainingSoftMs))
+      : Math.max(1_000, Math.min(deps.timeoutMs, Math.max(remainingHardMs / remainingCandidates, Math.min(3_000, remainingHardMs / 2))));
 
     // Recherche web demandée mais modèle hors-ligne : consigne explicite, sinon il invente des « actualités ».
     // OpenRouter facture TOUJOURS la recherche web (Exa/natif), même sur un modèle ':free' :

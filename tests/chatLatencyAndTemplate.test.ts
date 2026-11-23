@@ -119,7 +119,7 @@ describe('Budgets temps du chat (fin des attentes sans réponse)', () => {
       CircuitBreaker.reset(); resetSharedAiState();
     });
 
-    it('un fournisseur qui ne répond jamais n’empile pas les tentatives : 1 seul appel réseau', async () => {
+    it('un fournisseur qui ne répond jamais n’empile pas les tentatives au-delà du plafond dur, mais chaque candidat est essayé', async () => {
       let calls = 0;
       const hangingFetch = ((_url: any, init: any) => {
         calls += 1;
@@ -135,7 +135,7 @@ describe('Budgets temps du chat (fin des attentes sans réponse)', () => {
         fetchImpl: hangingFetch,
         timeoutMs: 5000,
         serverKeys: { gemini: 'k-gem', openrouter: 'k-or', groq: 'k-groq' },
-        env: { AI_ZDR_MODE: 'strict', AI_ORCHESTRATOR_DEADLINE_MS: '300' } as NodeJS.ProcessEnv,
+        env: { AI_ZDR_MODE: 'strict', AI_ORCHESTRATOR_DEADLINE_MS: '300', AI_ORCHESTRATOR_GRACE_MS: '2000' } as NodeJS.ProcessEnv,
       };
 
       const t0 = Date.now();
@@ -148,8 +148,10 @@ describe('Budgets temps du chat (fin des attentes sans réponse)', () => {
         (err: unknown) => err instanceof AiOrchestratorError
       );
       const elapsed = Date.now() - t0;
-      assert.equal(calls, 1, `un seul appel réseau attendu avant la deadline, vu ${calls}`);
-      assert.ok(elapsed < 5000, `la cascade doit s’arrêter vite (vu ${elapsed} ms)`);
+      // Jamais « aucun modèle disponible » prématuré : tous les candidats éligibles (clé + politique)
+      // sont tentés — ici les 2 OpenRouter (free + repli), contre 1 seul avant la correction.
+      assert.ok(calls >= 2, `tous les candidats éligibles doivent être tentés avant l’échec, vu ${calls}`);
+      assert.ok(elapsed < 5000, `la cascade doit rester bornée dans le temps (vu ${elapsed} ms)`);
     });
   });
 });

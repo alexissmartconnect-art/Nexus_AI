@@ -189,5 +189,9 @@ test('moteur mono-agent : cascade gratuite d’abord, modèle réellement utilis
   assert.equal(tried[0], 'auto', 'routeur gratuit en premier');
   assert.equal(tried.length, 2);
   assert.deepEqual(r, { text: 'ok', provider: 'groq', model: 'llama-réel' });
-  assert.deepEqual(detectSkills('formulaire de contact').map((s) => s.id).sort(), ['export', 'forms', 'security', 'ui-ux']);
+  assert.deepEqual(detectSkills('formulaire de contact').map((s) => s.id).sort(), ['export', 'forms', 'motion-design', 'security', 'ui-ux', 'webmaster-quality']);
+  // Skills MotionSites / webmaster : toujours injectées, finition visuelle sur les demandes de site.
+  assert.ok(detectSkills('nimporte quoi').some((s) => s.id === 'motion-design'));
+  assert.ok(detectSkills('nimporte quoi').some((s) => s.id === 'webmaster-quality'));
+  assert.ok(detectSkills('site vitrine pour mon restaurant').some((s) => s.id === 'visual-polish'));
 });

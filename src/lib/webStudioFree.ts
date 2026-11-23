@@ -140,9 +140,15 @@ export function isAbortError(err: unknown): boolean {
   return !!e && (e.name === 'AbortError' || /aborted|annul/i.test(String(e.message || '')));
 }
 
+/** Préfixe déjà ajouté par un premier passage : friendlyAiError doit rester idempotent. */
+const GENERATION_FAILED_PREFIX = 'La génération a échoué :';
+
 /** Traduit une erreur technique en phrase française actionnable (sans jamais inventer de succès). */
 export function friendlyAiError(err: unknown): string {
-  const raw = String((err as { message?: string } | null)?.message ?? err ?? '').trim();
+  let raw = String((err as { message?: string } | null)?.message ?? err ?? '').trim();
+  // Une erreur déjà traduite (WebStudioAiError de runWithModelChain, ou un message déjà préfixé)
+  // ne doit jamais être re-préfixée : « La génération a échoué : La génération a échoué : … ».
+  while (raw.startsWith(GENERATION_FAILED_PREFIX)) raw = raw.slice(GENERATION_FAILED_PREFIX.length).trim();
   if (isAbortError(err)) return 'Génération annulée.';
   if (/aucun fournisseur ia/i.test(raw)) {
     return 'Aucun modèle n’a pu répondre pour le moment. Vérifiez vos clés dans le Coffre API (une clé gratuite Gemini, Groq ou OpenRouter suffit), puis réessayez.';
@@ -156,10 +162,13 @@ export function friendlyAiError(err: unknown): string {
   if (/vide|empty|aucun fichier|aucune? modification|exploitable/i.test(raw)) {
     return 'Le modèle n’a pas renvoyé de site exploitable. Reformulez votre demande en une ou deux phrases, ou réessayez.';
   }
+  if (/\b50[234]\b|délai d’attente dépassé|gateway timeout|bad gateway|service unavailable|réponse invalide du serveur ia/i.test(raw)) {
+    return 'Le serveur IA a mis trop de temps à répondre (délai dépassé, erreur 504). Réessaie dans un instant — si ça persiste, reformule ta demande en une phrase plus courte.';
+  }
   if (/failed to fetch|network|réseau|timeout|timed out|ECONN|abort/i.test(raw)) {
     return 'Connexion impossible avec le service IA. Vérifiez votre connexion internet puis réessayez.';
   }
-  return raw ? `La génération a échoué : ${raw.slice(0, 220)}` : 'La génération a échoué pour une raison inconnue.';
+  return raw ? `${GENERATION_FAILED_PREFIX} ${raw.slice(0, 220)}` : 'La génération a échoué pour une raison inconnue.';
 }
 
 export interface ChainRunOutcome<T> {
@@ -170,8 +179,27 @@ export interface ChainRunOutcome<T> {
   failures: string[];
 }
 
+/** Échec transitoire (quota, délai, réseau, réponse vide) : un nouvel essai peut aboutir. */
+function isTransientFailure(message: string): boolean {
+  return /429|quota|rate.?limit|resource.?exhausted|too many|50[0-9]|timeout|timed out|délai|réseau|network|failed to fetch|ECONN|vide|empty|exploitable|aucun fournisseur/i.test(message);
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new WebStudioAiError('Génération annulée.')); return; }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(new WebStudioAiError('Génération annulée.')); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * Essaie chaque modèle de la chaîne dans l'ordre. L'annulation interrompt tout.
+ * Si toute la chaîne échoue sur des erreurs TRANSITOIRES (quota, délai, réseau),
+ * une seconde passe complète est tentée après une courte pause : un quota qui se
+ * réinitialise ou un fournisseur qui revient ne doit jamais se traduire par
+ * « aucun modèle disponible ». Les erreurs définitives (clé invalide, requête refusée)
+ * ne sont pas réessayées.
  * Si tout échoue : une seule erreur française claire (jamais un résultat inventé).
  */
 export async function runWithModelChain<T>(
@@ -181,18 +209,29 @@ export async function runWithModelChain<T>(
 ): Promise<ChainRunOutcome<T>> {
   const failures: string[] = [];
   let lastCandidateFiles: unknown[] | undefined;
-  for (const model of chain) {
-    if (signal?.aborted) throw new WebStudioAiError('Génération annulée.');
-    try {
-      const result = await run(model);
-      return { result, modelTried: model, failures };
-    } catch (err) {
-      if (isAbortError(err) || signal?.aborted) throw new WebStudioAiError('Génération annulée.', failures, lastCandidateFiles);
-      const maybeCandidate = (err as { candidateFiles?: unknown[] } | null)?.candidateFiles;
-      if (Array.isArray(maybeCandidate) && maybeCandidate.length > 0) {
-        lastCandidateFiles = maybeCandidate;
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass > 0) {
+      const lastFailure = failures[failures.length - 1] ?? '';
+      if (!isTransientFailure(lastFailure)) break;
+      try {
+        await sleepAbortable(2500, signal);
+      } catch {
+        throw new WebStudioAiError('Génération annulée.', failures, lastCandidateFiles);
       }
-      failures.push(String((err as { message?: string } | null)?.message ?? err));
+    }
+    for (const model of chain) {
+      if (signal?.aborted) throw new WebStudioAiError('Génération annulée.', failures, lastCandidateFiles);
+      try {
+        const result = await run(model);
+        return { result, modelTried: model, failures };
+      } catch (err) {
+        if (isAbortError(err) || signal?.aborted) throw new WebStudioAiError('Génération annulée.', failures, lastCandidateFiles);
+        const maybeCandidate = (err as { candidateFiles?: unknown[] } | null)?.candidateFiles;
+        if (Array.isArray(maybeCandidate) && maybeCandidate.length > 0) {
+          lastCandidateFiles = maybeCandidate;
+        }
+        failures.push(String((err as { message?: string } | null)?.message ?? err));
+      }
     }
   }
   const last = failures[failures.length - 1] ?? 'erreur inconnue';

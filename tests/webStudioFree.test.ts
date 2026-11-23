@@ -72,10 +72,30 @@ describe('Usine Web : chaîne de modèles gratuit d’abord', () => {
     assert.equal(out.failures.length, 2);
   });
   it('si tout échoue : une erreur française claire, pas de faux résultat', async () => {
+    // 429 = transitoire : la chaîne est tentée deux fois (2 modèles × 2 passes) avant l’échec final.
     await assert.rejects(
       runWithModelChain(['a', 'b'], async () => { throw new Error('429 quota exceeded'); }),
-      (e: unknown) => e instanceof WebStudioAiError && /quota gratuit/i.test(e.message) && e.causeMessages.length === 2,
+      (e: unknown) => e instanceof WebStudioAiError && /quota gratuit/i.test(e.message) && e.causeMessages.length === 4,
     );
+  });
+  it('échec transitoire puis succès à la seconde passe : jamais « aucun modèle disponible » prématuré', async () => {
+    let n = 0;
+    const out = await runWithModelChain(['a', 'b'], async (m) => {
+      n += 1;
+      if (n <= 2) throw new Error('HTTP 504 délai dépassé');
+      return `ok-${m}`;
+    });
+    assert.equal(out.result, 'ok-a');
+    assert.equal(out.modelTried, 'a');
+    assert.equal(out.failures.length, 2);
+  });
+  it('échec définitif (clé invalide) : pas de seconde passe inutile', async () => {
+    let n = 0;
+    await assert.rejects(
+      runWithModelChain(['a', 'b'], async () => { n += 1; throw new Error('HTTP 401 invalid api key'); }),
+      (e: unknown) => e instanceof WebStudioAiError && /Coffre API/.test(e.message),
+    );
+    assert.equal(n, 2, 'une seule passe pour une erreur définitive');
   });
   it('annulation : arrêt immédiat sans essayer la suite', async () => {
     const ac = new AbortController();
@@ -113,6 +133,22 @@ describe('Usine Web : erreurs et gabarits', () => {
     assert.match(friendlyAiError(new Error("Aucun fournisseur IA n'a pu répondre. Détails…")), /Aucun modèle/);
     assert.match(friendlyAiError(new Error('Réponse vide du modèle.')), /Reformulez/);
     assert.match(friendlyAiError(new Error('Failed to fetch')), /Connexion impossible/);
+  });
+  it('504 / délai serveur : message clair, jamais « Réponse invalide » brut', () => {
+    assert.match(friendlyAiError(new Error('Réponse invalide du serveur IA (HTTP 504).')), /délai dépassé/i);
+    assert.match(friendlyAiError(new Error('Délai d’attente dépassé (timeout Groq LPU)')), /délai dépassé/i);
+    assert.match(friendlyAiError(new Error('HTTP 503 Service Unavailable')), /délai dépassé/i);
+  });
+  it('idempotent : une erreur déjà traduite n’est jamais re-préfixée (bug capture : « La génération a échoué : La génération a échoué : »)', () => {
+    const once = friendlyAiError(new Error('Réponse invalide du serveur IA (HTTP 504).'));
+    const twice = friendlyAiError(new Error(once));
+    assert.equal(twice, once);
+    assert.equal((twice.match(/La génération a échoué/g) || []).length, 0, 'le message 504 ne porte plus le préfixe générique');
+    const generic = friendlyAiError(new Error('boom inconnu'));
+    assert.equal(friendlyAiError(new Error(generic)), generic);
+    assert.equal((generic.match(/La génération a échoué/g) || []).length, 1);
+    // Une erreur déjà préfixée à la main reste stable.
+    assert.equal(friendlyAiError(new Error('La génération a échoué : La génération a échoué : boom')), 'La génération a échoué : boom');
   });
   it('déduit le type de site', () => {
     assert.equal(autoSiteCategory('site pour mon restaurant italien'), 'restaurant');
