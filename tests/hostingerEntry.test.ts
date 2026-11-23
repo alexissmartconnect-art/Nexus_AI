@@ -5,27 +5,38 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildSync } from 'esbuild';
 
 const root = process.cwd();
 const entry = join(root, 'dist', 'server.cjs');
+let entryReady = false;
 
 test('build:server produit le relais dist/server.cjs attendu par Hostinger', () => {
   if (!existsSync(join(root, 'build', 'server.cjs'))) {
-    // Node ≥ 24 sur Windows refuse de spawn `npm` (.cmd) sans shell : build direct via esbuild (mêmes args que build:server).
-    execFileSync(process.execPath, [
-      join(root, 'node_modules', 'esbuild', 'bin', 'esbuild'),
-      'server.ts', '--bundle', '--platform=node', '--format=cjs',
-      '--packages=external', '--sourcemap=external', '--outfile=build/server.cjs',
-    ], { cwd: root, stdio: 'ignore' });
-    execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'ignore' });
-  } else {
-    execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'ignore' });
+    // L'API évite npm.cmd sous Windows et fonctionne aussi lorsque le CLI
+    // esbuild est un binaire natif (et non un script JavaScript) sous Linux.
+    // Garder ces options alignées sur build:server dans package.json.
+    buildSync({
+      entryPoints: [join(root, 'server.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      packages: 'external',
+      sourcemap: 'external',
+      outfile: join(root, 'build', 'server.cjs'),
+    });
   }
+  execFileSync(process.execPath, ['scripts/prune-server-artifacts.cjs'], { cwd: root, stdio: 'pipe' });
   assert.ok(existsSync(entry), 'dist/server.cjs absent : Hostinger répondra 503');
   assert.match(readFileSync(entry, 'utf8'), /require\('\.\.\/build\/server\.cjs'\)/);
+  entryReady = true;
 });
 
-test('démarrage via dist/server.cjs sans clés : /api/health répond 200', async () => {
+test('démarrage via dist/server.cjs sans clés : /api/health répond 200', async (t) => {
+  if (!entryReady) {
+    t.skip('le build du relais a échoué');
+    return;
+  }
   const port = 39000 + Math.floor(Math.random() * 500);
   const child = spawn(process.execPath, [entry], {
     cwd: root,

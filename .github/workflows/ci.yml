@@ -40,6 +40,11 @@ jobs:
       - name: Types (tsc --noEmit)
         run: npm run lint
 
+      # Tester le relais avant tout build : sinon le bundle existant masque
+      # les erreurs du chemin utilisé par Hostinger sur un checkout propre.
+      - name: Hostinger entry on a clean checkout
+        run: node node_modules/tsx/dist/cli.mjs --require ./tests/setup/noExternalNetwork.cjs --test tests/hostingerEntry.test.ts
+
       - name: Build (vite + esbuild)
         run: npm run build
 
