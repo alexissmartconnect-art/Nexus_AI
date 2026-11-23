@@ -279,13 +279,16 @@ export async function executeMcpToolCall(
       res = await send(true);
       data = await res.json().catch(() => ({} as any));
     }
-    if (!res.ok || data?.isError) {
+    if (!res.ok || data?.ok === false || data?.isError) {
+      const toolError = Array.isArray(data?.content)
+        ? data.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join(' ').slice(0, 1000)
+        : '';
       return {
         server: input.serverId || input.url || 'mcp',
         tool: input.tool,
         args: input.args || {},
         ok: false,
-        error: data?.error || `Échec de l'appel MCP (HTTP ${res.status}).`,
+        error: data?.error || toolError || `Échec de l'appel MCP (HTTP ${res.status}).`,
       };
     }
     return {

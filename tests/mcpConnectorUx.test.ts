@@ -67,6 +67,7 @@ describe('connecteurs MCP — expérience', () => {
     assert.equal(isReadOnlyTool({ name: 'mystere' }), false);
     assert.equal(isReadOnlyTool({ name: 'create_x', annotations: { readOnlyHint: true } }), true);
     assert.equal(isReadOnlyTool({ name: 'list_x', annotations: { destructiveHint: true } }), false);
+    assert.equal(isReadOnlyTool({ name: 'list_x', annotations: { readOnlyHint: true, destructiveHint: true } }), false);
   });
 
   it('écriture : 409 sans confirmation, OK avec ; outils décochés et pause refusés ; test et déconnexion', async () => {
@@ -96,6 +97,29 @@ describe('connecteurs MCP — expérience', () => {
       const list = await (await fetch(`${base}/api/mcp/servers`, { headers: H })).json();
       assert.equal(list.servers.length, 0, JSON.stringify(list.servers));
       assert.ok(list.presets.length >= 10);
+    });
+  });
+
+  it('redécouverte : réutilise le jeton du coffre sans le divulguer et interdit de changer son URL', async () => {
+    const seen: any[] = [];
+    const baseFetch = mockFetch({ seen });
+    const guarded = (async (input: any, init?: any) => {
+      if ((init?.headers || {}).Authorization !== 'Bearer saved-secret') return new Response('', { status: 401 });
+      return baseFetch(input, init);
+    }) as typeof fetch;
+    await withApp(guarded, async (base) => {
+      const first = await (await post(base, '/api/mcp/discover', { url: 'https://mcp.example.com/mcp', authToken: 'saved-secret' })).json();
+      assert.equal(first.ok, true);
+      seen.length = 0;
+      const second = await (await post(base, '/api/mcp/discover', { id: first.server.id, url: 'https://mcp.example.com/mcp' })).json();
+      assert.equal(second.ok, true);
+      assert.equal(second.server.id, first.server.id);
+      assert.ok(seen.some((r) => r.headers.Authorization === 'Bearer saved-secret'));
+      assert.doesNotMatch(JSON.stringify(second), /saved-secret/);
+      seen.length = 0;
+      const changed = await post(base, '/api/mcp/discover', { id: first.server.id, url: 'https://other.example.com/mcp' });
+      assert.equal(changed.status, 400);
+      assert.equal(seen.length, 0);
     });
   });
 
