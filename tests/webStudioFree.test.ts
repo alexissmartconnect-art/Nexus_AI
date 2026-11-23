@@ -72,10 +72,30 @@ describe('Usine Web : chaîne de modèles gratuit d’abord', () => {
     assert.equal(out.failures.length, 2);
   });
   it('si tout échoue : une erreur française claire, pas de faux résultat', async () => {
+    // 429 = transitoire : la chaîne est tentée deux fois (2 modèles × 2 passes) avant l’échec final.
     await assert.rejects(
       runWithModelChain(['a', 'b'], async () => { throw new Error('429 quota exceeded'); }),
-      (e: unknown) => e instanceof WebStudioAiError && /quota gratuit/i.test(e.message) && e.causeMessages.length === 2,
+      (e: unknown) => e instanceof WebStudioAiError && /quota gratuit/i.test(e.message) && e.causeMessages.length === 4,
     );
+  });
+  it('échec transitoire puis succès à la seconde passe : jamais « aucun modèle disponible » prématuré', async () => {
+    let n = 0;
+    const out = await runWithModelChain(['a', 'b'], async (m) => {
+      n += 1;
+      if (n <= 2) throw new Error('HTTP 504 délai dépassé');
+      return `ok-${m}`;
+    });
+    assert.equal(out.result, 'ok-a');
+    assert.equal(out.modelTried, 'a');
+    assert.equal(out.failures.length, 2);
+  });
+  it('échec définitif (clé invalide) : pas de seconde passe inutile', async () => {
+    let n = 0;
+    await assert.rejects(
+      runWithModelChain(['a', 'b'], async () => { n += 1; throw new Error('HTTP 401 invalid api key'); }),
+      (e: unknown) => e instanceof WebStudioAiError && /Coffre API/.test(e.message),
+    );
+    assert.equal(n, 2, 'une seule passe pour une erreur définitive');
   });
   it('annulation : arrêt immédiat sans essayer la suite', async () => {
     const ac = new AbortController();

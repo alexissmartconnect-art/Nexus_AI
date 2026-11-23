@@ -429,6 +429,12 @@ const AUTO_CHOICES = new Set(['', 'auto', 'smart-auto', 'chef', 'conductor']);
 
 /** Délai client unique d'un appel : budget global de la cascade serveur (90 s) + marge réseau. */
 export const SERVER_RUN_TIMEOUT_MS = 100_000;
+/**
+ * Délai de l'appel JSON /api/ai/run (non-streaming, ex. créateur d'applis) : aligné au-dessus du
+ * plafond dur serveur (deadline 90 s + grâce 60 s = 150 s) pour laisser la cascade essayer TOUS
+ * les candidats avant de déclarer l'échec. Le streaming garde son propre timeout (premier octet).
+ */
+export const SERVER_RUN_JSON_TIMEOUT_MS = 170_000;
 
 /** Échec rendu par le serveur. `cascadeDone` : le serveur a déjà tout tenté (ou attend un accord) — ne rien relancer. */
 export class ServerRunError extends Error {
@@ -616,7 +622,7 @@ export async function runOnServer(req: ServerRunRequest): Promise<OrchestratorRe
   let lastError: unknown;
   for (let attemptIdx = 0; attemptIdx <= TRANSIENT_RETRY_DELAYS_MS.length; attemptIdx++) {
     if (req.signal?.aborted) throw createUserAbortError();
-    const attempt = createAttemptSignal(req.signal, SERVER_RUN_TIMEOUT_MS, 'Délai dépassé : le serveur IA ne répond pas.', isCostPromptOpen);
+    const attempt = createAttemptSignal(req.signal, SERVER_RUN_JSON_TIMEOUT_MS, 'Délai dépassé : le serveur IA ne répond pas.', isCostPromptOpen);
     try {
       const res = await fetch('/api/ai/run', {
         method: 'POST',
@@ -637,7 +643,7 @@ export async function runOnServer(req: ServerRunRequest): Promise<OrchestratorRe
       return resultFromServer(data, req);
     } catch (err) {
       if (req.signal?.aborted) throw createUserAbortError();
-      if (attempt.timedOut()) throw new ServerRunError(`Délai dépassé (${Math.round(SERVER_RUN_TIMEOUT_MS / 1000)} s) : le serveur IA n'a pas répondu.`, 504, { cascadeDone: false });
+      if (attempt.timedOut()) throw new ServerRunError(`Délai dépassé (${Math.round(SERVER_RUN_JSON_TIMEOUT_MS / 1000)} s) : le serveur IA n'a pas répondu.`, 504, { cascadeDone: false });
       if (err instanceof ServerRunError) throw err;
       // Coupure réseau brève (fetch rejeté sans réponse) : même traitement que le proxy.
       if (attemptIdx < TRANSIENT_RETRY_DELAYS_MS.length && err instanceof TypeError) {
