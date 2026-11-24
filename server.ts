@@ -8,6 +8,7 @@ import compression from 'compression';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'node:url';
 import crypto from 'crypto';
 import os from 'os';
 import net from 'net';
@@ -7298,10 +7299,16 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     // Le bundle serveur vit dans build/ (hors racine statique) : on cherche donc
-    // le client dans dist/ relatif au cwd, puis relatif au dossier du bundle.
+    // le client dans dist/ relatif au cwd, puis relatif au dossier du serveur.
+    // `__dirname` n'existe qu'en CJS (bundle esbuild) ; en ESM (tsx, type: module)
+    // il est undefined et le serveur crashe — on le dérive alors d'import.meta.url.
+    const serverDir = (typeof __dirname === 'string')
+      ? __dirname
+      : path.dirname(fileURLToPath(import.meta.url));
     const staticCandidates = [
       path.join(process.cwd(), 'dist'),
-      path.resolve(__dirname, '..', 'dist'),
+      path.join(serverDir, 'dist'),
+      path.resolve(serverDir, '..', 'dist'),
       path.join(process.cwd(), 'public'),
       // Jamais process.cwd() : servir la racine du projet exposerait .data/, cockpit_state.json, le code source…
     ];
