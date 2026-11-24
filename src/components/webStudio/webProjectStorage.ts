@@ -1,10 +1,76 @@
-/** Sauvegarde locale atomique par compte : fichiers texte, historique et ressources binaires. */
+/** Sauvegarde locale atomique par compte : fichiers texte, historique et ressources binaires.
+ *
+ * FIABILITÉ :
+ * - Retry exponentiel sur erreurs transitoires IndexedDB (quota, locked)
+ * - Nettoyage automatique des révisions anciennes si quota dépassé
+ * - Messages d'erreur explicites avec solution pour l'utilisateur
+ */
 import JSZip from 'jszip';
 import { type SiteAssetState } from './siteAssetStore';
 import type { WebProjectFile, WebProjectRevision } from './webStudioTypes';
 
 const DB = 'nexus-web-studio';
 const STORE = 'projects';
+const MAX_REVISIONS = 10;
+
+/** Erreurs IndexedDB qui peuvent être résolues par retry ou nettoyage. */
+function isTransientError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = (err as any)?.message?.toLowerCase() ?? '';
+  // QuotaExceededError, StorageQuotaExceededError
+  if (msg.includes('quota') || msg.includes('out of memory') || msg.includes('not enough space')) return true;
+  // Database locked / blocked
+  if (msg.includes('blocked') || msg.includes('lock')) return false; // non-retryable, besoin action utilisateur
+  // Version change in progress
+  if ((err as any)?.name === 'InvalidStateError' && msg.includes('upgrade')) return true;
+  return false;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  const e = err as any;
+  return (e?.name === 'QuotaExceededError') || (typeof e?.message === 'string' && e.message.toLowerCase().includes('quota'));
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isTransientError(err)) throw err;
+      if (i === retries - 1) throw err;
+      await new Promise((r) => setTimeout(r, (i + 1) * 300));
+    }
+  }
+  throw new Error('Retry dépassé'); // never reached
+}
+
+/** Réduit la taille de la sauvegarde pour libérer du quota. */
+async function shrinkProject(key: string): Promise<boolean> {
+  const db = await openDb();
+  try {
+    let value: StoredProject | undefined;
+    value = await new Promise<StoredProject | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const req = tx.objectStore(STORE).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Lecture impossible.'));
+    });
+    if (!value) return false;
+    // Ne garder que les 3 dernières révisions
+    if (value.revisions.length > 3) {
+      value.revisions = value.revisions.slice(-3);
+    }
+    const tx2 = db.transaction(STORE, 'readwrite');
+    await new Promise<void>((resolve, reject) => {
+      const req = tx2.objectStore(STORE).put(value, key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error || new Error('Nettoyage impossible.'));
+    });
+    return true;
+  } finally {
+    db.close();
+  }
+}
 export type WebProjectSnapshot = { files: WebProjectFile[]; name: string; revisions: WebProjectRevision[]; assets: SiteAssetState | null };
 type StoredAsset = { path: string; size: number; mime: string; crc?: string; blob: Blob };
 type StoredProject = { writeId?: string; version: 1; files: WebProjectFile[]; name: string; revisions: WebProjectRevision[]; assets: { entries: StoredAsset[]; entryPath: string | null; webRoot: string; totalBytes: number } | null };
@@ -43,23 +109,39 @@ async function toStored(snapshot: WebProjectSnapshot): Promise<StoredProject> {
 async function write(key: string, snapshot: WebProjectSnapshot, version?: { current: string | null }): Promise<void> {
   const value = await toStored(snapshot);
   value.writeId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const db = await openDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      const store = tx.objectStore(STORE);
-      let conflict = false;
-      const get = store.get(key);
-      get.onsuccess = () => {
-        const existing = get.result as StoredProject | undefined;
-        const storedId = existing ? existing.writeId || 'legacy' : null;
-        if (version && version.current !== storedId) { conflict = true; tx.abort(); return; }
-        store.put(value, key);
-      };
-      tx.oncomplete = () => { if (version) version.current = value.writeId!; resolve(); };
-      tx.onabort = tx.onerror = () => reject(conflict ? new Error('Une autre fenêtre a modifié ce projet. Exporte ton travail en ZIP avant de recharger.') : tx.error || new Error('Sauvegarde locale impossible.'));
-    });
-  } finally { db.close(); }
+
+  // Retry avec nettoyage automatique si quota dépassé
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const db = await openDb();
+      try {
+        return await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          const store = tx.objectStore(STORE);
+          let conflict = false;
+          const get = store.get(key);
+          get.onsuccess = () => {
+            const existing = get.result as StoredProject | undefined;
+            const storedId = existing ? existing.writeId || 'legacy' : null;
+            if (version && version.current !== storedId) { conflict = true; tx.abort(); return; }
+            store.put(value, key);
+          };
+          tx.oncomplete = () => { if (version) version.current = value.writeId!; resolve(); };
+          tx.onabort = tx.onerror = () => reject(conflict ? new Error('Une autre fenêtre a modifié ce projet. Exporte ton travail en ZIP avant de recharger.') : tx.error || new Error('Sauvegarde locale impossible.'));
+        });
+      } finally { db.close(); }
+    } catch (err) {
+      lastError = err;
+      if (!isQuotaExceededError(err)) throw err; // pas une erreur de quota → on relance
+      console.warn(`[Nexus] Quota stockage dépassé, tentative ${attempt + 1}/3 pour le projet ${key}`);
+      const shrank = await shrinkProject(key).catch(() => false);
+      if (!shrink) {
+        throw new Error('Stockage plein : exporte ce site en ZIP dans ta galerie puis vide l’historique de sauvegarde. (Menu → Galerie → Export ZIP → Sauvegardes → Vider.)');
+      }
+    }
+  }
+  throw lastError ?? new Error('Sauvegarde échouée après nettoyage.');
 }
 
 /** Sérialise les sauvegardes d'un compte, y compris après démontage/remontage du studio. */

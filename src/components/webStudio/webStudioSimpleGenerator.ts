@@ -51,6 +51,9 @@ export function makeWebChat(apiKeys: ApiKeyRecord[]): SimpleChatFn {
 /**
  * Description des photos jointes par un modèle de vision de la cascade GRATUITE uniquement (jamais le modèle
  * payant choisi par l'utilisateur) : si aucun modèle gratuit ne répond, on s'en passe plutôt que de payer.
+ *
+ * FIABILITÉ : retourne [] au lieu d'envoyer une erreur si aucune vision n'est disponible.
+ * La génération du site continue sans les descriptions des images (l'IA utilise le nom du fichier).
  */
 export function makeVisionDescriber(apiKeys: ApiKeyRecord[], signal?: AbortSignal): DescribeImagesFn {
   return async (thumbs) => {
@@ -69,7 +72,9 @@ export function makeVisionDescriber(apiKeys: ApiKeyRecord[], signal?: AbortSigna
         if (res?.text?.trim()) return parseVisionLines(res.text, thumbs.length);
       } catch (e) { lastErr = e; }
     }
-    throw lastErr ?? new Error('Aucun modèle de vision gratuit disponible.');
+    // Dégradation gracieuse : on continue sans description des images
+    console.warn('[Nexus] Aucun modèle de vision gratuit disponible — génération sans description d’images.');
+    return [];
   };
 }
 

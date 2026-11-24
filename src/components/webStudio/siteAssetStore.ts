@@ -35,10 +35,26 @@ let state: SiteAssetState | null = null;
 let version = 0;
 const blobCache = new Map<string, Promise<Blob>>();
 
+/** Nettoyage automatique du cache si > 50 entries pour éviter fuite mémoire. */
+function evictOldBlobEntries() {
+  if (blobCache.size <= 50) return;
+  const keysToRemove: string[] = [];
+  let count = 0;
+  for (const key of blobCache.keys()) {
+    if (count++ > 20) { keysToRemove.push(key); }
+  }
+  for (const k of keysToRemove) blobCache.delete(k);
+}
+
 export function setSiteAssets(next: SiteAssetState | null): void {
   state = next;
   version++;
   blobCache.clear();
+}
+
+/** Appelée après chaque chargement de blob pour limiter la mémoire. */
+export function touchBlobCache(): void {
+  evictOldBlobEntries();
 }
 
 export function clearSiteAssets(): void {
@@ -62,7 +78,10 @@ export function getAssetBlob(entry: SiteAssetEntry): Promise<Blob> {
   const key = siteAssetKey(entry);
   let p = blobCache.get(key);
   if (!p) {
-    p = entry.zipObject.async('blob').then((b) => (b.type === entry.mime ? b : b.slice(0, b.size, entry.mime)));
+    p = entry.zipObject.async('blob').then((b) => {
+      touchBlobCache();
+      return b.type === entry.mime ? b : b.slice(0, b.size, entry.mime);
+    });
     p.catch(() => blobCache.delete(key));
     blobCache.set(key, p);
   }
