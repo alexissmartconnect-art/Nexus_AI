@@ -255,6 +255,8 @@ export class BrowserSession {
   private actionCount = 0;
   private actionWindow: number[] = [];
   private readonly conn: CdpConnection;
+  /** File d’attente sérialisée pour protéger les actions concurrentes (mutex). */
+  private actionQueue: Promise<ActOutcome | void> = Promise.resolve();
   private targetId = '';
   private pageSessionId = '';
   private readonly policy: HostPolicy;
@@ -897,23 +899,44 @@ export class BrowserSession {
   }
 
   async act(rawAction: unknown, opts: ActOptions = {}): Promise<ActOutcome> {
-    const parsed = parseBrowserAction(rawAction);
-    if (parsed.ok === false) throw new Error(parsed.error);
-    if (this.isClosed) throw new Error('La session du navigateur est fermée.');
-    const action = parsed.action;
-    // Garde d'envoi : clic sur un contrôle d'envoi, Entrée dans un formulaire… → confirmation.
-    if (!opts.allowSubmit) {
-      const target = await this.inspectSubmit(action);
-      if (target) throw new SubmitConfirmationRequired(this.pendingFor(action, target));
-    }
-    if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
-    this.actionCount += 1;
-    const summary = await this.performAction(action, 0);
+    // SÉRIALISATION : chaque action attend la fin de la précédente → protection contre les appels concurrents.
+    const queued = this.enqueueAction(rawAction, opts);
+    return await queued;
+  }
 
-    await sleep(220);
-    this.log(summary);
-    this.touch();
-    return { summary, state: await this.state() };
+  /** Enfile l’action dans la file sérialisée. */
+  private async enqueueAction(rawAction: unknown, opts: ActOptions): Promise<ActOutcome> {
+    // On attend que l'action précédente soit terminée avant de démarrer.
+    // Les erreurs précédentes sont ignorées ici : elles ont été retournées à leur appelant.
+    try {
+      await this.actionQueue;
+    } catch {
+      // Erreur d'une action précédente déjà gérée par son propre appelant
+    }
+
+    const work = async (): Promise<ActOutcome> => {
+      if (this.isClosed) throw new Error('La session du navigateur est fermée.');
+      const parsed = parseBrowserAction(rawAction);
+      if (parsed.ok === false) throw new Error(parsed.error);
+      const action = parsed.action;
+      // Garde d'envoi : clic sur un contrôle d'envoi, Entrée dans un formulaire… → confirmation.
+      if (!opts.allowSubmit) {
+        const target = await this.inspectSubmit(action);
+        if (target) throw new SubmitConfirmationRequired(this.pendingFor(action, target));
+      }
+      if (!this.rateLimitOk()) throw new Error('Trop d’actions en une minute : patientez quelques secondes.');
+      this.actionCount += 1;
+      const summary = await this.performAction(action, 0);
+
+      await sleep(220);
+      this.log(summary);
+      this.touch();
+      return { summary, state: await this.state() };
+    };
+
+    const result: Promise<ActOutcome> = work();
+    this.actionQueue = result;
+    return result;
   }
 
   /**
