@@ -2,7 +2,6 @@
 # Windows est volontairement dans la matrice : la suite y a déjà pris des
 # chemins CRLF/0600/spawn exotiques (cf. PR #110/#111) — on la garde sous
 # surveillance des deux côtés.
-# Retry automatique sur les échecs transitoires de démarrage serveur (CI lente).
 name: CI
 
 on:
@@ -25,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    timeout-minutes: 30 # Augmenté pour CI lente + test serveur 90s
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
