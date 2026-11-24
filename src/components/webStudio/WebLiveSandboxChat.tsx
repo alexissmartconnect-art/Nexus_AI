@@ -492,6 +492,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
       return;
     }
     if (!hasProject) {
+      if (isApp) { await handleCreateApp(text); return; }
+      if (intent.kind === 'generate') { await handleCreateSite(text); return; }
       setTab('create');
       setHeroInput(text);
       return;
