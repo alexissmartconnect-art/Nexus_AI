@@ -2,6 +2,7 @@ import React from 'react';
 import { Loader2, Rocket } from 'lucide-react';
 import { LIBRARIES } from '../../lib/appBuilder/registry';
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from './webStudioUi';
+import { WebStudioErrorAlert } from './WebStudioErrorAlert';
 
 const IDEAS = [
   'Site vitrine premium avec animations fluides style MotionSites',
@@ -33,7 +34,7 @@ export const AppCreateHero: React.FC<{ value: string; onChange: (v: string) => v
             placeholder="Ex. : une appli pour suivre mes séances de sport, avec un graphique de progression"
             className={`${INPUT} resize-none`}
           />
-          {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+          <WebStudioErrorAlert error={error} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-zinc-500">Modèles gratuits d’abord, avec tes clés du Coffre API.</p>
             <button type="button" onClick={onSubmit} disabled={busy || !value.trim()} className={BTN_PRIMARY}>

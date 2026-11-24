@@ -16,7 +16,9 @@
     "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap=external --outfile=build/server.cjs && node scripts/prune-server-artifacts.cjs",
     "models:verify": "tsx scripts/verify-model-catalogs.ts --strict",
     "models:snapshot": "tsx scripts/verify-model-catalogs.ts --write-snapshot",
-    "check:runtime": "node scripts/check-runtime.mjs"
+    "check:runtime": "node scripts/check-runtime.mjs",
+    "electron:dev": "NODE_ENV=development electron electron/main.js",
+    "electron:build": "npm run build && electron-builder --win --config electron/builder.config.cjs"
   },
   "engines": {
     "node": ">=22.14.0",

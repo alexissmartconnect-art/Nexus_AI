@@ -1,5 +1,5 @@
 /* GÉNÉRÉ par scripts/gen-light-theme.mjs — ne pas éditer à la main. */
-/* 656 classes sombres remappées pour le thème clair. */
+/* 657 classes sombres remappées pour le thème clair. */
 html.light [class~="bg-[#030408]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]"] { background-color: rgba(248, 250, 252, 1); }
 html.light [class~="bg-[#030409]/70"] { background-color: rgba(248, 250, 252, 0.7); }
@@ -529,6 +529,7 @@ html.light [class~="text-purple-200"] { color: var(--color-purple-700); }
 html.light [class~="text-purple-300"] { color: var(--color-purple-700); }
 html.light [class~="text-purple-400"] { color: var(--color-purple-700); }
 html.light [class~="text-red-100"] { color: var(--color-red-700); }
+html.light [class~="text-red-100/90"] { color: var(--color-red-700); }
 html.light [class~="text-red-200"] { color: var(--color-red-700); }
 html.light [class~="text-red-200/70"] { color: var(--color-red-700); }
 html.light [class~="text-red-200/80"] { color: var(--color-red-700); }
