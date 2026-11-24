@@ -14,7 +14,11 @@ const testsDir = join(root, 'tests');
 
 export function collectTestFiles(dir) {
   const out = [];
+  // Tests vidéo runtime nécessitent Python/FFmpeg + serveur démarré → exclus de la suite standard
+  // (validés séparément dans le job CI verify-video-runtime)
+  const EXCLUDED_TESTS = new Set(['pythonVideoAgent.test.ts']);
   for (const entry of readdirSync(dir).sort()) {
+    if (EXCLUDED_TESTS.has(entry)) continue;
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) out.push(...collectTestFiles(full));
     else if (/\.test\.(ts|tsx)$/.test(entry)) out.push(full);
