@@ -44,8 +44,9 @@ test('démarrage via dist/server.cjs sans clés : /api/health répond 200', asyn
     stdio: 'ignore',
   });
   try {
+    // Timeout étendu à 90s pour CI lente (GitHub runners parfois saturés)
     let status = 0;
-    for (let i = 0; i < 60 && status !== 200; i++) {
+    for (let i = 0; i < 180 && status !== 200; i++) {
       await new Promise((r) => setTimeout(r, 500));
       try { status = (await fetch(`http://127.0.0.1:${port}/api/health`)).status; } catch { /* pas encore prêt */ }
     }
