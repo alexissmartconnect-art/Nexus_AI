@@ -60,7 +60,25 @@ const INSPECTABLE_TAGS = new Set([
 ]);
 
 /**
- * Instruments an HTML file content and produces an authoritative manifest
+ * Counts the occurrences of a global regex in a string (0 when none).
+ */
+function countMatches(line: string, pattern: RegExp): number {
+  const matches = line.match(pattern);
+  return matches ? matches.length : 0;
+}
+
+/**
+ * Instruments an HTML file content and produces an authoritative manifest.
+ *
+ * SÉCURITÉ — régression « chat vs création » (panneau « Nouveau site ») :
+ *  1. Machine à état ligne-à-ligne : les corps des blocs <script>, <style>,
+ *     <template> et les commentaires HTML (y compris multi-lignes) sont
+ *     laissés STRICTEMENT intacts. Le corps JS/CSS peut contenir `<`, `>`
+ *     et même de faux balisage construit en chaînes : aucune de ces lignes
+ *     ne doit être touchée.
+ *  2. Regex de balises « quote-aware » : une `>` à l'intérieur d'une valeur
+ *     d'attribut citée (onclick="if (stock > 0) add()") ne tronque plus la
+ *     balise et ne libère plus de texte parasite dans le rendu iframe.
  */
 export function instrumentHtmlWithSourceMapping(
   htmlContent: string,
@@ -72,6 +90,13 @@ export function instrumentHtmlWithSourceMapping(
   let currentComponentContext: string | undefined = undefined;
   const instrumentedLines: string[] = [];
 
+  // États de protection ligne-à-ligne (blocs dont le corps ne doit JAMAIS être
+  // instrumenté ni modifié).
+  let inComment = false;
+  let inScript = false;
+  let inStyle = false;
+  let inTemplate = false;
+
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const originalLine = lines[lineIndex];
     const lineNumber = lineIndex + 1; // 1-indexed
@@ -82,25 +107,54 @@ export function instrumentHtmlWithSourceMapping(
       currentComponentContext = commentMatch[1].trim();
     }
 
-    // Skip scripts, styles, and comments from tag instrumentation
-    if (
-      originalLine.includes('<script') ||
-      originalLine.includes('<style') ||
-      originalLine.trim().startsWith('<!--') ||
-      originalLine.trim().startsWith('<!DOCTYPE') ||
-      originalLine.trim().startsWith('<html') ||
-      originalLine.trim().startsWith('<head') ||
-      originalLine.trim().startsWith('<meta') ||
-      originalLine.trim().startsWith('<link') ||
-      originalLine.trim().startsWith('<title')
-    ) {
+    // --- Machine à état : le corps d'un bloc protégé passe INTACT. ---
+    if (inComment) {
+      instrumentedLines.push(originalLine);
+      if (countMatches(originalLine, /-->/g) > 0) {
+        inComment = false;
+      }
+      continue;
+    }
+
+    if (inScript || inStyle || inTemplate) {
+      instrumentedLines.push(originalLine);
+      if (inScript && countMatches(originalLine, /<\/script\b/gi) > 0) inScript = false;
+      if (inStyle && countMatches(originalLine, /<\/style\b/gi) > 0) inStyle = false;
+      if (inTemplate && countMatches(originalLine, /<\/template\b/gi) > 0) inTemplate = false;
+      continue;
+    }
+
+    const scriptOpen = countMatches(originalLine, /<script\b/gi);
+    const scriptClose = countMatches(originalLine, /<\/script\b/gi);
+    const styleOpen = countMatches(originalLine, /<style\b/gi);
+    const styleClose = countMatches(originalLine, /<\/style\b/gi);
+    const templateOpen = countMatches(originalLine, /<template\b/gi);
+    const templateClose = countMatches(originalLine, /<\/template\b/gi);
+    const commentOpen = countMatches(originalLine, /<!--/g);
+    const commentClose = countMatches(originalLine, /-->/g);
+
+    // Une ligne qui OUVRE un bloc protégé est laissée intacte : le corps
+    // (JS/CSS/HTML inerte) peut continuer sur la même ligne, et toute
+    // instrumentation sur cette ligne serait de la corruption.
+    if (scriptOpen > 0 || styleOpen > 0 || templateOpen > 0 || commentOpen > 0) {
+      if (scriptOpen > scriptClose) inScript = true;
+      if (styleOpen > styleClose) inStyle = true;
+      if (templateOpen > templateClose) inTemplate = true;
+      if (commentOpen > commentClose) inComment = true;
       instrumentedLines.push(originalLine);
       continue;
     }
 
-    // Find opening tags in this line: <tagName ... >
+    if (commentClose > 0) {
+      // Marqueur de fermeture orphelin : conservé tel quel (prudence).
+      instrumentedLines.push(originalLine);
+      continue;
+    }
+
+    // Find opening tags in this line: <tagName attr="..." ... > — quote-aware : une `>`
+    // dans une valeur d'attribut citée ne casse plus la détection.
     let lineModified = originalLine;
-    const tagRegex = /<([a-zA-Z0-9]+)(\s+[^>]*?)?(\/?)>/g;
+    const tagRegex = /<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[a-zA-Z_][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>/g;
 
     lineModified = lineModified.replace(tagRegex, (fullMatch, tagName, attributes = '', closingSlash) => {
       const lowerTag = tagName.toLowerCase();

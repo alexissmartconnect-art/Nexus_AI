@@ -121,14 +121,31 @@ export function toPublicRecord(record: McpServerRecord): McpPublicServerRecord {
   };
 }
 
-/** Traduit une erreur technique en état + phrase simple. */
-export function describeMcpError(err: unknown): { status: McpStatus; detail: string } {
+/** Message d’action concret pour un hôte local (LM Studio) : l’app répond mais ne sert pas MCP.
+ * Cause typique : le toggle « MCP » de l’app est désactivé (« Unexpected endpoint »). */
+function localMcpHint(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return undefined; }
+  const isLocal =
+    host === 'localhost' || host.endsWith('.localhost') || host === 'localhost.localdomain' ||
+    /^127\./.test(host) || host === '[::1]' || host === '::1';
+  if (!isLocal) return undefined;
+  return 'L’application locale répond mais ne sert pas MCP sur cette adresse. Pour LM Studio : 1) vérifiez que l’app tourne et notez son port (1234 par défaut, 1235 sur ce poste), 2) activez le SERVEUR MCP dans l’interface de l’app (toggle « MCP ») — sans lui l’adresse renvoie « Unexpected endpoint » ou une réponse non-MCP, 3) puis réessayez.';
+}
+
+/** Traduit une erreur technique en état + phrase simple.
+ * `url` (optionnel) : s’il pointe vers un hôte local (LM Studio), la phrase devient actionnable. */
+export function describeMcpError(err: unknown, url?: string): { status: McpStatus; detail: string } {
   if (err instanceof McpSsrfError) return { status: 'error', detail: 'Adresse refusée : les serveurs locaux ou privés ne sont pas autorisés.' };
   if (err instanceof McpError) {
+    const lm = localMcpHint(url);
     if (err.code === 'MCP_AUTH_REQUIRED') return { status: 'reconnect', detail: 'La connexion a expiré ou le jeton a été refusé. Cliquez sur « Reconnecter ».' };
-    if (err.code === 'MCP_UNREACHABLE') return { status: 'error', detail: 'Le service ne répond pas pour le moment. Réessayez dans quelques minutes.' };
+    if (err.code === 'MCP_UNREACHABLE') return { status: 'error', detail: lm || 'Le service ne répond pas pour le moment. Réessayez dans quelques minutes.' };
     if (err.code === 'MCP_HTTP_ERROR') return { status: 'error', detail: `Le service a renvoyé une erreur (HTTP ${err.httpStatus ?? '?'}). Vérifiez l’adresse ou réessayez plus tard.` };
-    if (err.code === 'MCP_RPC_ERROR') return { status: 'error', detail: 'Le service a répondu, mais pas comme un serveur MCP. Vérifiez l’adresse.' };
+    if (err.code === 'MCP_RPC_ERROR' || err.code === 'MCP_INVALID_RESPONSE') {
+      return { status: 'error', detail: lm || 'Le service a répondu, mais pas comme un serveur MCP. Vérifiez l’adresse.' };
+    }
     return { status: 'error', detail: err.message.slice(0, 200) };
   }
   return { status: 'error', detail: 'Erreur inattendue. Réessayez.' };
@@ -190,13 +207,13 @@ export function isToolAllowed(record: McpServerRecord, tool: string): boolean {
   return !record.allowedTools || record.allowedTools.includes(tool);
 }
 
-function sendMcpError(res: Response, err: unknown): void {
+function sendMcpError(res: Response, err: unknown, url?: string): void {
   if (err instanceof McpSsrfError) {
-    res.status(400).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err) });
+    res.status(400).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err, url) });
     return;
   }
   if (err instanceof McpError) {
-    res.status(502).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err) });
+    res.status(502).json({ ok: false, code: err.code, error: err.message, ...describeMcpError(err, url) });
     return;
   }
   const message = err instanceof Error ? err.message : 'Erreur interne du connecteur MCP.';
@@ -247,12 +264,12 @@ export function registerMcpRoutes(app: Express): void {
     let authToken = suppliedToken;
     try {
       if (!authToken && previous) authToken = (await freshToken(req, uid, previous)) || '';
-    } catch (err) { sendMcpError(res, err); return; }
+    } catch (err) { sendMcpError(res, err, url); return; }
     const fetchImpl = resolveMcpFetch(req);
     try {
       await assertPublicDns(req, url);
     } catch (err) {
-      sendMcpError(res, err);
+      sendMcpError(res, err, url);
       return;
     }
 
@@ -260,7 +277,7 @@ export function registerMcpRoutes(app: Express): void {
     try {
       discovered = await discoverMcpServer({ url, authToken, fetchImpl, lookup: req.app.locals.mcpLookup });
     } catch (err) {
-      sendMcpError(res, err);
+      sendMcpError(res, err, url);
       return;
     }
 
@@ -374,8 +391,8 @@ export function registerMcpRoutes(app: Express): void {
       try {
         authToken = (await freshToken(req, uid, resolved)) || '';
       } catch (err) {
-        markStatus(uid, resolved.id, describeMcpError(err));
-        sendMcpError(res, err);
+        markStatus(uid, resolved.id, describeMcpError(err, url));
+        sendMcpError(res, err, url);
         return;
       }
     } else {
@@ -387,7 +404,7 @@ export function registerMcpRoutes(app: Express): void {
       try {
         url = validateMcpServerUrl(String(body.url || ''));
       } catch (err) {
-        sendMcpError(res, err);
+        sendMcpError(res, err, url);
         return;
       }
       authToken = typeof body.authToken === 'string' ? body.authToken.trim() : '';
@@ -407,8 +424,8 @@ export function registerMcpRoutes(app: Express): void {
         result: result.raw,
       });
     } catch (err) {
-      if (resolved && err instanceof McpError && err.code === 'MCP_AUTH_REQUIRED') markStatus(uid, resolved.id, describeMcpError(err));
-      sendMcpError(res, err);
+      if (resolved && err instanceof McpError && err.code === 'MCP_AUTH_REQUIRED') markStatus(uid, resolved.id, describeMcpError(err, url));
+      sendMcpError(res, err, url);
     }
   });
 
@@ -454,7 +471,7 @@ export function registerMcpRoutes(app: Express): void {
       const updated = updateRecord(uid, rec.id, { tools: d.tools, allowedTools: allowed, discoveredAt: Date.now(), status: 'ok', statusDetail: detail, checkedAt: Date.now() });
       res.json({ ok: true, status: 'ok', detail, newTools: d.tools.filter((t) => !known.has(t.name)).map((t) => t.name), server: updated && toPublicRecord(updated) });
     } catch (err) {
-      const st = describeMcpError(err);
+      const st = describeMcpError(err, rec.url);
       let updated: McpServerRecord | null = null;
       try {
         updated = markStatus(uid, rec.id, st);
