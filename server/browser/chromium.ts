@@ -101,6 +101,49 @@ export function findChromiumExecutable(env: NodeJS.ProcessEnv = process.env): st
   for (const candidate of process.platform === 'win32' ? WINDOWS_CANDIDATES : ABSOLUTE_CANDIDATES) {
     if (isExecutableFile(candidate)) return candidate;
   }
+
+  // Nouveau layout d'Edge (Windows 11 24H2+) : l'exécutable n'est plus dans
+  // Application\msedge.exe mais dans un dossier versionné — on scanne et on retient
+  // la version la plus haute (EdgeCore, puis Edge/Application/<version>/).
+  if (process.platform === 'win32') {
+    for (const base of [
+      'C:\\Program Files (x86)\\Microsoft\\EdgeCore',
+      'C:\\Program Files\\Microsoft\\EdgeCore',
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application',
+      'C:\\Program Files\\Microsoft\\Edge\\Application',
+    ]) {
+      const exe = latestVersionedEdge(base);
+      if (exe) return exe;
+    }
+  }
+  return null;
+}
+
+/** Scanne un dossier contenant des sous-dossiers `<version>/` et renvoie le msedge.exe de la version la plus haute, ou null. */
+export function latestVersionedEdge(dir: string): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return null;
+  }
+  const versions = names
+    .map((name) => ({ name, parts: name.split('.').map(Number) }))
+    .filter((v) => v.parts.length >= 2 && v.parts.every((p) => Number.isFinite(p) && p >= 0))
+    .sort((a, b) => {
+      const len = Math.max(a.parts.length, b.parts.length);
+      for (let i = 0; i < len; i += 1) {
+        const d = (b.parts[i] ?? 0) - (a.parts[i] ?? 0);
+        if (d !== 0) return d;
+      }
+      return 0;
+    });
+  for (const v of versions) {
+    const exe = path.join(dir, v.name, 'msedge.exe');
+    if (isExecutableFile(exe)) return exe;
+  }
   return null;
 }
 

@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BrowserUnavailableError, findChromiumExecutable, launchBrowser, launchLocalChromium } from '../../server/browser/chromium';
+import { BrowserUnavailableError, findChromiumExecutable, launchBrowser, launchLocalChromium, latestVersionedEdge } from '../../server/browser/chromium';
 import { BrowserManager, pickReusableSession } from '../../server/browser/manager';
 
 function fakeChild() {
@@ -52,6 +52,42 @@ describe('lanceur Chromium : découverte', () => {
     const found = findChromiumExecutable({ BROWSER_CHROMIUM_PATH: '/chemin/inexistant/chrome', PATH: '/chemin/vide' } as NodeJS.ProcessEnv);
     assert.ok(found === null || fs.existsSync(found));
     assert.notEqual(found, '/chemin/inexistant/chrome');
+  });
+});
+
+describe('lanceur Chromium : layout Edge versionné (EdgeCore)', () => {
+  function fakeVersionDir(base: string, version: string, withExe: boolean): string {
+    const dir = path.join(base, version);
+    fs.mkdirSync(dir, { recursive: true });
+    if (withExe) {
+      const exe = path.join(dir, 'msedge.exe');
+      fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n');
+      fs.chmodSync(exe, 0o755);
+    }
+    return dir;
+  }
+
+  it('retient la version la plus haute et ignore les dossiers non versionnés', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-edgecore-'));
+    fakeVersionDir(base, '149.0.4022.97', true);
+    fakeVersionDir(base, '158.0.4370.33', true);
+    fakeVersionDir(base, '9.1', true);
+    fs.mkdirSync(path.join(base, 'Components'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'msedge.exe'), 'x');
+    assert.equal(latestVersionedEdge(base), path.join(base, '158.0.4370.33', 'msedge.exe'));
+  });
+
+  it('tombe sur la version inférieure si la plus haute n’a pas d’exécutable', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-edgecore-'));
+    fakeVersionDir(base, '158.0.4370.33', false);
+    fakeVersionDir(base, '149.0.4022.97', true);
+    assert.equal(latestVersionedEdge(base), path.join(base, '149.0.4022.97', 'msedge.exe'));
+  });
+
+  it('renvoie null sur dossier vide, sans version ni sur chemin inexistant', () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-edgecore-'));
+    assert.equal(latestVersionedEdge(empty), null);
+    assert.equal(latestVersionedEdge(path.join(empty, 'n’existe-pas')), null);
   });
 });
 
