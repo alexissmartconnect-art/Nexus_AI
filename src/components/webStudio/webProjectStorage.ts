@@ -136,7 +136,7 @@ async function write(key: string, snapshot: WebProjectSnapshot, version?: { curr
       if (!isQuotaExceededError(err)) throw err; // pas une erreur de quota → on relance
       console.warn(`[Nexus] Quota stockage dépassé, tentative ${attempt + 1}/3 pour le projet ${key}`);
       const shrank = await shrinkProject(key).catch(() => false);
-      if (!shrink) {
+      if (!shrank) {
         throw new Error('Stockage plein : exporte ce site en ZIP dans ta galerie puis vide l’historique de sauvegarde. (Menu → Galerie → Export ZIP → Sauvegardes → Vider.)');
       }
     }
