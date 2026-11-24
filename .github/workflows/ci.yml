@@ -26,10 +26,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
 
       # Node 22 : aligné sur .nvmrc et engines.node (>=22.14.0).
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
