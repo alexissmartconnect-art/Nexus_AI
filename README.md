@@ -8,6 +8,8 @@
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%20FFmpeg-yellow.svg?logo=python)](https://python.org/)
 [![License](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 
+> **Status (24 Nov 2026)** : Lint clean, 2219 tests verts, build Vite + esbuild OK, `pack-hostinger.cjs` fonctionnel. CI en cours sur GitHub Actions.
+
 > **NEXUS** est un système d'exploitation créatif propulsé par l'IA. 
 > **L'Orb est l'interface. KAI est l'orchestrateur. Les modèles sont des moteurs d'intelligence interchangeables.**
 >
