@@ -71,9 +71,6 @@ interface WebLiveSandboxChatProps {
   onRevisionsChange?: React.Dispatch<React.SetStateAction<WebProjectRevision[]>>;
   apiKeys?: ApiKeyRecord[];
   onOpenAuditor?: () => void;
-  onOpenCloner?: () => void;
-  onOpenBuilder?: () => void;
-  onOpenPremiumGenerator?: () => void;
   /** `app` : créateur d'applis (plan → code → aperçu → corrections bornées). Même studio, même aperçu. */
   kind?: 'site' | 'app';
 }
@@ -98,9 +95,6 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   onRevisionsChange,
   apiKeys = [],
   onOpenAuditor,
-  onOpenCloner,
-  onOpenBuilder,
-  onOpenPremiumGenerator,
   kind = 'site',
 }) => {
   const isApp = kind === 'app';
@@ -657,9 +651,6 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     { id: 'analyzer', label: 'Analyseur de projet', hint: 'Analyse complète (sécurité, SEO, code) avec corrections.', icon: TOOL_ICONS.analyzer, disabled: !onOpenAuditor, onSelect: () => onOpenAuditor?.() },
     { id: 'zip', label: 'Importer un ZIP', hint: 'Reprendre un site existant pour le modifier.', icon: TOOL_ICONS.zip, onSelect: () => setIsZipImportModalOpen(true) },
     { id: 'templates', label: 'Partir d\'un modèle', hint: 'Choisir un site prêt à personnaliser.', icon: TOOL_ICONS.templates, onSelect: () => { setTab('create'); setAdvancedOpen(true); } },
-    { id: 'cloner', label: 'Copier un site (réglages avancés)', hint: 'Choisir la technique et le thème de la copie.', icon: TOOL_ICONS.cloner, disabled: !onOpenCloner, onSelect: () => onOpenCloner?.() },
-    { id: 'builder', label: 'Assistant de création guidé', hint: 'Créer pas à pas, avec plus de choix.', icon: TOOL_ICONS.builder, disabled: !onOpenBuilder, onSelect: () => onOpenBuilder?.() },
-    { id: 'react', label: 'Site React 19 avec modules', hint: 'Stripe, rendez-vous, contact : un projet React complet.', icon: TOOL_ICONS.react, disabled: !onOpenPremiumGenerator, onSelect: () => onOpenPremiumGenerator?.() },
   ];
 
   const tools = isApp ? allTools.filter((t) => ['pick', 'history', 'quick'].includes(t.id)) : allTools;

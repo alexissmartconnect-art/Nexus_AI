@@ -84,7 +84,6 @@ test('Câblage : chaque attente longue a sa barre', () => {
   const wiring: Array<[string, string]> = [
     ['src/components/VideoViralAnalyzerView.tsx', 'videoAnalysisProgress'],
     ['src/components/VideoViralAnalyzerView.tsx', 'videoFileReadProgress'],
-    ['src/components/webStudio/WebBuilderTab.tsx', 'webBuilderProgress'],
     ['src/components/agent/AgentBox.tsx', 'agentRunProgress'],
     ['src/components/ImageStudioView.tsx', 'imageGenProgress'],
     ['src/components/videoStudio/AgnesVideoStudioView.tsx', 'videoGenProgress'],

@@ -56,67 +56,7 @@ export interface WebChatMessage {
   };
 }
 
-export type WebFactoryMode = 'chat_sandbox' | 'builder' | 'cloner' | 'auditor' | 'premium_generator' | 'export';
-
-export interface PremiumSiteConfig {
-  projectName: string;
-  tagline: string;
-  sector: 'saas' | 'agency' | 'clinic' | 'ecommerce' | 'restaurant' | 'portfolio' | 'consulting';
-  theme: 'dark_luxury' | 'modern_light' | 'cyber_neon' | 'glass_morphism' | 'minimalist';
-  modules: {
-    contactForm: {
-      enabled: boolean;
-      service: 'web3forms' | 'formspree' | 'emailjs' | 'custom_api';
-      fields: ('name' | 'email' | 'phone' | 'service_type' | 'budget' | 'message')[];
-      includeToastNotification: boolean;
-    };
-    agendaCalendly: {
-      enabled: boolean;
-      integrationType: 'embed_inline' | 'popup_modal' | 'floating_button';
-      calendlyUrl: string;
-      customFallbackEnabled: boolean;
-    };
-    stripeCheckout: {
-      enabled: boolean;
-      mode: 'checkout_redirect' | 'interactive_card_modal' | 'pricing_cta_buttons';
-      pricingType: 'recurring_monthly_yearly' | 'fixed_deposit' | 'custom_quote';
-      samplePrice: string;
-      currency: string;
-      allowPromoCode: boolean;
-    };
-    navbar: {
-      enabled: boolean;
-      sticky: boolean;
-      includeThemeToggle: boolean;
-      ctaText: string;
-    };
-    hero: {
-      enabled: boolean;
-      layout: 'centered' | 'split_with_mockup' | 'badge_minimal';
-      includeInteractiveDemo: boolean;
-    };
-    pricingTable: {
-      enabled: boolean;
-      plansCount: number;
-      includeToggleMonthlyYearly: boolean;
-    };
-    faqAccordion: {
-      enabled: boolean;
-      count: number;
-    };
-    testimonials: {
-      enabled: boolean;
-      ratings: boolean;
-    };
-    footer: {
-      enabled: boolean;
-      newsletter: boolean;
-      socialLinks: boolean;
-    };
-  };
-  additionalInstructions?: string;
-  selectedModel: string;
-}
+export type WebFactoryMode = 'chat_sandbox' | 'auditor';
 
 export type ExportFormatId =
   | 'hostinger_next_php'

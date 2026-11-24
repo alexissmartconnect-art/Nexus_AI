@@ -42,11 +42,10 @@ describe('sandbox des aperçus', () => {
     assert.deepEqual(offenders, []);
   });
 
-  it('les trois aperçus utilisent les constantes isolées', () => {
+  it('les aperçus utilisent les constantes isolées', () => {
     for (const [f, c] of [
       ['src/components/MarkdownRenderer.tsx', 'PREVIEW_SANDBOX_CHAT'],
       ['src/components/webStudio/GoogleStudioLivePreview.tsx', 'PREVIEW_SANDBOX_STUDIO'],
-      ['src/components/webStudio/WebPremiumReactGeneratorTab.tsx', 'PREVIEW_SANDBOX_STUDIO'],
     ]) {
       const src = fs.readFileSync(path.join(root, f), 'utf8');
       assert.match(src, new RegExp(`sandbox=\\{${c}\\}`), f);

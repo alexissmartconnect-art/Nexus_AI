@@ -63,7 +63,7 @@ describe('Web Studio simplifié : interface', () => {
     assert.equal((studio.match(/\{ id: '(create|edit|export)', label:/g) || []).length, 3);
   });
   it('toutes les anciennes fonctions restent accessibles depuis « Plus d’outils »', () => {
-    for (const label of ['Historique des versions', 'Vérification rapide', 'Analyseur de projet', 'Importer un ZIP', 'Partir d\\\'un modèle', 'Copier un site', 'Assistant de création guidé', 'Site React 19 avec modules', 'Choisir un élément à modifier']) {
+    for (const label of ['Historique des versions', 'Vérification rapide', 'Analyseur de projet', 'Importer un ZIP', 'Partir d\\\'un modèle', 'Choisir un élément à modifier']) {
       assert.ok(studio.includes(label), `outil manquant : ${label}`);
     }
   });

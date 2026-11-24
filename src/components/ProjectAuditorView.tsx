@@ -8,7 +8,7 @@ interface ProjectAuditorViewProps {
   apiKeys?: ApiKeyRecord[];
   userId?: string | null;
   onLogExpense?: ((amount: number, desc: string, model: string, tokens: number) => void) | ((expense: any) => void);
-  initialMode?: 'chat_sandbox' | 'builder' | 'cloner' | 'auditor' | 'premium_generator';
+  initialMode?: 'chat_sandbox' | 'auditor';
   onSendToNotes?: (title: string, content: string) => void;
   onInjectToOrchestrator?: (text: string, modelId?: string) => void;
   initialSubTab?: string;
@@ -23,7 +23,7 @@ export const ProjectAuditorView: React.FC<ProjectAuditorViewProps> = ({
   initialMode = 'chat_sandbox',
   initialSubTab,
 }) => {
-  const mode = (initialSubTab === 'chat_sandbox' || initialSubTab === 'premium_generator' ? initialSubTab : initialMode) as 'chat_sandbox' | 'builder' | 'cloner' | 'auditor' | 'premium_generator';
+  const mode = (initialSubTab === 'chat_sandbox' ? initialSubTab : initialMode) as 'chat_sandbox' | 'auditor';
   const kindKey = getUserStorageKey(userId, 'web_factory_kind');
   const [kind, setKind] = useState<FactoryKind>(() => {
     if (initialSubTab === 'app_builder') return 'app';

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  MoreHorizontal, History, ShieldCheck, ScanSearch, FileArchive, LayoutTemplate, Globe, Wand2, Atom, Crosshair,
+  MoreHorizontal, History, ShieldCheck, ScanSearch, FileArchive, LayoutTemplate, Crosshair,
 } from 'lucide-react';
 import { BTN_SECONDARY } from './webStudioUi';
 
@@ -58,8 +58,5 @@ export const TOOL_ICONS = {
   analyzer: <ScanSearch className="h-4 w-4" />,
   zip: <FileArchive className="h-4 w-4" />,
   templates: <LayoutTemplate className="h-4 w-4" />,
-  cloner: <Globe className="h-4 w-4" />,
-  builder: <Wand2 className="h-4 w-4" />,
-  react: <Atom className="h-4 w-4" />,
   pick: <Crosshair className="h-4 w-4" />,
 };

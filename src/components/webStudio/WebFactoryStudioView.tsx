@@ -4,10 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
 import { WebProjectFile, WebProjectRevision, WebFactoryMode } from './webStudioTypes';
 import { WebLiveSandboxChat } from './WebLiveSandboxChat';
-import { WebBuilderTab } from './WebBuilderTab';
-import { WebClonerTab } from './WebClonerTab';
 import { WebAuditorTab } from './WebAuditorTab';
-import { WebPremiumReactGeneratorTab } from './WebPremiumReactGeneratorTab';
 import { DEFAULT_STARTER_FILES } from './webStarter';
 import { BTN_SECONDARY } from './webStudioUi';
 import { getSiteAssets, setSiteAssets } from './siteAssetStore';
@@ -23,10 +20,7 @@ interface WebFactoryStudioViewProps {
 }
 
 const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
-  builder: 'Assistant de création guidé',
-  cloner: 'Copier un site',
   auditor: 'Analyseur de projet',
-  premium_generator: 'Site React 19 avec modules',
 };
 
 /**
@@ -36,7 +30,7 @@ const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
  */
 export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiKeys = [], userId, initialMode = 'chat_sandbox', kind = 'site' }) => {
   const isApp = kind === 'app';
-  const [currentMode, setCurrentMode] = useState<WebFactoryMode>(initialMode === 'export' ? 'chat_sandbox' : initialMode);
+  const [currentMode, setCurrentMode] = useState<WebFactoryMode>(initialMode === 'chat_sandbox' || initialMode === 'auditor' ? initialMode : 'chat_sandbox');
   const [projectFiles, setProjectFiles] = useState<WebProjectFile[]>(DEFAULT_STARTER_FILES);
   const [projectName, setProjectName] = useState<string>(isApp ? 'Mon appli' : 'Mon site');
   const [revisions, setRevisions] = useState<WebProjectRevision[]>([]);
@@ -145,21 +139,13 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
           onRevisionsChange={setRevisions}
           apiKeys={apiKeys}
           kind={kind}
-          onOpenBuilder={isApp ? undefined : () => setCurrentMode('builder')}
-          onOpenCloner={isApp ? undefined : () => setCurrentMode('cloner')}
           onOpenAuditor={isApp ? undefined : () => setCurrentMode('auditor')}
-          onOpenPremiumGenerator={isApp ? undefined : () => setCurrentMode('premium_generator')}
         />
       </div>
 
-      {!inStudio && (
+      {!inStudio && currentMode === 'auditor' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {currentMode === 'builder' && <WebBuilderTab onProjectCreated={handleLoadProject} apiKeys={apiKeys} />}
-          {currentMode === 'cloner' && <WebClonerTab onProjectCreated={handleLoadProject} apiKeys={apiKeys} />}
-          {currentMode === 'auditor' && (
-            <WebAuditorTab onOpenLiveStudioWithFiles={handleLoadProject} apiKeys={apiKeys} onOpenPremiumGenerator={() => setCurrentMode('premium_generator')} />
-          )}
-          {currentMode === 'premium_generator' && <WebPremiumReactGeneratorTab onOpenLiveStudioWithFiles={handleLoadProject} apiKeys={apiKeys} />}
+          <WebAuditorTab onOpenLiveStudioWithFiles={handleLoadProject} apiKeys={apiKeys} />
         </div>
       )}
       </>}
