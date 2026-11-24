@@ -54,7 +54,12 @@ describe('connecteurs MCP — expérience', () => {
   it('préréglages : URLs https officielles, identifiants uniques, findPreset', () => {
     assert.ok(MCP_PRESETS.length >= 10);
     assert.equal(new Set(MCP_PRESETS.map((p) => p.id)).size, MCP_PRESETS.length);
-    for (const p of MCP_PRESETS) assert.match(p.url, /^https:\/\//);
+    for (const p of MCP_PRESETS) {
+      // Les serveurs locaux (Bionic/LM Studio) utilisent http://localhost, les autres https://.
+      const isLocal = p.url.startsWith('http://localhost') || p.url.startsWith('http://127.');
+      if (isLocal) assert.match(p.url, /^http:\/\//);
+      else assert.match(p.url, /^https:\/\//);
+    }
     assert.equal(findPreset('notion')?.auth, 'oauth');
     assert.equal(findPreset('inconnu'), undefined);
   });

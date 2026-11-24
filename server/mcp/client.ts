@@ -11,6 +11,7 @@
 
 import { redactSecrets } from '../security/redact';
 import { defaultPinnedFetch, isSafeUrl, resolvePublicAddresses, type HostLookup } from '../security/ssrf';
+import { isLocalMcpAllowed } from '../runtime/mode';
 import { isIP } from 'node:net';
 
 export interface McpToolDefinition {
@@ -93,7 +94,28 @@ function isBlockedIpv6(host: string): boolean {
 }
 
 /**
+ * Vérifie si un hôte est « local » (localhost, 127.x, .local, .internal, IP privée…).
+ */
+function isLocalHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost') || host === 'localhost.localdomain') return true;
+  if (host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (isBlockedIpv4(host) || isBlockedIpv6(host)) return true;
+  if (/^\d+$/.test(host)) {
+    const asV4 = ipv4FromInt(Number(host));
+    if (asV4 && isBlockedIpv4(asV4)) return true;
+  }
+  const hex = host.match(/^0x([0-9a-f]+)$/i);
+  if (hex) {
+    const asV4 = ipv4FromInt(parseInt(hex[1], 16));
+    if (asV4 && isBlockedIpv4(asV4)) return true;
+  }
+  return false;
+}
+
+/**
  * Valide une URL de serveur MCP et bloque toute destination SSRF.
+ * Quand `NEXUS_ALLOW_LOCAL_MCP=1`, les hôtes locaux (localhost, 127.x, 192.168.x) sont autorisés.
+ * Les IP de métadonnées cloud (169.254.x) restent TOUJOURS bloquées.
  * Retourne l'URL normalisée ou lève `McpSsrfError`.
  */
 export function validateMcpServerUrl(rawUrl: string): string {
@@ -108,35 +130,25 @@ export function validateMcpServerUrl(rawUrl: string): string {
     throw new McpSsrfError(`URL du serveur MCP invalide : ${trimmed.slice(0, 120)}`);
   }
   if (parsed.username || parsed.password) throw new McpSsrfError('Les identifiants dans l’URL MCP sont interdits.');
-  if (!isSafeUrl(parsed.toString())) throw new McpSsrfError('Adresse MCP locale, privée ou non sécurisée interdite.');
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new McpSsrfError(`Protocole interdit (${parsed.protocol}) : seuls http(s) sont autorisés.`);
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === 'localhost.localdomain' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal')
-  ) {
-    throw new McpSsrfError(`Hôte local/interne interdit : ${host}`);
-  }
-  if (isBlockedIpv4(host) || isBlockedIpv6(host)) {
-    throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
-  }
-  // Formes alternatives d'IP (décimale, hexadécimale) utilisées pour contourner les filtres.
-  if (/^\d+$/.test(host)) {
-    const asV4 = ipv4FromInt(Number(host));
-    if (asV4 && isBlockedIpv4(asV4)) {
-      throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
+  if (isLocalHost(host)) {
+    // Bloque TOUJOURS les IP de métadonnées cloud (169.254.x) même en mode local.
+    if (LINK_LOCAL_METADATA.test(host) || host === '169.254.169.254') {
+      throw new McpSsrfError(`Adresse de métadonnées cloud interdite : ${host}`);
     }
-  }
-  const hex = host.match(/^0x([0-9a-f]+)$/i);
-  if (hex) {
-    const asV4 = ipv4FromInt(parseInt(hex[1], 16));
-    if (asV4 && isBlockedIpv4(asV4)) {
-      throw new McpSsrfError(`Adresse IP privée ou de métadonnées interdite : ${host}`);
+    // Bypass sécurisé : autorisé uniquement si NEXUS_ALLOW_LOCAL_MCP=1.
+    if (!isLocalMcpAllowed()) {
+      throw new McpSsrfError(
+        `Hôte local/privé interdit : ${host}. Pour autoriser les serveurs MCP locaux, définissez NEXUS_ALLOW_LOCAL_MCP=1.`,
+      );
+    }
+  } else {
+    // Hôte non-local : validation stricte anti-SSRF classique.
+    if (!isSafeUrl(parsed.toString())) {
+      throw new McpSsrfError('Adresse MCP non sécurisée ou privée interdite.');
     }
   }
   return parsed.toString();

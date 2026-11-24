@@ -26,6 +26,7 @@ export interface McpPresetDef {
 }
 
 export const MCP_PRESETS: McpPresetDef[] = [
+  { id: 'bionic', name: 'Bionic / LM Studio', emoji: '⚡', category: 'IA locale', description: 'IA locale via LM Studio : modèles, chat, outils. Sert si vous avez LM Studio en cours d’exécution.', url: 'http://localhost:1234/mcp', auth: 'none', tokenOptional: true, tokenHelp: 'Aucun jeton requis. Assurez-vous que LM Studio tourne (port 1234 par défaut). Définissez NEXUS_ALLOW_LOCAL_MCP=1 pour autoriser la connexion locale.' },
   { id: 'github', name: 'GitHub', emoji: '🐙', category: 'Développement', description: 'Dépôts, tickets, pull requests et code.', url: 'https://api.githubcopilot.com/mcp/', auth: 'token', tokenUrl: 'https://github.com/settings/personal-access-tokens/new', tokenPlaceholder: 'github_pat_…', tokenHelp: 'Créez un jeton « fine-grained » : choisissez vos dépôts, puis cochez Contents, Issues et Pull requests (lecture, ou écriture si vous voulez créer des tickets).' },
   { id: 'notion', name: 'Notion', emoji: '📓', category: 'Productivité', description: 'Chercher, lire et rédiger vos pages et bases Notion.', url: 'https://mcp.notion.com/mcp', auth: 'oauth' },
   { id: 'canva', name: 'Canva', emoji: '🎨', category: 'Création', description: 'Trouver, créer et exporter vos designs Canva.', url: 'https://mcp.canva.com/mcp', auth: 'oauth' },

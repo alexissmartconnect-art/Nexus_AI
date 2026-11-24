@@ -190,6 +190,31 @@ describe('MCP — Protection anti-SSRF (validateMcpServerUrl)', () => {
     assert.equal(validateMcpServerUrl('https://mcp.github.com/mcp'), 'https://mcp.github.com/mcp');
     assert.equal(validateMcpServerUrl('https://api.example.com/mcp'), 'https://api.example.com/mcp');
   });
+
+  it('autorise localhost si NEXUS_ALLOW_LOCAL_MCP=1', () => {
+    const prev = process.env.NEXUS_ALLOW_LOCAL_MCP;
+    process.env.NEXUS_ALLOW_LOCAL_MCP = '1';
+    try {
+      assert.equal(validateMcpServerUrl('http://localhost:1234/mcp'), 'http://localhost:1234/mcp');
+      assert.equal(validateMcpServerUrl('http://127.0.0.1:1234/mcp'), 'http://127.0.0.1:1234/mcp');
+      assert.equal(validateMcpServerUrl('http://192.168.1.10:3000/mcp'), 'http://192.168.1.10:3000/mcp');
+    } finally {
+      if (prev === undefined) delete process.env.NEXUS_ALLOW_LOCAL_MCP;
+      else process.env.NEXUS_ALLOW_LOCAL_MCP = prev;
+    }
+  });
+
+  it('bloque toujours les IP de métadonnées cloud même avec NEXUS_ALLOW_LOCAL_MCP=1', () => {
+    const prev = process.env.NEXUS_ALLOW_LOCAL_MCP;
+    process.env.NEXUS_ALLOW_LOCAL_MCP = '1';
+    try {
+      assert.throws(() => validateMcpServerUrl('http://169.254.169.254/latest/meta-data/'), McpSsrfError);
+      assert.throws(() => validateMcpServerUrl('http://169.254.0.1/mcp'), McpSsrfError);
+    } finally {
+      if (prev === undefined) delete process.env.NEXUS_ALLOW_LOCAL_MCP;
+      else process.env.NEXUS_ALLOW_LOCAL_MCP = prev;
+    }
+  });
 });
 
 describe('MCP — Découverte JSON-RPC 2.0 (application/json & SSE)', () => {

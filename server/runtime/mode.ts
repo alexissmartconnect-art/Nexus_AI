@@ -14,3 +14,16 @@ export function isDevMode(env: NodeJS.ProcessEnv = process.env): boolean {
 export function isProductionMode(env: NodeJS.ProcessEnv = process.env): boolean {
   return !isDevMode(env);
 }
+
+/**
+ * Autorise la connexion à des serveurs MCP locaux (localhost, 127.x) quand
+ * `NEXUS_ALLOW_LOCAL_MCP` est définie à `1`, `true` ou `yes`.
+ * Par défaut : bloqué (sécurité Zero Trust).
+ *
+ * Usage : `NEXUS_ALLOW_LOCAL_MCP=1 npm run dev`
+ * ou dans un fichier `.env` local.
+ */
+export function isLocalMcpAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = (env.NEXUS_ALLOW_LOCAL_MCP || '').toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}

@@ -29,7 +29,7 @@ import {
 import { assertHostResolvesPublic, type HostLookup } from '../security/ssrf';
 import { MCP_PRESETS, findPreset, isReadOnlyTool, type McpAuthKind } from './presets';
 import { buildAuthorizeUrl, discoverAuthServer, exchangeCode, makeBrowserNonce, pkcePair, putPending, refreshTokens, registerClient, takePending, type OAuthClientInfo } from './oauth';
-import { isProductionMode } from '../runtime/mode';
+import { isProductionMode, isLocalMcpAllowed } from '../runtime/mode';
 
 const MCP_OAUTH_COOKIE = 'mcp_oauth_nonce';
 
@@ -152,11 +152,32 @@ function resolveMcpFetch(req: Request): typeof fetch | undefined {
   return typeof injected === 'function' ? injected : undefined;
 }
 
-/** Anti-SSRF côté DNS : le nom d'hôte ne doit résoudre que vers des IP publiques. */
+/** Anti-SSRF côté DNS : le nom d'hôte ne doit résoudre que vers des IP publiques.
+ * Exemption : les hôtes locaux (localhost, 127.x) sont autorisés si NEXUS_ALLOW_LOCAL_MCP=1.
+ * Les IP de métadonnées cloud (169.254.x) restent TOUJOURS bloquées. */
 async function assertPublicDns(req: Request, url: string): Promise<void> {
+  const host = new URL(url).hostname.toLowerCase();
+  const isLocal =
+    host === 'localhost' || host.endsWith('.localhost') || host === 'localhost.localdomain' ||
+    host.endsWith('.local') || host.endsWith('.internal') ||
+    /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '[::1]' || host === '::1';
+  if (isLocal) {
+    // Bloque toujours les IP de métadonnées cloud.
+    if (/^169\.254\./.test(host)) {
+      throw new McpSsrfError(`Adresse de métadonnées cloud interdite : ${host}`);
+    }
+    if (!isLocalMcpAllowed()) {
+      throw new McpSsrfError(
+        `Hôte local/privé interdit : ${host}. Pour autoriser les serveurs MCP locaux, définissez NEXUS_ALLOW_LOCAL_MCP=1.`,
+      );
+    }
+    // Autorisé : on skip le check DNS public.
+    return;
+  }
   const lookup = req.app.locals.mcpLookup as HostLookup | undefined;
   try {
-    await assertHostResolvesPublic(new URL(url).hostname, lookup);
+    await assertHostResolvesPublic(host, lookup);
   } catch (err) {
     throw new McpSsrfError(`Le serveur MCP résout vers une adresse privée ou introuvable (${(err as Error)?.message || 'DNS'}).`);
   }
