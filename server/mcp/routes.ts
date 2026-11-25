@@ -121,17 +121,21 @@ export function toPublicRecord(record: McpServerRecord): McpPublicServerRecord {
   };
 }
 
-/** Message d’action concret pour un hôte local (LM Studio) : l’app répond mais ne sert pas MCP.
- * Cause typique : le toggle « MCP » de l’app est désactivé (« Unexpected endpoint »). */
+/** Message d’action concret pour un hôte local. Deux cas réels :
+ * 1) LM Studio / Bionic : c’est un HÔTE MCP (client), il n’expose AUCUN serveur MCP —
+ *    une adresse http://localhost:<port>/mcp ne répondra jamais. L’IA locale du chat Nexus
+ *    passe par le serveur LM Studio (Settings → Local server, port 1234), pas par un connecteur.
+ * 2) Un vrai serveur MCP local lancé par l’utilisateur : c’est l’adresse qui est fausse (port ou chemin). */
 function localMcpHint(url: string | undefined): string | undefined {
   if (!url) return undefined;
   let host = '';
-  try { host = new URL(url).hostname.toLowerCase(); } catch { return undefined; }
+  let port = '';
+  try { const u = new URL(url); host = u.hostname.toLowerCase(); port = u.port; } catch { return undefined; }
   const isLocal =
     host === 'localhost' || host.endsWith('.localhost') || host === 'localhost.localdomain' ||
     /^127\./.test(host) || host === '[::1]' || host === '::1';
   if (!isLocal) return undefined;
-  return 'L’application locale répond mais ne sert pas MCP sur cette adresse. Pour LM Studio : 1) vérifiez que l’app tourne et notez son port (1234 par défaut, 1235 sur ce poste), 2) activez le SERVEUR MCP dans l’interface de l’app (toggle « MCP ») — sans lui l’adresse renvoie « Unexpected endpoint » ou une réponse non-MCP, 3) puis réessayez.';
+  return `L’application locale répond mais ne sert pas MCP sur cette adresse. Si c’est LM Studio / Bionic : il n’expose aucun serveur MCP (il est un hôte MCP) — une adresse http://localhost:${port || '<port>'}/mcp ne fonctionnera jamais ; l’IA locale du chat Nexus passe par le serveur LM Studio (Settings → Local server, port 1234), pas par un connecteur. Si c’est votre propre serveur MCP : vérifiez le port et le chemin (ex. /mcp).`;
 }
 
 /** Traduit une erreur technique en état + phrase simple.

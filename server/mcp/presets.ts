@@ -5,7 +5,12 @@
  * auth = token : jeton personnel à coller (le lien pour le créer est fourni).
  * auth = none  : serveur public, rien à fournir.
  * Écartés : Slack (pas d'enregistrement dynamique : exige une app Slack approuvée par l'admin),
- * Google Drive (aucun serveur MCP distant officiel joignable), Brave (pas de serveur distant officiel).
+ * Google Drive (aucun serveur MCP distant officiel joignable), Brave (pas de serveur distant officiel),
+ * « Bionic / LM Studio » (24/11/2026) : LM Studio est un HÔTE MCP (client), il n'expose AUCUN
+ *   serveur MCP — l'adresse http://localhost:1235/mcp ne pouvait jamais répondre (1235 = serveur
+ *   interne Bionic, qui refuse /mcp). Retiré pour que « Connecteurs » n'affiche plus un rouge
+ *   impossible à faire passer. L'IA locale du chat Nexus passe par le serveur LM Studio
+ *   (Settings → Local server, port 1234), pas par un connecteur MCP.
  */
 export type McpAuthKind = 'oauth' | 'token' | 'none';
 
@@ -26,7 +31,6 @@ export interface McpPresetDef {
 }
 
 export const MCP_PRESETS: McpPresetDef[] = [
-  { id: 'bionic', name: 'Bionic / LM Studio', emoji: '⚡', category: 'IA locale', description: 'IA locale via LM Studio : modèles, chat, outils. Sert si vous avez LM Studio en cours d’exécution.', url: 'http://localhost:1235/mcp', auth: 'none', tokenOptional: true, tokenHelp: 'Aucun jeton requis. Pour que la connexion marche : 1) LM Studio doit tourner (port 1234 par défaut — 1235 sur ce poste, vérifiez le port affiché dans l’app), 2) le SERVEUR MCP doit être activé dans l’app LM Studio (toggle « MCP ») : sans lui, l’adresse renvoie « Unexpected endpoint ». Le script de dev pose déjà NEXUS_ALLOW_LOCAL_MCP=1.' },
   { id: 'github', name: 'GitHub', emoji: '🐙', category: 'Développement', description: 'Dépôts, tickets, pull requests et code.', url: 'https://api.githubcopilot.com/mcp/', auth: 'token', tokenUrl: 'https://github.com/settings/personal-access-tokens/new', tokenPlaceholder: 'github_pat_…', tokenHelp: 'Créez un jeton « fine-grained » : choisissez vos dépôts, puis cochez Contents, Issues et Pull requests (lecture, ou écriture si vous voulez créer des tickets).' },
   { id: 'notion', name: 'Notion', emoji: '📓', category: 'Productivité', description: 'Chercher, lire et rédiger vos pages et bases Notion.', url: 'https://mcp.notion.com/mcp', auth: 'oauth' },
   { id: 'canva', name: 'Canva', emoji: '🎨', category: 'Création', description: 'Trouver, créer et exporter vos designs Canva.', url: 'https://mcp.canva.com/mcp', auth: 'oauth' },

@@ -1,61 +1,52 @@
-// Connecteur Bionic / LM Studio : le preset doit pointer sur le vrai port local
-// (1235 sur ce poste) et les erreurs doivent rester actionnables (toggle MCP, port),
-// pour que « Connecteurs » fonctionne du premier coup au lieu de renvoyer « Unexpected endpoint ».
+// Connecteurs MCP — fiabilité (décision du 24/11/2026) :
+// « Bionic / LM Studio » a été RETIRÉ des préréglages. LM Studio est un HÔTE MCP (client) :
+// il n'expose AUCUN serveur MCP, donc le preset fictif http://localhost:1235/mcp ne pouvait
+// jamais fonctionner (1235 = serveur interne Bionic, qui refuse /mcp : « Unexpected endpoint »).
+// Règle de fiabilité : la liste ne contient QUE des serveurs MCP distants officiels (https),
+// et si un utilisateur pointe malgré tout vers un hôte local, l'erreur reste actionnable
+// (cas : serveur MCP local qu'il a lui-même lancé — port/chemin à vérifier).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { findPreset, MCP_PRESETS } from '../server/mcp/presets';
+import { MCP_PRESETS } from '../server/mcp/presets';
 import { describeMcpError } from '../server/mcp/routes';
 import { McpError } from '../server/mcp/client';
 
-describe('Connecteur Bionic / LM Studio — fiabilité', () => {
-  it('le preset pointe sur un port localhost réel (pas 1234 mort) sans jeton', () => {
-    const b = findPreset('bionic');
-    assert.ok(b, 'le preset bionic existe');
-    assert.equal(b.auth, 'none', 'aucun jeton requis pour LM Studio local');
-    assert.match(b.url, /^http:\/\/localhost:\d+\/mcp$/, 'adresse http://localhost:<port>/mcp');
-    const port = Number(new URL(b.url).port);
-    assert.ok(port > 0, 'port explicite');
-    assert.notEqual(port, 1234, 'port 1234 n\u2019est pas en écoute sur ce poste (vrai port : 1235)');
-    assert.equal(port, 1235, 'port réel LM Studio sur ce poste = 1235');
+describe('Connecteurs MCP — fiabilité', () => {
+  it('aucun preset ne pointe sur un hôte local (tous sont des serveurs MCP distants officiels)', () => {
+    assert.ok(MCP_PRESETS.length >= 10, 'au moins 10 connecteurs officiels');
+    for (const p of MCP_PRESETS) {
+      const u = new URL(p.url);
+      assert.notEqual(u.hostname.toLowerCase(), 'localhost', `${p.id} ne doit pas pointer sur localhost`);
+      assert.ok(!u.hostname.toLowerCase().startsWith('127.'), `${p.id} ne doit pas pointer sur 127.x`);
+    }
   });
 
-  it('tokenHelp est actionnable : LM Studio + toggle MCP + port', () => {
-    const b = findPreset('bionic')!;
-    assert.ok(b.tokenHelp, 'aide au jeton fournie');
-    assert.match(b.tokenHelp, /1235/, 'mentionne le port réel');
-    assert.match(b.tokenHelp, /MCP/i, 'mentionne l\u2019activation du serveur MCP');
-    assert.match(b.tokenHelp, /NEXUS_ALLOW_LOCAL_MCP|dev/i, 'rappelle que le script de dev autorise le local');
+  it('tous les presets utilisent https (aucune adresse http locale)', () => {
+    for (const p of MCP_PRESETS) assert.match(p.url, /^https:\/\//, `${p.id} doit être https`);
   });
 
-  it('erreur non-MCP sur hôte local → phrase actionnable (toggle MCP + port)', () => {
-    // Cas réel : LM Studio répond 200 {"error":"Unexpected endpoint or method. (POST /mcp)"}
-    // → le client lève MCP_INVALID_RESPONSE.
-    const err = new McpError('Réponse MCP invalide ou sans réponse à initialize. Vérifiez l\u2019adresse du serveur.', 'MCP_INVALID_RESPONSE');
+  it('erreur non-MCP sur hôte local → phrase actionnable (LM Studio + port)', () => {
+    // Cas réel : LM Studio/Bionic répond 200 {"error":"Unexpected endpoint or method."}
+    // → le client lève MCP_INVALID_RESPONSE ; le message doit être honnête et actionnable.
+    const err = new McpError('Réponse MCP invalide ou sans réponse à initialize. Vérifiez l’adresse du serveur.', 'MCP_INVALID_RESPONSE');
     const r = describeMcpError(err, 'http://localhost:1235/mcp');
     assert.equal(r.status, 'error');
-    assert.match(r.detail, /MCP/i, 'indique le serveur MCP');
-    assert.match(r.detail, /1235|1234/, 'indique le(s) port(s)');
     assert.match(r.detail, /LM Studio/i, 'cible LM Studio');
+    assert.match(r.detail, /1235/, 'cite le port saisi');
+    assert.match(r.detail, /1234/, 'indique le vrai port du serveur LM Studio');
   });
 
-  it('injoignable sur hôte local → phrase actionnable ; sinon message générique (rétrocompat)', () => {
+  it('injoignable sur hôte local → phrase actionnable ; hôte distant → pas de conseil local', () => {
     const local = describeMcpError(new McpError('fetch failed', 'MCP_UNREACHABLE'), 'http://localhost:1235/mcp');
-    assert.match(local.detail, /LM Studio/i);
     assert.match(local.detail, /port/i);
+    assert.match(local.detail, /LM Studio/i);
 
-    // Hôte distant : pas de conseil LM Studio.
+    // Hôte distant : pas de conseil « local ».
     const remote = describeMcpError(new McpError('Réponse MCP invalide.', 'MCP_INVALID_RESPONSE'), 'https://mcp.notion.com/mcp');
-    assert.doesNotMatch(remote.detail, /toggle/i);
+    assert.doesNotMatch(remote.detail, /localhost/i);
 
     // Sans contexte URL : anciens messages conservés (tests existants).
     const legacy = describeMcpError(new McpError('x', 'MCP_UNREACHABLE'));
     assert.match(legacy.detail, /ne répond pas/);
-  });
-
-  it('aucun autre preset ne pointe sur localhost (le seul local est bionic)', () => {
-    const locals = MCP_PRESETS.filter((p) => {
-      try { return new URL(p.url).hostname === 'localhost'; } catch { return false; }
-    });
-    assert.deepEqual(locals.map((p) => p.id), ['bionic']);
   });
 });
