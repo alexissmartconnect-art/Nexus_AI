@@ -551,10 +551,11 @@ export function enforceProductionSafety(): void {
         " Générer une clé : node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"\n",
     );
   }
-  if (IS_PRODUCTION && !process.env.ACCOUNT_VAULT_SECRET?.trim()) {
-    console.error(
-      '[SECURITY] ACCOUNT_VAULT_SECRET absent : le coffre de clés par utilisateur répondra 503 jusqu’à ce qu’un secret soit défini (ne JAMAIS le changer ensuite).' +
-        " Générer : openssl rand -base64 48",
+  const vaultSecretLength = process.env.ACCOUNT_VAULT_SECRET?.trim().length ?? 0;
+  if (IS_PRODUCTION && vaultSecretLength < 24) {
+    console.warn(
+      '[SECURITY] ACCOUNT_VAULT_SECRET absent ou trop court (< 24 caractères) : un secret long aléatoire est auto-généré et persisté dans le dossier du coffre (.vault-secret) — le coffre reste utilisable.' +
+        ' Pour le contrôler explicitement, définissez ACCOUNT_VAULT_SECRET (≥ 24 caractères, ex. `openssl rand -base64 48`) puis redémarrez — ne le changez jamais ensuite.',
     );
   }
   if (IS_PRODUCTION && process.env.ALLOW_SERVER_KEY_FALLBACK === 'true') {

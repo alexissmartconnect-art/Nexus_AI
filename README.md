@@ -351,11 +351,11 @@ npm test
 ### 6. Compiler pour la production
 ```bash
 npm run build      # client Vite -> dist/ ; serveur Node -> build/server.cjs
-npm start          # production (ACCOUNT_VAULT_SECRET requis, voir « Configuration »)
+npm start          # production (le secret du coffre s'auto-répare s'il manque, voir « Configuration »)
 ```
 
 > **Mode d'exécution.** Le serveur est en **production par défaut** : sans `NODE_ENV=development` ou `test`,
-> aucun raccourci de développement n'est actif (pas de middleware Vite, pas d'identité non vérifiée, pas de secret de coffre généré).
+> aucun raccourci de développement n'est actif (pas de middleware Vite, pas d'identité non vérifiée ; le secret de coffre est, lui, auto-réparé partout s'il manque).
 > `npm run dev` (via `scripts/dev.mjs`) et `lancer-windows.bat` positionnent `NODE_ENV=development` pour vous.
 
 > `dist/` est la **seule** racine servie au navigateur. Le bundle serveur reste dans
@@ -388,7 +388,7 @@ qu'à son ouverture. Aucun `chunkSizeWarningLimit` n'est posé : le seuil d'aler
 | Variable | Description | Obligatoire |
 |---|---|---|
 | `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
-| `ACCOUNT_VAULT_SECRET` | Secret du coffre chiffré par compte (AES-256-GCM, clé dérivée HKDF par compte, nom de fichier HMAC). **Obligatoire en production**, ≥ 24 caractères, aléatoire (`openssl rand -base64 48`). **Ne le changez jamais** : les coffres existants deviendraient illisibles (le serveur répond alors 503 explicite sans rien écraser ; remettre l'ancien secret restaure tout). Jamais déduit de `APP_API_KEY`. Le dossier `.data/accounts` doit être persistant (hors webroot, non servi). | **Prod : obligatoire** |
+| `ACCOUNT_VAULT_SECRET` | Secret du coffre chiffré par compte (AES-256-GCM, clé dérivée HKDF par compte, nom de fichier HMAC). **Recommandé en production**, ≥ 24 caractères, aléatoire (`openssl rand -base64 48`). Sans lui (ou s'il est trop court), le serveur **auto-génère** un secret long et le persiste à côté du coffre (`.vault-secret`) : plus d'erreur 503 « secret manquant ». **Ne le changez jamais** : les coffres existants deviendraient illisibles (le serveur répond alors 503 explicite sans rien écraser ; remettre l'ancien secret restaure tout). Jamais déduit de `APP_API_KEY`. Le dossier du coffre doit être persistant (hors webroot, non servi) ; sur un hébergement « versions + current » il est ancré hors des versions automatiquement. | **Prod : recommandé (auto-généré sinon)** |
 | `ADMIN_EMAILS` | E-mails administrateurs supplémentaires (séparés par des virgules ; e-mail Google vérifié exigé). Les règles `firestore.rules` ont leurs propres adresses : à tenir à jour séparément | Optionnel |
 | `APP_API_KEY` | Clé d'application pour **scripts / CI uniquement** (`x-app-key`). Les utilisateurs de l'application n'en ont pas besoin. Sans elle, `/api/*` reste fermé aux anonymes (401) | Optionnel |
 | `USER_RATE_LIMIT_MAX` | Requêtes `/api` par minute et par compte vérifié | Optionnel |
@@ -401,7 +401,7 @@ qu'à son ouverture. Aucun `chunkSizeWarningLimit` n'est posé : le seuil d'aler
 
 ---|---|---|
 | `PORT` | Port HTTP du serveur (défaut : `3000`) | Optionnel |
-| `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte. **Obligatoire en production** (503 explicite sinon) ; en dev, secret aléatoire local dans `.data/accounts/.vault-secret` | Prod : obligatoire |
+| `ACCOUNT_VAULT_SECRET` | Clé de chiffrement AES-256-GCM du coffre serveur par compte. **Recommandée en production** (≥ 24 caractères, aléatoire) ; sans elle, le serveur auto-génère un secret long persisté dans `.data/accounts/.vault-secret` (ou hors des versions sur hébergement versionné). **Ne la changez jamais** après le premier enregistrement (503 sans rien écraser ; remettre l'ancienne restaure tout) | Prod : recommandée (auto-générée sinon) |
 | `GEMINI_API_KEY` | Clé Google AI Studio de secours (réservée admin) | Optionnel |
 | `OPENROUTER_API_KEY` | Clé OpenRouter de secours (réservée admin) | Optionnel |
 | `ANTHROPIC_API_KEY` | Clé Anthropic Claude de secours | Optionnel |

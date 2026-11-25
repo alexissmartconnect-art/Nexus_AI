@@ -178,7 +178,17 @@ function cloneRecord(record: AccountVaultRecord): AccountVaultRecord {
 }
 
 function getVaultDir(): string {
-  return process.env.ACCOUNT_VAULT_DIR?.trim() || path.join(process.cwd(), '.data', 'accounts');
+  const fromEnv = process.env.ACCOUNT_VAULT_DIR?.trim();
+  if (fromEnv) return fromEnv;
+  // Hébergement « versions + current » (Hostinger et équivalents) : la racine de l'application
+  // est une version qui sera remplacée au prochain déploiement. Le coffre est alors ancré dans
+  // le répertoire parent stable (ex. hbuilds/vault-data/accounts) pour que les clés enregistrées
+  // survivent aux déploiements au lieu d'être orphelines dans l'ancienne version.
+  const base = path.resolve(process.cwd(), '..', '..');
+  if (fs.existsSync(path.join(base, 'versions')) && fs.existsSync(path.join(base, 'current'))) {
+    return path.join(base, 'vault-data', 'accounts');
+  }
+  return path.join(process.cwd(), '.data', 'accounts');
 }
 
 /** Longueur minimale du secret en production (un secret court se devine par force brute sur un fichier volé). */
@@ -214,20 +224,21 @@ export class VaultUnreadableError extends Error {
   }
 }
 
-let devSecretCache: { dir: string; secret: string } | null = null;
+let hostSecretCache: { dir: string; secret: string } | null = null;
 
 /**
- * Hors production uniquement : secret aléatoire généré une fois et conservé
- * (0600) à côté du coffre, pour que le développement local survive aux
- * redémarrages sans qu'aucun secret ne soit écrit en dur dans le code.
+ * Secret long auto-généré (48 octets aléatoires, base64 → 64 caractères), persisté (0600)
+ * à côté du coffre (.vault-secret), partagé par développement et production (auto-réparation).
+ * Jamais codé en dur, jamais dérivé d'APP_API_KEY (clé de scripts, partagée et susceptible
+ * d'être tournée : la réutiliser rendrait tous les coffres illisibles).
  */
-function getOrCreateDevSecret(): string {
-  const dir = getVaultDir();
-  if (devSecretCache?.dir === dir) return devSecretCache.secret;
+function getOrCreateHostSecret(dir: string): string {
+  if (hostSecretCache?.dir === dir) return hostSecretCache.secret;
   const file = path.join(dir, '.vault-secret');
   let secret = '';
   try {
-    secret = fs.readFileSync(file, 'utf8').trim();
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    if (raw.length >= MIN_PROD_VAULT_SECRET_LENGTH) secret = raw;
   } catch {
     // Pas encore de fichier : on en crée un ci-dessous.
   }
@@ -240,30 +251,66 @@ function getOrCreateDevSecret(): string {
       // Dossier en lecture seule : le secret reste valable pour ce processus (cache mémoire).
     }
   }
-  devSecretCache = { dir, secret };
+  hostSecretCache = { dir, secret };
   return secret;
 }
 
+/** Dérivation pure de la clé d'un compte pour un secret donné (testable sans état global). */
+export function deriveKeyForSecret(uid: string, secret: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('nexus-account-vault-v2'), Buffer.from(`key:${uid}`), 32),
+  );
+}
+
 /**
- * Jamais de secret codé en dur, et jamais APP_API_KEY (clé de scripts, partagée et susceptible
- * d'être tournée : la réutiliser rendrait tous les coffres illisibles). En production, le secret
- * est obligatoire.
+ * Vrai si le fichier témoin du coffre (.vault-check) se déchiffre avec ce secret :
+ * c'est lui qui prouve qu'un secret est le « bon » pour un coffre existant.
+ */
+function canaryDecryptsWith(secret: string, dir: string): boolean {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, CANARY_FILE), 'utf8')) as { iv: string; tag: string; ciphertext: string };
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKeyForSecret('__canary__', secret), Buffer.from(raw.iv, 'base64'));
+    decipher.setAAD(Buffer.from('nexus-vault:canary', 'utf8'));
+    decipher.setAuthTag(Buffer.from(raw.tag, 'base64'));
+    const text = Buffer.concat([decipher.update(Buffer.from(raw.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+    return text === CANARY_TEXT;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sélection du secret du coffre, auto-réparatrice : plus jamais d'erreur 503 « secret manquant ».
+ * - Coffre existant (fichier témoin) : seuls les secrets capables de le déchiffrer sont acceptés
+ *   (ACCOUNT_VAULT_SECRET d'abord, puis le secret hôte persisté). Aucun des deux → VaultUnreadableError
+ *   (échec fermé, rien n'est écrasé ; remettre l'ancien secret restaure tout).
+ * - Coffre neuf : ACCOUNT_VAULT_SECRET valide (≥ 24 caractères) s'il est fourni ; sinon un secret
+ *   long aléatoire est généré et persisté à côté du coffre (.vault-secret).
  */
 export function getVaultSecret(): string {
-  const configured = process.env.ACCOUNT_VAULT_SECRET?.trim();
-  if (isProductionMode()) {
-    if (!configured) throw new VaultSecretMissingError('missing');
-    if (configured.length < MIN_PROD_VAULT_SECRET_LENGTH) throw new VaultSecretMissingError('too-short');
+  const dir = getVaultDir();
+  const configured = (process.env.ACCOUNT_VAULT_SECRET ?? '').trim();
+  if (fs.existsSync(path.join(dir, CANARY_FILE))) {
+    if (configured && canaryDecryptsWith(configured, dir)) return configured;
+    const host = getOrCreateHostSecret(dir);
+    if (canaryDecryptsWith(host, dir)) return host;
+    throw new VaultUnreadableError();
+  }
+  if (configured.length >= MIN_PROD_VAULT_SECRET_LENGTH) {
     return configured;
   }
-  return configured || getOrCreateDevSecret();
+  const host = getOrCreateHostSecret(dir);
+  console.warn(
+    `[vault] ${configured ? `ACCOUNT_VAULT_SECRET trop court (< ${MIN_PROD_VAULT_SECRET_LENGTH} caractères) : ignoré.` : 'ACCOUNT_VAULT_SECRET absent :'}` +
+      ' un secret long aléatoire a été généré et persisté dans le dossier du coffre (.vault-secret). ' +
+      'Pour le contrôler explicitement, définissez ACCOUNT_VAULT_SECRET (≥ 24 caractères, aléatoire, ex. `openssl rand -base64 48`) puis redémarrez — ne le changez jamais ensuite.',
+  );
+  return host;
 }
 
 /** Clé AES par compte : HKDF-SHA256(secret, info = uid). Rapide (le secret est déjà à forte entropie) et distincte par uid. */
 function deriveKey(uid: string): Buffer {
-  return Buffer.from(
-    crypto.hkdfSync('sha256', Buffer.from(getVaultSecret(), 'utf8'), Buffer.from('nexus-account-vault-v2'), Buffer.from(`key:${uid}`), 32),
-  );
+  return deriveKeyForSecret(uid, getVaultSecret());
 }
 
 /** Ancienne dérivation (v1), conservée uniquement pour migrer les fichiers existants. */
@@ -319,16 +366,7 @@ function assertSecretMatchesVault(create: boolean): void {
   const key = deriveKey('__canary__');
   const aad = Buffer.from('nexus-vault:canary', 'utf8');
   if (fs.existsSync(file)) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { iv: string; tag: string; ciphertext: string };
-      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(raw.iv, 'base64'));
-      decipher.setAAD(aad);
-      decipher.setAuthTag(Buffer.from(raw.tag, 'base64'));
-      const text = Buffer.concat([decipher.update(Buffer.from(raw.ciphertext, 'base64')), decipher.final()]).toString('utf8');
-      if (text !== CANARY_TEXT) throw new Error('canary');
-    } catch {
-      throw new VaultUnreadableError();
-    }
+    if (!canaryDecryptsWith(secret, dir)) throw new VaultUnreadableError();
     canaryVerified = { dir, secret };
     return;
   }
@@ -547,6 +585,7 @@ export function deleteAccountState(uid: string): boolean {
 export function clearAccountMemoryStoreForTests(): void {
   memoryStore.clear();
   canaryVerified = null;
+  hostSecretCache = null;
 }
 
 export function getAccountApiKeysMap(uid: string): Record<string, string> {

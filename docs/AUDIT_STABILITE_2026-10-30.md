@@ -51,7 +51,7 @@ Les quatre entrées restantes remontent à la chaîne `vite-plugin-pwa → workb
 
 ### 1. Configuration réelle du coffre — à vérifier avant exploitation
 
-Le serveur de test n'avait pas de `ACCOUNT_VAULT_SECRET`. Il avertit explicitement que le coffre de clés utilisateur répondra 503 sans ce secret. Ce constat concerne **cet environnement**, pas l'hébergement de production, qui n'a pas été inspecté. Vérifier la présence d'un secret persistant sur l'hébergement ; ne pas le remplacer arbitrairement, car des données peuvent déjà être chiffrées avec lui.
+Le serveur de test n'avait pas de `ACCOUNT_VAULT_SECRET`. Il avertit explicitement que le coffre de clés utilisateur répondra 503 sans ce secret. Ce constat concerne **cet environnement**, pas l'hébergement de production, qui n'a pas été inspecté. Vérifier la présence d'un secret persistant sur l'hébergement ; ne pas le remplacer arbitrairement, car des données peuvent déjà être chiffrées avec lui. *(MàJ 25/11/2026 : le serveur auto-répare désormais un secret manquant ou trop court — secret long aléatoire généré et persisté à côté du coffre, plus d'erreur 503 « secret manquant » — et ancre le coffre hors des versions sur les hébergements « versions + current » (ex. Hostinger), de sorte que les clés enregistrées survivent aux déploiements.)*
 
 L'absence de `APP_API_KEY` ne rend pas les API publiques : les sondes ont confirmé le refus anonyme. Les accès Firebase valides et les intégrations scripts/CI restent à vérifier avec leur configuration réelle, sans publier de secrets.
 

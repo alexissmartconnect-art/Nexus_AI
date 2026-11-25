@@ -16,9 +16,9 @@ check('Node >= 22.14', () => {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 14)) throw new Error();
 });
-if (prod) check('ACCOUNT_VAULT_SECRET configuré (24 caractères minimum), sans modification', () => {
-  if ((process.env.ACCOUNT_VAULT_SECRET?.trim().length || 0) < 24) throw new Error();
-});
+if (prod && (process.env.ACCOUNT_VAULT_SECRET?.trim().length || 0) < 24) {
+  console.log('RECOMMANDATION — ACCOUNT_VAULT_SECRET absent ou < 24 caractères : le serveur auto-génère un secret long, persisté dans le dossier du coffre (.vault-secret), et l’utilise pour le coffre. Pour le contrôler explicitement, définissez-le (≥ 24 caractères, aléatoire, ex. `openssl rand -base64 48`) puis redémarrez le serveur.');
+}
 check('Dossier du coffre ou parent existant accessible en écriture', () => {
   let directory = path.resolve(process.env.ACCOUNT_VAULT_DIR || '.data/accounts');
   while (!existsSync(directory)) directory = path.dirname(directory);

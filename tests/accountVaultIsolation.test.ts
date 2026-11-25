@@ -17,7 +17,7 @@ process.env.ACCOUNT_VAULT_SECRET = SECRET;
 delete process.env.APP_API_KEY;
 
 const store = await import('../server/account/store.ts');
-const { saveAccountState, getAccountState, deleteAccountState, getAccountApiKeysMap, clearAccountMemoryStoreForTests, VaultUnreadableError, VaultSecretMissingError } = store;
+const { saveAccountState, getAccountState, deleteAccountState, getAccountApiKeysMap, clearAccountMemoryStoreForTests, VaultUnreadableError } = store;
 
 after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
 beforeEach(() => {
@@ -96,7 +96,7 @@ describe('nom de fichier, traversée de chemin, permissions', () => {
       try { saveAccountState(uid, { apiKeys: [keyItem('k', 'openai', 'sk-test-0123456789abcdef')] }); } catch { /* refus accepté */ }
     }
     assert.deepEqual(fs.readdirSync(outside), [], 'rien n’a été écrit hors du coffre');
-    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) assert.match(f, /^([0-9a-f]{64}\.enc\.json|\.vault-check)$/);
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) assert.match(f, /^([0-9a-f]{64}\.enc\.json|\.vault-check|\.vault-secret)$/);
   });
 
   test('permissions restrictives : dossier 0700, fichiers 0600 (hors Windows)', { skip: process.platform === 'win32' }, () => {
@@ -141,20 +141,26 @@ describe('secret du coffre', () => {
     assert.throws(() => getAccountState('uid-A'), VaultUnreadableError);
   });
 
-  test('production : secret absent ou trop court (< 24) refusé, APP_API_KEY ne le remplace plus', () => {
+  test('production : secret absent ou trop court → auto-réparé (APP_API_KEY ne le remplace jamais)', () => {
     delete process.env.ACCOUNT_VAULT_SECRET;
     process.env.APP_API_KEY = 'app-key-de-test-0123456789-0123456789';
-    assert.throws(() => store.getVaultSecret(), VaultSecretMissingError);
+    const secret = store.getVaultSecret();
+    assert.notEqual(secret, 'app-key-de-test-0123456789-0123456789', 'APP_API_KEY ne remplace jamais le secret du coffre');
+    assert.ok(secret.length >= 24, 'secret long auto-généré (plus d’erreur « secret manquant »)');
+    assert.equal(fs.readFileSync(path.join(dir, '.vault-secret'), 'utf8').trim(), secret, 'persisté à côté du coffre');
     process.env.ACCOUNT_VAULT_SECRET = 'trop-court-123';
-    assert.throws(() => store.getVaultSecret(), (e: Error) => e instanceof VaultSecretMissingError && /trop court/.test(e.message));
+    clearAccountMemoryStoreForTests();
+    assert.equal(store.getVaultSecret(), secret, 'le secret court est ignoré : le secret persisté est relu');
     delete process.env.APP_API_KEY;
   });
 
-  test('NODE_ENV absent = production : pas de secret généré automatiquement', () => {
+  test('NODE_ENV absent = production : secret auto-généré et persisté (plus d’erreur 503)', () => {
     delete process.env.NODE_ENV;
     delete process.env.ACCOUNT_VAULT_SECRET;
-    assert.throws(() => store.getVaultSecret(), VaultSecretMissingError);
-    assert.ok(!fs.existsSync(path.join(dir, '.vault-secret')));
+    const secret = store.getVaultSecret();
+    assert.ok(secret.length >= 24);
+    assert.ok(fs.existsSync(path.join(dir, '.vault-secret')), 'secret persisté');
+    process.env.NODE_ENV = 'production';
   });
 });
 

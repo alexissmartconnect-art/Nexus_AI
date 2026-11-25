@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-test('production diagnostic fails explicitly without a vault secret and never prints a configured secret', () => {
+test('production diagnostic warns (never fails) without a vault secret and never prints a configured secret', () => {
   const run = (secret: string) => spawnSync(process.execPath, ['scripts/check-runtime.mjs'], {
     env: { ...process.env, NODE_ENV: 'production', ACCOUNT_VAULT_SECRET: secret }, encoding: 'utf8', timeout: 20000,
   });
   const absent = run('');
-  assert.equal(absent.status, 1);
-  assert.match(absent.stderr, /ACCOUNT_VAULT_SECRET/);
+  assert.equal(absent.status, 0, absent.stdout + absent.stderr);
+  assert.match(absent.stdout, /ACCOUNT_VAULT_SECRET/);
   const sentinel = 'TEST_ONLY_SECRET_NEVER_PRINT_THIS_1234567890';
   const configured = run(sentinel);
   assert.equal(configured.status, 0, configured.stderr);
