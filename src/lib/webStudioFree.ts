@@ -2,6 +2,8 @@
  * Usine Web : logique « un champ, un bouton » (pure, testée).
  *
  * - detectIntent : une URL → cloner, du texte → générer un site.
+ * - routeStudioInput : la décision unique (cloner / créer site / créer appli / modifier)
+ *   pour TOUTES les entrées du studio (onglet « Créer » + chat « Modifier »).
  * - webModelChain : choix de l'utilisateur, puis routeur automatique (gratuit d'abord),
  *   puis routeur gratuit OpenRouter. Jamais de modèle payant ajouté en silence.
  * - modelBadge : libellé honnête du modèle RÉELLEMENT utilisé + indication gratuit/payant.
@@ -73,6 +75,64 @@ export function detectIntent(input: string): WebIntent {
     if (url) return { kind: 'clone', url, extra: '' };
   }
   return { kind: 'generate', prompt: text };
+}
+
+// ---------------------------------------------------------------------------
+// Routage studio : UNE seule décision pour toutes les entrées (onglet Créer + chat)
+// ---------------------------------------------------------------------------
+
+/** Point d'entrée de la saisie : l'onglet « Créer » (toujours une création) ou le chat « Modifier ». */
+export type StudioEntry = 'create' | 'chat';
+
+export interface StudioRouteContext {
+  /** `app` : créateur d'applis. `site` : usine web. */
+  kind: 'site' | 'app';
+  /** false tant que le projet est le starter neutre. */
+  hasProject: boolean;
+  entry: StudioEntry;
+}
+
+export type StudioRoute =
+  | { action: 'noop' }
+  | { action: 'clone-site'; url: string; extra: string }
+  | { action: 'create-site'; prompt: string }
+  | { action: 'create-app'; prompt: string }
+  | { action: 'edit-site'; text: string }
+  | { action: 'edit-app'; text: string };
+
+/**
+ * Décision unique et testable de l'action à exécuter, quelle que soit l'entrée.
+ *
+ * Règles (déterministes, FR/EN) :
+ * - Adresse (URL) en mode site → clonage, que ce soit l'onglet Créer ou le chat.
+ * - Adresse en mode appli → l'URL n'est JAMAIS clonée : elle inspire une nouvelle appli
+ *   (prompt explicite, jamais une URL brute passée au modèle en silence).
+ * - Texte + chat + projet existant → modification (site : workflow multi-agents, appli : itération).
+ * - Texte sans projet (ou onglet Créer) → création (site ou appli selon le mode).
+ */
+export function routeStudioInput(raw: string, ctx: StudioRouteContext): StudioRoute {
+  const text = String(raw ?? '').trim();
+  if (!text) return { action: 'noop' };
+  const intent = detectIntent(text);
+  if (intent.kind === 'clone') {
+    if (ctx.kind === 'app') {
+      const prompt = intent.extra
+        ? `Crée une application web inspirée du site ${intent.url} — ${intent.extra}`
+        : `Crée une application web moderne inspirée du site ${intent.url}`;
+      return { action: 'create-app', prompt };
+    }
+    return { action: 'clone-site', url: intent.url, extra: intent.extra };
+  }
+  // Texte libre (génération) — `empty` est déjà écarté plus haut (texte vide → noop).
+  if (intent.kind !== 'generate') return { action: 'noop' };
+  if (ctx.entry === 'chat' && ctx.hasProject) {
+    return ctx.kind === 'app'
+      ? { action: 'edit-app', text: intent.prompt }
+      : { action: 'edit-site', text: intent.prompt };
+  }
+  return ctx.kind === 'app'
+    ? { action: 'create-app', prompt: intent.prompt }
+    : { action: 'create-site', prompt: intent.prompt };
 }
 
 // ---------------------------------------------------------------------------

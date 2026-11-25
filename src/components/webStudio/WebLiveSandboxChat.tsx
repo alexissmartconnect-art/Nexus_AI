@@ -52,11 +52,12 @@ import type { SiteFeatures } from './localProLotB';
 import {
   AUTO_MODEL,
   WebStudioAiError,
-  detectIntent,
   friendlyAiError,
   isAbortError,
   modelBadge,
   projectNameFromPrompt,
+  routeStudioInput,
+  type StudioRoute,
   runWithModelChain,
   webModelChain,
 } from '../../lib/webStudioFree';
@@ -471,28 +472,8 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     }
   };
 
-  const handleHeroSubmit = () => {
-    const intent = detectIntent(heroInput);
-    if (intent.kind === 'clone') void handleDirectClone(intent.url, intent.extra || undefined);
-    else if (intent.kind === 'generate') void handleCreateSite(intent.prompt);
-  };
-
-  // ---------------------------------------------------------------- Modifier (chat)
-  const handleSendMessage = async (text: string) => {
-    if (!text || isProcessing) return;
-    const intent = detectIntent(text);
-    if (intent.kind === 'clone' && !isApp) {
-      await handleDirectClone(intent.url, intent.extra || undefined);
-      return;
-    }
-    if (!hasProject) {
-      if (isApp) { await handleCreateApp(text); return; }
-      if (intent.kind === 'generate') { await handleCreateSite(text); return; }
-      setTab('create');
-      setHeroInput(text);
-      return;
-    }
-    if (isApp) { await handleIterateApp(text); return; }
+  // ---------------------------------------------------------------- Modifier (site) : workflow multi-agents
+  const handleEditSite = async (text: string) => {
     const target = activeVisualSelection;
     addMessage({ role: 'user', content: target ? `[Cible : <${target.tagName.toLowerCase()}>] ${text}` : text });
     const ac = beginRun();
@@ -556,6 +537,34 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
     } finally {
       endRun();
     }
+  };
+
+  // ---------------------------------------------------------------- Un seul routage pour toutes les entrées
+  /** Onglet « Créer » et chat « Modifier » passent par la MÊME décision (pure et testée). */
+  const executeRoute = async (route: StudioRoute) => {
+    switch (route.action) {
+      case 'clone-site': await handleDirectClone(route.url, route.extra || undefined); break;
+      case 'create-site': await handleCreateSite(route.prompt); break;
+      case 'create-app': await handleCreateApp(route.prompt); break;
+      case 'edit-site': await handleEditSite(route.text); break;
+      case 'edit-app': await handleIterateApp(route.text); break;
+      case 'noop': break;
+    }
+  };
+
+  /** Entrée de l'onglet « Créer » (hero site + hero appli) : toujours une création (remplacement confirmé). */
+  const handleCreateSubmit = () => {
+    const route = routeStudioInput(heroInput, { kind: isApp ? 'app' : 'site', hasProject, entry: 'create' });
+    if (route.action === 'noop') return;
+    void executeRoute(route);
+  };
+
+  /** Entrée du chat « Modifier » : clonage, modification, ou création si le projet est encore vide. */
+  const handleSendMessage = async (text: string) => {
+    if (!text || isProcessing) return;
+    const route = routeStudioInput(text, { kind: isApp ? 'app' : 'site', hasProject, entry: 'chat' });
+    if (route.action === 'noop') return;
+    await executeRoute(route);
   };
 
   // ---------------------------------------------------------------- Modèles, ZIP, audit rapide, historique
@@ -801,13 +810,13 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
           onFilesChange(lastHealthy.current); setCanRestoreHealthy(false);
         }}>Restaurer le dernier projet ayant affiché un rendu (nouveau code conservé dans l’historique)</button>}
         {tab === 'create' && isApp && (
-          <AppCreateHero value={heroInput} onChange={setHeroInput} onSubmit={() => void handleCreateApp(heroInput)} busy={isProcessing} error={createError} />
+          <AppCreateHero value={heroInput} onChange={setHeroInput} onSubmit={handleCreateSubmit} busy={isProcessing} error={createError} />
         )}
         {tab === 'create' && !isApp && (
           <WebCreateHero
             value={heroInput}
             onChange={setHeroInput}
-            onSubmit={handleHeroSubmit}
+            onSubmit={handleCreateSubmit}
             attachments={attachments}
             onAttach={(fl) => {
               const { accepted, errors } = validateAttachments(fl, attachments.length);
