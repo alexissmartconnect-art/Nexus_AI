@@ -512,7 +512,15 @@ export class NexusSpeechSynthesizer {
         return null;
       }
 
-      const decoded = this.decodePcmBase64ToAudioBuffer(data.audio, parsePcmMimeRate(data.mimeType, TTS_PCM_RATE), text.length);
+      // Deux formats possibles : PCM 16 bits (Gemini) ou MP3 (repli gratuit Edge
+      // neural, activé côté serveur quand la clé Gemini échoue). Le MIME décide.
+      const mime = String(data.mimeType ?? '');
+      let decoded: AudioBuffer | null;
+      if (mime && !/L16|pcm/i.test(mime)) {
+        decoded = await this.decodeCompressedAudioBase64(data.audio);
+      } else {
+        decoded = this.decodePcmBase64ToAudioBuffer(data.audio, parsePcmMimeRate(mime || undefined, TTS_PCM_RATE), text.length);
+      }
       if (decoded) sharedTtsBreaker.recordSuccess();
       return decoded;
     } catch (fetchErr) {
@@ -536,6 +544,27 @@ export class NexusSpeechSynthesizer {
     const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
     audioBuffer.getChannelData(0).set(samples);
     return audioBuffer;
+  }
+
+  /**
+   * Décode un audio compressé (MP3 du repli Edge neural) en AudioBuffer via le
+   * décodeur natif du navigateur. Fallback : aucune voix (le caller basculera
+   * sur le TTS navigateur) si le décodage échoue.
+   */
+  private async decodeCompressedAudioBase64(base64Data: string): Promise<AudioBuffer | null> {
+    try {
+      const bytes = base64ToBytes(base64Data);
+      if (bytes.length < 256) return null;
+      const ctx = this.getOrCreateAudioContext();
+      // Copie propre dans un ArrayBuffer frais (decodeAudioData détache le buffer reçu).
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const audioBuffer = await ctx.decodeAudioData(copy.buffer);
+      return audioBuffer && audioBuffer.length > 0 ? audioBuffer : null;
+    } catch (decodeErr) {
+      console.warn('[NexusSpeechSynthesizer] Décodage audio compressé échoué:', decodeErr);
+      return null;
+    }
   }
 
   /**

@@ -13,6 +13,11 @@
  */
 
 import { VOICE_SILENCE_MS } from './voiceLatency';
+
+// Watchdogs d'auto-stop de l'enregistrement vocal (téléphone + PC)
+const MAX_RECORDING_MS = 60_000; // durée maximale dure : jamais d'enregistrement infini
+const NO_SPEECH_IDLE_MS = 8_000; // arrêt si aucune parole n'est détectée pendant 8 s
+
 import { GoogleGenAI } from '@google/genai';
 import { getStoredApiKeysFromStorage } from './pricing';
 import { buildProviderKeysMap } from './providerKeys';
@@ -62,6 +67,11 @@ export class VoiceAudioRecorder {
   private silenceTimeoutId: number | null = null;
   private hasDetectedSpeech: boolean = false;
   private silenceDurationMs: number = VOICE_SILENCE_MS; // pause de fin de parole → envoi automatique
+
+  // Watchdogs d'auto-stop (téléphone SANS Web Speech API + PC avec AGC bruyant)
+  private noiseFloor: number = 0; // plancher de bruit adaptatif (EMA)
+  private lastVoiceAt: number = 0; // timestamp (ms) du dernier segment vocal détecté
+  private stopInFlight: boolean = false; // garde anti double-stop (tap manuel + auto-stop)
 
   constructor(callbacks: VoiceRecorderCallbacks) {
     this.callbacks = callbacks;
@@ -239,6 +249,9 @@ export class VoiceAudioRecorder {
     this.audioChunks = [];
     this.clearSilenceTimer();
     this.hasDetectedSpeech = false;
+    this.noiseFloor = 0;
+    this.lastVoiceAt = 0;
+    this.stopInFlight = false;
     this.notify();
 
     // Check for plain HTTP security barrier
@@ -392,6 +405,22 @@ export class VoiceAudioRecorder {
       this.timerIntervalId = window.setInterval(() => {
         this.durationSec = Math.round((Date.now() - this.startTime) / 1000);
         this.notify();
+        if (this.status !== 'recording') return;
+        // Watchdogs d'auto-stop — garantissent l'arrêt même sans Web Speech API
+        // (iOS Safari / Firefox) et même si l'AGC maintient le niveau au-dessus
+        // du seuil fixe (PC : la countdown de silence ne pouvait jamais expirer).
+        const elapsed = Date.now() - this.startTime;
+        if (elapsed >= MAX_RECORDING_MS) {
+          void this.autoStop('durée maximale atteinte');
+        } else if (!this.hasDetectedSpeech && elapsed >= NO_SPEECH_IDLE_MS) {
+          void this.autoStop('aucune parole détectée');
+        } else if (
+          this.hasDetectedSpeech &&
+          this.lastVoiceAt > 0 &&
+          Date.now() - this.lastVoiceAt >= this.silenceDurationMs
+        ) {
+          void this.autoStop('fin de parole');
+        }
       }, 250);
     }
 
@@ -403,6 +432,10 @@ export class VoiceAudioRecorder {
    * Stop recording cleanly, release all tracks and transcribe
    */
   public async stop(): Promise<string | null> {
+    // Un arrêt automatique est déjà en cours (tap manuel concurrent) : on l'ignore.
+    if (this.stopInFlight) {
+      return null;
+    }
     if (this.status !== 'recording' && this.status !== 'requesting') {
       return null;
     }
@@ -509,6 +542,16 @@ export class VoiceAudioRecorder {
       }
     }
 
+    // Aucune voix détectée par la VAD et aucun texte reconnu : ne pas gaspiller
+    // un appel de transcription (crédits/API) sur du bruit ambiant.
+    if (!finalInterim && !this.hasDetectedSpeech && recordedDuration >= 1.5) {
+      this.status = 'error';
+      this.errorMessage = "Aucune parole détectée";
+      this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio. L'enregistrement ne contenait que du bruit de fond.";
+      this.notify();
+      return null;
+    }
+
     // Robust Transcription Pipeline: Server Proxy -> Client Direct Gemini Fallback
     if (recordedBlob && recordedBlob.size > 200) {
       this.status = 'transcribing';
@@ -557,9 +600,29 @@ export class VoiceAudioRecorder {
   }
 
   /**
+   * Auto-stop interne (watchdog / fin de parole). Idempotent et concurrent-safe :
+   * un seul `stop()` réellement exécuté même si un tap manuel arrive en même temps.
+   */
+  private async autoStop(reason: string): Promise<void> {
+    if (this.status !== 'recording' || this.stopInFlight) {
+      return;
+    }
+    this.stopInFlight = true;
+    try {
+      console.info(`[VoiceAudioRecorder] Auto-stop (${reason})`);
+      await this.stop();
+    } catch (autoStopErr) {
+      console.warn('[VoiceAudioRecorder] Auto-stop error:', autoStopErr);
+    } finally {
+      this.stopInFlight = false;
+    }
+  }
+
+  /**
    * Cancel recording immediately without transcribing
    */
   public cancel(): void {
+    this.stopInFlight = false;
     this.cleanup();
     this.status = 'idle';
     this.errorMessage = null;
@@ -786,6 +849,18 @@ export class VoiceAudioRecorder {
         }
       };
 
+      // Chrome/Edge terminent la reconnaissance continue après ~8 s (ou sur
+      // erreur `no-speech`). Sans redémarrage, plus aucun `onresult` n'arrive :
+      // la countdown de silence ne voit plus de nouveaux mots et l'envoi
+      // automatique pouvait attendre indéfiniment.
+      this.speechRecognition.onend = () => {
+        if (this.status === 'recording' && this.speechRecognition) {
+          try {
+            this.speechRecognition.start();
+          } catch {}
+        }
+      };
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       this.speechRecognition.onerror = (event: any) => {
         if (event.error === 'no-speech' || event.error === 'aborted') {
@@ -827,11 +902,25 @@ export class VoiceAudioRecorder {
       // Normalized between 0.0 and 1.0 with a natural sensitivity curve
       this.audioLevel = Math.min(1, Math.max(0, avg / 128));
 
-      // Voice Activity Detection energy triggers
-      if (this.audioLevel > 0.08) {
+      // Plancher de bruit adaptatif : attaque rapide, relâche lente (EMA).
+      // Sur PC, l'AGC maintient le niveau au-dessus du seuil fixe 0.08 :
+      // le seuil adaptatif suit le bruit ambiant et la voix reste détectable.
+      if (this.audioLevel > this.noiseFloor) {
+        this.noiseFloor += (this.audioLevel - this.noiseFloor) * 0.25;
+      } else {
+        this.noiseFloor += (this.audioLevel - this.noiseFloor) * 0.004;
+      }
+      const voiceThreshold = Math.max(0.08, this.noiseFloor * 2.0 + 0.02);
+
+      // Voice Activity Detection energy triggers.
+      // NOTE : plus gated par `interimText` (Web Speech API) — sur iOS Safari / Firefox
+      // interimText reste vide et la countdown de fin de parole n'armait jamais :
+      // enregistrement infini sur smartphone. La VAD audio suffit.
+      if (this.audioLevel > voiceThreshold) {
         this.hasDetectedSpeech = true;
+        this.lastVoiceAt = Date.now();
         this.clearSilenceTimer();
-      } else if (this.hasDetectedSpeech && this.interimText.trim().length > 0) {
+      } else if (this.hasDetectedSpeech) {
         this.triggerSilenceCountdown();
       }
 

@@ -125,6 +125,7 @@ export {
   fetchWithTimeout,
 } from './server/security/ssrf';
 import { runGeminiTts, toTtsError } from './server/ai/tts';
+import { synthesizeWithEdgeTts } from './server/ai/edgeTts';
 import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
 import { checkDeepSeekBalance, looksMaskedSecret, OPENROUTER_SUGGESTION, withHealthStatus } from './server/ai/keyHealth';
 import { generateImageChain, ImageChainError } from './server/ai/imageChain';
@@ -1606,6 +1607,10 @@ app.post('/api/transcribe-audio', async (req, res) => {
 
 // Gemini Native High-Fidelity Neural Speech Synthesis Route (gemini-3.8-flash-lite-tts)
 app.post('/api/gemini/tts', async (req, res) => {
+  // Repli gratuit (voix neurale Edge) : texte + voix prêts AVANT l'appel Gemini,
+  // pour servir une voix de qualité si la clé Gemini échoue (absente/expirée/sans crédit).
+  let edgeText = '';
+  let edgeVoice = 'Zephyr';
   try {
     const { text, voiceName = 'Zephyr', apiKey, userEmail } = req.body;
     if (!text || typeof text !== 'string' || !text.trim()) {
@@ -1613,6 +1618,8 @@ app.post('/api/gemini/tts', async (req, res) => {
     }
 
     const cleanText = text.slice(0, 3000).trim();
+    edgeText = cleanText;
+    edgeVoice = voiceName;
     const headerKey = req.headers['x-gemini-api-key'] as string;
     const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
 
@@ -1645,6 +1652,29 @@ app.post('/api/gemini/tts', async (req, res) => {
   } catch (error: any) {
     const ttsErr = toTtsError(error);
     console.error('[API /api/gemini/tts error]:', ttsErr.code, ttsErr.message);
+
+    // Repli GRATUIT : voix neurale Edge (sans clé API, 0 €).
+    // La clé Gemini est absente, expirée ou sans crédit : au lieu de laisser le
+    // client basculer sur le TTS robotique du navigateur, on sert une voix
+    // neurale de qualité (MP3 24 kHz). 5xx inclus : une panne transitoire Gemini
+    // ne doit pas priver l'utilisateur de sa voix.
+    if (edgeText && [400, 401, 402, 403, 429, 500, 502, 503, 504].includes(ttsErr.status)) {
+      try {
+        const edge = await synthesizeWithEdgeTts(edgeText, edgeVoice);
+        console.warn(`[API /api/gemini/tts] Gemini ${ttsErr.code} → repli Edge gratuit OK (${edge.voice}, ${edge.bytes} o)`);
+        return res.json({
+          ok: true,
+          audio: edge.audio,
+          mimeType: edge.mimeType,
+          voiceName: edgeVoice,
+          model: 'edge-neural',
+          fallback: ttsErr.code,
+        });
+      } catch (edgeErr) {
+        console.warn('[API /api/gemini/tts] Repli Edge TTS échoué:', edgeErr instanceof Error ? edgeErr.message : edgeErr);
+      }
+    }
+
     return res.status(ttsErr.status).json({ ok: false, code: ttsErr.code, error: ttsErr.message });
   }
 });
