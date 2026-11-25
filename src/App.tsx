@@ -152,6 +152,7 @@ const HoloSpinStudioView = React.lazy(() => import('./components/HoloSpinStudioV
 const VideoViralAnalyzerView = React.lazy(() => import('./components/VideoViralAnalyzerView').then((m) => ({ default: m.VideoViralAnalyzerView })));
 const DossierRenseignementView = React.lazy(() => import('./components/DossierRenseignementView').then((m) => ({ default: m.DossierRenseignementView })));
 const WildCard3DView = React.lazy(() => import('./components/wildcard/WildCard3DView').then((m) => ({ default: m.WildCard3DView })));
+const PhotoAlbumView = React.lazy(() => import('./components/PhotoAlbumView').then((m) => ({ default: m.PhotoAlbumView })));
 const ConnectorsView = React.lazy(() => import('./components/ConnectorsView').then((m) => ({ default: m.ConnectorsView })));
 const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((m) => ({ default: m.ApiVaultView })));
 const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
@@ -358,6 +359,9 @@ export default function App() {
       holospin: 'holospin',
       holospin_3d: 'holospin',
       'holospin-3d': 'holospin',
+      photo_album: 'photo_album',
+      album_photo: 'photo_album',
+      album_3d: 'photo_album',
 
       // Audio Suno & LTX
       suno_audio: 'suno_audio',
@@ -1827,6 +1831,10 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'photo_album' && (
+              <PhotoAlbumView key={currentUser?.uid || 'guest'} userId={currentUser?.uid || null} />
+            )}
+
             {activeTab === 'structured_prompt' && (
               <GoogleStudioStructuredPromptView
                 apiKeys={apiKeys}
@@ -1951,6 +1959,7 @@ export default function App() {
               'video_viral',
               'dossier_renseignement',
               'wildcard',
+              'photo_album',
               'structured_prompt',
               'skills_academy',
               'technical_audit',
