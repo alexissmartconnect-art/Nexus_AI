@@ -21,9 +21,12 @@ export function localFileForCdn(url: string): string {
   const m = url.match(/^https:\/\/unpkg\.com\/((?:@[^/]+\/)?[^@/]+)@([^/]+)\/(.+)$/);
   if (!m) throw new Error(`URL CDN inattendue : ${url}`);
   const [, pkg, version, file] = m;
-  const installed = JSON.parse(readFileSync(join(root, 'node_modules', pkg, 'package.json'), 'utf8')).version;
-  if (installed !== version) throw new Error(`${pkg} : aperçu ${version} ≠ installé ${installed}`);
-  return join(root, 'node_modules', pkg, file);
+  // L'aperçu utilise React Router 6 en UMD, indépendamment de la version de l'application.
+  const localPackage = pkg === 'react-router' || pkg === 'react-router-dom' ? `preview-${pkg}` : pkg;
+  const packageDir = join(root, 'node_modules', localPackage);
+  const installed = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
+  if (installed.name !== pkg || installed.version !== version) throw new Error(`${pkg} : aperçu ${version} ≠ installé ${installed.name}@${installed.version}`);
+  return join(packageDir, file);
 }
 
 export function scriptUrls(html: string): string[] {
