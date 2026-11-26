@@ -432,7 +432,7 @@ export class VoiceAudioRecorder {
    * Stop recording cleanly, release all tracks and transcribe
    */
   public async stop(): Promise<string | null> {
-    // Un arrêt automatique est déjà en cours (tap manuel concurrent) : on l'ignore.
+    // Un arrêt est déjà en cours : on évite les re-entrances.
     if (this.stopInFlight) {
       return null;
     }
@@ -440,163 +440,169 @@ export class VoiceAudioRecorder {
       return null;
     }
 
-    if (this.timerIntervalId) {
-      clearInterval(this.timerIntervalId);
-      this.timerIntervalId = null;
-    }
+    this.stopInFlight = true;
 
-    if (this.animFrameId) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
-    }
+    try {
+      if (this.timerIntervalId) {
+        clearInterval(this.timerIntervalId);
+        this.timerIntervalId = null;
+      }
 
-    // Stop Web Speech API cleanly
-    if (this.speechRecognition) {
-      try {
-        this.speechRecognition.onend = null;
-        this.speechRecognition.onerror = null;
-        this.speechRecognition.stop();
-      } catch {}
-    }
+      if (this.animFrameId) {
+        cancelAnimationFrame(this.animFrameId);
+        this.animFrameId = null;
+      }
 
-    // If MediaRecorder is recording, flush last buffer, stop it and wait for final blob
-    let recordedBlob: Blob | null = null;
-    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      try {
-        if (this.mediaRecorder.state === 'recording') {
-          try {
-            this.mediaRecorder.requestData();
-          } catch {}
-        }
+      // Stop Web Speech API cleanly
+      if (this.speechRecognition) {
+        try {
+          this.speechRecognition.onend = null;
+          this.speechRecognition.onerror = null;
+          this.speechRecognition.stop();
+        } catch {}
+      }
 
-        const blobPromise = new Promise<Blob>((resolve) => {
-          if (!this.mediaRecorder) {
+      // If MediaRecorder is recording, flush last buffer, stop it and wait for final blob
+      let recordedBlob: Blob | null = null;
+      if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+        try {
+          if (this.mediaRecorder.state === 'recording') {
+            try {
+              this.mediaRecorder.requestData();
+            } catch {}
+          }
+
+          const blobPromise = new Promise<Blob>((resolve) => {
+            if (!this.mediaRecorder) {
+              const mime = this.audioChunks[0]?.type || 'audio/webm';
+              return resolve(new Blob(this.audioChunks, { type: mime }));
+            }
+            this.mediaRecorder.onstop = () => {
+              const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
+              const fullBlob = new Blob(this.audioChunks, { type: mime });
+              resolve(fullBlob);
+            };
+            try {
+              this.mediaRecorder.stop();
+            } catch {
+              const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
+              resolve(new Blob(this.audioChunks, { type: mime }));
+            }
+          });
+
+          // 2.0s safety timeout to prevent hanging if mediaRecorder.onstop doesn't fire
+          const timeoutPromise = new Promise<Blob>((resolve) => {
+            setTimeout(() => {
+              const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
+              resolve(new Blob(this.audioChunks, { type: mime }));
+            }, 2000);
+          });
+
+          recordedBlob = await Promise.race([blobPromise, timeoutPromise]);
+        } catch (recStopErr) {
+          console.warn('[VoiceAudioRecorder] Error stopping MediaRecorder:', recStopErr);
+          if (this.audioChunks.length > 0) {
             const mime = this.audioChunks[0]?.type || 'audio/webm';
-            return resolve(new Blob(this.audioChunks, { type: mime }));
+            recordedBlob = new Blob(this.audioChunks, { type: mime });
           }
-          this.mediaRecorder.onstop = () => {
-            const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
-            const fullBlob = new Blob(this.audioChunks, { type: mime });
-            resolve(fullBlob);
-          };
-          try {
-            this.mediaRecorder.stop();
-          } catch {
-            const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
-            resolve(new Blob(this.audioChunks, { type: mime }));
-          }
-        });
-
-        // 2.0s safety timeout to prevent hanging if mediaRecorder.onstop doesn't fire
-        const timeoutPromise = new Promise<Blob>((resolve) => {
-          setTimeout(() => {
-            const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
-            resolve(new Blob(this.audioChunks, { type: mime }));
-          }, 2000);
-        });
-
-        recordedBlob = await Promise.race([blobPromise, timeoutPromise]);
-      } catch (recStopErr) {
-        console.warn('[VoiceAudioRecorder] Error stopping MediaRecorder:', recStopErr);
-        if (this.audioChunks.length > 0) {
-          const mime = this.audioChunks[0]?.type || 'audio/webm';
-          recordedBlob = new Blob(this.audioChunks, { type: mime });
         }
+      } else if (this.audioChunks.length > 0) {
+        const mime = this.audioChunks[0]?.type || 'audio/webm';
+        recordedBlob = new Blob(this.audioChunks, { type: mime });
       }
-    } else if (this.audioChunks.length > 0) {
-      const mime = this.audioChunks[0]?.type || 'audio/webm';
-      recordedBlob = new Blob(this.audioChunks, { type: mime });
-    }
 
-    // Stop and release ALL tracks immediately
-    this.releaseMediaStreamTracks();
+      // Stop and release ALL tracks immediately
+      this.releaseMediaStreamTracks();
 
-    // Close AudioContext
-    if (this.audioContext && this.audioContext.state !== 'closed') {
-      try {
-        this.audioContext.close().catch(() => {});
-      } catch {}
-      this.audioContext = null;
-    }
-
-    const recordedDuration = (Date.now() - this.startTime) / 1000;
-    const finalInterim = this.interimText.trim();
-
-    // Fast-path: Web Speech API already returned recognized text
-    if (finalInterim.length > 0) {
-      this.status = 'idle';
-      this.callbacks.onTranscriptResult(finalInterim);
-      this.callbacks.onAutoSubmit?.(finalInterim);
-      this.cleanup();
-      return finalInterim;
-    }
-
-    // If recorded audio is too short and no text was produced
-    if ((!recordedBlob || recordedBlob.size < 200) && finalInterim.length === 0) {
-      if (recordedDuration < 0.5) {
-        this.status = 'error';
-        this.errorMessage = "Enregistrement trop court";
-        this.errorActionHint = "Maintenez le bouton micro et parlez clairement pendant au moins 1 seconde.";
-        this.notify();
-        return null;
+      // Close AudioContext
+      if (this.audioContext && this.audioContext.state !== 'closed') {
+        try {
+          this.audioContext.close().catch(() => {});
+        } catch {}
+        this.audioContext = null;
       }
-    }
 
-    // Aucune voix détectée par la VAD et aucun texte reconnu : ne pas gaspiller
-    // un appel de transcription (crédits/API) sur du bruit ambiant.
-    if (!finalInterim && !this.hasDetectedSpeech && recordedDuration >= 1.5) {
-      this.status = 'error';
-      this.errorMessage = "Aucune parole détectée";
-      this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio. L'enregistrement ne contenait que du bruit de fond.";
-      this.notify();
-      return null;
-    }
+      const recordedDuration = (Date.now() - this.startTime) / 1000;
+      const finalInterim = this.interimText.trim();
 
-    // Robust Transcription Pipeline: Server Proxy -> Client Direct Gemini Fallback
-    if (recordedBlob && recordedBlob.size > 200) {
-      this.status = 'transcribing';
-      this.notify();
+      // Fast-path: Web Speech API already returned recognized text
+      if (finalInterim.length > 0) {
+        this.status = 'idle';
+        this.callbacks.onTranscriptResult(finalInterim);
+        this.callbacks.onAutoSubmit?.(finalInterim);
+        this.cleanup();
+        return finalInterim;
+      }
 
-      try {
-        const sttStart = Date.now();
-        const transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
-        this.lastTranscribeMs = Date.now() - sttStart;
-        const resolvedText = transcript?.trim() || finalInterim;
-
-        if (resolvedText) {
-          this.status = 'idle';
-          this.callbacks.onTranscriptResult(resolvedText);
-          this.callbacks.onAutoSubmit?.(resolvedText);
-          this.cleanup();
-          return resolvedText;
-        } else {
+      // If recorded audio is too short and no text was produced
+      if ((!recordedBlob || recordedBlob.size < 200) && finalInterim.length === 0) {
+        if (recordedDuration < 0.5) {
           this.status = 'error';
-          this.errorMessage = "Aucune parole détectée";
-          this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio.";
+          this.errorMessage = "Enregistrement trop court";
+          this.errorActionHint = "Maintenez le bouton micro et parlez clairement pendant au moins 1 seconde.";
           this.notify();
           return null;
         }
-      } catch (transcribeErr: any) {
-        console.error('[VoiceAudioRecorder] Transcription error:', transcribeErr);
-        if (finalInterim) {
-          this.status = 'idle';
-          this.callbacks.onTranscriptResult(finalInterim);
-          this.callbacks.onAutoSubmit?.(finalInterim);
-          this.cleanup();
-          return finalInterim;
-        }
+      }
 
+      // Aucune voix détectée par la VAD et aucun texte reconnu : ne pas gaspiller
+      // un appel de transcription (crédits/API) sur du bruit ambiant.
+      if (!finalInterim && !this.hasDetectedSpeech && recordedDuration >= 1.5) {
         this.status = 'error';
-        this.errorMessage = "Échec de la transcription vocale";
-        this.errorActionHint = transcribeErr?.message || "Le service de transcription n'a pas pu traiter l'audio. Veuillez réessayer.";
+        this.errorMessage = "Aucune parole détectée";
+        this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio. L'enregistrement ne contenait que du bruit de fond.";
         this.notify();
         return null;
       }
-    }
 
-    this.status = 'idle';
-    this.cleanup();
-    return null;
+      // Robust Transcription Pipeline: Server Proxy -> Client Direct Gemini Fallback
+      if (recordedBlob && recordedBlob.size > 200) {
+        this.status = 'transcribing';
+        this.notify();
+
+        try {
+          const sttStart = Date.now();
+          const transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
+          this.lastTranscribeMs = Date.now() - sttStart;
+          const resolvedText = transcript?.trim() || finalInterim;
+
+          if (resolvedText) {
+            this.status = 'idle';
+            this.callbacks.onTranscriptResult(resolvedText);
+            this.callbacks.onAutoSubmit?.(resolvedText);
+            this.cleanup();
+            return resolvedText;
+          } else {
+            this.status = 'error';
+            this.errorMessage = "Aucune parole détectée";
+            this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio.";
+            this.notify();
+            return null;
+          }
+        } catch (transcribeErr: any) {
+          console.error('[VoiceAudioRecorder] Transcription error:', transcribeErr);
+          if (finalInterim) {
+            this.status = 'idle';
+            this.callbacks.onTranscriptResult(finalInterim);
+            this.callbacks.onAutoSubmit?.(finalInterim);
+            this.cleanup();
+            return finalInterim;
+          }
+
+          this.status = 'error';
+          this.errorMessage = "Échec de la transcription vocale";
+          this.errorActionHint = transcribeErr?.message || "Le service de transcription n'a pas pu traiter l'audio. Veuillez réessayer.";
+          this.notify();
+          return null;
+        }
+      }
+
+      this.status = 'idle';
+      this.cleanup();
+      return null;
+    } finally {
+      this.stopInFlight = false;
+    }
   }
 
   /**
@@ -604,18 +610,11 @@ export class VoiceAudioRecorder {
    * un seul `stop()` réellement exécuté même si un tap manuel arrive en même temps.
    */
   private async autoStop(reason: string): Promise<void> {
-    if (this.status !== 'recording' || this.stopInFlight) {
+    if (this.status !== 'recording') {
       return;
     }
-    this.stopInFlight = true;
-    try {
-      console.info(`[VoiceAudioRecorder] Auto-stop (${reason})`);
-      await this.stop();
-    } catch (autoStopErr) {
-      console.warn('[VoiceAudioRecorder] Auto-stop error:', autoStopErr);
-    } finally {
-      this.stopInFlight = false;
-    }
+    console.info(`[VoiceAudioRecorder] Auto-stop (${reason})`);
+    await this.stop();
   }
 
   /**
