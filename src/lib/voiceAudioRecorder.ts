@@ -16,7 +16,13 @@ import { VOICE_SILENCE_MS } from './voiceLatency';
 
 // Watchdogs d'auto-stop de l'enregistrement vocal (téléphone + PC)
 const MAX_RECORDING_MS = 60_000; // durée maximale dure : jamais d'enregistrement infini
-const NO_SPEECH_IDLE_MS = 8_000; // arrêt si aucune parole n'est détectée pendant 8 s
+export const NO_SPEECH_IDLE_MS = 8_000; // arrêt si aucune parole n'est détectée pendant 8 s
+/**
+ * Confiance minimale moyenne des segments FINAUX de la Web Speech API pour se fier
+ * à son texte. En dessous, on passe par la transcription multimodale Gemini (plus
+ * fidèle) qui reprend ce texte en repli si elle échoue.
+ */
+const WEB_SPEECH_MIN_CONFIDENCE = 0.7;
 
 import { GoogleGenAI } from '@google/genai';
 import { getStoredApiKeysFromStorage } from './pricing';
@@ -36,6 +42,8 @@ export interface VoiceRecorderCallbacks {
   onStateChange: (state: VoiceRecorderState) => void;
   onTranscriptResult: (text: string) => void;
   onAutoSubmit?: (text: string) => void;
+  /** Fin de ré-écoute post-réponse sans parole : retour au repos en douceur (pas d'écran d'erreur). */
+  onSilentCut?: () => void;
   onAudioContextAttached?: (ctx: AudioContext | null) => void;
   onMediaStreamAttached?: (stream: MediaStream | null) => void;
   getApiKey?: () => string | undefined;
@@ -73,6 +81,18 @@ export class VoiceAudioRecorder {
   private lastVoiceAt: number = 0; // timestamp (ms) du dernier segment vocal détecté
   private stopInFlight: boolean = false; // garde anti double-stop (tap manuel + auto-stop)
 
+  // Mode ré-écoute post-réponse (« chat vocal normal ») : après la réponse, Nexus
+  // réécoute brièvement ; silence → retour au repos tout seul, SANS écran d'erreur.
+  private relistenMode: boolean = false;
+  /** Timeout « aucune parole détectée » de l'enregistrement courant (réglable par session). */
+  private noSpeechTimeoutMs: number = NO_SPEECH_IDLE_MS;
+
+  // Fiabilité Web Speech API : nombre de segments FINAUX + somme des confiances.
+  // Le texte provisoire seul (ou peu fiable) n'est pas jugé bon pour l'envoi : on
+  // préfère alors la transcription multimodale sur l'audio complet.
+  private webSpeechFinalCount: number = 0;
+  private webSpeechConfidenceSum: number = 0;
+
   constructor(callbacks: VoiceRecorderCallbacks) {
     this.callbacks = callbacks;
   }
@@ -83,6 +103,16 @@ export class VoiceAudioRecorder {
 
   public setSilenceDuration(ms: number) {
     this.silenceDurationMs = Math.max(500, ms);
+  }
+
+  /** Active/désactive le mode ré-écoute post-réponse (silence → retour au repos en douceur). */
+  public setRelistenMode(on: boolean): void {
+    this.relistenMode = on;
+  }
+
+  /** Timeout « aucune parole détectée » de la session suivante/courante. */
+  public setNoSpeechTimeout(ms: number): void {
+    this.noSpeechTimeoutMs = Math.max(1500, ms);
   }
 
   private clearSilenceTimer() {
@@ -252,6 +282,8 @@ export class VoiceAudioRecorder {
     this.noiseFloor = 0;
     this.lastVoiceAt = 0;
     this.stopInFlight = false;
+    this.webSpeechFinalCount = 0;
+    this.webSpeechConfidenceSum = 0;
     this.notify();
 
     // Check for plain HTTP security barrier
@@ -412,7 +444,7 @@ export class VoiceAudioRecorder {
         const elapsed = Date.now() - this.startTime;
         if (elapsed >= MAX_RECORDING_MS) {
           void this.autoStop('durée maximale atteinte');
-        } else if (!this.hasDetectedSpeech && elapsed >= NO_SPEECH_IDLE_MS) {
+        } else if (!this.hasDetectedSpeech && elapsed >= this.noSpeechTimeoutMs) {
           void this.autoStop('aucune parole détectée');
         } else if (
           this.hasDetectedSpeech &&
@@ -525,8 +557,33 @@ export class VoiceAudioRecorder {
       const recordedDuration = (Date.now() - this.startTime) / 1000;
       const finalInterim = this.interimText.trim();
 
-      // Fast-path: Web Speech API already returned recognized text
-      if (finalInterim.length > 0) {
+      // Fast-path Web Speech API : valable pour une très courte réplique, ou quand le
+      // navigateur a produit des segments FINAUX fiables. Sinon on préfère la
+      // transcription multimodale Gemini sur l'audio complet (bien plus fidèle) ;
+      // elle reprend ce texte en repli si elle échoue.
+      const webSpeechAvgConfidence =
+        this.webSpeechFinalCount > 0 ? this.webSpeechConfidenceSum / this.webSpeechFinalCount : 1;
+      // Durée non mesurable (startTime à 0, jamais passé par start() — cas
+      // test/harness) : on traite ça comme une réplique courte → le texte Web
+      // Speech est utilisé directement.
+      const hasMeasuredDuration = this.startTime > 0;
+      const webSpeechUsable =
+        finalInterim.length > 0 &&
+        (!hasMeasuredDuration ||
+          recordedDuration < 1 ||
+          (this.webSpeechFinalCount > 0 && webSpeechAvgConfidence >= WEB_SPEECH_MIN_CONFIDENCE));
+
+      // Ré-écoute post-réponse : silence → retour au repos en douceur, sans écran d'erreur.
+      const silentCut = (): string | null => {
+        this.status = 'idle';
+        this.errorMessage = null;
+        this.errorActionHint = null;
+        this.cleanup();
+        this.callbacks.onSilentCut?.();
+        return null;
+      };
+
+      if (webSpeechUsable) {
         this.status = 'idle';
         this.callbacks.onTranscriptResult(finalInterim);
         this.callbacks.onAutoSubmit?.(finalInterim);
@@ -537,6 +594,7 @@ export class VoiceAudioRecorder {
       // If recorded audio is too short and no text was produced
       if ((!recordedBlob || recordedBlob.size < 200) && finalInterim.length === 0) {
         if (recordedDuration < 0.5) {
+          if (this.relistenMode) return silentCut();
           this.status = 'error';
           this.errorMessage = "Enregistrement trop court";
           this.errorActionHint = "Maintenez le bouton micro et parlez clairement pendant au moins 1 seconde.";
@@ -548,6 +606,7 @@ export class VoiceAudioRecorder {
       // Aucune voix détectée par la VAD et aucun texte reconnu : ne pas gaspiller
       // un appel de transcription (crédits/API) sur du bruit ambiant.
       if (!finalInterim && !this.hasDetectedSpeech && recordedDuration >= 1.5) {
+        if (this.relistenMode) return silentCut();
         this.status = 'error';
         this.errorMessage = "Aucune parole détectée";
         this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio. L'enregistrement ne contenait que du bruit de fond.";
@@ -573,6 +632,8 @@ export class VoiceAudioRecorder {
             this.cleanup();
             return resolvedText;
           } else {
+            // Ré-écoute post-réponse : personne ne parle → retour au repos en douceur.
+            if (this.relistenMode) return silentCut();
             this.status = 'error';
             this.errorMessage = "Aucune parole détectée";
             this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio.";
@@ -834,6 +895,11 @@ export class VoiceAudioRecorder {
         for (let i = 0; i < event.results.length; ++i) {
           if (event.results[i].isFinal) {
             finalStr += event.results[i][0].transcript;
+            // Fiabilité du segment : utilisée pour décider si le texte Web Speech
+            // suffit ou s'il faut passer par la transcription multimodale Gemini.
+            this.webSpeechFinalCount += 1;
+            const conf = typeof event.results[i]?.[0]?.confidence === 'number' ? event.results[i][0].confidence : 0.9;
+            this.webSpeechConfidenceSum += conf;
           } else {
             interimStr += event.results[i][0].transcript;
           }

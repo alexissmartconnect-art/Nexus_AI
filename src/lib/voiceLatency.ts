@@ -16,13 +16,15 @@ export const VOICE_FAST_OPENROUTER_MODEL = 'openrouter/free';
 export const VOICE_MAX_OUTPUT_TOKENS = 500;
 /** Si le modèle ne renvoie rien en 12 s, on bascule (au lieu de 55 s). */
 export const VOICE_FIRST_BYTE_TIMEOUT_MS = 12_000;
-/** Silence de fin de parole (envoi automatique). */
-export const VOICE_SILENCE_MS = 700;
+/** Silence de fin de parole (envoi automatique) : assez long pour ne pas couper
+ * une phrase au milieu d'une pause naturelle, sans alourdir la latence. */
+export const VOICE_SILENCE_MS = 900;
 
 export const VOICE_BREVITY_INSTRUCTION =
   "MODE VOCAL : ta réponse sera LUE À VOIX HAUTE. Réponds en 1 à 3 phrases courtes (moins de 60 mots), " +
   "langage parlé naturel, sans Markdown, sans liste, sans code, sans URL ni émoji. " +
-  "Commence directement par l'essentiel. Propose d'approfondir seulement si c'est utile.";
+  "Commence directement par l'essentiel. Propose d'approfondir seulement si c'est utile. " +
+  "La question vient d'une transcription vocale et peut contenir des approximations : comprends l'intention réelle, ne relis pas les coquilles.";
 
 export interface VoiceModelInput {
   /** Modèle de chat global / de la conversation. */

@@ -39,7 +39,7 @@ import {
   orbMachineReducer,
   INITIAL_ORB_MACHINE_STATE,
 } from '../lib/nexusOrbStateMachine';
-import { VoiceAudioRecorder, VoiceRecorderState, VoiceRecorderCallbacks } from '../lib/voiceAudioRecorder';
+import { VoiceAudioRecorder, VoiceRecorderState, VoiceRecorderCallbacks, NO_SPEECH_IDLE_MS } from '../lib/voiceAudioRecorder';
 import { NexusSpeechSynthesizer } from '../lib/nexusSpeechSynthesis';
 import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
@@ -58,6 +58,9 @@ import {
 
 // Mini-agent : chargé à la demande (ne pèse pas sur l'ouverture de l'Orbe).
 const AgentBox = React.lazy(() => import('./agent/AgentBox').then((m) => ({ default: m.AgentBox })));
+
+/** Ré-écoute post-réponse (« chat vocal normal ») : ~3 s de silence → retour au repos tout seul. */
+const QUIET_RELISTEN_NO_SPEECH_MS = 3000;
 
 export type VoiceEngineMode = 'live_api' | 'transcribe' | 'orchestrated';
 // Réexport pour compatibilité : la définition canonique vit dans liveVoice.ts.
@@ -113,8 +116,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const [lastAiResponseExcerpt, setLastAiResponseExcerpt] = useState<string>('');
 
   const liveClientRef = useRef<LiveApiClient | null>(null);
-  // Minuteur de ré-écoute automatique (mode continu) : annulable par le Stop,
-  // sinon la conversation redémarrait toute seule après l'arrêt.
+  // Minuteur de ré-écoute post-réponse (chat vocal normal) : annulable par le Stop,
+  // sinon la conversation redémarrerait toute seule après l'arrêt.
   const relistenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearRelistenTimeout = useCallback(() => {
     if (relistenTimeoutRef.current) {
@@ -166,7 +169,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
   // Settings & Preferences
   const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useAccountPreference<boolean>(preferenceUid, 'orb-tts', true);
-  const [continuousMode, setContinuousMode] = useAccountPreference<boolean>(preferenceUid, 'orb-continuous', false);
   const [speechSpeed, setSpeechSpeed] = useState<number>(1.05);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
@@ -198,14 +200,15 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const animFrameIdRef = useRef<number | null>(null);
   const orbStateRef = useRef<NexusOrbState>(orbState);
   orbStateRef.current = orbState;
-  const continuousModeRef = useRef<boolean>(continuousMode);
-  continuousModeRef.current = continuousMode;
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
   const onUpdateConversationRef = useRef(onUpdateConversation);
   onUpdateConversationRef.current = onUpdateConversation;
   const liveSpecificErrorRef = useRef<string | null>(null);
   const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
+  // Ré-écoute post-réponse : via ref pour que le TTS et le bouton Stop appellent
+  // toujours la version à jour (comme processSpokenQueryRef).
+  const scheduleQuietRelistenRef = useRef<(() => void) | null>(null);
 
   // ---- Mode Agent vocal : STT → exécution de l'agent → voix (progression, résultat, oui/non) ----
   const [agentMode, setAgentMode] = useAccountPreference<boolean>(preferenceUid, 'orb-agent', false);
@@ -263,13 +266,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       if (!next && speechSynthesizerRef.current) {
         speechSynthesizerRef.current.stop();
       }
-      return next;
-    });
-  };
-
-  const handleToggleContinuous = () => {
-    setContinuousMode((prev) => {
-      const next = !prev;
       return next;
     });
   };
@@ -342,17 +338,12 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           voiceTimerRef.current = null;
           dispatchOrbAction({ type: 'STOP_SPEAKING' });
           setAudioLevel(0);
-          // If continuous conversation is on and modal is still open, automatically re-listen after a polite breath pause
+          // Chat vocal normal : après CHAQUE réponse, Nexus réécoute brièvement.
+          // Silence de ~3 s → retour au repos tout seul (pas d'écran d'erreur).
           // Mode Agent : pas de ré-écoute pendant que l'agent travaille, sauf pour une question oui/non.
           const agentBusy = agentActiveRef.current && agentRunningRef.current && !agentAwaitingRef.current;
-          if ((continuousModeRef.current || (agentActiveRef.current && agentAwaitingRef.current)) && isOpenRef.current && !agentBusy) {
-            relistenTimeoutRef.current = setTimeout(() => {
-              relistenTimeoutRef.current = null;
-              if (!continuousModeRef.current && !(agentActiveRef.current && agentAwaitingRef.current)) return;
-              if (orbStateRef.current === 'idle' && isOpenRef.current) {
-                handleStartListening();
-              }
-            }, 800);
+          if (!agentBusy) {
+            scheduleQuietRelistenRef.current?.();
           }
         },
         onError: (err) => {
@@ -383,12 +374,23 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     // à chaque changement de voix appelait stop() et coupait la parole en cours.
     // La nouvelle voix est poussée via setOptions (effet ci-dessous).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVoiceOutputEnabled, continuousMode, isOpen, apiKeys, userEmail]);
+  }, [isVoiceOutputEnabled, isOpen, apiKeys, userEmail]);
 
   // Applique la voix choisie au synthétiseur sans le recréer ni couper la parole.
   useEffect(() => {
     speechSynthesizerRef.current?.setOptions({ voiceName: liveVoice });
   }, [liveVoice]);
+
+  // Pendant une conversation active (écoute / réflexion / parole), la popup de
+  // réglages ne doit jamais rester ouverte devant le bouton micro.
+  useEffect(() => {
+    if (
+      isSettingsOpen &&
+      (orbState === 'listening' || orbState === 'speaking' || orbState === 'thinking' || orbState === 'processing')
+    ) {
+      setIsSettingsOpen(false);
+    }
+  }, [orbState, isSettingsOpen]);
 
   // Audio level polling for Voice Recorder (suspended in background)
   const startMicLevelTracker = useCallback((recorder: VoiceAudioRecorder) => {
@@ -425,12 +427,16 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     return finalTranscript;
   }, []);
 
-  // Start listening helper
-  const handleStartListening = useCallback(async () => {
+  // Start listening helper. `quietRelisten` : ré-écoute post-réponse — silence de
+  // ~3 s → retour au repos tout seul, sans écran d'erreur (« chat vocal normal »).
+  const handleStartListening = useCallback(async (opts?: { quietRelisten?: boolean }) => {
     if (!navigator.onLine) {
       dispatchOrbAction({ type: 'DISCONNECT' });
       return;
     }
+
+    // Déjà en écoute (timeout de ré-écoute + tap quasi simultanés) → on ignore.
+    if (orbStateRef.current === 'listening') return;
 
     // If Nexus is speaking, interrupt immediately (Critical Requirement)
     if (speechSynthesizerRef.current && speechSynthesizerRef.current.getIsSpeaking()) {
@@ -470,6 +476,12 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           processSpokenQueryRef.current(text.trim());
         }
       },
+      onSilentCut: () => {
+        // Fin de ré-écoute sans parole : retour au repos en douceur (pas d'erreur).
+        clearRelistenTimeout();
+        setAudioLevel(0);
+        dispatchOrbAction({ type: 'SET_IDLE' });
+      },
       onAudioContextAttached: (ctx) => {
         diagnosticsMonitorRef.current?.attachAudioContext(ctx);
         if (voiceRecorderRef.current) {
@@ -492,19 +504,45 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       voiceRecorderRef.current.setCallbacks(callbacks);
     }
 
-    const success = await voiceRecorderRef.current.start();
+    // Réglage de la session : ré-écoute post-réponse (3 s de silence → coupe douce)
+    // ou écoute manuelle classique (8 s, avec aide si personne ne parle).
+    const recorder = voiceRecorderRef.current;
+    if (opts?.quietRelisten) {
+      recorder.setRelistenMode(true);
+      recorder.setNoSpeechTimeout(QUIET_RELISTEN_NO_SPEECH_MS);
+    } else {
+      recorder.setRelistenMode(false);
+      recorder.setNoSpeechTimeout(NO_SPEECH_IDLE_MS);
+    }
+
+    const success = await recorder.start();
     if (success) {
+      // La popup de réglages ne doit jamais couvrir le bouton micro pendant la conversation.
+      setIsSettingsOpen(false);
       dispatchOrbAction({ type: 'START_LISTENING' });
       startMicLevelTracker(voiceRecorderRef.current);
     } else {
       const err = voiceRecorderRef.current.getState();
+      // Déjà en cours d'initialisation (appel concurrent) : pas d'écran d'erreur.
+      if (err.status === 'requesting' || err.status === 'recording') return;
       dispatchOrbAction({
         type: 'FAIL',
         errorMessage: err.errorMessage || "Impossible d'accéder au microphone.",
         errorHint: err.errorActionHint || "Vérifiez vos autorisations système ou HTTPS.",
       });
     }
-  }, [apiKeys, startMicLevelTracker]);
+  }, [apiKeys, startMicLevelTracker, clearRelistenTimeout]);
+
+  // Chat vocal normal : après la réponse (ou une interruption), pause de respiration
+  // puis ré-écoute brève ; ~3 s de silence → l'orb se coupe tout seul.
+  scheduleQuietRelistenRef.current = () => {
+    clearRelistenTimeout();
+    relistenTimeoutRef.current = setTimeout(() => {
+      relistenTimeoutRef.current = null;
+      if (!isOpenRef.current || orbStateRef.current !== 'idle') return;
+      void handleStartListening({ quietRelisten: true });
+    }, 800);
+  };
 
   // Execute query with Nexus AI (Shared Conversation Engine)
   const processSpokenQuery = useCallback(
@@ -924,20 +962,18 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
       return;
     }
 
-    // If Speaking: Stop met fin à la parole. Ré-écoute immédiate UNIQUEMENT en
-    // mode continu (mains-libres) ; sinon retour au repos — avant, le Stop
-    // relançait systématiquement l'écoute et la conversation semblait inarrêtable.
+    // If Speaking : Stop interrompt la parole. Comme après une réponse naturelle,
+    // Nexus réécoute brièvement (~3 s de silence → retour au repos tout seul).
     if (orbState === 'speaking') {
       clearRelistenTimeout();
       speechSynthesizerRef.current?.stop();
       dispatchOrbAction({ type: 'STOP_SPEAKING' });
-      if (continuousMode) {
-        handleStartListening();
-      }
+      scheduleQuietRelistenRef.current?.();
       return;
     }
 
-    // If Thinking or Processing: Interrupt/Cancel -> Return to Idle
+    // If Thinking or Processing : Interrupt/Cancel -> Return to Idle, puis
+    // ré-écoute brève (sauf Mode Agent où l'utilisateur pilote).
     if (orbState === 'thinking' || orbState === 'processing') {
       clearRelistenTimeout();
       stopThinkingTimer();
@@ -948,6 +984,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
         abortControllerRef.current = null;
       }
       dispatchOrbAction({ type: 'CANCEL' });
+      // Mode Agent : l'utilisateur pilote, pas de ré-écoute automatique.
+      if (!agentActiveRef.current) scheduleQuietRelistenRef.current?.();
       return;
     }
 
@@ -1000,7 +1038,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     engineMode,
     liveClientState,
     orbState,
-    continuousMode,
     clearRelistenTimeout,
     startLiveApiSession,
     stopLiveApiSession,
@@ -1298,7 +1335,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="absolute right-4 top-14 z-40 w-[min(20rem,calc(100vw-2rem))] space-y-3 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 text-xs shadow-2xl backdrop-blur-2xl"
+              className="absolute right-4 top-14 z-40 w-[min(20rem,calc(100vw-2rem))] max-h-[min(70dvh,calc(100dvh-12rem))] overflow-y-auto space-y-3 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 text-xs shadow-2xl backdrop-blur-2xl"
             >
               <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold text-white">
                 <span>Paramètres Vocaux & Live API</span>
@@ -1387,25 +1424,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
                 </button>
               </div>
 
-              {/* Continuous Conversation Mode */}
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-semibold text-zinc-200">Mode Enchaînement</div>
-                  <div className="text-[10px] text-zinc-400">Relance l'écoute après la réponse</div>
-                </div>
-                <button
-                  onClick={handleToggleContinuous}
-                  className={`w-9 h-5 rounded-full transition-colors relative cursor-pointer ${
-                    continuousMode ? 'bg-cyan-500' : 'bg-zinc-700'
-                  }`}
-                >
-                  <span
-                    className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                      continuousMode ? 'translate-x-4' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
 
               {/* Web Audio Diagnostics Entry */}
               <div className="pt-2 border-t border-white/10">
