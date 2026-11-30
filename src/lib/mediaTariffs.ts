@@ -196,7 +196,9 @@ export function tariffsFromOpenRouterVideoModels(models: any[], note = 'Tarif Op
 // Table intégrée
 // ---------------------------------------------------------------------------
 
-/** Vidéo Google (API Gemini, clé de l'utilisateur) : prix exacts dérivés de la grille officielle, audio natif inclus. */
+export const GEMINI_THINKING_NOTE = '≈ : jetons de réflexion du modèle non inclus (quelques centimes en plus, coût réel inscrit dans Coûts).';
+
+/** Vidéo Google (API Gemini, clé de l'utilisateur) : prix dérivés de la grille officielle, audio natif inclus ; ≈ car la réflexion s'ajoute. */
 export function geminiVideoTariffs(): ModelTariff[] {
   return Object.values(GEMINI_VIDEO_MODELS).filter((m) => m.clip).map((m) => {
     const usd = { ...GEMINI_VIDEO_PRICE_PER_SECOND_USD[m.id] } as Record<string, number>;
@@ -204,8 +206,9 @@ export function geminiVideoTariffs(): ModelTariff[] {
     return {
       id: `gemini:${m.id}`, provider: 'gemini', model: m.id, kind: 'video' as const, label: m.label,
       unit: 'second' as const, free: false, usd, usdAudio: usd, resolutions, minSeconds: m.minSeconds, maxSeconds: m.maxSeconds,
-      supportsAudio: true, confidence: 'exact' as const,
-      note: `${m.note} Source : ${GEMINI_PRICING_SOURCE}`,
+      // ≈ : la grille donne les jetons vidéo par seconde ; les jetons de réflexion (facturés en plus) ne sont connus qu'après.
+      supportsAudio: true, confidence: 'approx' as const,
+      note: `${m.note} ${GEMINI_THINKING_NOTE} Source : ${GEMINI_PRICING_SOURCE}`,
     };
   });
 }

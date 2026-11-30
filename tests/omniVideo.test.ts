@@ -68,6 +68,7 @@ describe('Omni : prix officiels et coût réel', () => {
     const e = estimateCost(builtinTariffs.get('gemini:gemini-omni-1.2-flash')!, { seconds: 8, resolution: '720p', audio: true });
     assert.equal(e.usd, 5792 * 8 * 12 / 1e6);
     assert.equal(e.free, false);
+    assert.equal(e.approx, true, 'devis ≈ : la réflexion du modèle s’ajoute');
     assert.throws(() => estimateCost(builtinTariffs.get('gemini:gemini-omni-1.2-flash')!, { seconds: 20, resolution: '720p' }), /hors limites/);
   });
   it('coût réel = jetons renvoyés × grille ; null si Google ne communique rien', () => {
@@ -220,6 +221,15 @@ describe('Omni : routes (devis, plafond, propriétaire)', () => {
       assert.equal(h.calls.length, 0);
     });
   });
+  it('devis affiché : « ≈ » et mention des jetons de réflexion', async () => {
+    await withApp(async (b) => {
+      await post(b, '/api/cost/caps', { perGenerationEur: 1, perDayEur: 2 }, 'u1');
+      const q: any = await (await post(b, '/api/cost/quote', COST, 'u1')).json();
+      const quote = q.quote ?? q;
+      assert.match(quote.message, /≈ .*réflexion non inclus/);
+      assert.equal(quote.estimate.approx, true);
+    });
+  });
   it('plafond par défaut 0 : la confirmation elle-même est refusée', async () => {
     await withApp(async (b) => {
       const r = await post(b, '/api/cost/confirm', COST, 'u1');
@@ -232,7 +242,9 @@ describe('Omni : routes (devis, plafond, propriétaire)', () => {
       const { token } = await (await post(b, '/api/cost/confirm', COST, 'u1')).json() as any;
       const r = await post(b, '/api/ai/omni-video', { ...base, costConfirmToken: token }, 'u1', 'CLE_UTILISATEUR');
       assert.equal(r.status, 202);
-      const { jobId } = await r.json() as any;
+      const { jobId, cost } = await r.json() as any;
+      assert.equal(cost.approx, true);
+      assert.match(cost.text, /≈ .*réflexion non inclus/);
       const d = await waitDone(b, jobId, 'u1');
       assert.equal(d.status, 'done');
       assert.equal(d.cost.real, true);

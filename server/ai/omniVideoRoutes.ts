@@ -35,6 +35,11 @@ export async function userGeminiKey(req: Request): Promise<{ key: string; uid?: 
 
 const VIDEO_ID = /^(?:gemini-omni-[a-z0-9.\-]+|veo-[a-z0-9.\-]+|genie-[a-z0-9.\-]+)$/i;
 
+/** Devis Omni : toujours « ≈ », la réflexion du modèle n'est connue qu'après le rendu. */
+function omniQuoteSummary(c: ReturnType<typeof costSummary>) {
+  return { ...c, approx: true, text: `${c.text.replace(/\.$/, '')} (jetons de réflexion non inclus : quelques centimes en plus possibles).` };
+}
+
 export function registerOmniVideoRoutes(app: Express, deps: AiRouteDeps, opts: OmniRouteDeps = {}): void {
   const guard = opts.guard ?? sharedCostGuard();
   const jobs = opts.jobs ?? sharedOmniJobs;
@@ -49,7 +54,7 @@ export function registerOmniVideoRoutes(app: Express, deps: AiRouteDeps, opts: O
       return {
         id, label: m?.label ?? id, clip: m ? m.clip : true,
         pricePerSecondUsd: m ? { ...GEMINI_VIDEO_PRICE_PER_SECOND_USD[id] } : null,
-        priceText: m ? `${geminiVideoCostUsd(id, 1, '720p') ?? '—'} $/s en 720p` : 'prix non communiqué',
+        priceText: m ? `≈ ${geminiVideoCostUsd(id, 1, '720p') ?? '—'} $/s en 720p (hors réflexion)` : 'prix non communiqué',
         launchable: Boolean(m?.clip),
       };
     };
@@ -103,7 +108,7 @@ export function registerOmniVideoRoutes(app: Express, deps: AiRouteDeps, opts: O
     const safe = { ...options, prompt: guardThirdPartyPrompt(options.prompt) };
     res.status(202).json({
       ok: true, jobId: job.id, taskId: job.id, status: 'processing', provider: 'gemini', model: options.model,
-      cost: costSummary(granted.auth), privacy: { store: false, note: 'store: false — Google ne conserve pas l’interaction.' },
+      cost: omniQuoteSummary(costSummary(granted.auth)), privacy: { store: false, note: 'store: false — Google ne conserve pas l’interaction.' },
     });
     // Rendu en arrière-plan (la requête HTTP est déjà rendue : l'interface ne reste jamais bloquée).
     void (async () => {
