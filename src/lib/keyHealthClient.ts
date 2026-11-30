@@ -53,6 +53,10 @@ export function interpretKeyHealth(input: {
   }
   if (status === 'masked_key') return { state: 'masked', ok: false, latency, httpStatus: httpStatus ?? undefined, message: text };
   if (status === 'no_key') return { state: 'no_key', ok: false, latency, httpStatus: httpStatus ?? undefined, message: text || 'Aucune clé à tester.' };
+  if (status === 'config_missing') {
+    // Réglage manquant (ex. Account ID) : la clé n'a pas été refusée, le message dit quoi faire.
+    return { state: 'not_tested', ok: false, latency, httpStatus: httpStatus ?? undefined, message: text || 'Réglage manquant : clé non testée.' };
+  }
   if (status === 'unreachable' || status === 'server_error') {
     return { state: 'not_tested', ok: false, latency, httpStatus: httpStatus ?? undefined, message: `Clé non testée (${text || 'erreur serveur'}). Cela ne dit rien sur la validité de la clé.` };
   }

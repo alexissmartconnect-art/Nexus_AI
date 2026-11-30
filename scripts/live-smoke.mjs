@@ -9,42 +9,50 @@
  * Usage (depuis la racine du dépôt, Node 22) :
  *   /home/box/node22/bin/node --import tsx scripts/live-smoke.mjs
  *
+ * IMPORTANT : ce script teste la COPIE des clés posée sur le box (NEXUS_SECRETS_FILE), pas les clés
+ * enregistrées dans le Coffre du compte sur le site. Une clé « refusée » ici veut dire « la copie du box
+ * est périmée » ; elle ne dit rien de la clé du site. Avant le test, chaque variante de variable
+ * (ex. OPENROUTER_API_KEY_NEW puis OPENROUTER_API_KEY) est vérifiée chez le fournisseur par un appel
+ * minimal ; la première acceptée est utilisée. Seuls les NOMS de variables sont affichés.
+ *
  * Code de sortie : 0 si tous les appels exigés ont réussi (un 429 « saturé »
  * n'est pas une clé invalide ; Cloudflare est ignoré sous ZDR, classé collects).
  * Non nul dès qu'un fournisseur attendu échoue pour une autre raison, ou
  * qu'une équipe n'a aucune réponse.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnvText, candidateKeysFrom, SMOKE_KEY_VARIABLES } from './lib/secretsEnv.mjs';
+import { probeKey } from './lib/keyProbes.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_ENV = '/home/box/secrets/nexus.env';
 const ENV_PATH = process.env.NEXUS_SECRETS_FILE || DEFAULT_ENV;
 
 const FREE_PROVIDERS = [
-  { id: 'ifm', envKeys: ['IFM_API_KEY'], model: 'IFM/K2-Horizon-375B-A23B', session: true },
-  { id: 'zai', envKeys: ['ZAI_API_KEY'], model: 'glm-4.7-flash' },
-  { id: 'groq', envKeys: ['GROQ_API_KEY_NEW', 'GROQ_API_KEY'], model: 'openai/gpt-oss-120b' },
-  { id: 'gemini', envKeys: ['GEMINI_API_KEY', 'GEMINI_API_KEY_PASTED'], model: 'gemini-3.5-flash-lite' },
-  { id: 'openrouter', envKeys: ['OPENROUTER_API_KEY_NEW', 'OPENROUTER_API_KEY'], model: 'openrouter/free' },
+  { id: 'ifm', model: 'IFM/K2-Horizon-375B-A23B', session: true },
+  { id: 'zai', model: 'glm-4.7-flash' },
+  { id: 'groq', model: 'openai/gpt-oss-120b' },
+  { id: 'gemini', model: 'gemini-3.5-flash-lite' },
+  { id: 'openrouter', model: 'openrouter/free' },
 ];
+/** Région Z.ai détectée par la vérification (partagée par les appels simples et d'équipe). */
+const providerRegions = {};
+/** Fournisseurs vérifiés chez eux avant le test (appel minimal, sans génération pour OpenRouter et Gemini). */
+const PROBED = new Set(['ifm', 'zai', 'openrouter', 'gemini']);
 
 function loadEnvFile(file) {
-  const out = {};
-  if (!existsSync(file)) throw new Error(`Fichier de secrets introuvable.`);
-  const raw = readFileSync(file, 'utf8');
-  for (const line of raw.split(/\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    const k = trimmed.slice(0, eq).trim();
-    let v = trimmed.slice(eq + 1);
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-    out[k] = v;
+  if (!existsSync(file)) throw new Error('Fichier de secrets introuvable.');
+  return parseEnvText(readFileSync(file, 'utf8'));
+}
+
+function fileDate(file) {
+  try {
+    return new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }).format(statSync(file).mtime);
+  } catch {
+    return 'date inconnue';
   }
-  return out;
 }
 
 function hasKey(v) {
@@ -58,15 +66,60 @@ function pad(s, n) {
 
 async function main() {
   const secrets = loadEnvFile(ENV_PATH);
+  console.log(`Source des clés : secrets injectés du box puis ${ENV_PATH} (modifié le ${fileDate(ENV_PATH)}) — PAS le Coffre du site.\n`);
   const { runOrchestrated } = await import(resolve(root, 'server/ai/orchestrator.ts'));
   const { AiQuota, MemoryQuotaStore } = await import(resolve(root, 'server/ai/quota.ts'));
   const { PaidBudgetGuard, CooldownStore } = await import(resolve(root, 'server/ai/freeTier.ts'));
   const { runTeam } = await import(resolve(root, 'src/lib/heavyTeamEngine.ts'));
 
   const apiKeys = {};
+  const keyRows = [];
+  const staleKeys = [];
   for (const p of FREE_PROVIDERS) {
-    const name = p.envKeys.find((k) => hasKey(secrets[k]));
-    if (name) apiKeys[p.id] = secrets[name].trim();
+    // Secrets injectés dans l'environnement du box d'abord (souvent plus récents), puis le fichier.
+    const candidates = candidateKeysFrom([
+      { label: 'secret injecté', values: process.env },
+      { label: 'fichier', values: secrets },
+    ], SMOKE_KEY_VARIABLES[p.id] || []);
+    if (candidates.length === 0) continue;
+    if (!PROBED.has(p.id)) {
+      apiKeys[p.id] = candidates[0].value;
+      continue;
+    }
+    const refused = [];
+    let chosen = null;
+    const blocked = [];
+    for (const c of candidates) {
+      let v = await probeKey(p.id, c.value);
+      if (v.state === 'rejected') { refused.push(`${c.name} [${c.source}] (HTTP ${v.http})`); continue; }
+      if (p.id === 'gemini' && v.state === 'ok') {
+        // /models répond même si le projet est bloqué : une génération d'un jeton dit si la clé sert vraiment.
+        const { checkGeminiGeneration } = await import(resolve(root, 'server/ai/geminiKeyCheck.ts'));
+        const g = await checkGeminiGeneration(c.value, globalThis.fetch);
+        v = { ...v, state: g.state === 'ok' ? 'ok' : g.state, note: g.message };
+        if (g.state !== 'ok') { blocked.push({ ...c, verdict: v }); continue; }
+      }
+      chosen = { ...c, verdict: v };
+      break;
+    }
+    if (!chosen && blocked.length) chosen = blocked[0];
+    const blockedNote = blocked.filter((b) => b !== chosen).map((b) => `${b.name} [${b.source}] : ${b.verdict.note}`).join(' ; ');
+    if (chosen) {
+      apiKeys[p.id] = chosen.value;
+      if (p.id === 'zai' && chosen.verdict.region && chosen.verdict.region !== 'international') {
+        providerRegions.zai = { region: chosen.verdict.region };
+      }
+      const where = chosen.verdict.region ? `, région ${chosen.verdict.region}` : '';
+      const extra = refused.length ? ` ; refusée(s) : ${refused.join(', ')}` : '';
+      keyRows.push({ name: `clé ${p.id}`, status: chosen.verdict.state === 'ok' ? 'OK' : chosen.verdict.state.toUpperCase(), http: String(chosen.verdict.http), ms: 0, detail: `${chosen.name} [${chosen.source}]${where}${extra}${chosen.verdict.note && chosen.verdict.state !== 'ok' ? ` — ${chosen.verdict.note}` : ''}${blockedNote ? ` ; écartée(s) : ${blockedNote}` : ''}` });
+    } else {
+      const hint = p.id === 'zai' ? ' sur International, Coding Plan et Chine' : '';
+      keyRows.push({
+        name: `clé ${p.id}`, status: 'PÉRIMÉE', http: '401', ms: 0,
+        detail: `copie du box refusée par le fournisseur${hint} : ${refused.join(', ')} → recopier la clé actuelle (secret du bot ou ${ENV_PATH})`,
+      });
+      staleKeys.push(p.id);
+    }
   }
   const cfToken = hasKey(secrets.CLOUDFLARE_API_TOKEN) ? secrets.CLOUDFLARE_API_TOKEN.trim() : '';
   const cfAccount = hasKey(secrets.CLOUDFLARE_ACCOUNT_ID) ? secrets.CLOUDFLARE_ACCOUNT_ID.trim() : '';
@@ -87,7 +140,7 @@ async function main() {
     paidBudget: new PaidBudgetGuard(),
   };
 
-  const rows = [];
+  const rows = [...keyRows];
   let hardFail = 0;
   let zaiSaturated = false;
 
@@ -101,6 +154,7 @@ async function main() {
       pinnedOnly: true,
       freeOnly: true,
       apiKeys,
+      providerRegions,
       zeroRetentionPreference: true,
       maxOutputTokens: 32,
       ...(session ? { sessionId: `nexus-live-smoke-${provider}` } : {}),
@@ -140,7 +194,7 @@ async function main() {
   const available = [];
   for (const p of FREE_PROVIDERS) {
     if (!apiKeys[p.id]) {
-      rows.push({ name: p.id, status: 'ABSENT', http: '—', ms: 0, detail: 'pas de clé dans le coffre' });
+      if (!staleKeys.includes(p.id)) rows.push({ name: p.id, status: 'ABSENT', http: '—', ms: 0, detail: `aucune variable ${(SMOKE_KEY_VARIABLES[p.id] || []).join(' / ')} dans la copie du box` });
       continue;
     }
     if (!zdrCompatible.has(p.id)) {
@@ -182,6 +236,10 @@ async function main() {
     console.log(`${pad(r.name, 22)} ${pad(r.status, 8)} ${pad(r.ms, 7)} ${r.detail}`);
   }
   console.log('');
+  if (staleKeys.length) {
+    hardFail += staleKeys.length;
+    console.log(`Clés périmées dans la copie du box : ${staleKeys.join(', ')}. Le site utilise les clés du Coffre du compte : ce n'est pas la preuve qu'elles sont mauvaises.`);
+  }
   if (hardFail > 0) {
     console.log(`Échec : ${hardFail} cas bloquant(s).`);
     process.exit(1);
@@ -225,6 +283,7 @@ async function runTeamCase(label, members, baseDeps, runTeam, runOrchestrated, a
             pinnedOnly: true,
             freeOnly: true,
             apiKeys,
+            providerRegions,
             zeroRetentionPreference: true,
             maxOutputTokens: 32,
             ...(provider === 'ifm' ? { sessionId: 'nexus-live-smoke-team' } : {}),

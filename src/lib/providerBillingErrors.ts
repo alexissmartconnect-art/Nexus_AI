@@ -37,6 +37,8 @@ export interface ClassifiedProviderError {
 
 export const AI_STUDIO_APIKEY_URL = 'https://aistudio.google.com/apikey';
 export const AI_STUDIO_BILLING_URL = 'https://ai.studio/projects';
+/** Plafond de dépenses mensuel d'un projet Gemini payant (AI Studio › Spend). */
+export const AI_STUDIO_SPEND_URL = 'https://ai.studio/spend';
 export const GROQ_CONSOLE_URL = 'https://console.groq.com/keys';
 
 /** Extrait le texte exploitable d'une erreur inconnue (message, statut, code HTTP embarqué…). */
@@ -108,6 +110,19 @@ export function classifyProviderBillingError(
     const m = text.match(/\b(400|401|402|403|404|429|500|502|503)\b/);
     return m ? Number(m[1]) : undefined;
   })();
+
+  // 0) Projet PAYANT dont le plafond de dépenses mensuel est atteint : la clé est bonne, il faut relever le plafond.
+  if (haystack.includes('spending cap') || haystack.includes('spend cap')) {
+    return {
+      kind: 'billing_depleted',
+      code: provider === 'gemini' || provider === 'google' ? 'GEMINI_SPEND_CAP' : 'SPEND_CAP',
+      status: 402,
+      message: `Clé ${providerLabel} valide, mais le plafond de dépenses mensuel de son projet est atteint : Google bloque tous les modèles de cette clé jusqu’au mois prochain ou jusqu’à ce que le plafond soit relevé.`,
+      hint: 'Sur Google AI Studio › Dépenses (ai.studio/spend), relevez ou supprimez le plafond mensuel du projet de cette clé. En attendant, les autres fournisseurs gratuits prennent le relais.',
+      actionUrl: AI_STUDIO_SPEND_URL,
+      fallbackToOtherProvider: true,
+    };
+  }
 
   // 1) Crédits prépayés épuisés / solde insuffisant (le cas exact « 402 prepayment »).
   const isBilling =

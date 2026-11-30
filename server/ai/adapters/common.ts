@@ -64,7 +64,11 @@ export interface JsonCallResult {
   headers: Headers;
 }
 
-const CREDIT_PATTERN = /insufficient[_ ](?:quota|credit|funds)|no credits?|out of credits?|credit[s]? (?:exhausted|balance)|billing|payment required|requires? more credits|add credits/i;
+/** Page AI Studio où relever le plafond de dépenses d'un projet Gemini payant. */
+export const SPEND_CAP_URL = 'https://ai.studio/spend';
+// « spending cap » : plafond de dépenses mensuel d'un projet Gemini payant (AI Studio › Spend) atteint.
+// « insufficient balance » / 余额不足 / 1113 : solde Z.ai à 0 sur l'endpoint standard.
+const CREDIT_PATTERN = /spending cap|spend cap|insufficient[_ ](?:quota|credit|funds|balance)|余额不足|no credits?|out of credits?|credit[s]? (?:exhausted|balance)|billing|payment required|requires? more credits|add credits/i;
 const NOT_FOUND_PATTERN = /model[^.]{0,40}(?:not found|does not exist|not available|is not supported|decommissioned|no longer|deprecated|retired|discontinued|shut ?down|sunset)|no endpoints found|model_not_found|model_decommissioned|has been (?:deprecated|decommissioned|retired)|unknown model|invalid model/i;
 
 /** Erreurs transitoires pour lesquelles une nouvelle tentative a un sens (jamais 402/404/401). */
@@ -183,6 +187,9 @@ export function classifyHttpFailure(
   authHint?: string
 ): AiProviderError {
   const meta = { status, ...extra };
+  if (/spending cap|spend cap/i.test(detail)) {
+    return new AiProviderError(opts.provider, 'credit', `${opts.provider} : clé valide, mais le plafond de dépenses mensuel du projet est atteint (HTTP ${status}). Relevez-le sur ${SPEND_CAP_URL} ; tous les modèles de cette clé sont bloqués d'ici là.`, meta);
+  }
   if (status === 402 || (status === 429 && CREDIT_PATTERN.test(detail))) {
     return new AiProviderError(opts.provider, 'credit', `${opts.provider} : crédit épuisé (HTTP ${status}).${detail ? ` Détail : ${detail}` : ''}`, meta);
   }
@@ -210,12 +217,20 @@ export function classifyHttpFailure(
 }
 
 /** Message d'erreur lisible, sans jamais renvoyer le corps brut entier (limité à 200 caractères). */
+/**
+ * Certains fournisseurs (IFM, OpenAI…) recopient un morceau de la clé refusée dans leur message
+ * (« Incorrect API key provided: abc_d****wxyz ») : on ne le laisse jamais remonter (journaux, écran).
+ */
+export function maskEchoedKey(message: string): string {
+  return message.replace(/(api key provided:?\s*)[^\s.,;]+/gi, '$1[clé masquée]');
+}
+
 export function extractErrorMessage(raw: string): string {
   if (!raw) return '';
   try {
     const j = JSON.parse(raw);
     const m = j?.error?.message ?? j?.error ?? j?.message ?? j?.errors?.[0]?.message;
-    if (typeof m === 'string') return m.slice(0, 200);
+    if (typeof m === 'string') return maskEchoedKey(m).slice(0, 200);
   } catch {
     /* corps non JSON */
   }

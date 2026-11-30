@@ -18,6 +18,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT / Firebase ID token
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
+  /\bapi key provided:?\s*[^\s.,;]+/gi, // fournisseur qui recopie un morceau de la clé refusée (IFM, OpenAI)
 ];
 const QUERY_SECRET_RE = /([?&](?:key|api[_-]?key|apikey|token|access_token|id_token)=)[^&\s"'<>]+/gi;
 

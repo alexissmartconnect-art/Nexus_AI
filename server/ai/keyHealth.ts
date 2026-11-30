@@ -9,7 +9,8 @@ export type KeyHealthStatus =
   | 'unreachable'    // délai dépassé / fournisseur injoignable : clé non testée
   | 'server_error'   // erreur de NOTRE serveur : clé non testée
   | 'no_key'         // aucune clé à tester
-  | 'masked_key';    // la valeur enregistrée est un masque d'affichage (••••), pas une clé
+  | 'masked_key'     // la valeur enregistrée est un masque d'affichage (••••), pas une clé
+  | 'config_missing'; // réglage requis absent ou mal formé : clé non refusée
 
 export const OPENROUTER_SUGGESTION =
   'Astuce : utilisez DeepSeek ou Kimi via OpenRouter avec une seule clé OpenRouter (https://openrouter.ai/keys, crédits sur https://openrouter.ai/credits) — choisissez les modèles « deepseek/… » ou « moonshotai/kimi-… » dans OpenRouter.';
@@ -22,7 +23,12 @@ export function looksMaskedSecret(value: unknown): boolean {
   return /[\u2022\u25CF\u2026\u2217]/.test(v) || /\*{3,}/.test(v);
 }
 
-const NO_BALANCE_RE = /\b402\b|insufficient|balance|solde|cr[ée]dit|quota exceeded|payment required/i;
+/**
+ * « Solde insuffisant » seulement sur une formulation explicite du fournisseur (402, insufficient balance/credits…).
+ * Jamais sur un simple mot « solde » / « crédit » : nos propres messages en contenaient (« passerelle … de solde »),
+ * ce qui affichait « Clé valide • solde insuffisant » sur des cartes gratuites (Cloudflare, fal.ai).
+ */
+const NO_BALANCE_RE = /\b402\b|insufficient[ _-]?(balance|credits?|funds|quota)|exhausted[ _-]?balance|payment required|quota exceeded|spending cap|solde insuffisant|cr[ée]dits? (épuisés?|insuffisants?)/i;
 
 /** Ajoute `status` à une réponse de test de clé qui n'en porte pas (réponses historiques des branches par fournisseur). */
 export function withHealthStatus(httpStatus: number, body: unknown): unknown {

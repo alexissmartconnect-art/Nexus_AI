@@ -128,6 +128,8 @@ import { runGeminiTts, toTtsError } from './server/ai/tts';
 import { synthesizeWithEdgeTts } from './server/ai/edgeTts';
 import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
 import { checkDeepSeekBalance, looksMaskedSecret, OPENROUTER_SUGGESTION, withHealthStatus } from './server/ai/keyHealth';
+import { checkGeminiGeneration } from './server/ai/geminiKeyCheck';
+import { checkFalKey } from './server/ai/falKeyCheck';
 import { generateImageChain, ImageChainError } from './server/ai/imageChain';
 import { tierOf } from './server/ai/freeTier';
 import {
@@ -406,6 +408,13 @@ app.post('/api/health/provider', async (req, res) => {
     if (provider === 'pollinations') {
       return res.json(await checkPollinationsKey(apiKey, fetch));
     }
+    if (provider === 'fal') {
+      // Clé de L'UTILISATEUR uniquement (corps, coffre ou Réglages) : jamais de clé serveur.
+      const account = await resolveRequestAccountContext(req).catch(() => null);
+      const fromSettings = typeof account?.settings?.falApiKey === 'string' ? account.settings.falApiKey.trim() : '';
+      const check = await checkFalKey({ key: (typeof apiKey === 'string' && apiKey.trim()) || fromSettings, fetchImpl: fetchT });
+      return res.status(check.httpStatus).json(check.body);
+    }
     if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare') {
       const account = await resolveRequestAccountContext(req).catch(() => null);
       const serverEnv = provider === 'ifm' ? process.env.IFM_API_KEY : provider === 'zai' ? process.env.ZAI_API_KEY : process.env.CLOUDFLARE_API_TOKEN;
@@ -461,12 +470,24 @@ app.post('/api/health/provider', async (req, res) => {
         return res.json({ ok: false, error: msg, latency });
       }
 
+      // La liste des modèles répond même quand le projet est bloqué (plafond de dépenses, quota) :
+      // une génération d'UN jeton sur Flash-Lite (palier gratuit, ~0 € en payant) dit si la clé peut vraiment servir.
+      const gen = await checkGeminiGeneration(key, fetchT);
+      if (gen.state === 'spend_cap' || gen.state === 'billing') {
+        return res.json({ ok: false, status: 'no_balance', provider: 'gemini', latency, error: gen.message });
+      }
+      if (gen.state === 'quota') {
+        return res.json({ ok: false, status: 'unreachable', provider: 'gemini', latency, error: gen.message });
+      }
+      if (gen.state === 'rejected') {
+        return res.json({ ok: false, status: 'invalid', provider: 'gemini', latency, error: gen.message });
+      }
       return res.json({
         ok: true,
         provider: 'gemini',
         timestamp: Date.now(),
         latency,
-        message: isServerKey ? 'Actif via serveur Admin (GEMINI_API_KEY)' : 'Clé API Gemini valide et opérationnelle',
+        message: isServerKey ? 'Actif via serveur Admin (GEMINI_API_KEY)' : gen.message,
       });
     }
 
@@ -509,10 +530,13 @@ app.post('/api/health/provider', async (req, res) => {
         
         const msg = isServerKey
           ? `Passerelle Serveur : Clé OpenRouter rejetée par l'API (${rawMsg})`
-          : `Clé OpenRouter rejetée (${rawMsg}). Vérifiez votre clé sur https://openrouter.ai/keys (format sk-or-v1-...). Astuce : Vous pouvez aussi effacer cette clé pour utiliser la passerelle serveur active ($27.72 de solde).`;
+          : /user not found/i.test(rawMsg)
+          ? 'OpenRouter ne connaît pas cette clé (« User not found ») : elle a été supprimée, ou elle appartient à un compte supprimé. Créez une nouvelle clé sur https://openrouter.ai/keys et collez-la dans le Coffre.'
+          : `Clé OpenRouter rejetée (${rawMsg}). Vérifiez votre clé sur https://openrouter.ai/keys (format sk-or-v1-...).`;
 
         return res.json({
           ok: false,
+          status: resp.status === 402 ? 'no_balance' : resp.status === 401 || resp.status === 403 ? 'invalid' : 'unreachable',
           error: msg,
           rawError: rawMsg,
           latency,
@@ -950,13 +974,8 @@ app.post('/api/health/provider', async (req, res) => {
       if (!key) {
         return res.status(400).json({ ok: false, error: 'Aucune clé API Krea.ai configurée.' });
       }
-      return res.json({
-        ok: true,
-        provider: 'krea',
-        timestamp: Date.now(),
-        latency: 45,
-        message: 'Clé API Krea.ai enregistrée • Studio de rendu créatif prêt',
-      });
+      // Pas de test sans frais disponible : on ne prétend jamais que la clé est valide (ni latence inventée).
+      return res.json({ ok: false, status: 'unreachable', provider: 'krea', error: 'Test automatique de clé Krea.ai non disponible : clé enregistrée mais non vérifiée.' });
     }
 
     if (provider === 'minimax') {
@@ -964,13 +983,8 @@ app.post('/api/health/provider', async (req, res) => {
       if (!key) {
         return res.status(400).json({ ok: false, error: 'Aucune clé API MiniMax configurée.' });
       }
-      return res.json({
-        ok: true,
-        provider: 'minimax',
-        timestamp: Date.now(),
-        latency: 50,
-        message: 'Clé API MiniMax / Hailuo enregistrée • Image-01 & crédits prêts',
-      });
+      // Pas de test sans frais disponible : on ne prétend jamais que la clé est valide (ni latence inventée).
+      return res.json({ ok: false, status: 'unreachable', provider: 'minimax', error: 'Test automatique de clé MiniMax non disponible : clé enregistrée mais non vérifiée.' });
     }
 
     return res.json({ ok: false, status: 'unreachable', provider, error: 'Diagnostic non disponible pour ce fournisseur : aucune vérification effectuée.' });
