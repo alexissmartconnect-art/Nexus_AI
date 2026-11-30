@@ -15,6 +15,7 @@ import net from 'net';
 import { spawn, execFile, execSync } from 'child_process';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Modality } from '@google/genai';
+import { withGeminiModelReplacement } from './server/ai/modelResolver';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { simpleParser } from 'mailparser';
@@ -27,6 +28,7 @@ import {
   isAdminClaims,
   verifyFirebaseIdToken,
   isServerKeyFallbackEnabled,
+  getVerifiedUid as getVerifiedUidForModels,
 } from './server/middleware/auth';
 import { createSecurityHeadersMiddleware, createCorsMiddleware, isRequestOriginAllowed } from './server/security/headers';
 import { createErrorResponseRedactor, installLogRedaction } from './server/security/redact';
@@ -323,7 +325,8 @@ async function getGenAI(customKey?: string, req?: express.Request, allowServerFa
     else throw new Error('L\'accès à la clé API Gemini par défaut du serveur est strictement réservé aux comptes administrateurs. Veuillez configurer votre clé API Gemini personnelle dans l\'interface.');
   }
   if (!key) throw new Error('Clé API requise. Veuillez configurer votre clé dans l\'interface.');
-  return new GoogleGenAI({ apiKey: key.trim() });
+  // Règle d'or : alias logiques, remplacements mémorisés et bascule auto sur un modèle retiré (404) pour tout appel SDK.
+  return withGeminiModelReplacement(new GoogleGenAI({ apiKey: key.trim() }), { apiKey: key.trim(), uid: req ? getVerifiedUidForModels(req) ?? undefined : undefined });
 }
 
 // Collecte multi-fournisseurs des clés (voir server/ai/providerKeys.ts) :
@@ -1544,16 +1547,15 @@ app.post('/api/stream/openai', async (req, res) => {
 
 // Normalize Gemini model name for the @google/genai SDK
 function normalizeGeminiModel(model: string): string {
-  if (!model) return 'gemini-3.5-flash';
+  if (!model) return 'gemini-3.8-flash';
   const m = model.toLowerCase().trim();
   // Map non-SDK names / aliases to official models
-  if (m === 'gemini-flash' || m === 'gemini-flash-latest' || m === 'gemini-3.7-flash' || m === 'gemini-3.8-flash') { // model-guard:legacy-alias
-    return 'gemini-3.5-flash';
-  }
+  if (m === 'gemini-flash') return 'gemini-3.8-flash';
+  // gemini-flash-latest, gemini-3.7-flash, gemini-3.8-flash : modèles listés et en service (30/11/2026), gardés tels quels.
   if (m === 'gemini-pro' || m === 'gemini-3.7-pro' || m === 'gemini-3.1-pro' || m === 'gemini-3.1-pro-preview') {
     return 'gemini-3.1-pro-preview';
   }
-  if (m === 'gemini-lite' || m === 'gemini-flash-lite' || m === 'gemini-3.1-flash-lite') { // model-guard:legacy-alias
+  if (m === 'gemini-lite' || m === 'gemini-flash-lite') {
     return 'gemini-3.5-flash-lite';
   }
   if (m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite' || m === 'gemini-2.5-pro') { // model-guard:legacy-alias
@@ -1637,7 +1639,7 @@ app.post('/api/gemini/tts', async (req, res) => {
     const headerKey = req.headers['x-gemini-api-key'] as string;
     const effectiveKey = await resolveGeminiApiKey(apiKey, headerKey, req);
 
-    const ai = new GoogleGenAI({ apiKey: effectiveKey });
+    const ai = withGeminiModelReplacement(new GoogleGenAI({ apiKey: effectiveKey }), { apiKey: effectiveKey });
     const chosenVoice = sanitizeLiveVoice(voiceName);
     // Langue épinglée : sans elle, le modèle redétecte la langue à chaque phrase
     // et l'accent peut basculer en pleine réponse (voix « instable »).
@@ -3426,7 +3428,7 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     // l'utilisateur (Groq, OpenRouter, Mistral…) prennent le relais.
     const providerKeys = await collectRequestProviderKeys(req, bodyApiKeys, { geminiKey: apiKey });
     const geminiApiKey = providerKeys.gemini;
-    const ai = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
+    const ai = geminiApiKey ? withGeminiModelReplacement(new GoogleGenAI({ apiKey: geminiApiKey }), { apiKey: geminiApiKey }) : null;
 
     let activeVideoBase64 = videoBase64;
     let activeMimeType = mimeType;
@@ -7302,7 +7304,7 @@ function setupLiveApiWebSocket(server: http.Server) {
     serverKey: () => (ALLOW_SERVER_KEY_FALLBACK && isValidGeminiApiKey(process.env.GEMINI_API_KEY) ? process.env.GEMINI_API_KEY!.trim() : ''),
     sanitizeVoice: sanitizeLiveVoice,
     connectLive: async ({ apiKey, model, voiceName, systemInstruction, callbacks }) => {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = withGeminiModelReplacement(new GoogleGenAI({ apiKey }), { apiKey });
       return ai.live.connect({
         model,
         config: {

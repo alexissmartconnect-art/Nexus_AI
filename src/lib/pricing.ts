@@ -343,8 +343,39 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
   // 1. GOOGLE GEMINI (API DIRECTE OFFICIELLE)
   // ==========================================
   {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash (Défaut chat · Réflexion · Vision Native & 1M Contexte)',
+    provider: 'gemini',
+    caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'web', 'code', 'reasoning'],
+    tier: 1,
+    cost: 'free',
+    contextWindow: '1M tokens (1 048 576)',
+    contextWindowNum: 1048576,
+    maxOutputTokens: 8192,
+    speedTps: 150,
+    status: 'available',
+    freeTier: true,
+    rpm: 15,
+    tpm: '1M',
+    rpd: 1500,
+    tpd: 'Infinie (1M ctx max)',
+    priorityOrder: 0,
+    description: 'Chef d’Orchestre Suprême Multimodal (Vision HD, Audio, Vidéo, Code). Analyse de documents massifs jusqu’à 1 Million de tokens, raisonnement cognitif étendu et pilotage/délégation automatique vers toutes les autres API.',
+    // Palier payant officiel (ai.google.dev/gemini-api/docs/pricing, relevé 30/11/2026) ; gratuit sur le palier gratuit.
+    pricing: { promptPerM: 0.75, completionPerM: 3.75 },
+    capabilitiesDetailed: {
+      vision: true,
+      audio: true,
+      video: true,
+      code: true,
+      reasoning: true,
+      toolCalling: true,
+      agent: true,
+    },
+  },
+  {
     id: 'gemini-3.5-flash',
-    label: 'Gemini 3.5 Flash (Défaut chat · Vision Native & 1M Contexte)',
+    label: 'Gemini 3.5 Flash (Repli rapide · Vision Native & 1M Contexte)',
     provider: 'gemini',
     caps: ['text', 'vision', 'pdf', 'audio', 'video', 'long', 'fast', 'web', 'code', 'reasoning'],
     tier: 1,
@@ -361,7 +392,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     tpd: 'Infinie (1M ctx max)',
     priorityOrder: 1,
     description: 'Chef d’Orchestre Suprême Multimodal (Vision HD, Audio, Vidéo, Code). Analyse de documents massifs jusqu’à 1 Million de tokens, raisonnement cognitif étendu et pilotage/délégation automatique vers toutes les autres API.',
-    pricing: { promptPerM: 0.15, completionPerM: 0.60 },
+    // Palier payant officiel (ai.google.dev/gemini-api/docs/pricing, relevé 30/11/2026) ; gratuit sur le palier gratuit.
+    pricing: { promptPerM: 0.75, completionPerM: 3.75 },
     capabilitiesDetailed: {
       vision: true,
       audio: true,
@@ -387,7 +419,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     freeTier: false,
     priorityOrder: 2,
     description: 'Modèle de raisonnement maximal avec fenêtre de 2 millions de tokens. Idéal pour l’audit de code massif, la vision complexe et les architectures logicielles lourdes.',
-    pricing: { promptPerM: 1.25, completionPerM: 5.0 },
+    pricing: { promptPerM: 2.0, completionPerM: 12.0 }, // officiel (≤ 200k jetons), relevé 30/11/2026
     capabilitiesDetailed: {
       vision: true,
       audio: true,
@@ -413,7 +445,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     freeTier: true,
     priorityOrder: 3,
     description: 'Inférence ultra-rapide à latence minimale pour interactions en direct, streaming continu et vision rapide.',
-    pricing: { promptPerM: 0.075, completionPerM: 0.30 },
+    pricing: { promptPerM: 0.30, completionPerM: 2.50 }, // palier payant officiel, relevé 30/11/2026
     capabilitiesDetailed: {
       vision: true,
       audio: true,
@@ -1366,8 +1398,8 @@ export function filterAndSortModels(
       return spdB - spdA;
     }
     // 'recommended' default: Gemini / top models first, then tier
-    if (a.id === 'gemini-3.5-flash') return -1;
-    if (b.id === 'gemini-3.5-flash') return 1;
+    if (a.id === 'gemini-3.8-flash') return -1;
+    if (b.id === 'gemini-3.8-flash') return 1;
     return (b.tier || 1) - (a.tier || 1);
   });
 
@@ -1375,10 +1407,11 @@ export function filterAndSortModels(
 }
 
 // CUSTOM DYNAMIC MODEL PRIORITY ORDER MANAGEMENT & CONDUCTOR (CHEF D'ORCHESTRE)
-// Hiérarchie de basculement prioritaire : Gemini 3.5 Flash (Direct) > OpenRouter Free > Groq > Mistral
+// Hiérarchie de basculement prioritaire : Gemini 3.8 Flash puis 3.5 Flash (Direct) > OpenRouter Free > Groq > Mistral
 // Priorité par défaut : MODÈLES GRATUITS FIABLES uniquement (chat + analyse).
 // Agnes figure en toute fin : secours texte, jamais en bascule ordinaire.
 const DEFAULT_PRIORITY_ORDER = [
+  'gemini-3.8-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'groq/openai/gpt-oss-120b',
@@ -1621,7 +1654,7 @@ export function getOrchestratorLeadModel(apiKeys?: ApiKeyRecord[]): string {
   }
 
   // Si clé Gemini disponible
-  return 'gemini-3.5-flash';
+  return 'gemini-3.8-flash';
 }
 
 /**

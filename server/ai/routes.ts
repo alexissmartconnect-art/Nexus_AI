@@ -9,6 +9,7 @@
 import { safeErrorMessage, logServerError } from '../security/publicError';
 import { providerHostPairs, providerHasRegions, normalizeProviderRegion, isValidWorkspaceId } from '../config/providerUrls';
 import { sharedLiveCatalog, startCatalogSweeper, type LiveModelCatalog } from './liveCatalog';
+import { sharedGeminiDirectory } from './modelResolver';
 import type { Express, Request, Response } from 'express';
 import { getVerifiedUid, idTokenCandidateOf, isServerAdminUser, isServerKeyFallbackEnabled, verifyFirebaseIdToken } from '../middleware/auth';
 import { isProductionMode } from '../runtime/mode';
@@ -107,7 +108,7 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
     cloudflareAccountId: (env.CLOUDFLARE_ACCOUNT_ID || '').trim() || undefined,
     env,
     ...(fetchImpl === globalThis.fetch && env.AI_OR_LIVE_CATALOG !== '0' ? { freeCatalog: sharedFreeCatalog(fetchImpl) } : {}),
-    ...(fetchImpl === globalThis.fetch && env.AI_LIVE_CATALOG !== '0' ? { liveCatalog: sharedLiveCatalog } : {}),
+    ...(fetchImpl === globalThis.fetch && env.AI_LIVE_CATALOG !== '0' ? { liveCatalog: sharedLiveCatalog, geminiDirectory: sharedGeminiDirectory } : {}),
   };
 }
 

@@ -300,7 +300,24 @@ export interface ExpenseRecord {
   tokens?: number;
   tokensIn?: number;
   tokensOut?: number;
+  /** Jetons de réflexion (inclus dans tokensOut), si le fournisseur les communique. */
+  tokensThoughts?: number;
+  /** false : le fournisseur n'a renvoyé aucun décompte → affiché « non communiqué » (jamais estimé). */
+  tokensReported?: boolean;
+  /** Coût au tarif payant OFFICIEL du fournisseur (Gemini : grille ai.google.dev), pour information. */
+  officialCostEur?: number;
   isAuto?: boolean;
+}
+
+/** Décompte de jetons réellement renvoyé par le fournisseur pour un appel. */
+export interface ExpenseUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  thoughtsTokens?: number;
+  totalTokens?: number;
+  /** false si le fournisseur n'a rien communiqué. */
+  reported: boolean;
+  officialCostEur?: number;
 }
 
 export interface NoteItem {

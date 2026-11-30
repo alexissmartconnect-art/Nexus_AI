@@ -34,6 +34,10 @@ export interface OrchestratorResult {
     promptTokens: number;
     candidatesTokens: number;
     totalTokens: number;
+    /** false : le fournisseur n'a renvoyé aucun décompte (les zéros ne sont pas des mesures). */
+    measured?: boolean;
+    /** Jetons de réflexion (inclus dans candidatesTokens), si communiqués. */
+    thoughtsTokens?: number;
   };
   sources?: WebSource[];
   /** La recherche web était demandée pour cet appel. */
@@ -589,7 +593,13 @@ function resultFromServer(data: any, req: ServerRunRequest): OrchestratorResult 
     text: (typeof data.text === 'string' && data.text) || data.choices?.[0]?.message?.content || '',
     model,
     provider,
-    usage: { promptTokens, candidatesTokens: completionTokens, totalTokens: usage.totalTokens ?? promptTokens + completionTokens },
+    usage: {
+      promptTokens,
+      candidatesTokens: completionTokens,
+      totalTokens: usage.totalTokens ?? promptTokens + completionTokens,
+      ...(typeof usage.measured === 'boolean' ? { measured: usage.measured } : {}),
+      ...(typeof usage.thoughtsTokens === 'number' ? { thoughtsTokens: usage.thoughtsTokens } : {}),
+    },
     sources: data.webSearch?.sources || [],
     webSearchRequested: req.webSearch === true || data.webSearch?.requested === true || undefined,
     webSearchApplied: data.webSearch?.applied === true,

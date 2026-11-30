@@ -102,6 +102,7 @@ import {
   Conversation,
   ApiKeyRecord,
   ExpenseRecord,
+  ExpenseUsage,
   NoteItem,
   PromptItem,
   Profile,
@@ -623,7 +624,7 @@ export default function App() {
         id: 'conv_default',
         title: 'Session Principale',
         messages: [],
-        model: 'gemini-3.5-flash',
+        model: 'gemini-3.8-flash',
         created: new Date().toISOString(),
         profileId: currentProfile.id,
       },
@@ -858,7 +859,7 @@ export default function App() {
               id: `conv_${Date.now()}`,
               title: 'Session Principale',
               messages: [],
-              model: 'gemini-3.5-flash',
+              model: 'gemini-3.8-flash',
               created: new Date().toISOString(),
               profileId: currentProfile.id,
             };
@@ -1183,7 +1184,7 @@ export default function App() {
       id: `conv_${Date.now()}`,
       title: 'Nouvelle conversation',
       messages: [],
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.8-flash',
       created: new Date().toISOString(),
       profileId: currentProfile.id,
     };
@@ -1252,7 +1253,7 @@ export default function App() {
       id: `conv_${Date.now()}`,
       title: 'Session Principale',
       messages: [],
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.8-flash',
       created: new Date().toISOString(),
       profileId: currentProfile.id,
     };
@@ -1302,19 +1303,28 @@ export default function App() {
     amount: number,
     desc: string,
     model: string,
-    tokens: number
+    tokens: number | ExpenseUsage
   ) => {
+    // Jamais de répartition inventée entrée/sortie : seuls les chiffres renvoyés par le fournisseur sont gardés.
+    const usage: ExpenseUsage = typeof tokens === 'number'
+      ? { totalTokens: tokens > 0 ? tokens : undefined, reported: tokens > 0 }
+      : tokens;
     const newRecord: ExpenseRecord = {
       id: Date.now(),
       date: new Date().toLocaleDateString('fr-FR'),
       amount,
       desc,
       model,
-      tokensIn: Math.round(tokens / 2),
-      tokensOut: Math.round(tokens / 2),
+      ...(usage.reported && usage.totalTokens !== undefined ? { tokens: usage.totalTokens } : {}),
+      ...(usage.reported && usage.promptTokens !== undefined ? { tokensIn: usage.promptTokens } : {}),
+      ...(usage.reported && usage.completionTokens !== undefined ? { tokensOut: usage.completionTokens } : {}),
+      ...(usage.reported && usage.thoughtsTokens ? { tokensThoughts: usage.thoughtsTokens } : {}),
+      ...(usage.officialCostEur !== undefined ? { officialCostEur: usage.officialCostEur } : {}),
+      tokensReported: usage.reported,
       isAuto: true,
     };
-    setExpenses((prev) => [newRecord, ...prev]);
+    // Journal borné (stockage local par compte) : les 2 000 derniers appels.
+    setExpenses((prev) => [newRecord, ...prev].slice(0, 2000));
   };
 
   const handleAddManualExpense = (amount: number, desc: string) => {
@@ -1593,7 +1603,7 @@ export default function App() {
     id: 'conv_default',
     title: 'Session Principale',
     messages: [],
-    model: 'gemini-3.5-flash',
+    model: 'gemini-3.8-flash',
     created: new Date().toISOString(),
     profileId: currentProfile.id,
   };

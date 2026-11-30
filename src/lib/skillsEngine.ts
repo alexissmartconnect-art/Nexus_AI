@@ -33,7 +33,7 @@ export interface InternModelOption {
 
 const MODEL_LABELS: Record<string, { label: string; hint: string }> = {
   [DEFAULT_MAIN_INTERN_MODEL]: { label: 'OpenRouter gratuit', hint: 'Choisit tout seul un modèle gratuit disponible.' },
-  [GEMINI_FLASH]: { label: 'Gemini 3.5 Flash', hint: 'Google, quota gratuit (clé Gemini).' },
+  [GEMINI_FLASH]: { label: 'Gemini 3.8 Flash', hint: 'Google, quota gratuit (clé Gemini).' },
   [GEMINI_FLASH_LITE]: { label: 'Gemini 3.5 Flash Lite', hint: 'Google, plus léger, quota gratuit (clé Gemini).' },
   [`groq/${GROQ_GPT_OSS_120B}`]: { label: 'GPT-OSS 120B (Groq)', hint: 'Très rapide, quota gratuit (clé Groq).' },
   [`groq/${GROQ_GPT_OSS_20B}`]: { label: 'GPT-OSS 20B (Groq)', hint: 'Très rapide et léger, quota gratuit (clé Groq).' },

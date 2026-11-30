@@ -8,7 +8,8 @@
 import { requestHasMedia, supportsNativePdf, supportsVision, withPdfText } from './chatMedia';
 import { CostGuardError, sharedCostGuard, type Authorization as CostAuthorization, type CostGuard, type Quote as CostQuote } from '../cost/costGuard';
 import { explainAuthError } from './regionDiagnosis';
-import { findSuccessor, successorNotice } from './modelSuccessor';
+import { findSuccessor, successorNotice, type SuccessorResult } from './modelSuccessor';
+import { parseGeminiAlias, parseRecommendedModel, type GeminiModelDirectory, type ModelReplacementStore } from './modelResolver';
 import { isCatalogProvider, type LiveModelCatalog } from './liveCatalog';
 import { classifyTask } from '../../src/lib/aiRouter/taskClassifier';
 import { CircuitBreaker } from '../../src/lib/aiRouter/circuitBreaker';
@@ -44,6 +45,7 @@ import {
   CLOUDFLARE_LLAMA_8B,
   AGNES_FLASH,
   GEMINI_FLASH,
+  GEMINI_FLASH_FAST,
   GEMINI_FLASH_LITE,
   DEEPSEEK_DIRECT_FLASH,
   GROQ_GPT_OSS_120B,
@@ -98,6 +100,7 @@ export interface Candidate {
 /** Ordre de bascule par stratégie. Les modèles par défaut sont surchargeables par env. */
 export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv = process.env): Candidate[] {
   const geminiFlash = env.AI_MODEL_GEMINI_FLASH || GEMINI_FLASH;
+  const geminiFast = env.AI_MODEL_GEMINI_FAST || GEMINI_FLASH_FAST;
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
@@ -110,7 +113,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const orFallback = env.AI_MODEL_OPENROUTER_FALLBACK || OPENROUTER_FALLBACK;
   const orAuto = 'openrouter/auto';
   const geminiReserve = (env.AI_MODEL_GEMINI_RESERVE || 'gemini-3-flash-preview,gemma-4-26b-a4b-it')
-    .split(',').map((m) => m.trim()).filter((m) => m && m !== geminiFlash && m !== geminiLite);
+    .split(',').map((m) => m.trim()).filter((m) => m && m !== geminiFlash && m !== geminiFast && m !== geminiLite);
   switch (strategy) {
     case 'FREE':
       return [
@@ -135,7 +138,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       ];
     case 'BALANCED':
     default:
-      // GRATUIT D'ABORD : gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
+      // GRATUIT D'ABORD : gemini-3.8-flash → repli rapide gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
       // `:free` (catalogue vivant) ; Qwen (si clé) et Agnes sont ajoutés plus bas ; l'étape PAYANTE
       // (OpenRouter gpt-4o-mini) vient en tout dernier, derrière le plafond de dépense.
       // Réserves Gemini : chaque modèle a SON quota gratuit (par minute et par jour) sur la même clé —
@@ -148,6 +151,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
         { provider: 'ifm', model: ifmModel },
         { provider: 'zai', model: zaiText },
         { provider: 'gemini', model: geminiFlash },
+        ...(geminiFast !== geminiFlash ? [{ provider: 'gemini' as ProviderId, model: geminiFast }] : []),
         { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
@@ -258,6 +262,13 @@ export interface OrchestratorDeps {
   freeCatalog?: OpenRouterCatalog;
   /** Catalogue vivant par fournisseur (/models de la clé) : sert à trouver un successeur quand un modèle est retiré. */
   liveCatalog?: LiveModelCatalog;
+  /**
+   * Catalogue Gemini détaillé (alias logiques flash/pro/… → meilleur modèle actuel de la clé, cache par uid + clé)
+   * et remplacements mémorisés des modèles retirés (404). Absent = alias statiques, aucun remplacement mémorisé.
+   */
+  geminiDirectory?: GeminiModelDirectory;
+  /** Remplacements mémorisés pour les autres fournisseurs (défaut : ceux de geminiDirectory). */
+  modelReplacements?: ModelReplacementStore;
   /** Horloge injectable (tests) pour la date ajoutée à chaque appel. */
   now?: () => number;
   /** Nouvelles tentatives HTTP par appel (défaut 2) et attente injectable (tests). */
@@ -575,6 +586,9 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
     return true;
   };
 
+  const modelReplacements = deps.modelReplacements ?? deps.geminiDirectory?.replacements;
+  /** Successeur inséré après un 404 → modèle mort qu'il remplace (mémorisé seulement si le successeur répond). */
+  const pendingReplacement = new Map<Candidate, string>();
   for (const c of candidates) {
     // 4a. POLITIQUE — jamais relâchée.
     if (!assessment.allowedProviders.includes(c.provider)) {
@@ -594,6 +608,22 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
         note(c, 'Aucune clé disponible (ni dans le coffre, ni côté serveur).');
       }
       continue;
+    }
+    // 4b'. MODÈLE À JOUR — alias logique Gemini → meilleur modèle actuel listé pour CETTE clé ; modèle retiré
+    // déjà rencontré (404) → remplaçant mémorisé pour ce compte, sans repasser par l'ancien nom.
+    if (c.provider === 'gemini' && deps.geminiDirectory) {
+      const alias = parseGeminiAlias(c.model);
+      if (alias) {
+        const resolved = await deps.geminiDirectory.resolveAlias(alias, { apiKey, uid: input.subject, fetchImpl: deps.fetchImpl });
+        c.model = resolved.model;
+      }
+    }
+    if (modelReplacements) {
+      const replaced = modelReplacements.lookup(c.provider, input.subject, apiKey, c.model);
+      if (replaced && replaced !== c.model) {
+        fallbacks.push({ provider: c.provider, model: c.model, reason: `Modèle « ${c.model} » retiré chez ${c.provider} : remplacement mémorisé « ${replaced} ».` });
+        c.model = replaced;
+      }
     }
     // 4c. DISJONCTEUR — par fournisseur + clé + modèle (jamais global à tous les utilisateurs).
     const bk = breakerKey(c.provider, apiKey, c.model);
@@ -760,6 +790,12 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
 
     try {
       const result = await dispatchText(req, ctx);
+      if (modelReplacements) {
+        const dead = pendingReplacement.get(c);
+        if (dead) modelReplacements.remember(c.provider, input.subject, apiKey, dead, result.model || c.model);
+        // L'adaptateur Gemini a suivi le modèle recommandé par Google dans un 404 : on le mémorise aussi.
+        if (c.provider === 'gemini' && result.model && result.model !== req.model) modelReplacements.remember(c.provider, input.subject, apiKey, req.model, result.model);
+      }
       // 5. CONTRÔLE QUALITÉ — dernier mot avant rendu.
       const gate = QualityGate.evaluate(classification.intent, result.text);
       if (gate.status === 'FAIL' && !streamCommitted) {
@@ -875,12 +911,23 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
               })
             : null;
         const tried = new Set(candidates.filter((x) => x.provider === c.provider).map((x) => x.model));
-        const successor = findSuccessor(req.model, live, { exclude: tried });
+        // (1) modèle recommandé dans le message du fournisseur, (2) Gemini : meilleur modèle actuel du même alias
+        // dans GET /models de la clé, (3) table statique puis même famille dans le catalogue vivant.
+        let successor: SuccessorResult | null = null;
+        if (c.provider === 'gemini' && deps.geminiDirectory) {
+          successor = await deps.geminiDirectory.replacementFor(req.model, pe.message, { apiKey, uid: input.subject, fetchImpl: deps.fetchImpl, exclude: tried });
+        }
+        if (!successor) {
+          const recommended = parseRecommendedModel(pe.message, req.model);
+          if (recommended && !tried.has(recommended)) successor = { model: recommended, source: 'provider-recommendation' };
+        }
+        if (!successor) successor = findSuccessor(req.model, live, { exclude: tried });
         if (successor) {
           // Inséré juste après le candidat courant : le successeur est essayé AVANT les autres fournisseurs.
           const succ: Candidate = { provider: c.provider, model: successor.model };
           if (isUserChoiceOnOwnKey(c)) derivedFromChoice.add(succ);
           candidates.splice(candidates.indexOf(c) + 1, 0, succ);
+          pendingReplacement.set(succ, req.model);
           fallbacks.push({ provider: c.provider, model: req.model, reason: successorNotice(c.provider, req.model, successor) });
         }
       }

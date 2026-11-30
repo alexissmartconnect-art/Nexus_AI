@@ -135,16 +135,16 @@ describe('bascule automatique vers le modèle suivant', () => {
     ['5xx', () => json(503, { error: { message: 'down' } })],
   ];
   for (const [label, failing] of scenarios) {
-    it(`${label} sur gemini-3.5-flash ⇒ gemini-3.5-flash-lite (gratuit)`, async () => {
+    it(`${label} sur gemini-3.8-flash ⇒ gemini-3.5-flash (repli rapide, gratuit)`, async () => {
       const f = fakeFetch((u, b) => {
-        if (isGemini(u) && b?.model === 'gemini-3.5-flash') return failing(u, b);
+        if (isGemini(u) && b?.model === 'gemini-3.8-flash') return failing(u, b);
         if (isGemini(u)) return json(200, gem('lite ok'));
         return json(500, {});
       });
       const out = await runOrchestrated(input(), deps(f.impl));
-      assert.equal(out.model, 'gemini-3.5-flash-lite');
+      assert.equal(out.model, 'gemini-3.5-flash');
       assert.equal(out.tier, 'free');
-      assert.equal(attemptedFallbacks(out.fallbacks)[0].model, 'gemini-3.5-flash');
+      assert.equal(attemptedFallbacks(out.fallbacks)[0].model, 'gemini-3.8-flash');
     });
   }
 
@@ -158,17 +158,17 @@ describe('bascule automatique vers le modèle suivant', () => {
 
   it('délai dépassé ⇒ modèle suivant', async () => {
     const f = fakeFetch((u, b) => {
-      if (isGemini(u) && b?.model === 'gemini-3.5-flash') {
+      if (isGemini(u) && b?.model === 'gemini-3.8-flash') {
         const e: any = new Error('abort'); e.name = 'AbortError'; throw e;
       }
       return json(200, gem('lite ok'));
     });
     const out = await runOrchestrated(input(), deps(f.impl));
-    assert.equal(out.model, 'gemini-3.5-flash-lite');
+    assert.equal(out.model, 'gemini-3.5-flash');
     assert.match(attemptedFallbacks(out.fallbacks)[0].reason, /Délai dépassé/);
   });
 
-  it('chaîne complète : Gemini ×2 épuisés ⇒ Groq gratuit ; tout gratuit KO ⇒ OpenRouter payant en DERNIER', async () => {
+  it('chaîne complète : Gemini ×3 épuisés ⇒ Groq gratuit ; tout gratuit KO ⇒ OpenRouter payant en DERNIER', async () => {
     const order: string[] = [];
     const f = fakeFetch((u, b) => {
       order.push(isGemini(u) ? `gemini:${b.model}` : u.includes('groq') ? `groq:${b.model}` : `openrouter:${b.model ?? b.models?.join('|')}`);
@@ -176,7 +176,7 @@ describe('bascule automatique vers le modèle suivant', () => {
       return json(429, { error: { message: 'rate' } }, { 'retry-after': '40' });
     });
     const out = await runOrchestrated(input(), deps(f.impl));
-    assert.deepEqual(order, ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
+    assert.deepEqual(order, ['gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'openrouter:openai/gpt-4o-mini']);
     assert.equal(out.tier, 'paid');
     assert.ok(out.paidBudget && out.paidBudget.capEur === 0.5);
   });
@@ -237,26 +237,26 @@ describe('pauses par fournisseur + clé + modèle', () => {
   beforeEach(reset);
 
   it('429 sur un modèle : seul ce modèle est mis en pause, le suivant (même fournisseur) reste utilisable', async () => {
-    const f = fakeFetch((u, b) => (b?.model === 'gemini-3.5-flash' ? json(429, {}, { 'retry-after': '120' }) : json(200, gem('lite'))));
+    const f = fakeFetch((u, b) => (b?.model === 'gemini-3.8-flash' ? json(429, {}, { 'retry-after': '120' }) : json(200, gem('lite'))));
     const cooldowns = new CooldownStore();
     const d = deps(f.impl, { cooldowns });
     await runOrchestrated(input(), d);
     const callsAfterFirst = f.calls.length;
     const out = await runOrchestrated(input(), d);
-    assert.equal(out.model, 'gemini-3.5-flash-lite');
+    assert.equal(out.model, 'gemini-3.5-flash');
     assert.match(attemptedFallbacks(out.fallbacks)[0].reason, /En pause 1\d\d s \(rate_limit\)/);
-    const flashCalls = f.calls.slice(callsAfterFirst).filter((c: any) => c.body?.model === 'gemini-3.5-flash');
+    const flashCalls = f.calls.slice(callsAfterFirst).filter((c: any) => c.body?.model === 'gemini-3.8-flash');
     assert.equal(flashCalls.length, 0, 'le modèle en pause n\'est pas rappelé');
   });
 
   it('la pause expire (horloge injectée) et le modèle redevient candidat', async () => {
     let now = 1_000_000;
     const cooldowns = new CooldownStore(() => now);
-    const f = fakeFetch((_u, b) => (b?.model === 'gemini-3.5-flash' && now < 1_050_000 ? json(429, {}, { 'retry-after': '60' }) : json(200, gem('ok'))));
+    const f = fakeFetch((_u, b) => (b?.model === 'gemini-3.8-flash' && now < 1_050_000 ? json(429, {}, { 'retry-after': '60' }) : json(200, gem('ok'))));
     const d = deps(f.impl, { cooldowns });
-    assert.equal((await runOrchestrated(input(), d)).model, 'gemini-3.5-flash-lite');
-    now += 61_000;
     assert.equal((await runOrchestrated(input(), d)).model, 'gemini-3.5-flash');
+    now += 61_000;
+    assert.equal((await runOrchestrated(input(), d)).model, 'gemini-3.8-flash');
   });
 
   it('402 : pause de TOUT le compte OpenRouter (crédit), 404 : pause du seul modèle, sans ouvrir le disjoncteur', async () => {

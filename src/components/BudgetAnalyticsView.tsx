@@ -18,6 +18,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { ExpenseRecord } from '../types';
+import { formatExpenseTokens } from '../lib/expenseTokens';
 import { isPrivacyModeActive, maskCurrency } from '../lib/privacyMode';
 import { QuoteInvoiceGenerator } from './QuoteInvoiceGenerator';
 
@@ -379,7 +380,7 @@ export const BudgetAnalyticsView: React.FC<BudgetAnalyticsViewProps> = ({
                   <div className="font-semibold text-white">{e.desc}</div>
                   <div className="text-[11px] text-zinc-500">
                     {e.date} {e.model ? `• ${e.model}` : ''}{' '}
-                    {e.tokensIn ? `• ${e.tokensIn + (e.tokensOut || 0)} tokens` : ''}
+                    {formatExpenseTokens(e)}
                   </div>
                 </div>
                 <div className="font-mono font-bold text-violet-300">

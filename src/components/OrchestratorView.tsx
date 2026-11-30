@@ -103,7 +103,9 @@ import {
   ChatTeamMember,
   RequestTelemetry,
   NoteItem,
+  ExpenseUsage,
 } from '../types';
+import { geminiPaidCostUsd } from '../lib/geminiOfficialPricing';
 import { DEFAULT_CHAT_TEAM_PRESETS } from '../data/chatTeamPresets';
 import { TeamProgressPanel } from './progress/TeamProgressPanel';
 import { settleStaleTeamProgress } from '../lib/teamProgress';
@@ -135,6 +137,7 @@ import {
   setOrchestratorLeadModel,
   isChefDelegationModeEnabled,
   syncLiveModelsCatalog,
+  getUsdToEur,
 } from '../lib/pricing';
 import { generateStyledDocumentPDF } from '../lib/pdfGenerator';
 import { appendMemoryToSystemPrompt, createFreeFactExtractor, getUserMemoryPrompt, updateUserMemory } from '../lib/userMemory';
@@ -183,7 +186,7 @@ interface OrchestratorViewProps {
   onImportConversations?: (imported: Conversation[]) => void;
   onClearAllConversations?: () => void;
   apiKeys: ApiKeyRecord[];
-  onLogExpense: (amount: number, desc: string, model: string, tokens: number) => void;
+  onLogExpense: (amount: number, desc: string, model: string, tokens: number | ExpenseUsage) => void;
   onOpenVault: () => void;
   onSaveNote?: (title: string, content: string) => void;
   /** Mini-agent : crée une note sans changer d'onglet. */
@@ -666,7 +669,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const initialInputTextRef = useRef<string>('');
 
   const QUICK_THEMES = [
-    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.5-flash', emoji: '⭐' },
+    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.8-flash', emoji: '⭐' },
     { id: 'free', label: 'Gratuit', description: 'OpenRouter · modèles libres', modelId: 'openrouter/free', emoji: '🆓' },
     { id: 'fast', label: 'Rapide', description: 'GPT-OSS 120B via Groq', modelId: 'groq/openai/gpt-oss-120b', emoji: '🚀' },
     { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-haiku-4.5', emoji: '⚖️' },
@@ -2131,13 +2134,26 @@ Règles :
         }).catch(() => undefined);
       }
 
-      // Log expense in financial tracker
-      if (costEur > 0) {
+      // Journal Coûts : CHAQUE appel (gratuit compris) avec les jetons réellement renvoyés par le fournisseur
+      // (usageMetadata Gemini, usage OpenAI-compatible) ; rien d'estimé : « non communiqué » sinon.
+      if (!result.cacheHit) {
+        const u = result.usage;
+        const reported = Boolean(u) && u?.measured !== false && ((u?.promptTokens ?? 0) > 0 || (u?.candidatesTokens ?? 0) > 0);
+        const loggedModel = result.model || selectedModel;
+        const officialUsd = reported && /gemini|google/i.test(String(result.provider || ''))
+          ? geminiPaidCostUsd(loggedModel, { promptTokens: u?.promptTokens, completionTokens: u?.candidatesTokens })
+          : null;
         onLogExpense(
-          costEur,
-          `Appel ${result.model || selectedModel}`,
-          result.model || selectedModel,
-          promptTokens + completionTokens
+          costEur ?? 0,
+          `Appel ${loggedModel}`,
+          loggedModel,
+          {
+            reported,
+            ...(reported
+              ? { promptTokens: u?.promptTokens, completionTokens: u?.candidatesTokens, totalTokens: u?.totalTokens, ...(u?.thoughtsTokens ? { thoughtsTokens: u.thoughtsTokens } : {}) }
+              : {}),
+            ...(officialUsd !== null ? { officialCostEur: Number((officialUsd * getUsdToEur()).toFixed(6)) } : {}),
+          }
         );
       }
     } catch (err: unknown) {

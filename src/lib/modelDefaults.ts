@@ -20,7 +20,10 @@ export interface ChainEntry {
   model: string;
 }
 
-export const GEMINI_FLASH = 'gemini-3.5-flash';
+/** Défaut du chat (choix d'Alex, 30/11/2026) : modèle Flash recommandé par Google, réfléchit avant de répondre (~3 s). */
+export const GEMINI_FLASH = 'gemini-3.8-flash';
+/** Repli rapide (~1 s, même prix) juste derrière GEMINI_FLASH dans la chaîne du chat. */
+export const GEMINI_FLASH_FAST = 'gemini-3.5-flash';
 export const GEMINI_FLASH_LITE = 'gemini-3.5-flash-lite';
 export const GEMINI_FLASH_PREVIEW = 'gemini-3-flash-preview';
 export const GROQ_GPT_OSS_120B = 'openai/gpt-oss-120b';
@@ -81,6 +84,7 @@ export const AGNES_IMAGE_SECONDARY = 'agnes-image-2.1-flash';
 export const TASK_CHAINS: Record<TaskKind, ChainEntry[]> = {
   chat: [
     { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'gemini', model: GEMINI_FLASH_FAST },
     { provider: 'gemini', model: GEMINI_FLASH_LITE },
     { provider: 'groq', model: GROQ_GPT_OSS_120B },
     { provider: 'openrouter', model: OPENROUTER_FALLBACK },
@@ -88,7 +92,7 @@ export const TASK_CHAINS: Record<TaskKind, ChainEntry[]> = {
   ],
   notes: [
     { provider: 'gemini', model: GEMINI_FLASH_LITE },
-    { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'gemini', model: GEMINI_FLASH_FAST },
     { provider: 'groq', model: GROQ_GPT_OSS_120B },
   ],
   webStudio: [
@@ -127,10 +131,8 @@ export const MODEL_DEFAULTS = {
  * Les clés sont en minuscules. Ni 404, ni timeout systématique ne doivent être tentés.
  */
 export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
-  // Gemini : défauts précédents qui expirent / 503 (tests réels)
-  'gemini-3.8-flash': GEMINI_FLASH,
-  'gemini-3.7-flash': GEMINI_FLASH,
-  'gemini-3.1-flash-lite': GEMINI_FLASH_LITE,
+  // Gemini 3.8 Flash / 3.7 Flash / 3.1 Flash-Lite : de nouveau en service (appels réels du 30/11/2026, 200 en 0,8-3 s ;
+  // Google recommande gemini-3.8-flash). Ils ne sont donc plus redirigés.
   // Gemini 2.x : arrêtés (404 « no longer available »)
   'gemini-2.0-flash': GEMINI_FLASH,
   'gemini-2.0-flash-001': GEMINI_FLASH,
