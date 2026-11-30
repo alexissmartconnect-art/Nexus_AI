@@ -43,12 +43,12 @@ function deps(handler: (url: string, body: any) => Response, keys: Record<string
 }
 
 describe('Défauts et chaînes par tâche', () => {
-  it('chat : gemini-3.5-flash → flash-lite → Groq gpt-oss-120b → OpenRouter gpt-4o-mini → Agnes 3.0', () => {
+  it('chat : gemini-3.8-flash → 3.5-flash (repli rapide) → flash-lite → Groq gpt-oss-120b → OpenRouter gpt-4o-mini → Agnes 3.0', () => {
     assert.deepEqual(
       TASK_CHAINS.chat.map((c) => `${c.provider}:${c.model}`),
-      ['gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openai/gpt-4o-mini', 'agnes:agnes-3.0-flash']
+      ['gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'openrouter:openai/gpt-4o-mini', 'agnes:agnes-3.0-flash']
     );
-    assert.equal(MODEL_DEFAULTS.chat, 'gemini-3.5-flash');
+    assert.equal(MODEL_DEFAULTS.chat, 'gemini-3.8-flash');
   });
 
   it('Notes, Web Studio, STT et ORB utilisent gemini-3.5-flash-lite ; Web Studio replie sur gemini-3-flash-preview', () => {
@@ -74,7 +74,7 @@ describe('Défauts et chaînes par tâche', () => {
 
 describe('Modèles morts', () => {
   const cases: Array<[string, string]> = [
-    ['gemini-2.0-flash', 'gemini-3.5-flash'],
+    ['gemini-2.0-flash', 'gemini-3.8-flash'],
     ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'],
     ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
     ['groq/llama-3.1-8b-instant', 'groq/openai/gpt-oss-20b'],
@@ -103,9 +103,9 @@ describe('Modèles morts', () => {
 
   it('serveur : normalizeGeminiModel et alias OpenRouter ne produisent plus de modèle mort', () => {
     assert.equal(normalizeGeminiModel('gemini-3.8-flash'), 'gemini-3.8-flash');
-    assert.equal(normalizeGeminiModel('gemini-2.5-flash'), 'gemini-3.5-flash'); // model-guard:legacy-alias
+    assert.equal(normalizeGeminiModel('gemini-2.5-flash'), 'gemini-3.8-flash'); // model-guard:legacy-alias
     assert.equal(normalizeGeminiModel('veo-3.1-generate-preview'), 'gemini-omni-1.2-flash');
-    assert.equal(VERIFIED_MODELS.gemini.flash, 'gemini-3.5-flash');
+    assert.equal(VERIFIED_MODELS.gemini.flash, 'gemini-3.8-flash');
     assert.equal(cleanOpenRouterModelName('anthropic/claude-3.7-sonnet'), 'anthropic/claude-sonnet-4.5');
     assert.equal(cleanOpenRouterModelName('deepseek-r1'), 'deepseek/deepseek-chat');
   });
@@ -145,7 +145,7 @@ describe('Orchestrateur serveur : nouvelle cascade', () => {
   it('BALANCED gratuit en premier : IFM, Z.ai, Gemini flash, Groq, lite, réserves, OpenRouter :free, Cloudflare, puis gpt-4o-mini payant en dernier', () => {
     assert.deepEqual(
       candidatesFor('BALANCED', {} as NodeJS.ProcessEnv).map((c) => `${c.provider}:${c.model}`),
-      ['ifm:IFM/K2-Horizon-375B-A23B', 'zai:glm-4.7-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'cloudflare:@cf/meta/llama-3.1-8b-instruct-fp8-fast', 'openrouter:openai/gpt-4o-mini']
+      ['ifm:IFM/K2-Horizon-375B-A23B', 'zai:glm-4.7-flash', 'gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash', 'gemini:gemini-3.5-flash-lite', 'groq:openai/gpt-oss-120b', 'gemini:gemini-3-flash-preview', 'gemini:gemma-4-26b-a4b-it', 'openrouter:openrouter/free', 'cloudflare:@cf/meta/llama-3.1-8b-instruct-fp8-fast', 'openrouter:openai/gpt-4o-mini']
     );
     for (const s of ['FREE', 'ECO', 'MAX_QUALITY', 'BALANCED'] as const) {
       for (const c of candidatesFor(s, {} as NodeJS.ProcessEnv)) assert.equal(isDeadModel(c.model), false, `${s}: ${c.model}`);

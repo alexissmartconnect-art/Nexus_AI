@@ -20,7 +20,10 @@ export interface ChainEntry {
   model: string;
 }
 
-export const GEMINI_FLASH = 'gemini-3.5-flash';
+/** Défaut du chat (choix d'Alex, 30/11/2026) : modèle Flash recommandé par Google, réfléchit avant de répondre (~3 s). */
+export const GEMINI_FLASH = 'gemini-3.8-flash';
+/** Repli rapide (~1 s, même prix) juste derrière GEMINI_FLASH dans la chaîne du chat. */
+export const GEMINI_FLASH_FAST = 'gemini-3.5-flash';
 export const GEMINI_FLASH_LITE = 'gemini-3.5-flash-lite';
 export const GEMINI_FLASH_PREVIEW = 'gemini-3-flash-preview';
 export const GROQ_GPT_OSS_120B = 'openai/gpt-oss-120b';
@@ -81,6 +84,7 @@ export const AGNES_IMAGE_SECONDARY = 'agnes-image-2.1-flash';
 export const TASK_CHAINS: Record<TaskKind, ChainEntry[]> = {
   chat: [
     { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'gemini', model: GEMINI_FLASH_FAST },
     { provider: 'gemini', model: GEMINI_FLASH_LITE },
     { provider: 'groq', model: GROQ_GPT_OSS_120B },
     { provider: 'openrouter', model: OPENROUTER_FALLBACK },
@@ -88,7 +92,7 @@ export const TASK_CHAINS: Record<TaskKind, ChainEntry[]> = {
   ],
   notes: [
     { provider: 'gemini', model: GEMINI_FLASH_LITE },
-    { provider: 'gemini', model: GEMINI_FLASH },
+    { provider: 'gemini', model: GEMINI_FLASH_FAST },
     { provider: 'groq', model: GROQ_GPT_OSS_120B },
   ],
   webStudio: [

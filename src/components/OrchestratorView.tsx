@@ -669,7 +669,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   const initialInputTextRef = useRef<string>('');
 
   const QUICK_THEMES = [
-    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.5-flash', emoji: '⭐' },
+    { id: 'gemini', label: 'Gemini Flash', description: 'Vision & polyvalence', modelId: 'gemini-3.8-flash', emoji: '⭐' },
     { id: 'free', label: 'Gratuit', description: 'OpenRouter · modèles libres', modelId: 'openrouter/free', emoji: '🆓' },
     { id: 'fast', label: 'Rapide', description: 'GPT-OSS 120B via Groq', modelId: 'groq/openai/gpt-oss-120b', emoji: '🚀' },
     { id: 'balanced', label: 'Équilibré', description: 'Claude Haiku · fluide', modelId: 'anthropic/claude-haiku-4.5', emoji: '⚖️' },

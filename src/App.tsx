@@ -624,7 +624,7 @@ export default function App() {
         id: 'conv_default',
         title: 'Session Principale',
         messages: [],
-        model: 'gemini-3.5-flash',
+        model: 'gemini-3.8-flash',
         created: new Date().toISOString(),
         profileId: currentProfile.id,
       },
@@ -859,7 +859,7 @@ export default function App() {
               id: `conv_${Date.now()}`,
               title: 'Session Principale',
               messages: [],
-              model: 'gemini-3.5-flash',
+              model: 'gemini-3.8-flash',
               created: new Date().toISOString(),
               profileId: currentProfile.id,
             };
@@ -1184,7 +1184,7 @@ export default function App() {
       id: `conv_${Date.now()}`,
       title: 'Nouvelle conversation',
       messages: [],
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.8-flash',
       created: new Date().toISOString(),
       profileId: currentProfile.id,
     };
@@ -1253,7 +1253,7 @@ export default function App() {
       id: `conv_${Date.now()}`,
       title: 'Session Principale',
       messages: [],
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.8-flash',
       created: new Date().toISOString(),
       profileId: currentProfile.id,
     };
@@ -1603,7 +1603,7 @@ export default function App() {
     id: 'conv_default',
     title: 'Session Principale',
     messages: [],
-    model: 'gemini-3.5-flash',
+    model: 'gemini-3.8-flash',
     created: new Date().toISOString(),
     profileId: currentProfile.id,
   };

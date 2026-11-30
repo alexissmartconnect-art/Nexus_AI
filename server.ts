@@ -1547,10 +1547,10 @@ app.post('/api/stream/openai', async (req, res) => {
 
 // Normalize Gemini model name for the @google/genai SDK
 function normalizeGeminiModel(model: string): string {
-  if (!model) return 'gemini-3.5-flash';
+  if (!model) return 'gemini-3.8-flash';
   const m = model.toLowerCase().trim();
   // Map non-SDK names / aliases to official models
-  if (m === 'gemini-flash') return 'gemini-3.5-flash';
+  if (m === 'gemini-flash') return 'gemini-3.8-flash';
   // gemini-flash-latest, gemini-3.7-flash, gemini-3.8-flash : modèles listés et en service (30/11/2026), gardés tels quels.
   if (m === 'gemini-pro' || m === 'gemini-3.7-pro' || m === 'gemini-3.1-pro' || m === 'gemini-3.1-pro-preview') {
     return 'gemini-3.1-pro-preview';

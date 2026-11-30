@@ -45,6 +45,7 @@ import {
   CLOUDFLARE_LLAMA_8B,
   AGNES_FLASH,
   GEMINI_FLASH,
+  GEMINI_FLASH_FAST,
   GEMINI_FLASH_LITE,
   DEEPSEEK_DIRECT_FLASH,
   GROQ_GPT_OSS_120B,
@@ -99,6 +100,7 @@ export interface Candidate {
 /** Ordre de bascule par stratégie. Les modèles par défaut sont surchargeables par env. */
 export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv = process.env): Candidate[] {
   const geminiFlash = env.AI_MODEL_GEMINI_FLASH || GEMINI_FLASH;
+  const geminiFast = env.AI_MODEL_GEMINI_FAST || GEMINI_FLASH_FAST;
   const geminiLite = env.AI_MODEL_GEMINI_LITE || GEMINI_FLASH_LITE;
   const geminiPro = env.AI_MODEL_GEMINI_PRO || 'gemini-3.1-pro-preview';
   const groqModel = env.AI_MODEL_GROQ || GROQ_GPT_OSS_120B;
@@ -111,7 +113,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
   const orFallback = env.AI_MODEL_OPENROUTER_FALLBACK || OPENROUTER_FALLBACK;
   const orAuto = 'openrouter/auto';
   const geminiReserve = (env.AI_MODEL_GEMINI_RESERVE || 'gemini-3-flash-preview,gemma-4-26b-a4b-it')
-    .split(',').map((m) => m.trim()).filter((m) => m && m !== geminiFlash && m !== geminiLite);
+    .split(',').map((m) => m.trim()).filter((m) => m && m !== geminiFlash && m !== geminiFast && m !== geminiLite);
   switch (strategy) {
     case 'FREE':
       return [
@@ -136,7 +138,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
       ];
     case 'BALANCED':
     default:
-      // GRATUIT D'ABORD : gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
+      // GRATUIT D'ABORD : gemini-3.8-flash → repli rapide gemini-3.5-flash → gemini-3.5-flash-lite → Groq gpt-oss-120b → OpenRouter
       // `:free` (catalogue vivant) ; Qwen (si clé) et Agnes sont ajoutés plus bas ; l'étape PAYANTE
       // (OpenRouter gpt-4o-mini) vient en tout dernier, derrière le plafond de dépense.
       // Réserves Gemini : chaque modèle a SON quota gratuit (par minute et par jour) sur la même clé —
@@ -149,6 +151,7 @@ export function candidatesFor(strategy: RoutingStrategy, env: NodeJS.ProcessEnv 
         { provider: 'ifm', model: ifmModel },
         { provider: 'zai', model: zaiText },
         { provider: 'gemini', model: geminiFlash },
+        ...(geminiFast !== geminiFlash ? [{ provider: 'gemini' as ProviderId, model: geminiFast }] : []),
         { provider: 'gemini', model: geminiLite },
         { provider: 'groq', model: groqModel },
         ...geminiReserve.map((model) => ({ provider: 'gemini' as ProviderId, model })),
