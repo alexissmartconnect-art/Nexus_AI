@@ -11,7 +11,7 @@
  * Vérifié le 26/10/2026 sur les documentations officielles (liens ci-dessous) et par sondage réel des hôtes.
  */
 
-export type ProviderRegionId = 'international' | 'europe' | 'china';
+export type ProviderRegionId = 'international' | 'europe' | 'china' | 'coding';
 
 export interface ProviderRegionSpec {
   id: ProviderRegionId;
@@ -198,6 +198,16 @@ export const PROVIDER_URLS = {
         apiBase: 'https://api.z.ai/api/paas/v4',
         consoleUrl: 'https://z.ai/manage-apikey/apikey-list',
         probeUrl: 'https://api.z.ai/api/paas/v4/models',
+      },
+      // Abonnement « GLM Coding Plan » : même clé z.ai, mais le quota de l'abonnement ne s'applique que sur
+      // cet endpoint dédié (docs.z.ai/devpack/quick-start). Sur l'endpoint standard, une clé sans solde
+      // reçoit « 1113 Insufficient balance » alors qu'elle est valide.
+      coding: {
+        id: 'coding',
+        label: 'GLM Coding Plan (api.z.ai/api/coding)',
+        apiBase: 'https://api.z.ai/api/coding/paas/v4',
+        consoleUrl: 'https://z.ai/manage-apikey/apikey-list',
+        probeUrl: 'https://api.z.ai/api/coding/paas/v4/models',
       },
       china: {
         id: 'china',

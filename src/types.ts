@@ -17,6 +17,7 @@ export type AIProviderId =
   | 'ifm'
   | 'zai'
   | 'cloudflare'
+  | 'fal'
   | 'other';
 
 export type ModelCapability =

@@ -806,7 +806,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
           } else if (verdict.state === 'masked') {
             recommendation = 'Ressaisissez la clé dans le Coffre : la valeur enregistrée est un masque d’affichage.';
           } else if (pId === 'gemini') {
-            recommendation = 'Obtenez une clé sur https://aistudio.google.com/apikey et assurez-vous qu’elle commence par AIzaSy...';
+            recommendation = 'Obtenez une clé sur https://aistudio.google.com/apikey (format AIza… ou AQ.…), dans le projet où la facturation est activée si vous voulez le palier payant.';
           } else if (pId === 'openrouter') {
             if (res.status === 402 || errMsg.includes('402')) {
               recommendation = 'OpenRouter exige désormais un solde supérieur à 0$ pour traiter les requêtes. Rechargez votre compte sur https://openrouter.ai/credits ou utilisez Groq GPT-OSS qui est 100% gratuit.';
@@ -1181,7 +1181,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
         return isAdmin ? 'Actif via serveur Admin (GEMINI_API_KEY)' : 'Serveur Natif Prêt (Clé perso facultative)';
       }
       if (provider === 'openrouter') {
-        return 'Passerelle Serveur Active ($27.72 crédits - Clé perso facultative)';
+        return 'Passerelle serveur (administrateur) — clé perso facultative';
       }
       return 'Non configurée (Cliquez pour ajouter)';
     }
@@ -2271,7 +2271,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                             {(ping.state ?? 'rejected') !== 'rejected'
                               ? 'Votre clé n’est pas effacée ni désactivée : ce test n’a pas prouvé qu’elle est invalide, elle reste utilisée normalement pour vos appels.'
                               : isServerCapable
-                              ? 'Votre clé personnelle a expiré ou a été révoquée. Vous pouvez réactiver la passerelle serveur intégrée ($27.72) en 1 clic.'
+                              ? 'Votre clé personnelle a expiré ou a été révoquée. Vous pouvez la remplacer, ou l’effacer pour revenir à la passerelle serveur si elle est disponible.'
                               : 'Vérifiez la clé sur la console officielle du fournisseur.'}
                           </p>
                         </div>

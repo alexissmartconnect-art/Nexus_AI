@@ -11,6 +11,7 @@ export const normalizeVaultProviderId = (provOrService?: string, keyVal: string 
     if (p === 'cloudflare' || p.includes('cloudflare') || p.includes('workers-ai') || p.includes('workers ai')) return 'cloudflare';
     if (p === 'huggingface' || p.includes('hugging face') || p.includes('huggingface')) return 'huggingface';
     if (p === 'pollinations' || p.includes('pollinations')) return 'pollinations';
+    if (p === 'fal' || p.startsWith('fal.') || p.startsWith('fal ') || p.includes('fal.ai')) return 'fal';
 
     // 1. Key patterns (highest priority for unambiguous tokens)
     if (/^sk-or-/i.test(k)) return 'openrouter';
