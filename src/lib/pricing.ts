@@ -361,7 +361,8 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     tpd: 'Infinie (1M ctx max)',
     priorityOrder: 1,
     description: 'Chef d’Orchestre Suprême Multimodal (Vision HD, Audio, Vidéo, Code). Analyse de documents massifs jusqu’à 1 Million de tokens, raisonnement cognitif étendu et pilotage/délégation automatique vers toutes les autres API.',
-    pricing: { promptPerM: 0.15, completionPerM: 0.60 },
+    // Palier payant officiel (ai.google.dev/gemini-api/docs/pricing, relevé 30/11/2026) ; gratuit sur le palier gratuit.
+    pricing: { promptPerM: 0.75, completionPerM: 3.75 },
     capabilitiesDetailed: {
       vision: true,
       audio: true,
@@ -387,7 +388,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     freeTier: false,
     priorityOrder: 2,
     description: 'Modèle de raisonnement maximal avec fenêtre de 2 millions de tokens. Idéal pour l’audit de code massif, la vision complexe et les architectures logicielles lourdes.',
-    pricing: { promptPerM: 1.25, completionPerM: 5.0 },
+    pricing: { promptPerM: 2.0, completionPerM: 12.0 }, // officiel (≤ 200k jetons), relevé 30/11/2026
     capabilitiesDetailed: {
       vision: true,
       audio: true,
@@ -413,7 +414,7 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
     freeTier: true,
     priorityOrder: 3,
     description: 'Inférence ultra-rapide à latence minimale pour interactions en direct, streaming continu et vision rapide.',
-    pricing: { promptPerM: 0.075, completionPerM: 0.30 },
+    pricing: { promptPerM: 0.30, completionPerM: 2.50 }, // palier payant officiel, relevé 30/11/2026
     capabilitiesDetailed: {
       vision: true,
       audio: true,

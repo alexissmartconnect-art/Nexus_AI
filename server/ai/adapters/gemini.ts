@@ -4,6 +4,7 @@ import { AiProviderError } from '../types';
 import { normalizeGeminiModel, VERIFIED_MODELS } from '../../config/models';
 import { callJson, requireText } from './common';
 import { extractGeminiGroundingSources, formatSourcesFooter } from '../webSearch';
+import { parseRecommendedModel } from '../modelResolver';
 
 type GeminiContent = { type: 'text'; text: string };
 type GeminiInputStep = { type: 'user_input' | 'model_output'; content: GeminiContent[] };
@@ -21,6 +22,17 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
   const modelCandidates = fallbackModel && fallbackModel !== requestedModel
     ? [requestedModel, fallbackModel]
     : [requestedModel];
+  // Modèle retiré (404 « no longer available … use models/X ») : UNE nouvelle tentative avec le modèle recommandé
+  // par Google ; l'orchestrateur mémorise ensuite le remplacement (par uid + clé).
+  let recommendationUsed = false;
+  const tryRecommended = (err: unknown, model: string): boolean => {
+    if (recommendationUsed || !(err instanceof AiProviderError) || err.kind !== 'not_found') return false;
+    const recommended = parseRecommendedModel(err.message, model);
+    if (!recommended || modelCandidates.includes(recommended)) return false;
+    recommendationUsed = true;
+    modelCandidates.push(recommended);
+    return true;
+  };
   const messages = req.messages.filter((message) => message.role !== 'system');
   const systemInstruction = [
     req.systemInstruction,
@@ -40,7 +52,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
       try {
         return await runGenerateContent(model, req, systemInstruction, ctx);
       } catch (err) {
-        if (index < modelCandidates.length - 1 && isApiCompatibilityError(err)) {
+        if (tryRecommended(err, model) || (index < modelCandidates.length - 1 && isApiCompatibilityError(err))) {
           lastCompatibilityError = err;
           continue;
         }
@@ -56,7 +68,7 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
         // Keep older and third-party API-listed models working if they only expose generateContent.
         return await runGenerateContent(model, req, systemInstruction, ctx);
       } catch (generateContentError) {
-        if (index < modelCandidates.length - 1 && isApiCompatibilityError(generateContentError)) {
+        if (tryRecommended(generateContentError, model) || (index < modelCandidates.length - 1 && isApiCompatibilityError(generateContentError))) {
           lastCompatibilityError = generateContentError;
           continue;
         }
@@ -100,7 +112,9 @@ async function runInteractions(
     model,
     usage: {
       promptTokens: num(usage?.total_input_tokens),
-      completionTokens: num(usage?.total_output_tokens),
+      // Les jetons de réflexion sont facturés au tarif de sortie : ils comptent dans la sortie.
+      completionTokens: num(usage?.total_output_tokens) + num(usage?.total_thought_tokens),
+      ...(typeof usage?.total_thought_tokens === 'number' ? { thoughtsTokens: usage.total_thought_tokens } : {}),
       totalTokens: num(usage?.total_tokens),
       measured:
         typeof usage?.total_tokens === 'number' ||
@@ -161,7 +175,9 @@ async function runGenerateContent(
     ...(req.webSearch ? { webSearchApplied: true, sources } : {}),
     usage: {
       promptTokens: num(usage?.promptTokenCount),
-      completionTokens: num(usage?.candidatesTokenCount),
+      // thoughtsTokenCount (modèles qui réfléchissent) est facturé au tarif de sortie.
+      completionTokens: num(usage?.candidatesTokenCount) + num(usage?.thoughtsTokenCount),
+      ...(typeof usage?.thoughtsTokenCount === 'number' ? { thoughtsTokens: usage.thoughtsTokenCount } : {}),
       totalTokens: num(usage?.totalTokenCount),
       measured: typeof usage?.totalTokenCount === 'number',
     },

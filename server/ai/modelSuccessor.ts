@@ -34,7 +34,7 @@ function compareVersions(a: number[], b: number[]): number {
 
 export interface SuccessorResult {
   model: string;
-  source: 'static-redirect' | 'live-catalog';
+  source: 'static-redirect' | 'live-catalog' | 'provider-recommendation';
 }
 
 /** Cherche un successeur ; `live` = identifiants renvoyés par le /models du fournisseur (ou null si indisponible). */
@@ -69,5 +69,5 @@ export function findSuccessor(deadModel: string, live: readonly string[] | null 
 
 /** Message français affiché dans l'historique des bascules. */
 export function successorNotice(provider: string, dead: string, s: SuccessorResult): string {
-  return `Modèle « ${dead} » introuvable, retiré ou déprécié chez ${provider} : bascule automatique vers « ${s.model} » (${s.source === 'live-catalog' ? 'catalogue vivant' : 'table de remplacement'}). Pause de 6 h sur l’ancien modèle.`;
+  return `Modèle « ${dead} » introuvable, retiré ou déprécié chez ${provider} : bascule automatique vers « ${s.model} » (${s.source === 'live-catalog' ? 'catalogue vivant' : s.source === 'provider-recommendation' ? 'modèle recommandé par le fournisseur' : 'table de remplacement'}). Pause de 6 h sur l’ancien modèle.`;
 }

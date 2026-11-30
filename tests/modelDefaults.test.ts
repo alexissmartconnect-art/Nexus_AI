@@ -74,9 +74,6 @@ describe('Défauts et chaînes par tâche', () => {
 
 describe('Modèles morts', () => {
   const cases: Array<[string, string]> = [
-    ['gemini-3.8-flash', 'gemini-3.5-flash'],
-    ['gemini-3.7-flash', 'gemini-3.5-flash'],
-    ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'],
     ['gemini-2.0-flash', 'gemini-3.5-flash'],
     ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'],
     ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
@@ -97,15 +94,17 @@ describe('Modèles morts', () => {
   }
 
   it('les modèles vivants et inconnus ne sont pas touchés', () => {
-    for (const m of ['gemini-3.5-flash', 'gemini-3.8-live', 'gemini-3.8-flash-lite-tts', 'openai/gpt-oss-120b', 'agnes-2.5-flash', 'mon-modele-perso']) {
+    // gemini-3.8-flash / 3.7-flash / 3.1-flash-lite : de nouveau en service (appel réel du 30/11/2026), plus redirigés.
+    for (const m of ['gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.1-flash-lite', 'gemini-3.8-live', 'gemini-3.8-flash-lite-tts', 'openai/gpt-oss-120b', 'agnes-2.5-flash', 'mon-modele-perso']) {
       assert.equal(redirectDeadModel(m), m);
     }
     assert.ok(Object.keys(DEAD_MODEL_REDIRECTS).every((k) => k === k.toLowerCase()));
   });
 
   it('serveur : normalizeGeminiModel et alias OpenRouter ne produisent plus de modèle mort', () => {
-    assert.equal(normalizeGeminiModel('gemini-3.8-flash'), 'gemini-3.5-flash');
-    assert.equal(normalizeGeminiModel('gemini-3.1-flash-lite'), 'gemini-3.5-flash-lite');
+    assert.equal(normalizeGeminiModel('gemini-3.8-flash'), 'gemini-3.8-flash');
+    assert.equal(normalizeGeminiModel('gemini-2.5-flash'), 'gemini-3.5-flash'); // model-guard:legacy-alias
+    assert.equal(normalizeGeminiModel('veo-3.1-generate-preview'), 'gemini-omni-1.2-flash');
     assert.equal(VERIFIED_MODELS.gemini.flash, 'gemini-3.5-flash');
     assert.equal(cleanOpenRouterModelName('anthropic/claude-3.7-sonnet'), 'anthropic/claude-sonnet-4.5');
     assert.equal(cleanOpenRouterModelName('deepseek-r1'), 'deepseek/deepseek-chat');

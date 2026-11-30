@@ -10,6 +10,7 @@
  * erreur honnête et actionnable (code + marche à suivre).
  */
 import { GoogleGenAI } from '@google/genai';
+import { withGeminiModelReplacement } from './modelResolver';
 import { providerApiBase } from '../config/providerUrls';
 import { transcribeWithWhisperCompatible } from './whisper';
 import {
@@ -64,7 +65,7 @@ export async function transcribeAudioWithFallbacks(input: {
   const generate =
     deps.generate ??
     (async (model: string, parts: unknown[], apiKey: string, signal: AbortSignal) => {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = withGeminiModelReplacement(new GoogleGenAI({ apiKey }), { apiKey });
       return ai.models.generateContent({ model, contents: { parts: parts as any }, config: { abortSignal: signal } });
     });
   const attempts: Array<{ provider: string; model: string; reason: string }> = [];

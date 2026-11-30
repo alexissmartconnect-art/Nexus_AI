@@ -33,7 +33,8 @@ describe('Catalogue client des modèles', () => {
   });
 
   it('aucun identifiant mort ne subsiste en dur dans le code client (hors table de redirection)', () => {
-    const dead = /gemini-3\.8-flash|gemini-3\.7-flash|gemini-3\.1-flash-lite(?!-image)|llama-3\.3-70b-versatile|llama-3\.1-8b-instant|mixtral-8x7b-32768|claude-3\.7-sonnet|deepseek-r1|llama-3\.3-70b-instruct:free|agnes-2\.0-flash|agnes-1\.5-flash/;
+    // gemini-3.8-flash / 3.7-flash / 3.1-flash-lite : de nouveau en service (appels réels du 30/11/2026), retirés de la liste.
+    const dead = /llama-3\.3-70b-versatile|llama-3\.1-8b-instant|mixtral-8x7b-32768|claude-3\.7-sonnet|deepseek-r1|llama-3\.3-70b-instruct:free|agnes-2\.0-flash|agnes-1\.5-flash/;
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const e of readdirSync(dir)) {

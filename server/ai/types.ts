@@ -85,6 +85,8 @@ export interface AiUsage {
   completionTokens: number;
   totalTokens: number;
   measured: boolean;
+  /** Jetons de réflexion (déjà inclus dans completionTokens, facturés au tarif de sortie), si le fournisseur les donne. */
+  thoughtsTokens?: number;
 }
 
 export interface AiProviderResult {

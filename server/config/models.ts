@@ -30,6 +30,10 @@ export const RETIRED_GEMINI_MODELS: Record<string, string> = {
   'imagen-4.0-ultra-generate-001': 'gemini-3.1-flash-lite-image',
   'gemini-3-pro-preview': 'gemini-3.1-pro-preview',
   'gemini-3.1-flash-lite-preview': GEMINI_FLASH_LITE,
+  // Veo 3.1 Preview arrêté dans l'API Gemini le 22/10/2026 (ai.google.dev/gemini-api/docs/video) → Gemini Omni Flash.
+  'veo-3.1-generate-preview': 'gemini-omni-1.2-flash',
+  'veo-3.1-fast-generate-preview': 'gemini-omni-1.2-flash',
+  'veo-3.1-lite-generate-preview': 'gemini-omni-1.2-flash',
 };
 
 export const VERIFIED_MODELS = {
@@ -137,7 +141,7 @@ export function normalizeGeminiModel(model?: string): string {
   const requested = model.trim().replace(/^models\//i, '');
   const m = requested.toLowerCase();
   if (RETIRED_GEMINI_MODELS[m]) return RETIRED_GEMINI_MODELS[m];
-  // Modèles Gemini inutilisables constatés (3.8-flash, 3.7-flash, 3.1-flash-lite : timeout/503).
+  // Modèles Gemini arrêtés ou inutilisables constatés (DEAD_MODEL_REDIRECTS).
   if (m.startsWith('gemini') && DEAD_MODEL_REDIRECTS[m]) return redirectDeadModel(m);
   // Resolve generic UI aliases, but preserve explicit API model IDs so any model
   // returned by Google's compatible-model listing can be selected and called.
