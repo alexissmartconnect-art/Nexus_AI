@@ -83,13 +83,15 @@ export interface VideoStudioPrefillMeta {
   imageDataUrl?: string;
   aspectRatio?: string;
   mode?: 'text' | 'keyframe' | 'reference';
+  /** Modèle tarifaire présélectionné dans le Studio (ex. « gemini:gemini-omni-1.2-flash »). */
+  modelId?: string;
 }
 
 /** Passe le prompt au studio vidéo (lu puis effacé à son ouverture). Image éventuelle en session, pas dans Firestore. */
 export function stashVideoStudioPrefill(prompt: string, extras?: VideoStudioPrefillMeta): void {
   try { localStorage.setItem(VIDEO_STUDIO_PREFILL_KEY, prompt); } catch { /* stockage indisponible */ }
   try {
-    if (extras && (extras.imageDataUrl || extras.aspectRatio || extras.mode)) {
+    if (extras && (extras.imageDataUrl || extras.aspectRatio || extras.mode || extras.modelId)) {
       sessionStorage.setItem(VIDEO_STUDIO_PREFILL_META_KEY, JSON.stringify(extras));
     } else {
       sessionStorage.removeItem(VIDEO_STUDIO_PREFILL_META_KEY);

@@ -64,9 +64,12 @@ describe('grille officielle Gemini (palier payant, 30/11/2026)', () => {
     assert.equal(geminiPaidCostUsd('gemini-3.8-flash', { promptTokens: undefined, completionTokens: 1 }), null);
     assert.ok(GEMINI_PAID_TOKEN_PRICES['gemini-3.5-flash-lite']);
   });
-  it('vidéo Omni Flash : prix par seconde publié, rien pour Veo (arrêté dans l\'API Gemini)', () => {
-    assert.equal(geminiVideoCostUsd('gemini-omni-1.2-flash', 10), 0.7);
-    assert.equal(geminiVideoCostUsd('gemini-omni-1.2-flash', 8, '1080p'), 0.832);
+  it('vidéo Omni Flash : jetons/s publiés × 12 $/M (exact), rien pour Veo (arrêté dans l\'API Gemini)', () => {
+    assert.equal(geminiVideoCostUsd('gemini-omni-1.2-flash', 10), 0.695); // 5 792 × 10 × 12 / 1e6
+    assert.equal(geminiVideoCostUsd('gemini-omni-1.2-flash', 8, '1080p'), 0.834); // 8 688 × 8 × 12 / 1e6
+    assert.equal(geminiVideoCostUsd('gemini:gemini-omni-1.2-flash', 8, '720P'), 0.556);
+    assert.equal(geminiVideoCostUsd('gemini-omni-1.2-flash', 8, '480p'), null);
+    assert.equal(geminiVideoCostUsd('modele-video-inconnu', 8), null);
     assert.equal(geminiVideoCostUsd('veo-3.1-generate-preview', 8), null);
   });
 });

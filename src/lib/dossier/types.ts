@@ -128,8 +128,8 @@ export interface DossierApiSlots {
   text: { engine: 'auto' | 'agnes' | 'gemini' | 'groq' | 'openrouter'; model: string; webSearch: boolean };
   /** Portrait biométrique (image). */
   image: { engine: 'auto' | 'banana' | 'agnes' | 'krea' | 'minimax'; model: string };
-  /** Vidéo sociale (TikTok / Reels / FB). « openrouter-video » = modèles du catalogue OpenRouter (payant, garde-fou). */
-  video: { engine: 'agnes-video' | 'minimax-video' | 'openrouter-video'; model: string; seconds: 4 | 5 | 6; aspectRatio: '9:16' | '16:9'; size: '720P' };
+  /** Vidéo sociale (TikTok / Reels / FB). « openrouter-video » = modèles du catalogue OpenRouter (payant, garde-fou) ; « gemini-omni » = Gemini Omni (Google, clé Gemini, payant, garde-fou). */
+  video: { engine: 'agnes-video' | 'minimax-video' | 'openrouter-video' | 'gemini-omni'; model: string; seconds: 4 | 5 | 6; aspectRatio: '9:16' | '16:9'; size: '720P' };
   /** Voix off (TTS). */
   voice: { voiceName: string; languageCode: string; engine: 'auto' | 'browser' };
 }

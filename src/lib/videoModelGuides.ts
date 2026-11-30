@@ -73,7 +73,11 @@ const GEMINI_OMNI: Omit<VideoModelGuide, 'id'> = {
   ...VEO,
   dialogue: 'Répliques entre guillemets attribuées au locuteur (« "This must be the key," he murmured. ») ; son décrit explicitement (SFX, ambiance).',
   noQuotes: false,
-  source: 'https://ai.google.dev/gemini-api/docs/veo',
+  multiShot: 'Sans consigne, Omni enchaîne plusieurs plans : écrire « single continuous shot, no scene cuts » pour un plan unique, ou minuter les plans ([0-5s] …, [5-10s] …). 3–15 s par clip.',
+  negative: 'inline',
+  negativeTip: 'Pas de prompt négatif séparé : écrire les interdits dans le prompt (« No dialogue », « Do not show text »).',
+  source: 'https://ai.google.dev/gemini-api/docs/omni#prompt-guide',
+  checkedAt: '2026-11-30',
 };
 
 const KLING: Omit<VideoModelGuide, 'id'> = {

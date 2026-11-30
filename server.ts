@@ -5535,10 +5535,12 @@ app.post('/api/media/generate-video', async (req, res) => {
     }
 
     // 3. GOOGLE VEO 2 / OTHER ENGINES
-    if (engine === 'veo2') {
+    if (engine === 'veo2' || engine === 'veo' || engine === 'gemini-omni') {
+      // Veo est arrêté dans l'API Gemini (22/10/2026) : la vidéo Google passe par Gemini Omni (POST /api/ai/omni-video).
       return res.status(400).json({
         ok: false,
-        error: 'Le moteur Google Veo 2 nécessite des identifiants Google Cloud Vertex AI dédiés. Veuillez sélectionner le moteur "MiniMax Video-01" avec votre clé API MiniMax pour générer des vidéos cinématiques.',
+        code: 'USE_OMNI',
+        error: 'Veo n’est plus disponible dans l’API Gemini : utilise Gemini Omni Flash (Studio vidéo ou /omni dans le chat), avec ta clé Gemini et le coût affiché avant envoi.',
       });
     }
 

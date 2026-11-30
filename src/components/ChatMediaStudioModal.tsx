@@ -32,6 +32,9 @@ import {
 } from '../lib/orchestratorEngine';
 import { AiActivityProgress } from './AiActivityProgress';
 import { askCostConfirmation, CostRefusedError } from '../lib/costGuardClient';
+import { geminiKeyOf, OMNI_DEFAULT_MODEL, runOmniVideo } from '../lib/omniVideoClient';
+import { geminiVideoCostUsd } from '../lib/geminiOfficialPricing';
+import { formatEur, usdToEur } from '../lib/mediaTariffs';
 
 interface ChatMediaStudioModalProps {
   isOpen: boolean;
@@ -260,6 +263,25 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
           setVideoError(mErr?.message || 'Échec de la génération MiniMax Video-01. Aucune relance payante automatique n’a été effectuée.');
           return;
         }
+      }
+
+      if (videoEngine === 'gemini-omni') {
+        const secs = Math.min(15, Math.max(3, parseInt(videoDuration, 10) || 8));
+        const frame = firstFrameImage.trim();
+        try {
+          const out = await runOmniVideo(
+            { prompt: videoPrompt.trim(), seconds: secs, resolution: '720p', aspectRatio: videoAspectRatio === '9:16' ? '9:16' : '16:9', ...(frame ? { images: [frame], mode: 'image' as const } : {}) },
+            { apiKey: geminiKeyOf(apiKeys), onStatus: setVideoStatusText },
+          );
+          setGeneratedVideoResult({
+            id: `vid_${Date.now()}`, type: 'video', url: out.blobUrl, prompt: videoPrompt.trim(), engine: 'gemini-omni', model: out.model,
+            aspectRatio: videoAspectRatio, duration: `${secs}s`, freeTier: false, creditInfo: out.cost?.text,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          });
+        } catch (oErr: any) {
+          setVideoError(oErr instanceof CostRefusedError ? 'Génération annulée : rien n’a été envoyé ni facturé.' : `${oErr?.message || 'Échec Gemini Omni.'}${oErr?.helpUrl ? ` (${oErr.helpUrl})` : ''}`);
+        }
+        return;
       }
 
       setVideoStatusText('Génération & encodage de la vidéo cinématique...');
@@ -684,11 +706,11 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
                       desc: 'API Video-01 V2 réelle (5s-6s, 720p/1080p, text & image to video via clé API MiniMax)',
                     },
                     {
-                      id: 'veo2',
-                      name: '🎬 Google Veo 2 AI',
-                      badge: 'Google Cloud Vertex AI',
-                      badgeColor: 'bg-violet-500/20 text-violet-300 border-violet-500/30',
-                      desc: 'Rendu cinématique haute définition (Nécessite compte Vertex AI)',
+                      id: 'gemini-omni',
+                      name: '🎬 Google Gemini Omni Flash',
+                      badge: `Payant ${formatEur(usdToEur(geminiVideoCostUsd(OMNI_DEFAULT_MODEL, 8, '720p') ?? 0), true)} / 8 s`,
+                      badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+                      desc: 'Remplaçant de Veo · audio natif · 3–15 s · clé Gemini (palier payant)',
                     },
                   ].map((eng) => (
                     <button
@@ -797,7 +819,7 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-zinc-300">Durée du Clip</label>
                   <div className="flex gap-2">
-                    {(videoEngine === 'minimax-video' ? ['5s', '6s'] : ['5s', '10s']).map((dur) => (
+                    {(videoEngine === 'minimax-video' ? ['5s', '6s'] : videoEngine === 'gemini-omni' ? ['4s', '8s', '10s'] : ['5s', '10s']).map((dur) => (
                       <button
                         key={dur}
                         onClick={() => setVideoDuration(dur)}
@@ -901,7 +923,9 @@ export const ChatMediaStudioModal: React.FC<ChatMediaStudioModalProps> = ({
                 <div className="text-[11px] text-zinc-400 flex items-center gap-1">
                   <Coins className="h-3.5 w-3.5 text-emerald-400" />
                   <span>
-                    {videoEngine === 'motion'
+                    {videoEngine === 'gemini-omni'
+                      ? `Payant : ${(geminiVideoCostUsd(OMNI_DEFAULT_MODEL, parseInt(videoDuration, 10) || 8, '720p') ?? 0).toFixed(3)} $ (720p), confirmation avant envoi`
+                      : videoEngine === 'motion'
                       ? '100% Gratuit Illimité (0€)'
                       : videoEngine === 'minimax-video'
                       ? 'Crédits Gratuits d’inscription Hailuo'
