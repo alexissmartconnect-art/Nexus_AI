@@ -41,6 +41,7 @@ import {
   DEFAULT_API_SLOTS, GEMINI_TTS_VOICES, IMAGE_ENGINE_OPTIONS, IMAGE_MODEL_PRESETS, SOCIAL_TARGETS,
   TEXT_MODEL_PRESETS, VOICEOFF_MAX_WORDS, VOICEOFF_MIN_WORDS,
 } from '../lib/dossier/constants';
+import { runOmniVideo } from '../lib/omniVideoClient';
 import {
   fetchTariffs, askCostConfirmation, CostRefusedError, type PublicTariff,
 } from '../lib/costGuardClient';
@@ -83,6 +84,7 @@ const FALLBACK_VIDEO_CATALOG: PublicTariff[] = [
 const videoTariffIdOf = (video: DossierApiSlots['video']): string => {
   if (video.engine === 'agnes-video') return `agnes:${video.model || 'agnes-video-2.5-flash'}`;
   if (video.engine === 'minimax-video') return 'minimax:video-01';
+  if (video.engine === 'gemini-omni') return `gemini:${video.model || 'gemini-omni-1.2-flash'}`;
   return `openrouter:${video.model}`;
 };
 
@@ -200,7 +202,7 @@ export const DossierRenseignementView: React.FC<DossierRenseignementViewProps> =
     fetchTariffs('video')
       .then((list) => {
         if (!alive) return;
-        const usable = (Array.isArray(list) ? list : []).filter((t) => t.provider === 'agnes' || t.provider === 'minimax' || t.provider === 'openrouter');
+        const usable = (Array.isArray(list) ? list : []).filter((t) => t.provider === 'agnes' || t.provider === 'gemini' || t.provider === 'minimax' || t.provider === 'openrouter');
         if (usable.length) setVideoCatalog(usable);
       })
       .catch(() => undefined); // repli local : le Flash gratuit
@@ -216,6 +218,8 @@ export const DossierRenseignementView: React.FC<DossierRenseignementViewProps> =
   const imageModelIsPreset = imagePresets.some((m) => m.id === slots.image.model);
   const videoSlotTestMessage = selectedVideoTariff?.free
     ? 'ok:Modèle gratuit — aucun coût ; génération tentée même sans clé en session (coffre du compte lu par le serveur)'
+    : slots.video.engine === 'gemini-omni'
+      ? (geminiKey ? 'ok:Clé Gemini détectée dans la session (Omni exige le palier payant)' : 'ko:Clé Gemini non visible localement — le serveur tentera le coffre de votre compte ; sinon ajoutez-la au Coffre')
     : slots.video.engine === 'openrouter-video'
       ? (openrouterKey ? 'ok:Clé OpenRouter détectée dans la session' : 'ko:Clé OpenRouter non visible localement — le serveur tentera le coffre de votre compte ; sinon ajoutez-la au Coffre')
       : slots.video.engine === 'minimax-video'
@@ -483,6 +487,28 @@ export const DossierRenseignementView: React.FC<DossierRenseignementViewProps> =
     const telemetry = telemetryHud || autoRetried;
     const prompt = (telemetry ? TELEMETRY_HUD_PROMPT : videoPrompt).trim();
     if (!prompt) { setVideoError('Le prompt vidéo est vide.'); return; }
+    if (slots.video.engine === 'gemini-omni') {
+      // Gemini Omni : le portrait / visuel du dossier devient la première image (image → vidéo), audio natif inclus.
+      const prefer = Boolean(customRefImage) && useCustomReference;
+      const resolved = resolveReference(prefer, customRefImage, usePortraitRef ? portraitUrl : null);
+      const refImage = resolved.source === 'custom' && customRefImage ? customRefImage.dataUrl : resolved.source === 'portrait' ? portraitUrl : null;
+      setVideoBusy(true);
+      setVideoError(null);
+      setVideoUrl(null);
+      setVideoTaskId(null);
+      try {
+        const out = await runOmniVideo(
+          { prompt, seconds: effectiveSeconds, resolution: '720p', aspectRatio: targetSpec.aspectRatio, model: slots.video.model, ...(refImage ? { images: [refImage], mode: 'image' as const } : {}) },
+          { apiKey: geminiKey, onStatus: setVideoStatus, onStarted: ({ jobId }) => setVideoTaskId(jobId) },
+        );
+        setVideoStatus(out.cost?.text || '');
+        finishVideo(out.blobUrl, String(effectiveSeconds));
+      } catch (e: any) {
+        setVideoError(e instanceof CostRefusedError ? 'Génération annulée — rien n’a été facturé.' : `${e?.message || 'Échec Gemini Omni.'}${e?.helpUrl ? ` (${e.helpUrl})` : ''}`);
+        setVideoBusy(false);
+      }
+      return;
+    }
     const isAgnes = slots.video.engine === 'agnes-video';
     const isOpenRouter = slots.video.engine === 'openrouter-video';
     const key = isAgnes ? agnesKey : isOpenRouter ? openrouterKey : minimaxKey; // undefined possible : le coffre serveur du compte sera tenté
@@ -685,7 +711,7 @@ export const DossierRenseignementView: React.FC<DossierRenseignementViewProps> =
       }
       showToast('🎬 Clip vidéo prêt — téléchargement possible');
     }
-  }, [dossier, videoBusy, videoPrompt, slots.video, agnesKey, minimaxKey, openrouterKey, selectedVideoTariff, portraitUrl, usePortraitRef, useCustomReference, customRefImage, targetSpec, showToast, uploadCustomReference, telemetryHud, effectiveSeconds]);
+  }, [dossier, videoBusy, videoPrompt, slots.video, agnesKey, minimaxKey, openrouterKey, geminiKey, selectedVideoTariff, portraitUrl, usePortraitRef, useCustomReference, customRefImage, targetSpec, showToast, uploadCustomReference, telemetryHud, effectiveSeconds]);
 
   // ══════════════════════════════════════════════════════════════════════
   // TESTS DE SLOTS (onglet Configuration API)
@@ -1672,6 +1698,7 @@ export const DossierRenseignementView: React.FC<DossierRenseignementViewProps> =
                     if (!t) return;
                     if (t.provider === 'agnes') patchSlots('video', { engine: 'agnes-video', model: t.model });
                     else if (t.provider === 'minimax') patchSlots('video', { engine: 'minimax-video', model: t.model });
+                    else if (t.provider === 'gemini') patchSlots('video', { engine: 'gemini-omni', model: t.model });
                     else patchSlots('video', { engine: 'openrouter-video', model: t.model });
                   }}
                   className="mt-1 w-full rounded-lg border border-white/10 bg-black/50 px-2 py-2 text-[11px] text-zinc-100 outline-none focus:border-cyan-400/60"

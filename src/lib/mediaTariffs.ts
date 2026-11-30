@@ -7,6 +7,7 @@
  * Les montants sont en USD au tarif public, convertis en EUR avec USD_TO_EUR et ARRONDIS AU-DESSUS (jamais sous-estimés).
  */
 import { OPENROUTER_VIDEO_SNAPSHOT } from './openrouterVideoSnapshot';
+import { GEMINI_PRICING_SOURCE, GEMINI_VIDEO_MODELS, GEMINI_VIDEO_PRICE_PER_SECOND_USD } from './geminiOfficialPricing';
 
 export const MEDIA_USD_TO_EUR = 0.92; // identique à USD_TO_EUR de pricing.ts (non importé pour garder ce module léger)
 
@@ -195,6 +196,23 @@ export function tariffsFromOpenRouterVideoModels(models: any[], note = 'Tarif Op
 // Table intégrée
 // ---------------------------------------------------------------------------
 
+export const GEMINI_THINKING_NOTE = '≈ : jetons de réflexion du modèle non inclus (quelques centimes en plus, coût réel inscrit dans Coûts).';
+
+/** Vidéo Google (API Gemini, clé de l'utilisateur) : prix dérivés de la grille officielle, audio natif inclus ; ≈ car la réflexion s'ajoute. */
+export function geminiVideoTariffs(): ModelTariff[] {
+  return Object.values(GEMINI_VIDEO_MODELS).filter((m) => m.clip).map((m) => {
+    const usd = { ...GEMINI_VIDEO_PRICE_PER_SECOND_USD[m.id] } as Record<string, number>;
+    const resolutions = Object.keys(usd);
+    return {
+      id: `gemini:${m.id}`, provider: 'gemini', model: m.id, kind: 'video' as const, label: m.label,
+      unit: 'second' as const, free: false, usd, usdAudio: usd, resolutions, minSeconds: m.minSeconds, maxSeconds: m.maxSeconds,
+      // ≈ : la grille donne les jetons vidéo par seconde ; les jetons de réflexion (facturés en plus) ne sont connus qu'après.
+      supportsAudio: true, confidence: 'approx' as const,
+      note: `${m.note} ${GEMINI_THINKING_NOTE} Source : ${GEMINI_PRICING_SOURCE}`,
+    };
+  });
+}
+
 const FREE_AGNES_RES = ['720p'];
 
 export const BUILTIN_VIDEO_TARIFFS: ModelTariff[] = [
@@ -218,6 +236,7 @@ export const BUILTIN_VIDEO_TARIFFS: ModelTariff[] = [
     unit: 'second', free: false, usd: { default: 0.28 }, minSeconds: 5, maxSeconds: 10, durations: [5, 10],
     confidence: 'exact', note: 'fal.ai : 1,40 $ pour 5 s, 0,28 $ par seconde.',
   },
+  ...geminiVideoTariffs(),
   ...tariffsFromOpenRouterVideoModels(OPENROUTER_VIDEO_SNAPSHOT, 'Tarif OpenRouter du 27/10/2026'),
 ];
 

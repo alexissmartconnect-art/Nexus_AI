@@ -14,6 +14,8 @@ import { visibleVideoPromptFormats } from '../../lib/featureFlags';
 interface VideoPromptGeneratorWidgetProps {
   /** « Envoyer au studio » : injecte le prompt dans l'orchestrateur. */
   onSendToOrchestrator?: (promptText: string, modelId?: string) => void;
+  /** Ouvre le Studio vidéo prérempli (prompt, image, format, modèle) : utilisé pour « Générer avec Omni ». */
+  onOpenVideoStudio?: (prompt: string, meta: { imageDataUrl?: string; aspectRatio?: string; mode?: 'text' | 'keyframe'; modelId?: string }) => void;
   onSavePrompt?: (prompt: PromptItem) => void;
   /** Clés du Coffre de l'utilisateur (la chaîne gratuite passe d'abord). */
   apiKeys?: ApiKeyRecord[];
@@ -34,6 +36,7 @@ const field = 'w-full rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.
 
 export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProps> = ({
   onSendToOrchestrator,
+  onOpenVideoStudio,
   onSavePrompt,
   apiKeys = [],
   defaultModel = 'agnes/agnes-2.5-flash',
@@ -210,6 +213,13 @@ export const VideoPromptGeneratorWidget: React.FC<VideoPromptGeneratorWidgetProp
             {onSavePrompt && (
               <button type="button" onClick={handleSave} disabled={!text} className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 disabled:opacity-50 cursor-pointer">
                 <BookmarkPlus className="h-3.5 w-3.5" /><span>{saved ? 'Enregistré' : 'Sauvegarder'}</span>
+              </button>
+            )}
+            {onOpenVideoStudio && fmt.id === 'gemini-omni-flash' && (
+              <button type="button" data-testid="omni-generate" title="Ouvre le Studio vidéo avec ce prompt et Gemini Omni présélectionné : le coût exact s’affiche avant tout envoi."
+                onClick={() => onOpenVideoStudio(output.prompt, { ...(image ? { imageDataUrl: image, mode: 'keyframe' as const } : {}), aspectRatio: aspect === '9:16' ? '9:16' : '16:9', modelId: 'gemini:gemini-omni-1.2-flash' })}
+                disabled={!text} className="flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 font-bold text-zinc-200 disabled:opacity-50 cursor-pointer">
+                <Send className="h-3.5 w-3.5" /><span>Générer avec Omni</span>
               </button>
             )}
             {onSendToOrchestrator && (

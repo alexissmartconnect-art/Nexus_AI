@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { runFreeTextModel } from '../lib/chatCompaction';
 import { askCostConfirmation, CostRefusedError, fetchTariffs, type PublicTariff } from '../lib/costGuardClient';
+import { geminiKeyOf, OMNI_TARIFF_ID, runOmniVideo } from '../lib/omniVideoClient';
 import type { ApiKeyRecord } from '../types';
 import { getUserStorageKey } from '../lib/userStorageKeys';
 import { loadLocalAccountSettings } from '../lib/accountState';
@@ -211,7 +212,7 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
   useEffect(() => {
     let alive = true;
     fetchTariffs('video').then((list) => {
-      if (alive) setVideoModels(list.filter((m) => m.provider === 'agnes' && (m.durations?.length ? m.durations.includes(5) : (m.minSeconds ?? 0) <= 5 && (m.maxSeconds ?? 999) >= 5)));
+      if (alive) setVideoModels(list.filter((m) => (m.provider === 'agnes' || m.id === OMNI_TARIFF_ID) && (m.durations?.length ? m.durations.includes(5) : (m.minSeconds ?? 0) <= 5 && (m.maxSeconds ?? 999) >= 5)));
     }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -424,6 +425,17 @@ export const HoloSpinStudioView: React.FC<HoloSpinStudioViewProps> = ({ userId =
     let sending = false;
     try {
       const model = selectedVideo?.model || 'agnes-video-2.5-flash';
+      if (selectedVideo?.provider === 'gemini') {
+        // Gemini Omni : photo de référence → image → vidéo, audio natif ; devis + accord demandés par runOmniVideo.
+        if (exportSpec.aspectRatio !== '16:9' && exportSpec.aspectRatio !== '9:16') throw new Error('Gemini Omni ne sait faire que du 16:9 ou du 9:16 : choisis un autre support ou le modèle Agnes.');
+        const out = await runOmniVideo(
+          { prompt: bundle.modelEn, seconds: 5, resolution: '720p', aspectRatio: exportSpec.aspectRatio, model, ...(reference ? { images: [reference.dataUrl], mode: 'image' as const } : {}) },
+          { apiKey: geminiKeyOf(apiKeys), signal: ctrl.signal, onStatus: setStatus },
+        );
+        const media: GeneratedMedia = { url: out.blobUrl, isVideo: true, mimeType: 'video/mp4', prompt: bundle.modelEn, creditInfo: out.cost?.text };
+        setGenerated(media); persistGeneration(media); setStatus(out.cost?.text || 'Vidéo prête.');
+        return;
+      }
       let token: string | undefined;
       if (selectedVideo && !selectedVideo.free) {
         const confirmation = await askCostConfirmation({ modelId: selectedVideo.id, seconds: 5, resolution: '720p' });

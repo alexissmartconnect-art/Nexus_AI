@@ -1327,6 +1327,19 @@ export default function App() {
     setExpenses((prev) => [newRecord, ...prev].slice(0, 2000));
   };
 
+  // Dépenses média (vidéo Gemini Omni…) émises hors du chat : même journal Coûts.
+  const logExpenseRef = useRef(handleLogExpense);
+  logExpenseRef.current = handleLogExpense;
+  useEffect(() => {
+    const onExpense = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (!d || typeof d.amount !== 'number' || !Number.isFinite(d.amount) || d.amount < 0) return;
+      logExpenseRef.current(d.amount, String(d.desc || 'Média'), String(d.model || ''), d.usage && typeof d.usage.reported === 'boolean' ? d.usage : { reported: false });
+    };
+    window.addEventListener('nexus:expense', onExpense);
+    return () => window.removeEventListener('nexus:expense', onExpense);
+  }, []);
+
   const handleAddManualExpense = (amount: number, desc: string) => {
     const newRecord: ExpenseRecord = {
       id: Date.now(),

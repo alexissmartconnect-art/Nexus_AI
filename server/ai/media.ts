@@ -18,6 +18,7 @@ import { AiProviderError, type AiAdapterContext } from './types';
 import { generateImageChain, ImageChainError } from './imageChain';
 import { authorizeOrRespond, costSummary } from '../cost/routes';
 import { sharedCostGuard } from '../cost/costGuard';
+import { registerOmniVideoRoutes } from './omniVideoRoutes';
 
 export interface ImageEvaluation {
   ok: boolean;
@@ -45,6 +46,8 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
 }
 
 export function registerMediaRoutes(app: Express, deps: AiRouteDeps): void {
+  // Vidéo Google (Gemini Omni Flash, clé de l'utilisateur) : avant les autres routes vidéo.
+  registerOmniVideoRoutes(app, deps);
   app.post('/api/ai/image', async (req: Request, res: Response) => {
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     if (!prompt) return res.status(400).json({ error: 'prompt est requis.', code: 'BAD_REQUEST' });

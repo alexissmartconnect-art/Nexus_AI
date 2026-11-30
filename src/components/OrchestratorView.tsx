@@ -120,6 +120,9 @@ import {
 } from '../lib/teamOrchestrator';
 import { executeChatHeavyTeam } from '../lib/heavyTeamChat';
 import { parseUploadedDocument } from '../lib/documentExtractor';
+import { documentVisualFor } from '../lib/documentVisual';
+import { geminiKeyOf, parseOmniChatCommand, runOmniVideo } from '../lib/omniVideoClient';
+import { CostRefusedError } from '../lib/costGuardClient';
 import { generateConversationPDF, generateMessagePDF } from '../lib/pdfGenerator';
 import { getFormattedAgentSystemPrompt, parseAgentExecutionJson } from '../lib/cockpitAgentPrompt';
 import { formatLatencyMs } from '../lib/formatLatency';
@@ -1610,9 +1613,10 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         return;
       }
 
-      // 3. Direct Video Generation Commands (/video, /veo, /hailuo, /motion)
+      // 3. Direct Video Generation Commands (/video, /omni, /veo → Gemini Omni ; /hailuo, /motion)
       const isVideoCommand =
         lowerText.startsWith('/video ') ||
+        lowerText.startsWith('/omni ') ||
         lowerText.startsWith('/veo ') ||
         lowerText.startsWith('/hailuo ') ||
         lowerText.startsWith('/motion ');
@@ -1626,11 +1630,12 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
       if (isVideoCommand || isNaturalVideoRequest) {
         let cleanPrompt = userText;
-        let chosenEngine = 'veo2';
+        // Veo est arrêté dans l'API Gemini (22/10/2026) : la vidéo Google passe par Gemini Omni Flash.
+        let chosenEngine = 'gemini-omni';
 
-        if (lowerText.startsWith('/veo ')) {
-          chosenEngine = 'veo2';
-          cleanPrompt = userText.slice(5).trim();
+        if (lowerText.startsWith('/veo ') || lowerText.startsWith('/omni ')) {
+          chosenEngine = 'gemini-omni';
+          cleanPrompt = userText.replace(/^\/(?:veo|omni)\s+/i, '').trim();
         } else if (lowerText.startsWith('/hailuo ')) {
           chosenEngine = 'minimax-video';
           cleanPrompt = userText.slice(8).trim();
@@ -1641,6 +1646,43 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
           cleanPrompt = userText.slice(7).trim();
         } else {
           cleanPrompt = userText.replace(/^(génère|genere|crée|generate an?)\s+(une\s+)?(vidéo|video|clip)?\s+(de|d'|of)?\s*/i, '').trim();
+        }
+
+        if (chosenEngine === 'gemini-omni') {
+          const parsedCmd = parseOmniChatCommand(`/omni ${cleanPrompt}`);
+          const omniReq = parsedCmd ?? { prompt: cleanPrompt || 'Cinematic drone shot over a futuristic city at dusk', aspectRatio: '16:9' as const, seconds: 8 };
+          // Image jointe, ou 1re page d'un PDF / document joint → image de référence (image → vidéo) + contexte court.
+          const visual = currentAttachments.length ? await documentVisualFor(currentAttachments).catch(() => null) : null;
+          const attachedImage = visual?.image;
+          if (visual?.context) omniReq.prompt = `${omniReq.prompt}\n\nDocument context (stay faithful to it): ${visual.context}`;
+          let omniText = '';
+          let omniMedia: MessageMediaItem[] | undefined;
+          try {
+            const out = await runOmniVideo(
+              { ...omniReq, resolution: '720p', ...(attachedImage ? { images: [attachedImage], mode: visual?.fromPdf ? 'reference' as const : 'image' as const } : {}) },
+              { apiKey: geminiKeyOf(apiKeys), signal: abortControllerRef.current.signal },
+            );
+            omniMedia = [{
+              id: `vid_${Date.now()}`, type: 'video', url: out.blobUrl, prompt: omniReq.prompt, engine: 'gemini-omni', model: out.model,
+              duration: `${omniReq.seconds}s`, aspectRatio: omniReq.aspectRatio, freeTier: false, creditInfo: out.cost?.text,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }];
+            omniText = `🎬 **Vidéo Gemini Omni** (${out.model}, ${omniReq.seconds} s, ${omniReq.aspectRatio}, audio natif)${attachedImage ? (visual?.fromPdf ? ' à partir de ton document' : ' à partir de ton image') : ''}.\n\n${out.cost?.text ?? ''}`;
+          } catch (omniErr: any) {
+            omniText = omniErr instanceof CostRefusedError
+              ? 'Vidéo annulée : rien n’a été envoyé ni facturé.'
+              : `⚠️ ${omniErr?.message || 'Échec Gemini Omni.'}${omniErr?.helpUrl ? ` → ${omniErr.helpUrl}` : ''}`;
+          }
+          onUpdateConversation({
+            ...updatedConv,
+            messages: [...updatedMessages, {
+              id: `msg_${Date.now()}_resp`, role: 'assistant', content: omniText, model: 'Gemini Omni', modelEmoji: '🎬',
+              ...(omniMedia ? { media: omniMedia } : {}), provider: 'gemini',
+              time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+            }],
+          });
+          setIsGenerating(false);
+          return;
         }
 
         const videoApiKey = apiKeys.find(

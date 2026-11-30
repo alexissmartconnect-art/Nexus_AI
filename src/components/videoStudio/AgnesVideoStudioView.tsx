@@ -25,6 +25,7 @@ import {
 import { ApiKeyRecord } from '../../types';
 import { askCostConfirmation, CostRefusedError, fetchTariffs, type PublicTariff } from '../../lib/costGuardClient';
 import { formatEur } from '../../lib/mediaTariffs';
+import { geminiKeyOf, logOmniExpense, pollOmniVideo, startOmniVideo, OmniClientError, type OmniMode } from '../../lib/omniVideoClient';
 import { useLaptekTheme } from '../../context/LaptekThemeContext';
 
 export interface AgnesVideoTask {
@@ -32,7 +33,7 @@ export interface AgnesVideoTask {
   videoId: string;
   prompt: string;
   mode: 'text' | 'keyframe' | 'reference';
-  size: '720P' | '1080P' | '1K' | '2K';
+  size: '360P' | '720P' | '1080P' | '1K' | '2K' | '4K';
   aspectRatio: string;
   seconds: string;
   status: 'processing' | 'completed' | 'failed';
@@ -65,7 +66,9 @@ const FALLBACK_FREE: PublicTariff = {
   badge: 'Gratuit', defaultQuery: { seconds: 5, resolution: '720p' }, defaultEur: 0, approx: false, resolutions: ['720p'],
   durations: [], minSeconds: 4, maxSeconds: 12, supportsAudio: false, note: '',
 };
-const DURATION_CHOICES = [4, 5, 6, 8, 10, 12, 15, 20];
+const DURATION_CHOICES = [3, 4, 5, 6, 8, 10, 12, 15, 20];
+/** Formats acceptés par Gemini Omni (doc officielle) : paysage ou vertical. */
+const OMNI_ASPECTS = ['16:9', '9:16'];
 
 /** Vrai si le compte de l'utilisateur contient une clé pour ce fournisseur (le gratuit n'en exige pas côté interface). */
 function hasKeyFor(provider: string, keys: ApiKeyRecord[]): boolean {
@@ -89,18 +92,18 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
   // Prompt « Recréer cette vidéo » envoyé par l'Analyseur (lu une fois puis effacé).
   const [prompt, setPrompt] = useState(() => takeVideoStudioPrefill() || '');
   const [seconds, setSeconds] = useState<string>('5');
-  const [size, setSize] = useState<'720P' | '1080P' | '1K' | '2K'>('720P');
+  const [size, setSize] = useState<AgnesVideoTask['size']>('720P');
   const [aspectRatio, setAspectRatio] = useState<string>(prefillMeta?.aspectRatio || '16:9');
 
   // Modèle (gratuit par défaut) et catalogue tarifaire du serveur
-  const [modelId, setModelId] = useState<string>(FREE_MODEL_ID);
+  const [modelId, setModelId] = useState<string>(() => (prefillMeta?.modelId && /^[a-z]+:[\w./-]+$/i.test(prefillMeta.modelId) ? prefillMeta.modelId : FREE_MODEL_ID));
   const [catalog, setCatalog] = useState<PublicTariff[]>([FALLBACK_FREE]);
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   useEffect(() => {
     let alive = true;
     fetchTariffs('video').then((list) => {
-      // Cette vue ne sait lancer que Agnes et OpenRouter ; les autres fournisseurs gardent leurs propres écrans.
-      const usable = list.filter((t) => t.provider === 'agnes' || t.provider === 'openrouter');
+      // Cette vue lance Agnes (gratuit d'abord), Gemini Omni (Google, clé de l'utilisateur) et OpenRouter.
+      const usable = list.filter((t) => t.provider === 'agnes' || t.provider === 'gemini' || t.provider === 'openrouter');
       if (alive && usable.length) setCatalog(usable);
     }).catch(() => undefined);
     return () => { alive = false; };
@@ -116,12 +119,14 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
     : (tariff.resolutions?.length ? tariff.resolutions.map((r) => r.toUpperCase()) : ['720P']);
   useEffect(() => {
     if (!durationChoices.map(String).includes(seconds)) setSeconds(String(durationChoices.includes(5) ? 5 : durationChoices[0]));
-    if (!sizeChoices.includes(size)) setSize(sizeChoices[0] as any);
+    if (!sizeChoices.includes(size)) setSize((sizeChoices.includes('720P') ? '720P' : sizeChoices[0]) as any);
+    if (tariff.provider === 'gemini' && !OMNI_ASPECTS.includes(aspectRatio)) setAspectRatio('16:9');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelId, catalog]);
 
   // Keyframe controls
-  const [firstFrame, setFirstFrame] = useState('');
+  // Image envoyée par un autre outil (Wild Card, HoloSpin, visuel de document…) : première image en mode Keyframe.
+  const [firstFrame, setFirstFrame] = useState(() => (prefillMeta?.imageDataUrl && (prefillMeta.mode ?? 'keyframe') === 'keyframe' ? prefillMeta.imageDataUrl : ''));
   const [lastFrame, setLastFrame] = useState('');
 
   // Multimodal references
@@ -166,6 +171,27 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
       try {
       for (const task of processingTasks) {
         try {
+          if (task.modelId?.startsWith('gemini:')) {
+            const patch = (p: Partial<AgnesVideoTask>) => {
+              setTasks((prev) => prev.map((t) => (t.videoId === task.videoId ? { ...t, ...p } : t)));
+              setActiveVideo((prev) => (prev && prev.videoId === task.videoId ? { ...prev, ...p } : prev));
+            };
+            try {
+              const st = await pollOmniVideo(task.videoId, { signal: AbortSignal.timeout(20000) });
+              if (st.status === 'done') {
+                patch({ status: 'completed', proxyPath: st.videoUrl, progress: 100, ...(st.cost?.text ? { costText: st.cost.text } : {}) });
+                if (st.cost) logOmniExpense({ cost: st.cost, model: st.model || task.modelId.slice(7), usage: st.usage }, Number(task.seconds));
+              } else if (st.status === 'failed') {
+                patch({ status: 'failed', error: `${st.error || 'Génération échouée.'}${st.helpUrl ? ` (${st.helpUrl})` : ''}` });
+              } else {
+                patch({ phase: 'processing' });
+              }
+            } catch (e) {
+              if (e instanceof OmniClientError && e.code === 'NOT_FOUND') patch({ status: 'failed', error: e.message });
+              else throw e;
+            }
+            continue;
+          }
           if (task.modelId?.startsWith('openrouter:')) {
             const orKey = keyOf('openrouter', apiKeys);
             const r = await fetch(`/api/media/openrouter-video/status?id=${encodeURIComponent(task.videoId)}`, {
@@ -250,7 +276,7 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
     let alive = true;
     setResolvedUrl('');
     if (!activeVideo?.proxyPath || activeVideo.videoUrl) return;
-    const orKey = keyOf('openrouter', apiKeys);
+    const orKey = activeVideo.modelId?.startsWith('openrouter:') ? keyOf('openrouter', apiKeys) : '';
     fetch(activeVideo.proxyPath, { headers: orKey ? { Authorization: `Bearer ${orKey}` } : {} })
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((b) => { if (alive) { revoked = URL.createObjectURL(b); setResolvedUrl(revoked); } })
@@ -265,7 +291,38 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
     setErrorMsg(null);
 
     try {
-      if (keyMissing(tariff)) throw new Error(`Ce modèle payant demande votre clé ${tariff.provider === 'openrouter' ? 'OpenRouter' : tariff.provider} (Coffre d’API). Choisissez le modèle gratuit ou ajoutez la clé.`);
+      if (keyMissing(tariff)) throw new Error(`Ce modèle payant demande votre clé ${tariff.provider === 'openrouter' ? 'OpenRouter' : tariff.provider === 'gemini' ? 'Gemini (palier payant)' : tariff.provider} (Coffre d’API). Choisissez le modèle gratuit ou ajoutez la clé.`);
+
+      if (tariff.provider === 'gemini') {
+        // Gemini Omni : texte → vidéo, image → vidéo, première + dernière image, jusqu'à 6 images de référence. Audio natif inclus.
+        let images: string[] = [];
+        let omniMode: OmniMode = 'text';
+        if (mode === 'keyframe') {
+          images = [firstFrame.trim(), lastFrame.trim()].filter(Boolean);
+          if (!images.length) throw new Error('En mode Keyframe, ajoute la première image (et la dernière si tu veux une transition).');
+          omniMode = images.length === 2 ? 'frames' : 'image';
+          if (omniMode === 'frames' && Number(seconds) > 10) throw new Error('Première + dernière image : 10 secondes maximum avec Gemini Omni.');
+        } else if (mode === 'reference') {
+          if (referenceAudios.length || referenceVideoUrl.trim()) throw new Error('Gemini Omni n’accepte que des images de référence (pas d’audio ni de vidéo importée).');
+          images = referenceImages.slice(0, 6);
+          if (!images.length) throw new Error('En mode Référence, ajoute au moins une image (6 max avec Gemini Omni).');
+          omniMode = images.length === 1 ? 'image' : 'reference';
+        }
+        const started = await startOmniVideo(
+          { prompt: prompt.trim(), seconds: Number(seconds), resolution: size.toLowerCase() as any, aspectRatio: aspectRatio as '16:9' | '9:16', mode: omniMode, images, model: tariff.model },
+          { apiKey: geminiKeyOf(apiKeys) }
+        );
+        const omniTask: AgnesVideoTask = {
+          id: `vid_${Date.now()}`, videoId: started.jobId, prompt: prompt.trim(), mode, size, aspectRatio, seconds,
+          status: 'processing', phase: 'processing', modelId: tariff.id, modelLabel: tariff.label, costText: started.costText,
+          createdAt: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        };
+        trackingStarted.current = Date.now();
+        setTasks((prev) => [omniTask, ...prev]);
+        setActiveVideo(omniTask);
+        setIsGenerating(false);
+        return;
+      }
       // 1) Devis + alerte « payant » : gratuit = aucune étape ; payant = montant, alternative gratuite, Annuler / Continuer.
       const confirmation = await askCostConfirmation({ modelId: tariff.id, seconds: Number(seconds), resolution: size.toLowerCase() });
 
@@ -635,7 +692,7 @@ const AgnesVideoStudioViewInner: React.FC<AgnesVideoStudioViewProps> = ({
                     { id: '4:3', label: '4:3', desc: 'Classique' },
                     { id: '3:4', label: '3:4', desc: 'Portrait' },
                     { id: '21:9', label: '21:9', desc: 'Cinéma' },
-                  ].map((r) => (
+                  ].filter((r) => tariff.provider !== 'gemini' || OMNI_ASPECTS.includes(r.id)).map((r) => (
                     <button
                       key={r.id}
                       type="button"

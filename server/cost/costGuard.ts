@@ -262,7 +262,7 @@ export class CostGuard {
     const alternative = p.alternative();
     const dur = p.seconds !== undefined ? ` pour ${p.seconds} s` : '';
     const alt = alternative ? ` Gratuit disponible : ${alternative.label}.` : '';
-    const head = `${p.kind === 'text' ? 'Cette réponse' : 'Cette génération'} est payante : ${formatEur(estimate.eur, true)}${dur} avec ${p.label}.${alt}`;
+    const head = `${p.kind === 'text' ? 'Cette réponse' : 'Cette génération'} est payante : ${formatEur(estimate.eur, true)}${dur} avec ${p.label}${String(p.id).startsWith('gemini:') ? ' (jetons de réflexion non inclus, quelques centimes en plus possibles)' : ''}.${alt}`;
     let blocked: Quote['blocked'];
     if (caps.perGenerationEur <= 0 || caps.perDayEur <= 0) {
       blocked = { code: 'PAID_DISABLED', message: 'Le payant est désactivé (plafond à 0 €). Réglez un plafond dans « Personnaliser » pour l’autoriser.' };

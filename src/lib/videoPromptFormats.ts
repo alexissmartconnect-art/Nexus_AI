@@ -177,6 +177,23 @@ export const VIDEO_PROMPT_FORMATS: readonly ModelFormat[] = [
     }),
   },
   {
+    id: 'gemini-omni-flash', label: 'Gemini Omni Flash (Google, remplaçant de Veo)', order: 'Plan (unique ou découpé) → Sujet + action → Décor & lumière → Caméra → Son (musique, ambiance, dialogue) → Interdits en clair',
+    why: 'Guide officiel Omni : sans consigne, le modèle enchaîne plusieurs plans — écrire « single continuous shot » pour un plan unique ; décrire le son voulu (musique comprise) ; minutage en langage naturel ou [0-5s] ; pas de prompt négatif séparé ni d’instruction système : les interdits vont dans le prompt (« No dialogue »). Anglais pleinement pris en charge.',
+    maxPromptChars: 4000, maxNegativeChars: 0, durations: { min: 3, max: 15 }, aspects: ['16:9', '9:16'], audio: true, seed: false, checkedAt: '2026-11-30',
+    sources: [
+      { url: 'https://ai.google.dev/gemini-api/docs/omni#prompt-guide', title: 'Gemini Omni Flash prompt guide (plan unique, audio, minutage, texte à l’écran)' },
+      { url: 'https://ai.google.dev/gemini-api/docs/omni#limitations', title: 'Limitations (pas de negative prompt ni system instruction ; 3–10 s avec première + dernière image)' },
+    ],
+    render: (i, cam) => ({
+      prompt: [
+        join(cam && cap(cam), i.idea, i.style),
+        i.dialogue ? `The character says: "${i.dialogue.trim().replace(/^["«“\s]+|["»”\s]+$/g, '')}"` : '',
+        i.dialogue ? 'Sound design: natural ambience matching the action.' : 'Sound design: natural ambience and subtle music matching the action. No dialogue.',
+        (i.negative ?? '').trim() ? `Do not include: ${(i.negative ?? '').trim().replace(/[.\s]+$/, '')}.` : '',
+      ].filter(Boolean).join('\n'),
+    }),
+  },
+  {
     id: 'kling-4.0', label: 'Kling 4.0', order: 'Sujet + action → Décor → Caméra → Lumière & style → Son / dialogue',
     why: 'Kling lit des phrases naturelles décrivant sujet, mouvement, décor puis caméra et esthétique. Sur Kling 2.6+ le prompt négatif et cfg_scale ne sont plus acceptés : les exclusions sont réécrites en positif.',
     maxPromptChars: 26000, maxNegativeChars: 0, durations: { min: 3, max: 30 }, aspects: ['16:9', '9:16', '1:1', '21:9'], audio: true, seed: false, checkedAt: CHECKED,
@@ -435,7 +452,7 @@ export function buildModelPrompt(modelId: string, input: FormatInput): FormatRes
     if (f.maxNegativeChars > 0) {
       negativePrompt = neg.slice(0, f.maxNegativeChars);
       if (neg.length > f.maxNegativeChars) warnings.push(`Prompt négatif trop long : ${neg.length}/${f.maxNegativeChars} caractères, tronqué.`);
-    } else if (f.id !== 'seedance-2.5') {
+    } else if (f.id !== 'seedance-2.5' && f.id !== 'gemini-omni-flash') {
       warnings.push(`${f.label} ne prend pas de prompt négatif : décris plutôt ce que tu veux voir (ex. « ciel dégagé » au lieu de « pas de nuages »).`);
     }
   }

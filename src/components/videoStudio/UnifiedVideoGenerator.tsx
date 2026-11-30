@@ -48,7 +48,7 @@ export function UnifiedVideoGenerator(props: {
         ))}
       </div>
       <p className="text-xs text-zinc-400">{VIDEO_TAB_LABELS[tab].help}</p>
-      {tab === 'simple' && <VideoPromptGeneratorWidget apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
+      {tab === 'simple' && <VideoPromptGeneratorWidget apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} onOpenVideoStudio={props.onNavigateTab ? (p, meta) => { stashVideoStudioPrefill(p, meta); props.onNavigateTab?.('creative_studio'); } : undefined} />}
       {tab === 'sketch' && <BuzzSketchPanel apiKeys={props.apiKeys} userKey={props.userKey} onSendToOrchestrator={props.onSendToOrchestrator} onSavePrompt={props.onSavePrompt} />}
       {tab === 'h3' && (
         <div className="rounded-2xl border border-violet-500/30 bg-[#0f111d] p-4">
