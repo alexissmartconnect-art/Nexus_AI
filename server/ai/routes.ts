@@ -458,7 +458,7 @@ export function inferProviderFromModel(model: string | undefined): ProviderId {
   if (m.startsWith('huggingface/')) return 'huggingface';
   if (m.startsWith('gemini')) return 'gemini';
   if (m.startsWith('claude')) return 'anthropic';
-  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai';
+  if (m.startsWith('gpt-') || /^o[1-4]/.test(m)) return 'openai'; // model-guard:legacy-alias
   if (m.startsWith('deepseek')) return 'deepseek';
   if (m.startsWith('qwen')) return 'qwen';
   if (m.startsWith('agnes')) return 'agnes';

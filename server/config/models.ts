@@ -59,8 +59,8 @@ export const VERIFIED_MODELS = {
     gpt4oMini: 'gpt-4o-mini',
     gpt41: 'gpt-4.1',
     gpt41Mini: 'gpt-4.1-mini',
-    o3Mini: 'o3-mini',
-    o4Mini: 'o4-mini', // o1-mini : 404 model_not_found (vérifié le 26/10/2026)
+    o3Mini: 'gpt-5-nano', // o3-mini absent de GET /models OpenAI (vérifié 01/12/2026)
+    o4Mini: 'gpt-5-mini', // o4-mini absent de GET /models OpenAI (01/12/2026) ; o1-mini : 404 model_not_found (vérifié le 26/10/2026)
   },
   deepseek: {
     // Noms officiels actuels (GET /models + docs du 27/10/2026). `deepseek-chat` / `deepseek-reasoner` ne sont plus listés.

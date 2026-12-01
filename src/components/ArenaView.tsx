@@ -65,7 +65,7 @@ function getGroupedCatalog(catalog: ModelSpec[]) {
     },
     {
       label: '🟢 OpenAI (GPT & o-series)',
-      models: catalog.filter((m) => (m.provider || '').toLowerCase() === 'openai' || m.id.startsWith('gpt') || m.id.startsWith('o1') || m.id.startsWith('o3')),
+      models: catalog.filter((m) => (m.provider || '').toLowerCase() === 'openai' || m.id.startsWith('gpt') || /^o[1-4]/.test(m.id)), // model-guard:legacy-alias
     },
     {
       label: '⚡ DeepSeek AI',

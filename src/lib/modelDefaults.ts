@@ -160,7 +160,9 @@ export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
   'anthropic/claude-3.5-haiku': 'anthropic/claude-haiku-4.5',
   'openrouter/anthropic/claude-3.5-haiku': 'openrouter/anthropic/claude-haiku-4.5',
   // OpenAI / Qwen : retirés (404 model_not_found, vérifiés le 26/10/2026)
-  'o1-mini': 'o4-mini',
+  'o1-mini': 'gpt-5-mini', // o4-mini aussi absent de GET /models OpenAI au 01/12/2026
+  'openai/o1-mini': 'openai/gpt-5-mini',
+  'openrouter/openai/o1-mini': 'openrouter/openai/gpt-5-mini',
   'qwen-vl-max': 'qwen3-vl-plus',
   'mistralai/mistral-large-2411': 'mistralai/mistral-large-4-0',
   'openrouter/mistralai/mistral-large-2411': 'openrouter/mistralai/mistral-large-4-0',
@@ -173,9 +175,14 @@ export const DEAD_MODEL_REDIRECTS: Record<string, string> = {
   'nvidia/nemotron-3-nano-omni:free': 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'anthropic/claude-3.5-sonnet': 'anthropic/claude-sonnet-5.5',
   'openrouter/anthropic/claude-3.5-sonnet': 'openrouter/anthropic/claude-sonnet-5.5',
-  // o3-mini (1,1 $/4,4 $) → GPT-5 Nano : raisonnement léger OpenAI le moins cher (0,05 $/0,40 $ au 29/10/2026).
+  // o3-mini et o4-mini absents de GET /models OpenAI au 01/12/2026.
+  // GPT-5 Nano (0,05 $/0,40 $) et GPT-5 Mini (0,25 $/2,00 $) : encore au catalogue, moins chers que leurs successeurs officiels (retraite le 11/12/2026 : gpt-6-luna / gpt-6.1-terra).
+  'o3-mini': 'gpt-5-nano',
   'openai/o3-mini': 'openai/gpt-5-nano',
   'openrouter/openai/o3-mini': 'openrouter/openai/gpt-5-nano',
+  'o4-mini': 'gpt-5-mini',
+  'openai/o4-mini': 'openai/gpt-5-mini',
+  'openrouter/openai/o4-mini': 'openrouter/openai/gpt-5-mini',
   'openai/o3': 'openai/gpt-5-nano',
   'openrouter/openai/o3': 'openrouter/openai/gpt-5-nano',
   'mistralai/mistral-small-24b-instruct-2501:free': 'google/gemma-4-26b-a4b-it:free',

@@ -4132,7 +4132,7 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
             if (lowerName.includes('coder') || lowerName.includes('code') || lowerDesc.includes('coding') || lowerName.includes('deepseek')) {
               caps.push('code');
             }
-            if (lowerName.includes('r1') || lowerName.includes('reasoning') || lowerName.includes('think') || lowerDesc.includes('chain of thought') || lowerName.includes('o3') || lowerName.includes('o1')) {
+            if (lowerName.includes('r1') || lowerName.includes('reasoning') || lowerName.includes('think') || lowerDesc.includes('chain of thought') || /o[1-4]/.test(lowerName)) { // model-guard:legacy-alias
               caps.push('reasoning');
             }
             if (contextLength >= 200000) {
@@ -4284,12 +4284,13 @@ app.all(['/api/models/live-catalog', '/api/models'], async (req, res) => {
           const oaiData: any = await oaiRes.json();
           const oaiModels: any[] = oaiData?.data || [];
           oaiModels
-            .filter((m) => m.id.startsWith('gpt-4') || m.id.startsWith('o1') || m.id.startsWith('o3') || m.id.startsWith('chatgpt'))
+            // Catalogue dynamique GET /models : chat/raisonnement (gpt-4/5/6, o-series), hors audio/image/embeddings.
+            .filter((m) => /^(gpt-(4|5|6)|o[1-4]|chatgpt)/.test(m.id) && !/(whisper|tts|transcribe|realtime|audio|image|embedding|moderation|dall-e|search-api)/i.test(m.id))
             .forEach((m) => {
               const mId = `openai/${m.id}`;
               if (!seenIds.has(mId)) {
                 seenIds.add(mId);
-                const isReasoning = m.id.startsWith('o1') || m.id.startsWith('o3');
+                const isReasoning = /^(o[1-4]|gpt-5|gpt-6)/.test(m.id); // model-guard:legacy-alias
                 modelsList.push({
                   id: mId,
                   name: `OpenAI • ${m.id}`,
