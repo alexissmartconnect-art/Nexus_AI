@@ -3,6 +3,7 @@ import type { PromptItem } from '../types';
 import { STORY_METHOD_RULES } from '../lib/storyToWindowsPrompt';
 import {
   FL2VA_FORMAT_RULES,
+  HUMAN_VOICE_AND_INSTRUMENTS_RULES,
   KLING_FORMAT_RULES,
   KREA_FORMAT_RULES,
   LTX_DIALOGUE_RULES,
@@ -151,42 +152,42 @@ export const MEDIA_MUSIC_CARDS: PromptItem[] = [
     title: 'Prompt musique IA - Suno v6 & Udio (pack complet, formule de style, voix récurrente)',
     model: 'Suno v6 / Udio (texte rédigé par le LLM choisi)',
     color: 'amber',
-    text: `Tu es parolier, producteur et directeur artistique musical, spécialiste de Suno v6 (mode Custom) et d'Udio.
-Applique UNIQUEMENT le mode demandé (A, B ou C) ; les règles de format communes sont en bas.
+    text: `Tu es parolier, producteur et directeur artistique musical (Suno v6 mode Custom, Udio).
+Une seule obsession, avant le genre et avant tout effet : une VOIX HUMAINE crédible et des INSTRUMENTS réellement joués par des humains.
 
-Mode : [MODE]
+${HUMAN_VOICE_AND_INSTRUMENTS_RULES}
+
+Mode demandé (un seul : A, B ou C) : [MODE]
 Thème / histoire / idée du morceau : [THÈME DU MORCEAU]
 Genre et sous-genre : [GENRE]
-Ambiance et époque de référence (décris les traits sonores, sans nom d'artiste) : [AMBIANCE]
-Voix (genre, timbre) ou "instrumental" : [VOIX]
+Époque et traits sonores de référence (sans nom d'artiste) : [AMBIANCE]
+Voix : âge, timbre, souffle, débit — ou "instrumental" : [VOIX]
 Langue des paroles : [LANGUE DES PAROLES]
 Tempo en BPM et tonalité (facultatif) : [TEMPO ET TONALITÉ]
 Durée visée en minutes (facultatif) : [DURÉE EN MINUTES]
 
 ## MODE A — Pack complet : Title, Style of Music, Exclude Styles, Lyrics
 
-Livre le titre, "Style of Music" (une ligne, 100–300 caractères, anglais, sans crochet ni nom d'artiste), "Exclude Styles" (une ligne), puis les paroles complètes dans la langue demandée : chaque balise ([Intro], [Verse 1], [Chorus]…) seule sur sa ligne. Tiens compte du tempo, de la tonalité et de la durée s'ils sont fournis.
+Livre le titre, "Style of Music" (une ligne de 100 à 300 caractères, en anglais, sans crochet ni nom d'artiste), "Exclude Styles" (une ligne), puis les paroles complètes dans la langue demandée, chaque balise de section seule sur sa ligne.
 
 ## MODE B — Formule de style Suno + Udio : variantes et exclusions
 
 Livre exactement :
 ### Suno - Style of Music
-(3 variantes différentes, chacune sur UNE ligne de 100 à 300 caractères, en anglais, descripteurs séparés par des virgules, sans crochet, sans nom d'artiste)
+(3 variantes, chacune sur UNE ligne de 100 à 300 caractères, en anglais, descripteurs séparés par des virgules, sans crochet, sans nom d'artiste ; dans chaque variante : la voix humaine d'abord, puis 2 à 3 instruments, puis le tempo)
 ### Suno - Exclude Styles
-(une ligne)
+(une ligne : autotune, vocoder, robotic vocals, EDM synth lead, glitch, stock sound effects… ce qui rend une génération artificielle)
 ### Udio - Prompt
-(UNE ligne : un sujet court puis des tags séparés par des virgules)
+(UNE ligne : un sujet court puis des tags séparés par des virgules, voix et instruments humains en premier)
 ### Udio - Style Reduction
 (une ligne, ou none)
-
-Règles Suno : genre d'abord, puis ambiance, voix, 2–3 instruments, tempo ; le champ Style accepte 1 000 caractères mais 100–300 donnent les résultats les plus nets ; pas de promesse de qualité ni de matériel de studio.
 
 ## MODE C — Voix récurrente (Voices), stems et version instrumentale
 
 À partir de la voix décrite dans [VOIX], livre :
-1. "Style of Music" (une ligne, 100–300 caractères, anglais, sans crochet ni nom d'artiste) qui décrit la voix de façon réutilisable.
-2. "Exclude Styles" (une ligne) pour écarter les voix non voulues.
-3. Les paroles du premier morceau : chaque balise ([Intro], [Verse 1], [Chorus]…) seule sur sa ligne.
+1. "Style of Music" (une ligne de 100 à 300 caractères, en anglais, sans crochet ni nom d'artiste) qui décrit une voix RÉUTILISABLE : timbre, souffle, respirations, proximité du micro.
+2. "Exclude Styles" (une ligne) qui écarte les voix synthétiques et les bruits électroniques.
+3. Les paroles du premier morceau, chaque balise de section seule sur sa ligne.
 4. Un mode d'emploi factuel :
    - Suno : "Voices" a remplacé "Personas" dans le menu Create ; les Style Personas restent dans Voices. Depuis un morceau de ta Library : More Actions → Create → Voice ; puis activer cette voix en mode Custom pour les nouveaux morceaux.
    - Stems : More Actions → Get Stems (comptes Pro et Premier ; Advanced Split réservé à Premier).

@@ -3790,7 +3790,7 @@ ${transcript}`,
                     <>
                       <button
                         type="button"
-                        onClick={() => handleSelectPromptStarter('Prépare le pack Suno v6 pour un morceau synthwave des années 80 : voix masculine éthérée, synthés analogiques, tempo 110 BPM. Donne Title, Style of Music (une ligne, 100–300 caractères, sans nom d\'artiste), Exclude Styles et Lyrics avec des balises seules sur leur ligne ([Intro], [Verse 1], [Chorus]…).')}
+                        onClick={() => handleSelectPromptStarter('Prépare le pack Suno v6 d\'une ballade folk enregistrée en une seule prise : voix masculine chaude avec un souffle audible et des respirations entre les phrases, guitare acoustique en cordes nylon et piano droit, tempo 82 BPM. Donne Title, Style of Music (une ligne, 100–300 caractères, sans nom d\'artiste), Exclude Styles (autotune, vocoder, voix robotique, bruits électroniques) et Lyrics avec des balises seules sur leur ligne ([Intro], [Verse 1], [Chorus]…).')}
                         className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-xs hover:border-amber-500/40 hover:bg-amber-500/5 transition-all text-left group cursor-pointer"
                       >
                         <div className="font-semibold text-zinc-200 group-hover:text-amber-300 transition-colors">

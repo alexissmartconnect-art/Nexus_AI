@@ -66,6 +66,9 @@ export interface VideoViralAnalysis {
   speakingSpeedWpm: number;
   analysisMethod?: 'multimodal_direct' | 'transcript_grounded' | 'metadata_web_grounded';
   isDirectAudioPresent?: boolean;
+  /** Vidéo réellement regardée par Gemini (aujourd'hui : URL YouTube lue en direct). */
+  watchedVideoUrl?: string;
+  watchedVideoProvider?: 'youtube';
   realVideoStats?: {
     views?: number;
     likes?: number;
@@ -78,6 +81,9 @@ export interface VideoViralAnalysis {
     videoDownloadUrl?: string;
     coverUrl?: string;
     extractedVia?: string;
+    /** Identifiant YouTube : alimente le lecteur synchronisé de l'application. */
+    videoId?: string;
+    watchUrl?: string;
   };
   remakeBlueprint: {
     titleIdea: string;

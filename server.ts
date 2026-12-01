@@ -51,6 +51,8 @@ import {
   type ClassifiedProviderError,
 } from './src/lib/providerBillingErrors';
 import { fetchYouTubeTranscript } from './server/ai/youtubeTranscript';
+import { geminiYouTubePart } from './server/media/youtubeNative';
+import { youTubeVideoId, youTubeWatchUrl } from './src/lib/youtubeVideo';
 import { refuseUnisolatedClientScript } from './server/ai/secureExecution';
 import { resolveRequestAccountKeys, resolveRequestAccountContext, getVaultSecret, resolveAuthenticatedUid, getAccountApiKeysMap } from './server/account/store';
 import { createByokCreditsHandler, type FetchLike } from './server/credits/byokBalance';
@@ -3436,6 +3438,13 @@ app.post('/api/video/analyze-viral', async (req, res) => {
 
     // 1. If a TikTok URL is supplied, perform high-speed server extraction (real video stream + metrics)
     const isTikTokUrl = isTikTokVideoUrl(videoUrl);
+    const isYouTubeUrl = isYouTubeVideoUrl(videoUrl);
+    // YouTube : c'est GEMINI qui regarde la vidéo. L'API Google accepte une URL
+    // YouTube publique comme source vidéo distante (image + son, sans
+    // téléchargement). L'ancienne voie « sous-titres timedtext » ne sert plus
+    // que de complément : YouTube la bloque de plus en plus souvent.
+    const youTubeNativePart = ai && isYouTubeUrl ? geminiYouTubePart(videoUrl) : null;
+    const youTubeNativeUrl = youTubeNativePart ? youTubeWatchUrl(videoUrl) : '';
     if (isTikTokUrl) {
       try {
         console.log(`[Video Viral Analyzer] Extracting TikTok details from: ${videoUrl}`);
@@ -3453,7 +3462,6 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     }
 
     // 2. If a YouTube URL is supplied, perform direct oEmbed and video metadata extraction
-    const isYouTubeUrl = isYouTubeVideoUrl(videoUrl);
     if (isYouTubeUrl && !platformMeta) {
       try {
         console.log(`[Video Viral Analyzer] Extracting YouTube details from: ${videoUrl}`);
@@ -3478,7 +3486,9 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     // 2bis. Transcription YouTube auto-extraite (sous-titres timedtext officiels)
     // quand aucune transcription brute n'a été fournie — transforme l'URL en
     // contenu textuel réel et évite l'analyse « métadonnées seules » (hallucinations).
-    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && isYouTubeVideoUrl(videoUrl)) {
+    // Complément de l'analyse Gemini (qui voit la vidéo) : le texte sert à citer
+    // les paroles exactes et reste le secours si Gemini refuse la vidéo.
+    if (videoUrl && typeof videoUrl === 'string' && !transcriptText.trim() && isYouTubeUrl) {
       try {
         const ytTranscript = await fetchYouTubeTranscript(videoUrl.trim());
         if (ytTranscript && ytTranscript.text.trim().length > 0) {
@@ -3514,7 +3524,8 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     }
 
     // 4. If no video stream yet and videoUrl is provided, attempt yt-dlp + ffmpeg on Hostinger / VPS
-    if (!activeVideoBase64 && videoUrl && typeof videoUrl === 'string' && videoUrl.trim()) {
+    // (inutile quand Gemini lit déjà la vidéo YouTube : on économise le téléchargement).
+    if (!activeVideoBase64 && !youTubeNativePart && videoUrl && typeof videoUrl === 'string' && videoUrl.trim()) {
       try {
         console.log(`[Video Viral Analyzer] Attempting real yt-dlp download for: ${videoUrl}`);
         const ytRes = await downloadVideoWithYtDlp(videoUrl.trim());
@@ -3536,10 +3547,13 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     }
 
     const hasDirectMedia = Boolean(activeVideoBase64 || audioBase64);
+    /** Gemini regarde la vidéo YouTube elle-même (image + son) : c'est un média réel, pas des métadonnées. */
+    const geminiWatchesYouTube = Boolean(youTubeNativePart);
     const hasProvidedTranscript = Boolean(transcriptText && transcriptText.trim());
 
     // JAMAIS d'analyse sans contenu réel : titre/métadonnées seuls ⇒ refus explicite + proposition d'import.
-    const unavailable = contentUnavailableError({ hasMedia: hasDirectMedia, transcriptText, videoUrl });
+    // La vidéo YouTube lue par Gemini compte comme contenu réel (images + son).
+    const unavailable = contentUnavailableError({ hasMedia: hasDirectMedia || geminiWatchesYouTube, transcriptText, videoUrl });
     if (unavailable) {
       console.warn(`[Video Viral Analyzer] Contenu réel indisponible pour ${videoUrl || '(sans URL)'} — analyse refusée.`);
       return res.status(422).json({ success: false, ...unavailable, extractedVia: platformMeta?.extractedVia });
@@ -3547,27 +3561,36 @@ app.post('/api/video/analyze-viral', async (req, res) => {
     const groundingBlock = buildGroundingBlock({
       durationSec: Number(platformMeta?.duration) || undefined,
       transcriptText,
-      source: hasDirectMedia ? `fichier média (${platformMeta?.extractedVia || 'import utilisateur'})` : (transcriptSource || 'transcription fournie'),
+      source: geminiWatchesYouTube
+        ? `vidéo YouTube lue directement par Gemini (${youTubeNativeUrl})`
+        : hasDirectMedia
+          ? `fichier média (${platformMeta?.extractedVia || 'import utilisateur'})`
+          : (transcriptSource || 'transcription fournie'),
     });
 
     // Strict Anti-Hallucination directives based on available input modality
+    // (une seule fois dans le prompt : contexte + directives, jamais deux copies).
     let antiHallucinationDirectives = '';
-    if (!hasDirectMedia && !hasProvidedTranscript) {
+    if (hasDirectMedia || geminiWatchesYouTube) {
+      antiHallucinationDirectives = `
+========================================================================
+DIRECTIVE D'ANALYSE MULTIMODALE DIRECTE (images et son réellement observés) :
+- ${geminiWatchesYouTube ? `Gemini regarde la vidéo YouTube « ${youTubeNativeUrl} » : tu vois les images et tu entends le son.` : 'Le fichier binaire vidéo/audio est fourni.'}
+- Analyse fidèlement les plans réels, le rythme d'élocution, les respirations, les silences et les paroles effectivement prononcées, sans déformation.
+- Chaque observation (plan, geste, parole, changement de rythme) s'appuie sur un horodatage mm:ss réellement observé.
+- Dans "fullTranscript" et "transcriptSegments" : retranscris uniquement ce que tu ENTENDS réellement (voix, respirations, silences). Si un passage est inintelligible, écris-le tel quel (« [passage inintelligible] ») au lieu de l'inventer.
+- Ce que tu n'as pas pu voir ni entendre reste absent : aucune description inventée.
+========================================================================`;
+    } else if (!hasProvidedTranscript) {
       antiHallucinationDirectives = `
 ========================================================================
 DIRECTIVE ABSOLUE ANTI-HALLUCINATION (ANALYSE SUR MÉTADONNÉES & GROUNDING WEB) :
-- Aucun flux binaire audio/vidéo direct n'a été téléversé et aucune transcription brute n'a été fournie.
+- Aucun flux binaire audio/vidéo direct n'a été téléversé, aucune transcription brute n'a été fournie${isYouTubeUrl ? ' et Gemini n’a pas pu lire la vidéo YouTube' : ''}.
 - Tu disposes du titre authentifié ("${platformMeta?.title || topic || 'Vidéo'}") et de la chaîne créatrice ("${platformMeta?.authorName || 'Créateur'}").
 - RÈGLE ZÉRO INVENTIONS : Il est STRICTEMENT INTERDIT d'inventer de fausses citations mot-à-mot (verbatim) ou de faux dialogues imaginaires entre les intervenants.
 - Dans "spokenText" (timelineBreakdown) : Indique le moment fort réel ou le sujet authentique traité à cette séquence (ex: "[Échange sur l'anecdote du Pape]", "[Réaction de l'invité face à la vidéo surprise]") plutôt qu'une fausse phrase de dialogue imaginaire entre guillemets.
 - Dans "fullTranscript" : Commence par la mention exacte : "[Transcription audio directe non extraite sans fichier média téléversé - Synthèse et structure authentique des échanges :] " suivi d'un résumé chronologique fidèle et documenté des sujets, révélations et moments clés réels abordés dans l'émission.
 - Dans "hookAnalysis.hookText" : Mentionne le titre choc ou l'accroche thématique réelle vérifiée de la vidéo.
-========================================================================`;
-    } else if (hasDirectMedia) {
-      antiHallucinationDirectives = `
-========================================================================
-DIRECTIVE D'ANALYSE MULTIMODALE DIRECTE :
-- Le fichier binaire vidéo/audio est fourni. Analyse fidèlement les plans réels, le rythme d'élocution et les paroles effectivement prononcées sans déformation.
 ========================================================================`;
     } else {
       antiHallucinationDirectives = `
@@ -3579,7 +3602,12 @@ DIRECTIVE D'ANALYSE SUR TRANSCRIPTION FOURNIE :
 
     const systemPrompt = `Tu es un expert mondial en analyse de contenu vidéo court et long, en psychologie de la rétention et en ingénierie de la viralité (TikTok, YouTube Shorts, Instagram Reels, YouTube).
 Tu analyses en profondeur le contenu vidéo/audio/transcription fourni et tu produis un rapport diagnostic complet au format JSON STRICT.
-${antiHallucinationDirectives}
+
+QUAND TU DÉCRIS LE SON (visualStyle.musicVoice, speakingSpeedWpm, remakeBlueprint.audioVoiceover, soundEffectOrMusic) :
+- Décris des voix humaines réelles : timbre, âge, souffle, respirations entre les phrases, hésitations, petits tics naturels (rire retenu, déglutition, reprise de souffle). L'émotion passe par la voix, jamais par un effet.
+- Décris des instruments acoustiques joués par des humains (piano droit, guitare, cordes, batterie, cuivres, contrebasse) avec leur prise de son : pièce, proximité du micro, bruit de main, pédale.
+- N'écris jamais « musique électro rythmée », « whoosh », « riser », « glitch », « autotune », « voix robotique » : ces bruits électroniques génériques et ces voix IA sans émotion sont exactement ce qu'il faut éviter.
+- Fidélité d'abord : si la vidéo analysée contient réellement de l'électronique ou une voix synthétique, tu le décris tel quel dans l'analyse. Ce sont les RECOMMANDATIONS de recréation (remakeBlueprint) qui privilégient la voix humaine et l'instrument acoustique.
 
 Structure JSON attendue (respecte TOUS les champs scrupuleusement) :
 {
@@ -3714,7 +3742,12 @@ Structure JSON attendue (respecte TOUS les champs scrupuleusement) :
 
 Rédige en français avec des termes professionnels, des conseils de montage ultra-précis et des insights psychologiques concrets. Renvoie UNIQUEMENT le JSON valide.`;
 
-    const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+    type GeminiPart = {
+      text?: string;
+      inlineData?: { mimeType: string; data: string };
+      fileData?: { fileUri: string };
+    };
+    const parts: GeminiPart[] = [];
 
     // Check media upload (including real downloaded TikTok MP4 video stream if available)
     const mediaBase64 = activeVideoBase64 || audioBase64;
@@ -3733,6 +3766,9 @@ Rédige en français avec des termes professionnels, des conseils de montage ult
           data: cleanData,
         },
       });
+    } else if (youTubeNativePart) {
+      // Gemini regarde la vidéo YouTube elle-même : images + son, sans téléchargement.
+      parts.push(youTubeNativePart);
     }
 
     let platformDetailsPrompt = '';
@@ -3759,6 +3795,7 @@ ${platformMeta?.authorName ? `- Auteur / Émission : "${platformMeta.authorName}
 ${topic ? `- Sujet / Thème : ${topic}` : ''}
 ${transcriptText ? `- Transcription fournie :\n${transcriptText}` : ''}
 ${platformDetailsPrompt}
+${geminiWatchesYouTube ? `\nSOURCE VISUELLE ET SONORE : la vidéo YouTube « ${youTubeNativeUrl} » est fournie à Gemini (images + son). Décris ce que tu vois et ce que tu entends réellement, horodatage par horodatage.` : ''}
 
 DIRECTIVES CRITIQUES :
 1. Le titre et le contexte de la vidéo ont été authentifiés : "${platformMeta?.title || topic || 'Vidéo'}" par ${platformMeta?.authorName || 'le créateur'}.
@@ -3787,7 +3824,9 @@ ${groundingBlock}`;
     let whisperTranscriptText = '';
     const fallbacks: Array<{ provider: string; model: string; reason: string }> = [];
 
-    const useSearchGrounding = Boolean(videoUrl && !mediaBase64);
+    // Recherche Google utile UNIQUEMENT quand on n'a pas la vidéo elle-même :
+    // si Gemini regarde la vidéo YouTube, l'ancrage vient du contenu réel.
+    const useSearchGrounding = Boolean(videoUrl && !mediaBase64 && !youTubeNativePart);
     const mediaMime = String(parts[0]?.inlineData?.mimeType || '').toLowerCase();
     const isAudioOnlyMedia = Boolean(mediaBase64) && mediaMime.startsWith('audio/');
     let effectiveMediaForReport = Boolean(mediaBase64);
@@ -3826,6 +3865,24 @@ ${groundingBlock}`;
       if (!rawResult.trim() && lastErr && !geminiClassified) {
         geminiClassified = classifyProviderBillingError(lastErr, 'gemini');
       }
+    }
+
+    // YouTube : Gemini devait regarder la vidéo. S'il n'a rien pu en tirer et
+    // qu'aucune transcription n'existe, une analyse « texte » n'aurait AUCUN
+    // contenu réel : on renvoie une erreur actionnable au lieu d'un faux rapport.
+    if (!rawResult.trim() && youTubeNativePart && !hasProvidedTranscript) {
+      const actionable = geminiClassified && geminiClassified.kind !== 'other' ? geminiClassified : null;
+      throw new ClassifiedHttpError(
+        actionable ?? {
+          kind: 'other',
+          code: 'YOUTUBE_VIDEO_UNREADABLE',
+          status: 422,
+          message:
+            'Gemini n’a pas pu lire cette vidéo YouTube (vidéo privée, réservée aux adultes, bloquée dans une région ou plus longue que la limite de 8 heures).',
+          hint: 'Vérifie que la vidéo est publique et lisible sans connexion, puis relance l’analyse. Sinon importe le fichier MP4 (onglet « Importer un fichier ») ou colle la transcription : l’analyse portera alors sur le contenu réel.',
+          fallbackToOtherProvider: true,
+        }
+      );
     }
 
     // --- Étage 2 : audio seul → transcription Whisper, puis analyse texte -------
@@ -3957,32 +4014,42 @@ ${groundingBlock}`;
     }
 
     parsedJson.id = `analysis-${Date.now()}`;
-    parsedJson.isDirectAudioPresent = Boolean(mediaBase64) && usedProvider === 'gemini' && !whisperTranscriptText;
-    parsedJson.analysisMethod = parsedJson.isDirectAudioPresent
+    // Gemini a-t-il réellement vu la vidéo YouTube (images + son) ?
+    const geminiSawYouTube = geminiWatchesYouTube && usedProvider === 'gemini';
+    parsedJson.isDirectAudioPresent = (Boolean(mediaBase64) || geminiSawYouTube) && usedProvider === 'gemini' && !whisperTranscriptText;
+    parsedJson.analysisMethod = geminiSawYouTube
       ? 'multimodal_direct'
       : (hasProvidedTranscript || whisperTranscriptText.trim() ? 'transcript_grounded' : 'metadata_web_grounded');
+    if (geminiSawYouTube) {
+      // Lu par Gemini : le lecteur de l'application peut rejouer la source exacte.
+      parsedJson.watchedVideoUrl = youTubeNativeUrl;
+      parsedJson.watchedVideoProvider = 'youtube';
+    }
     if (hasProvidedTranscript || whisperTranscriptText.trim()) {
       parsedJson.transcriptAutoExtracted = transcriptAutoExtracted;
       parsedJson.transcriptSource = transcriptSource || 'user_provided';
     }
 
     // Attach real extracted metrics if available
-    if (platformMeta) {
+    const youTubeIdForReport = platformMeta?.videoId || youTubeVideoId(videoUrl) || undefined;
+    if (platformMeta || youTubeIdForReport) {
       parsedJson.realVideoStats = {
-        views: platformMeta.views,
-        likes: platformMeta.likes,
-        comments: platformMeta.comments,
-        shares: platformMeta.shares,
-        authorName: platformMeta.authorName,
-        authorHandle: platformMeta.authorHandle,
-        authorAvatar: platformMeta.authorAvatar,
-        soundTitle: platformMeta.soundTitle,
-        videoDownloadUrl: platformMeta.videoDownloadUrl,
-        coverUrl: platformMeta.coverUrl,
-        extractedVia: platformMeta.extractedVia,
+        views: platformMeta?.views,
+        likes: platformMeta?.likes,
+        comments: platformMeta?.comments,
+        shares: platformMeta?.shares,
+        authorName: platformMeta?.authorName,
+        authorHandle: platformMeta?.authorHandle,
+        authorAvatar: platformMeta?.authorAvatar,
+        soundTitle: platformMeta?.soundTitle,
+        videoDownloadUrl: platformMeta?.videoDownloadUrl,
+        coverUrl: platformMeta?.coverUrl,
+        extractedVia: platformMeta?.extractedVia,
+        videoId: youTubeIdForReport,
+        watchUrl: youTubeWatchUrl(videoUrl) || undefined,
       };
 
-      if (platformMeta.title) {
+      if (platformMeta?.title) {
         parsedJson.title = platformMeta.title;
       }
     }

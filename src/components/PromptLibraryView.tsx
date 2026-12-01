@@ -424,7 +424,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed max-w-4xl">
-                  Suno v6 en mode <strong>Custom</strong> : le champ <strong>Style of Music</strong> (1 000 caractères, 100–300 suffisent) reçoit le genre, l'ambiance, la voix, 2–3 instruments et le tempo ; <strong>Exclude Styles</strong> écarte ce qu'on ne veut pas ; les <strong>Lyrics</strong> portent la structure avec des balises seules sur leur ligne, comme <code className="text-amber-300 font-mono font-bold">[Verse 1]</code> ou <code className="text-amber-300 font-mono font-bold">[Chorus]</code>. Pas de nom d'artiste, pas de tempo ni de tonalité dans les balises. Les balises guident le modèle sans le commander.</p>
+                  Suno v6 en mode <strong>Custom</strong> : le champ <strong>Style of Music</strong> (1 000 caractères, 100–300 suffisent) reçoit d'abord la <strong>voix humaine</strong> (timbre, souffle, respirations audibles), puis 2–3 instruments acoustiques réellement joués, puis le tempo ; <strong>Exclude Styles</strong> écarte le rendu artificiel (autotune, vocoder, voix robotique, bruits électroniques) ; les <strong>Lyrics</strong> portent la structure avec des balises seules sur leur ligne, comme <code className="text-amber-300 font-mono font-bold">[Verse 1]</code> ou <code className="text-amber-300 font-mono font-bold">[Chorus]</code>. Pas de nom d'artiste, pas de tempo ni de tonalité dans les balises. Les balises guident le modèle sans le commander.</p>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
