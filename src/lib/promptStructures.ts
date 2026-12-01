@@ -299,6 +299,24 @@ export const SUNO_LIMITS = {
   maxMinutes: 8,
 } as const;
 
+/**
+ * Voix et instruments HUMAINS : la seule priorité d'un prompt de musique IA.
+ *
+ * Constat de terrain : un prompt « brouillon » (effets, ambiance abstraite,
+ * promesses de production) produit une voix synthétique criarde sans émotion et
+ * un tapis de bruits électroniques. Ce bloc recentre le modèle sur ce qui rend
+ * une prise crédible : un souffle, une respiration, un grain de gorge, un
+ * instrument réellement joué dans une pièce.
+ */
+export const HUMAN_VOICE_AND_INSTRUMENTS_RULES = `VOIX ET INSTRUMENTS HUMAINS — PRIORITÉ ABSOLUE (avant tout effet, tout genre, toute ambiance) :
+- LA VOIX D'ABORD. Décris une personne qui chante, pas un « type de voix » : âge, registre, timbre de poitrine ou de tête, grain légèrement voilé, air dans la voix, accent, débit, fragilité assumée. Exemple : "warm alto with audible breath, close-miked, slight rasp, intimate whisper on the verses".
+- LA RESPIRATION EST AUDIBLE. Une inspiration avant la phrase, une reprise de souffle entre deux lignes, une fin de mot qui s'éteint, une note qui se casse ou glisse légèrement : ces imperfections sont ce qui rend la voix humaine crédible.
+- LES INSTRUMENTS SONT JOUÉS. Nomme 2 à 3 instruments acoustiques réels et leur geste : piano droit avec pédale et bruit de touches, guitare nylon dont les doigts glissent, contrebasse frottée avec le bois qui craque, batterie aux baguettes, violoncelle avec l'archet qui accroche, cuivres avec les respirations de section.
+- LA PRISE DE SON SE SENT. Une seule prise, un peu de bruit de pièce, micro proche de la bouche, léger désaccord entre les musiciens, tempo qui respire : c'est une performance, pas une grille quantifiée.
+- L'ÉMOTION PASSE PAR LA VOIX, JAMAIS PAR UN EFFET. Un effet électronique reste discret et derrière la voix ; aucune voix ne doit sonner comme une machine.
+- EXCLUDE STYLES (ce qu'on écarte pour obtenir ce résultat) : robotic vocals, autotune, vocoder, synthetic choir, talk-box, AI voice artifacts, EDM synth lead, riser, whoosh, glitch noise, bitcrush, quantized drums, stock sound effects, over-compressed loudness.
+- Style : 4 à 8 descripteurs, la voix en premier, puis les instruments, puis le tempo — jamais de promesse de qualité ni de matériel de studio.`;
+
 export const SUNO_SECTION_TAGS = [
   'Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Hook', 'Bridge', 'Breakdown', 'Build', 'Drop',
   'Interlude', 'Instrumental', 'Instrumental Break', 'Solo', 'Guitar Solo', 'Drum Break', 'Outro', 'End', 'Fade Out', 'Spoken', 'Refrain',
@@ -332,6 +350,20 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
   if (descriptors.length > 12) warnings.push(`Style : ${descriptors.length} descripteurs, trop dilués (viser 4 à 8).`);
   if (!opts.instrumental && !/\b(vocal|vocals|voice|singer|rap|choir)\b/i.test(style)) warnings.push('Style : préciser le type de voix (ex. "female vocals").');
   if (/\bin the style of\b/i.test(style)) warnings.push('Éviter « in the style of <artiste> » : décrire l\'époque, le genre et les traits sonores.');
+
+  // Priorité « voix et instruments humains » : on signale ce qui produit une
+  // voix IA flagrante (machine) et ce qui manque pour sonner humain (souffle).
+  const humanCue = /\b(breath|breathy|breathing|breaths|whisper|whispered|rasp|raspy|air|airy|sigh|sighs|grain|chest|fistul|falsetto|close-miked|intimate|live take|room)\b/i;
+  const machineCue = /\b(robotic|robot|autotune|auto-tune|vocoder|synthetic|android|cyborg|talk ?box|ai voice)\b/i;
+  if (!opts.instrumental && machineCue.test(style)) {
+    warnings.push('Style : « robotic / autotune / synthetic » donne une voix IA flagrante — décrire plutôt un grain humain et mettre ces mots dans Exclude Styles.');
+  }
+  if (!opts.instrumental && !humanCue.test(style)) {
+    warnings.push('Style : préciser le grain de voix humain (souffle, respirations, timbre, proximité du micro) — c\'est ce qui évite la voix IA lisse.');
+  }
+  if (!opts.instrumental && !/\b(autotune|auto-tune|vocoder|robotic|synthetic)\b/i.test(excludeStyles)) {
+    warnings.push('Exclude Styles : écarter autotune, vocoder et robotic vocals (voix IA sans émotion).');
+  }
 
   if (excludeStyles.length > SUNO_LIMITS.exclude) errors.push(`Exclude Styles trop long : ${excludeStyles.length}/${SUNO_LIMITS.exclude}.`);
   if (/[[\]]/.test(excludeStyles)) errors.push('Pas de crochets dans Exclude Styles.');
@@ -402,7 +434,8 @@ export const SUNO_FORMAT_RULES = `FORMAT SUNO v6 (aide officielle Suno + API) �
 \`\`\`
 
 Règles :
-- Style of Music (champ séparé, 1 000 caractères max ; viser 100–300) : genre et sous-genre D'ABORD, puis ambiance, type de voix (genre + timbre), 2–3 instruments clés, tempo (BPM) et tonalité si utile, production. 4 à 8 descripteurs, texte simple, AUCUN crochet, AUCUN nom d'artiste ni "in the style of" : décrire époque, genre et traits sonores.
+- Voix et instruments humains AVANT tout effet : décrire une personne qui chante (âge, timbre, souffle, respirations audibles) et 2–3 instruments acoustiques réellement joués ; écarter autotune, vocoder et voix robotique dans Exclude Styles (voir « VOIX ET INSTRUMENTS HUMAINS »).
+- Style of Music (champ séparé, 1 000 caractères max ; viser 100–300) : genre et sous-genre D'ABORD, puis ambiance, type de voix (genre + timbre + souffle), 2–3 instruments clés, tempo (BPM) et tonalité si utile, production. 4 à 8 descripteurs, texte simple, AUCUN crochet, AUCUN nom d'artiste ni "in the style of" : décrire époque, genre et traits sonores.
 - Exclude Styles (1 000 max) : ce qu'on ne veut pas (instruments, genres, types de voix), mots simples. "none" si rien.
 - Lyrics (5 000 max ; viser 3 000 : au-delà les sections sont souvent expédiées) : chaque balise de structure SEULE sur sa ligne — [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Chorus], [Bridge], [Instrumental Break], [Chorus], [Outro], [End]. Un descripteur court après deux-points est permis ("[Verse 1: soft, intimate vocals]", 6 mots max). Le tempo, la tonalité et les instruments vont dans Style, pas dans les balises.
 - Vers courts (6–10 syllabes), rimes cohérentes, refrain répété à l'identique. Ad-libs entre parenthèses rares, 3 mots maximum. Pas de Markdown, pas d'accords dans les paroles.
@@ -410,7 +443,7 @@ Règles :
 - Aucune promesse de rendu ("qualité studio", fréquence d'échantillonnage, matériel de studio) : Suno ne les garantit pas.`;
 
 export function buildSunoSystemInstruction(): string {
-  return `Tu es parolier et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno.\n\n${SUNO_FORMAT_RULES}`;
+  return `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
 }
 
 /** Style Suno plain-text issu d'une analyse audio (tempo + énergie), sans crochets ni jargon inventé. */
@@ -526,6 +559,10 @@ export function validateUdioPrompt(prompt: string, styleReduction = ''): PromptC
   if (!t) errors.push('Prompt Udio vide.');
   if (/\n/.test(t)) errors.push('Prompt Udio : une seule ligne.');
   if (/[[\]]/.test(t)) errors.push('Pas de crochets dans le prompt Udio (les balises vont dans les paroles).');
+  // Voix et instruments humains : signaler ce qui produit une voix IA flagrante.
+  if (/\b(robotic|robot|autotune|auto-tune|vocoder|synthetic|ai voice)\b/i.test(t) && !/\b(robotic|autotune|vocoder|synthetic)\b/i.test(styleReduction)) {
+    warnings.push('Prompt Udio : « robotic / autotune / synthetic » produit une voix IA flagrante — décrire un grain humain (souffle, respirations) et écarter ces mots via Style Reduction.');
+  }
   if (t.length > 1500) warnings.push('Prompt Udio long (> 1 500 car., limite de travail).');
   if (t.split(',').map((s) => s.trim()).filter(Boolean).length < 3) errors.push('Format Udio : un sujet puis des tags séparés par des virgules (genre, ambiance…).');
   if (/[[\]]/.test(styleReduction)) errors.push('Pas de crochets dans Style Reduction.');
@@ -533,8 +570,8 @@ export function validateUdioPrompt(prompt: string, styleReduction = ''): PromptC
 }
 
 export const UDIO_FORMAT_RULES = `FORMAT UDIO (aide Udio) :
-- Prompt = un sujet court puis des tags séparés par des virgules, dans l'ordre : genre, voix, ambiance, instruments, tempo ("92 BPM"). Une seule ligne, sans crochets. Aucune limite de caractères publiée par Udio : rester sous 1 500.
-- Style Reduction (Advanced Controls) : genres/styles à atténuer, sur une ligne séparée.
+- Prompt = un sujet court puis des tags séparés par des virgules, dans l'ordre : genre, voix humaine (timbre + souffle + respirations), ambiance, instruments acoustiques joués, tempo ("92 BPM"). Une seule ligne, sans crochets. Aucune limite de caractères publiée par Udio : rester sous 1 500.
+- Style Reduction (Advanced Controls) : genres/styles à atténuer, sur une ligne séparée — c'est là qu'on écarte ce qui rend une génération artificielle (autotune, vocoder, robotic vocals, EDM synth lead, glitch, bruit numérique).
 - Paroles : balises guidage seules sur leur ligne, parmi celles de l'aide Udio ([Verse], [Chorus], [Pre-chorus], [Bridge], [Instrumental Break], [Spoken Word], [Choir]…) ; chœurs entre (parenthèses). Les balises guident, elles ne commandent pas.
 - Une génération dure 32 s ou 2:10 ; les morceaux plus longs se construisent avec Extend (jusqu'à 10 sections). Udio a désactivé les téléchargements en octobre 2025 : à vérifier dans l'application avant de promettre un export.`;
 
@@ -545,6 +582,8 @@ export function buildLtxStoryboardSystemInstruction(chunkDurationSec: number): s
   return `Tu es un réalisateur de clips musicaux et un rédacteur de prompts pour LTX-2 (Lightricks). Tu analyses la demande de clip et les repères audio, puis tu conçois un storyboard continu : un clip de ${chunkDurationSec} s par morceau découpé.
 
 CONTINUITÉ : le sujet principal (tenue, traits), l'ambiance et la palette restent identiques d'un clip à l'autre ; chaque clip décrit une action continue et naturelle (pas de téléportation). Adapte l'énergie au rôle du morceau (intro, verse, build, chorus, drop, outro).
+
+SON HUMAIN D'ABORD : dans la description sonore de chaque clip (voix, ambiance, musique), privilégie une voix humaine réaliste (timbre, souffle, respirations audibles, micro proche) et des instruments acoustiques réellement joués. Jamais de voix robotique, d'autotune criard ni de bruit électronique de remplissage : l'émotion vient de la voix et du geste instrumental, pas d'un effet.
 
 ${LTX_FORMAT_RULES}
 

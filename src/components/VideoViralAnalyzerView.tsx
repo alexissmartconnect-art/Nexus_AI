@@ -60,6 +60,7 @@ import { executeOrchestratedChat } from '../lib/orchestratorEngine';
 import { auth } from '../lib/firebase';
 import { buildProviderKeysMap } from '../lib/providerKeys';
 import { VoiceAudioRecorder, type VoiceRecorderState } from '../lib/voiceAudioRecorder';
+import { youTubeEmbedUrl, youTubeVideoId, youTubeWatchUrl } from '../lib/youtubeVideo';
 
 interface AnalyzerErrorState {
   message: string;
@@ -77,6 +78,7 @@ const PERSISTENT_ANALYZER_ERROR_CODES = [
   'GEMINI_KEY_REQUIRED_FOR_VIDEO',
   'INVALID_API_KEY',
   'VIDEO_CONTENT_UNAVAILABLE',
+  'YOUTUBE_VIDEO_UNREADABLE',
 ];
 
 // Preset Viral Video Benchmarks
@@ -454,6 +456,14 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Lecteur YouTube : dès qu'un lien YouTube valide est collé (ou renvoyé par
+  // l'analyse), la vidéo officielle s'affiche dans le lecteur synchronisé —
+  // sans téléchargement, donc sans écran noir.
+  const youTubePlayerId =
+    (inputMode === 'url' ? youTubeVideoId(videoUrlInput) : '') ||
+    youTubeVideoId(analysis.realVideoStats?.videoId) ||
+    '';
+
   // ---------------------------------------------------------------------------
   // 🎤 Micro — dictée vocale (script à analyser ou question du chat IA).
   // Chrome/Edge : reconnaissance navigateur 100 % gratuite (aucun crédit).
@@ -574,7 +584,7 @@ export const VideoViralAnalyzerView: React.FC<VideoViralAnalyzerViewProps> = ({
     if (isTikTok) {
       setAnalysisProgress('Connexion au flux TikTok & extraction des métriques réelles...');
     } else if (isYouTube) {
-      setAnalysisProgress('Extraction des métadonnées YouTube & analyse contextuelle du contenu...');
+      setAnalysisProgress('Gemini regarde la vidéo YouTube (images + son) puis analyse le montage...');
     } else {
       setAnalysisProgress('Extraction de la parole et analyse multimodale du rythme...');
     }
@@ -1454,22 +1464,46 @@ Réponds en français avec un ton expert, percutant et soigné.`;
               {analysisProgressBar}
             </div>
 
-            {/* Video Preview Player if uploaded */}
-            {videoPreviewUrl && (
+            {/* Lecteur synchronisé : fichier importé, flux TikTok, ou vidéo YouTube officielle */}
+            {(videoPreviewUrl || youTubePlayerId) && (
               <div className="rounded-2xl border border-white/10 bg-[#0d0e17] p-4 space-y-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
                   <Film className="h-3.5 w-3.5" /> Lecteur Vidéo Synchronisé
                 </span>
                 <div className="relative rounded-xl overflow-hidden bg-black aspect-video flex items-center justify-center border border-white/10">
-                  <video
-                    ref={videoRef}
-                    src={videoPreviewUrl}
-                    onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                    onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-                    className="w-full h-full object-contain"
-                    controls
-                  />
+                  {videoPreviewUrl ? (
+                    <video
+                      ref={videoRef}
+                      src={videoPreviewUrl}
+                      onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                      onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+                      className="w-full h-full object-contain"
+                      controls
+                    />
+                  ) : (
+                    <iframe
+                      src={youTubeEmbedUrl(youTubePlayerId)}
+                      title="Lecteur YouTube — analyse vidéo"
+                      className="w-full h-full"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allowFullScreen
+                    />
+                  )}
                 </div>
+                {!videoPreviewUrl && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                    <span>Vidéo YouTube officielle — Gemini l’analyse directement (images + son).</span>
+                    <a
+                      href={youTubeWatchUrl(youTubePlayerId)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 font-semibold text-zinc-300 hover:bg-white/5 transition-all"
+                    >
+                      <ExternalLink className="h-3 w-3" /> YouTube
+                    </a>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1532,7 +1566,11 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                   <span className="text-xs text-zinc-500">
                     ⏱️ {analysis.durationEstimated} • {analysis.speakingSpeedWpm} WPM
                   </span>
-                  {analysis.isDirectAudioPresent ? (
+                  {analysis.watchedVideoProvider === 'youtube' ? (
+                    <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                      ✓ Vidéo YouTube Regardée par Gemini
+                    </span>
+                  ) : analysis.isDirectAudioPresent ? (
                     <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
                       ✓ Flux Multimodal Direct Inspecté
                     </span>
@@ -1547,7 +1585,11 @@ Réponds en français avec un ton expert, percutant et soigné.`;
                   )}
                   {analysis.realVideoStats && (
                     <span className="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
-                      {analysis.realVideoStats.extractedVia?.includes('youtube') ? '✓ Source YouTube Vérifiée' : '✓ Métriques Réelles'}
+                      {analysis.realVideoStats.videoId
+                        ? '✓ Source YouTube Vérifiée'
+                        : analysis.realVideoStats.extractedVia?.includes('youtube')
+                          ? '✓ Source YouTube Vérifiée'
+                          : '✓ Métriques Réelles'}
                     </span>
                   )}
                 </div>
