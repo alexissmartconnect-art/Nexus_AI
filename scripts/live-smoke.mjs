@@ -5,6 +5,10 @@
  * Les clés viennent de /home/box/secrets/nexus.env et sont passées comme
  * clés utilisateur (apiKeys) — jamais comme serverKeys.
  * Plafond payant = 0, rétention zéro exigée, aucun secret n'est affiché.
+ * Exception décidée par Alex (02/12/2026) : les modèles OpenRouter `:free` n'ont aucun endpoint ZDR ;
+ * l'entraînement est accepté pour EUX SEULS. Ils sont appelés sans filtre, avec des prompts synthétiques
+ * (aucune donnée réelle). Les modèles gratuits sont choisis dans le catalogue vivant (GET /api/v1/models).
+ * Tous les autres fournisseurs restent soumis à la rétention zéro.
  *
  * Usage (depuis la racine du dépôt, Node 22) :
  *   /home/box/node22/bin/node --import tsx scripts/live-smoke.mjs
@@ -71,6 +75,9 @@ async function main() {
   const { AiQuota, MemoryQuotaStore } = await import(resolve(root, 'server/ai/quota.ts'));
   const { PaidBudgetGuard, CooldownStore } = await import(resolve(root, 'server/ai/freeTier.ts'));
   const { runTeam } = await import(resolve(root, 'src/lib/heavyTeamEngine.ts'));
+  const { OpenRouterCatalog } = await import(resolve(root, 'server/ai/openrouterCatalog.ts'));
+  // Seuls les modèles OpenRouter gratuits (:free / routeur free) peuvent entraîner sur les messages.
+  const mayTrainOnData = (provider, model) => provider === 'openrouter' && /(:free$|^openrouter\/free$)/i.test(String(model || ''));
 
   const apiKeys = {};
   const keyRows = [];
@@ -111,7 +118,7 @@ async function main() {
       }
       const where = chosen.verdict.region ? `, région ${chosen.verdict.region}` : '';
       const extra = refused.length ? ` ; refusée(s) : ${refused.join(', ')}` : '';
-      keyRows.push({ name: `clé ${p.id}`, status: chosen.verdict.state === 'ok' ? 'OK' : chosen.verdict.state.toUpperCase(), http: String(chosen.verdict.http), ms: 0, detail: `${chosen.name} [${chosen.source}]${where}${extra}${chosen.verdict.note && chosen.verdict.state !== 'ok' ? ` — ${chosen.verdict.note}` : ''}${blockedNote ? ` ; écartée(s) : ${blockedNote}` : ''}` });
+      keyRows.push({ name: `clé ${p.id}`, status: chosen.verdict.state === 'ok' ? 'OK' : chosen.verdict.state === 'saturated' ? 'SATURÉ' : chosen.verdict.state.toUpperCase(), http: String(chosen.verdict.http), ms: 0, detail: `${chosen.name} [${chosen.source}]${where}${extra}${chosen.verdict.note && chosen.verdict.state !== 'ok' ? ` — ${chosen.verdict.note}` : ''}${blockedNote ? ` ; écartée(s) : ${blockedNote}` : ''}` });
     } else {
       const hint = p.id === 'zai' ? ' sur International, Coding Plan et Chine' : '';
       keyRows.push({
@@ -138,6 +145,8 @@ async function main() {
     env,
     cooldowns: new CooldownStore(),
     paidBudget: new PaidBudgetGuard(),
+    // Modèles OpenRouter gratuits choisis dynamiquement (jamais une liste figée).
+    freeCatalog: new OpenRouterCatalog(globalThis.fetch),
   };
 
   const rows = [...keyRows];
@@ -156,7 +165,7 @@ async function main() {
       apiKeys,
       providerRegions,
       zeroRetentionPreference: true,
-      maxOutputTokens: 32,
+      maxOutputTokens: 256,
       ...(session ? { sessionId: `nexus-live-smoke-${provider}` } : {}),
     };
     try {
@@ -168,28 +177,35 @@ async function main() {
         status: ok ? 'OK' : 'VIDE',
         http: '—',
         ms,
-        detail: ok ? `${out.provider}/${out.model}` : 'réponse vide',
+        detail: ok ? `${out.provider}/${out.model}${mayTrainOnData(out.provider, out.model) ? ' (gratuit, entraînement accepté)' : ''}` : 'réponse vide',
       });
       if (!ok) hardFail += 1;
       return ok;
     } catch (err) {
       const ms = Date.now() - started;
       const msg = String(err?.message || err);
-      const saturated = err?.status === 429 || err?.code === 'QUOTA_EXHAUSTED' || /429|quota atteint|temporarily overloaded|1305|rate_limit/i.test(msg);
+      const reasons = Array.isArray(err?.fallbacks) ? err.fallbacks.map((f) => String(f?.reason || '')).join(' ') : '';
+      const saturated = err?.status === 429 || err?.code === 'QUOTA_EXHAUSTED' || /429|quota atteint|temporarily overloaded|1305|rate_limit|saturé/i.test(`${msg} ${reasons}`);
       if (saturated) {
         rows.push({ name: provider, status: 'SATURÉ', http: '429', ms, detail: 'clé acceptée, service saturé' });
         return false;
       }
-      rows.push({ name: provider, status: 'ÉCHEC', http: String(err?.status || '—'), ms, detail: 'appel refusé ou en erreur' });
+      const why = (reasons || msg).replace(/\s+/g, ' ').replace(/(sk|gsk|AIza)[\w-]{6,}/g, '[clé masquée]').slice(0, 160);
+      rows.push({ name: provider, status: 'ÉCHEC', http: String(err?.status || '—'), ms, detail: `appel refusé ou en erreur : ${why}` });
       hardFail += 1;
       return false;
     }
   }
 
-  console.log('Nexus live-smoke — modèles gratuits, clés utilisateur, ZDR, budget payant 0\n');
+  console.log('Nexus live-smoke — modèles gratuits, clés utilisateur, ZDR (sauf OpenRouter :free), budget payant 0\n');
+  if (apiKeys.openrouter) {
+    const live = await baseDeps.freeCatalog.freeModels();
+    console.log(`OpenRouter :free retenus (catalogue vivant, sans modèle « outils seulement ») : ${live.map((m) => m.id).join(', ') || 'aucun, routeur openrouter/free'}\n`);
+  }
 
   // Sous ZDR, seuls les fournisseurs classés « zero » (IFM, Z.ai, OpenRouter) sont appelés.
   // Groq et Gemini sont « paid-only » : l'orchestrateur les refuse sans palier payant déclaré.
+  // OpenRouter : modèles :free sans filtre (exception opérateur), prompt synthétique sans donnée réelle.
   const zdrCompatible = new Set(['ifm', 'zai', 'openrouter']);
   const available = [];
   for (const p of FREE_PROVIDERS) {
@@ -285,7 +301,7 @@ async function runTeamCase(label, members, baseDeps, runTeam, runOrchestrated, a
             apiKeys,
             providerRegions,
             zeroRetentionPreference: true,
-            maxOutputTokens: 32,
+            maxOutputTokens: 256,
             ...(provider === 'ifm' ? { sessionId: 'nexus-live-smoke-team' } : {}),
           },
           baseDeps,
@@ -297,7 +313,11 @@ async function runTeamCase(label, members, baseDeps, runTeam, runOrchestrated, a
     const okMembers = (result.results || []).filter((r) => r.status === 'done' && r.text && String(r.text).trim());
     const names = okMembers.map((r) => r.provider).join(', ') || 'aucun';
     const need = members.length;
-    if (okMembers.length === need) {
+    const distinct = new Set(okMembers.map((r) => r.provider)).size;
+    if (okMembers.length === need && distinct < need && opts.allowPartialIfSaturated && distinct >= 2) {
+      // Un membre saturé (ex. Z.ai 1305) a été relayé vers un autre fournisseur : équipe réelle de moins de fournisseurs, non bloquant.
+      rows.push({ name: label, status: 'PARTIEL', http: '—', ms, detail: `${okMembers.length}/${need} réponses mais ${distinct} fournisseurs distincts seulement (${names}) : un membre saturé a été relayé` });
+    } else if (okMembers.length === need) {
       rows.push({ name: label, status: 'OK', http: '—', ms, detail: `${okMembers.length}/${need} en parallèle (${names})` });
     } else if (okMembers.length > 0) {
       rows.push({ name: label, status: 'PARTIEL', http: '—', ms, detail: `${okMembers.length}/${need} réponses (${names})` });

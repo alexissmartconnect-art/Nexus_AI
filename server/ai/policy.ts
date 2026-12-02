@@ -224,7 +224,10 @@ export function guardThirdPartyPrompt(prompt: string): string {
  * Un fournisseur absent de cette table est classé « collects » (conservateur).
  */
 export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
-  openrouter: 'zero', // uniquement avec provider.data_collection=deny + zdr=true (voir ci-dessous)
+  // « zero » pour les modèles payants : uniquement avec provider.data_collection=deny + zdr=true (voir ci-dessous).
+  // Exception décidée par l'opérateur (02/12/2026) : les modèles OpenRouter `:free` n'ont aucun endpoint ZDR (404 « data policy »),
+  // l'entraînement est accepté pour eux seuls, sur contenu public (voir openRouterProviderFilter).
+  openrouter: 'zero',
   gemini: 'paid-only',
   openai: 'paid-only',
   anthropic: 'paid-only',
@@ -264,8 +267,9 @@ export function isOpenRouterFreeModel(model: string): boolean {
 
 /**
  * Filtre `provider` à envoyer à OpenRouter.
- * Exception décidée par l'opérateur : les modèles gratuits OpenRouter (qui peuvent entraîner sur
- * les requêtes) sont acceptés SANS filtre ZDR, uniquement pour un contenu « public ».
+ * Exception décidée par l'opérateur (Alex, 02/12/2026 : « il faut que je puisse utiliser les modèles gratuits ») :
+ * les modèles gratuits OpenRouter (qui peuvent entraîner sur les requêtes) sont acceptés SANS filtre ZDR,
+ * uniquement pour un contenu « public ».
  * Contenu secret / personnel : filtre ZDR maintenu (le modèle gratuit sera alors refusé).
  * Tous les autres modèles : filtre ZDR strict selon la décision.
  */
@@ -290,6 +294,7 @@ export function interpretOpenRouterPolicyError(status: number, bodyText: string)
   return (
     'Aucun endpoint OpenRouter ne respecte la politique de confidentialité exigée ' +
     '(data_collection=deny, zdr=true) pour ce modèle. La requête n’a pas été relancée sans protection. ' +
+    'Les modèles gratuits OpenRouter peuvent servir à l’entraînement : ils ne sont utilisés que pour un contenu public. ' +
     'Choisissez un modèle payant conforme ou désactivez explicitement la protection côté opérateur.'
   );
 }

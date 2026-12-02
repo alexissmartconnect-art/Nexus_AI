@@ -26,6 +26,7 @@ import {
   syncLiveModelsCatalog,
 } from '../lib/pricing';
 import { listVoiceModels } from '../lib/voiceLatency';
+import { FREE_TRAINING_LABEL } from '../lib/freeModelPolicy';
 
 interface ModelSelectorModalProps {
   isOpen: boolean;
@@ -727,7 +728,7 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-zinc-300 leading-relaxed">
-                        Le routeur <strong className="text-emerald-300 font-mono">openrouter/free</strong> (et modèles avec suffixe <strong className="text-emerald-300 font-mono">:free</strong>) est <strong>100% gratuit</strong> sans consommer de crédit. Les autres modèles (<strong className="text-amber-300">openrouter/auto, Claude, Grok...</strong>) nécessitent du solde payant sur votre compte OpenRouter.
+                        Le routeur <strong className="text-emerald-300 font-mono">openrouter/free</strong> (et modèles avec suffixe <strong className="text-emerald-300 font-mono">:free</strong>) est <strong>100% gratuit</strong> sans consommer de crédit, mais leurs données peuvent servir à l'entraînement (pas de rétention zéro). Les autres modèles (<strong className="text-amber-300">openrouter/auto, Claude, Grok...</strong>) nécessitent du solde payant sur votre compte OpenRouter.
                       </p>
                     </div>
                   </div>
@@ -824,6 +825,12 @@ export const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
                           ) : (
                             <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                               {model.pricing ? `~${model.pricing.promptPerM.toFixed(2)}$ / 1M` : 'Payant'}
+                            </span>
+                          )}
+
+                          {(isOpenRouterFreeRouter || isOpenRouterFreeModel) && (
+                            <span className="text-[10px] text-amber-300/80" title="Les modèles gratuits d'OpenRouter n'offrent pas de rétention zéro. Les autres modèles restent protégés.">
+                              {FREE_TRAINING_LABEL.replace('Gratuit · ', '')}
                             </span>
                           )}
 

@@ -53,6 +53,20 @@ export function isFreeReliableModel(provider: string, model: string): boolean {
   return (FREE_RELIABLE_PROVIDERS as readonly string[]).includes(p);
 }
 
+/** Mention discrète affichée sur les modèles OpenRouter gratuits (décision de l'opérateur : entraînement accepté pour eux seuls). */
+export const FREE_TRAINING_LABEL = 'Gratuit · données possiblement utilisées pour l’entraînement';
+
+/**
+ * Vrai pour les seuls modèles OpenRouter gratuits (`:free`, routeur `openrouter/free`) : leurs fournisseurs peuvent
+ * entraîner sur les messages (aucun endpoint ZDR). Tout le reste (Groq, Gemini, IFM, Z.ai, OpenRouter payant…) reste protégé.
+ * `provider` est facultatif : un identifiant `…:free` sans fournisseur est pris pour OpenRouter.
+ */
+export function mayTrainOnData(provider: string | undefined, model: string | undefined): boolean {
+  const p = normalize(provider ?? '');
+  if (p && p !== 'openrouter') return false;
+  return isFreeOpenRouterModel(model ?? '');
+}
+
 export interface PolicyCandidate {
   provider: string;
   model: string;

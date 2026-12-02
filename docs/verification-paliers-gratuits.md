@@ -8,7 +8,7 @@ Lancement : `set -a; . <fichier d'env>; set +a; npx tsx scripts/verify-free-tier
 | Chat | gemini-3.5-flash | gratuit | OK (le 1er essai « vide » venait d'un plafond de 64 tokens trop bas pour un modèle à réflexion ; sonde passée à 512) |
 | Chat | gemini-3.5-flash-lite | gratuit | OK |
 | Chat | Groq openai/gpt-oss-120b | gratuit | OK |
-| Chat | OpenRouter openrouter/free | gratuit | KO avec data_collection=deny + zdr (aucun endpoint conforme) |
+| Chat | OpenRouter openrouter/free | gratuit | OK sans filtre ZDR (exception opérateur du 02/12/2026 : aucun modèle :free n'a d'endpoint ZDR, entraînement accepté) |
 | Chat | OpenRouter openai/gpt-4o-mini | PAYANT | OK (dernier recours) |
 | Chat | agnes-3.0-flash | PAYANT (catalogue) | OK |
 | Chat | qwen3.8-flash | gratuit | OK (quota faible) |
@@ -26,7 +26,7 @@ Lancement : `set -a; . <fichier d'env>; set +a; npx tsx scripts/verify-free-tier
 Crédit OpenRouter restant : ~8,45 $. Le catalogue vivant liste 17 modèles `:free`.
 
 ## Limites
-- `data_collection: deny` (+ zdr) réduit fortement le pool gratuit OpenRouter : les modèles `:free` collectent presque tous les données. Sans exception explicite, le routeur gratuit est refusé plutôt que relancé sans protection.
+- `data_collection: deny` (+ zdr) réduit fortement le pool gratuit OpenRouter : les modèles `:free` collectent presque tous les données. Exception explicite d'Alex (02/12/2026) : les modèles `:free` (seuls) sont appelés sans filtre ZDR, sur contenu public ; les modèles payants gardent ZDR.
 - Images : seul Agnes fonctionne aujourd'hui (payant selon le catalogue). Aucun palier gratuit d'image n'est disponible tant que le quota Gemini image est épuisé.
 
 ## Variables d'environnement

@@ -197,9 +197,10 @@ export const PROVIDER_PRIVACY_SPECS: ProviderPrivacySpec[] = [
     name: 'OpenRouter (Hub Universel 300+ Modèles)',
     retentionPolicy: 'opt_out_enforced',
     statusBadge: '🛡️ data_collection: "deny"',
-    description: 'Filtrage strict des modèles partenaires : seuls les fournisseurs refusant la rétention et l’entraînement sont contactés.',
+    description: 'Modèles payants : filtrage strict, seuls les fournisseurs refusant la rétention et l’entraînement sont contactés. Exception acceptée : les modèles gratuits (:free) n’ont aucun fournisseur sans rétention ; leurs données peuvent servir à l’entraînement.',
     guarantees: [
-      'Paramètre provider.data_collection = "deny" injecté dans chaque requête',
+      'Modèles payants : paramètre provider.data_collection = "deny" + zdr imposés dans chaque requête',
+      'Modèles gratuits (:free) : sans ce filtre, uniquement pour un contenu public',
       'Header HTTP X-Data-Collection: deny obligatoire',
       'Exclusion des fournisseurs tiers qui archivent les requêtes',
       'Aucun identifiant utilisateur transmis',
