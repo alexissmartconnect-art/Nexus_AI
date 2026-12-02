@@ -174,6 +174,7 @@ import {
   mergeProjectFiles,
 } from '../lib/webArtifactExtractor';
 import { useTaskTracker } from '../context/TaskActivityContext';
+import { mayTrainOnData, FREE_TRAINING_LABEL } from '../lib/freeModelPolicy';
 
 // Mini-agent : chargé à la demande (ne pèse pas sur le chat).
 const WeatherBubble = React.lazy(() => import('./weather/WeatherBubble'));
@@ -3990,7 +3991,18 @@ ${transcript}`,
                         </span>
                       </>
                     )}
-                    {!isUser && (
+                    {!isUser && mayTrainOnData(msg.provider, msg.model) && (
+                      <>
+                        <span className="text-zinc-600">•</span>
+                        <span
+                          className="text-amber-300/80 text-[10px]"
+                          title="Les modèles gratuits d'OpenRouter n'offrent pas de rétention zéro : le fournisseur peut utiliser ce message pour entraîner son modèle. Les autres modèles restent protégés."
+                        >
+                          {FREE_TRAINING_LABEL}
+                        </span>
+                      </>
+                    )}
+                    {!isUser && !mayTrainOnData(msg.provider, msg.model) && (
                       <>
                         <span className="text-zinc-600">•</span>
                         <button

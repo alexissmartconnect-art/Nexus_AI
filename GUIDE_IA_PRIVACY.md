@@ -43,7 +43,7 @@ Les substitutions sont des fonctions : un texte contenant `$1` ou `$&` n'est pas
 
 | Fournisseur | Classe | Signification |
 |---|---|---|
-| OpenRouter | `zero` | Uniquement avec le filtre `provider: { data_collection: "deny", zdr: true }`, **sans exemption pour les modèles `:free`**. |
+| OpenRouter | `zero` | Uniquement avec le filtre `provider: { data_collection: "deny", zdr: true }`, **sauf exception décidée par l'opérateur le 02/12/2026** : les modèles `:free` n'ont aucun endpoint ZDR (404 « data policy »), l'entraînement est accepté pour eux seuls, sur contenu `public` uniquement (mention « Gratuit · données possiblement utilisées pour l'entraînement » dans l'interface). Les modèles payants gardent le filtre. |
 | Gemini | `paid-only` | La rétention zéro n'existe que sur l'offre payante. **Ce n'est pas « zéro rétention ».** |
 | Pollinations | `collects` | Tiers gratuit : ne reçoit jamais de contenu `secret`, et les `personal` sont masqués. |
 | Tout autre fournisseur absent de la table | `collects` | Classement conservateur par défaut. |

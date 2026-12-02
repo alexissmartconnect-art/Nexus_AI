@@ -19,7 +19,21 @@ export interface FreeModelInfo {
   vision: boolean;
 }
 
-export function parseFreeModels(json: any): FreeModelInfo[] {
+/**
+ * Modèle de chat utilisable avec de simples messages : exclut les modèles « outils seulement »
+ * (ex. scaledown/toolcall:free : sortie contrainte aux outils fournis, jamais de texte) et les modèles expirés.
+ */
+export function isPlainChatModel(m: any, nowMs: number = Date.now()): boolean {
+  const params: unknown = m?.supported_parameters;
+  if (Array.isArray(params) && !params.includes('max_tokens')) return false;
+  const desc = String(m?.description ?? '');
+  if (/never generates text|only returns? the tool|constrained to the tools you supply/i.test(desc)) return false;
+  const exp = typeof m?.expiration_date === 'string' ? Date.parse(m.expiration_date) : NaN;
+  if (Number.isFinite(exp) && exp <= nowMs) return false;
+  return true;
+}
+
+export function parseFreeModels(json: any, nowMs: number = Date.now()): FreeModelInfo[] {
   const rows: any[] = Array.isArray(json?.data) ? json.data : [];
   const out: FreeModelInfo[] = [];
   for (const m of rows) {
@@ -27,7 +41,7 @@ export function parseFreeModels(json: any): FreeModelInfo[] {
     if (!id || id === OPENROUTER_FREE_ROUTER) continue;
     const price = (v: unknown) => Number(v ?? NaN);
     const free = id.endsWith(':free') && price(m?.pricing?.prompt) === 0 && price(m?.pricing?.completion) === 0;
-    if (!free) continue;
+    if (!free || !isPlainChatModel(m, nowMs)) continue;
     const input: string[] = m?.architecture?.input_modalities ?? ['text'];
     const output: string[] = m?.architecture?.output_modalities ?? ['text'];
     if (!input.includes('text') || !output.includes('text') || output.some((o) => o !== 'text' && o !== 'reasoning')) continue;

@@ -427,8 +427,8 @@ dépréciés** qui empruntent le même chemin serveur.
 - **Décision serveur** (`server/ai/policy.ts`) : le niveau (public, personnel, secret),
   la rétention zéro et les fournisseurs autorisés sont calculés côté serveur. Le client
   ne peut pas désactiver la protection pour un contenu sensible.
-- **Fournisseurs** : OpenRouter (filtre `data_collection: deny` + `zdr: true`, sans exemption
-  pour les modèles `:free`), Gemini (rétention « payant seulement », utilisable en mode ZDR
+- **Fournisseurs** : OpenRouter (filtre `data_collection: deny` + `zdr: true`, sauf exception
+  opérateur du 02/12/2026 : modèles `:free` sans filtre, contenu public seulement, entraînement accepté pour eux seuls), Gemini (rétention « payant seulement », utilisable en mode ZDR
   uniquement si `AI_PAID_PROVIDERS` le déclare), Groq, Mistral, Cloudflare (déclarés
   « collecte » tant que leur rétention n'est pas vérifiée : exclus en mode ZDR).
 - **Refus** : un secret envoyé à un tiers gratuit ou dans une URL est refusé (HTTP 422, code

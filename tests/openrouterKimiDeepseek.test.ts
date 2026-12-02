@@ -189,7 +189,7 @@ describe('adapter OpenRouter : Kimi / DeepSeek', () => {
   it('modèles non-raisonnement : max_tokens et corps inchangés', async () => {
     const f = fakeFetch(() => json(200, { model: 'x', choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
     await runOrchestrated(
-      { messages: [{ role: 'user', content: 'Bonjour' }], subject: 'uid:kd3', provider: 'openrouter', model: 'inclusionai/ling-3.2-flash:free', maxOutputTokens: 50, apiKeys: { openrouter: 'k-or' } } as any,
+      { messages: [{ role: 'user', content: 'Bonjour' }], subject: 'uid:kd3', provider: 'openrouter', model: 'openai/gpt-4o-mini', maxOutputTokens: 50, apiKeys: { openrouter: 'k-or' } } as any,
       deps(f.impl, {}),
     );
     assert.equal(f.calls[0].body.max_tokens, 50);
