@@ -307,15 +307,170 @@ export const SUNO_LIMITS = {
  * un tapis de bruits électroniques. Ce bloc recentre le modèle sur ce qui rend
  * une prise crédible : un souffle, une respiration, un grain de gorge, un
  * instrument réellement joué dans une pièce.
+ *
+ * Renforcé (2026-12) : même en mode électro/techno, les instruments restent
+ * réels et joués (batterie live, basse réelle, synthés analogiques joués à la
+ * main) et la voix garde souffle + respirations audibles. Les bruits
+ * reconnaissables « IA » (risers, whooshes, glitch, bitcrush, fausses cordes,
+ * batteries plastiques quantifiées) sont systématiquement écartés.
  */
 export const HUMAN_VOICE_AND_INSTRUMENTS_RULES = `VOIX ET INSTRUMENTS HUMAINS — PRIORITÉ ABSOLUE (avant tout effet, tout genre, toute ambiance) :
 - LA VOIX D'ABORD. Décris une personne qui chante, pas un « type de voix » : âge, registre, timbre de poitrine ou de tête, grain légèrement voilé, air dans la voix, accent, débit, fragilité assumée. Exemple : "warm alto with audible breath, close-miked, slight rasp, intimate whisper on the verses".
-- LA RESPIRATION EST AUDIBLE. Une inspiration avant la phrase, une reprise de souffle entre deux lignes, une fin de mot qui s'éteint, une note qui se casse ou glisse légèrement : ces imperfections sont ce qui rend la voix humaine crédible.
-- LES INSTRUMENTS SONT JOUÉS. Nomme 2 à 3 instruments acoustiques réels et leur geste : piano droit avec pédale et bruit de touches, guitare nylon dont les doigts glissent, contrebasse frottée avec le bois qui craque, batterie aux baguettes, violoncelle avec l'archet qui accroche, cuivres avec les respirations de section.
+- LA RESPIRATION EST AUDIBLE. Une inspiration avant la phrase, une reprise de souffle entre deux lignes, une fin de mot qui s'éteint, une note qui se casse ou glisse légèrement : ces imperfections sont ce qui rend la voix humaine crédible. Toujours : souffle, respirations, micro proche, prise vivante.
+- LES INSTRUMENTS SONT JOUÉS. Nomme 2 à 3 instruments réels et leur geste : piano droit avec pédale et bruit de touches, guitare nylon dont les doigts glissent, contrebasse frottée avec le bois qui craque, batterie aux baguettes, violoncelle avec l'archet qui accroche, cuivres avec les respirations de section.
+- MÊME EN ÉLECTRO / TECHNO, LES INSTRUMENTS RESTENT RÉELS. Batterie live (kick, caisse claire, charleston joués), basse électrique ou contrebasse réelle, synthés analogiques joués à la main, guitare ou piano réels en appui : jamais de batterie plastique quantifiée, de basse MIDI sans jeu, de cordes synthétiques « fausses » ni de pads génériques. L'électro reste une performance de musiciens, pas une grille.
 - LA PRISE DE SON SE SENT. Une seule prise, un peu de bruit de pièce, micro proche de la bouche, léger désaccord entre les musiciens, tempo qui respire : c'est une performance, pas une grille quantifiée.
 - L'ÉMOTION PASSE PAR LA VOIX, JAMAIS PAR UN EFFET. Un effet électronique reste discret et derrière la voix ; aucune voix ne doit sonner comme une machine.
-- EXCLUDE STYLES (ce qu'on écarte pour obtenir ce résultat) : robotic vocals, autotune, vocoder, synthetic choir, talk-box, AI voice artifacts, EDM synth lead, riser, whoosh, glitch noise, bitcrush, quantized drums, stock sound effects, over-compressed loudness.
+- EXCLUDE STYLES (ce qu'on écarte pour obtenir ce résultat) : robotic vocals, autotune, vocoder, synthetic choir, talk-box, AI voice artifacts, EDM synth lead, riser, whoosh, glitch noise, bitcrush, quantized drums, plastic drums, fake strings, stock sound effects, over-compressed loudness, digital noise, cheap synth presets.
 - Style : 4 à 8 descripteurs, la voix en premier, puis les instruments, puis le tempo — jamais de promesse de qualité ni de matériel de studio.`;
+
+/**
+ * Inspiration ultra-proche SANS clonage (mode Analyse d'un style connu).
+ *
+ * L'utilisateur donne un titre connu (ex. « Petit Papa Noël »). Le modèle
+ * analyse ses traits (genre, époque, BPM, tonalité, instrumentation, type de
+ * voix, structure, thèmes des paroles) puis produit un pack Suno ORIGINAL :
+ * même ADN sonore, nouvelle composition, nouveau titre, nouvelles paroles sur
+ * le même thème. Jamais de copie de mélodie, jamais de paroles recopiées,
+ * jamais de nom d'artiste dans le Style.
+ */
+export const SUNO_ANTI_CLONE_RULES = `INSPIRATION ULTRA-PROCHE, SANS CLONAGE (MODE ANALYSE) :
+- Tu analyses les TRAITS du morceau connu, jamais son identité : genre et sous-genre, époque, BPM, tonalité ressentie, instruments principaux, type de voix (âge, timbre, souffle), structure (intro / couplets / refrain / pont), thèmes et émotions des paroles.
+- Tu produis une composition ORIGINALE qui garde précisément ces traits : même famille sonore, même époque, même type de voix, même énergie, même structure — mais nouvelle mélodie, nouveau titre, nouvelles paroles sur le même thème.
+- INTERDIT : recopier les paroles du morceau d'origine, copier sa mélodie note pour note, mettre le nom de l'artiste ou « in the style of <artiste> » dans le Style, ou reprendre le titre d'origine.
+- Le Style décrit l'époque, le genre et les traits sonores (ex. « 1960s French Christmas ballad, warm male vocals with audible breath, upright piano and brushed drums, 95 BPM »), jamais une personne.
+- Les paroles sont neuves, dans la langue demandée, sur le même thème et la même émotion — pas une traduction ni une paraphrase ligne à ligne de l'original.`;
+
+/**
+ * Transformation de style : garder l'original, changer le mode.
+ *
+ * L'utilisateur donne un style original (ex. « Papa Noël ») et un mode cible
+ * (ex. « techno electro », « classique »). Le modèle conserve l'ADN de
+ * l'original (thème, structure, type de voix, arc émotionnel, paroles ou
+ * thème) et le re-skinne dans le mode demandé, avec des instruments réels
+ * même en électro.
+ */
+export const SUNO_TRANSFORM_RULES = `TRANSFORMATION DE STYLE (MODE TRANSFORME) :
+- CONSERVE de l'original : le thème et les paroles (ou le thème si les paroles ne sont pas fournies), la structure (intro / couplets / refrain / pont), le type de voix (âge, timbre, souffle), l'arc émotionnel et la langue.
+- CHANGE le mode : genre, instrumentation, rythme, production et ambiance selon le mode cible demandé (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).
+- MÊME EN ÉLECTRO / TECHNO : batterie live, basse réelle, synthés analogiques joués à la main, voix humaine avec souffle et respirations audibles. Jamais de batterie plastique, de basse MIDI sans jeu, de voix robotique ni de bruit IA (riser, whoosh, glitch, bitcrush).
+- Le titre est nouveau (variante du thème, pas le titre d'origine recopié). Les paroles gardent le thème et la structure ; si l'utilisateur fournit des paroles, les conserver mot pour mot dans la langue demandée.
+- Le Style commence par le genre cible, puis la voix humaine (timbre + souffle), puis les instruments réels du mode cible, puis le tempo. Exclude Styles écarte les artefacts IA et les genres non demandés.`;
+
+/** Mode cible de transformation : instruments réels + voix humaine, même en électro. */
+export interface SunoTransformTarget {
+  id: string;
+  label: string;
+  /** Descripteurs anglais prêts pour le Style (genre + voix + instruments réels + tempo). */
+  styleDescriptors: string;
+  /** Ajouts à Exclude Styles pour ce mode. */
+  excludeAdditions: string;
+  /** Note de production (français, pour l'analyse affichée à l'utilisateur). */
+  productionNote: string;
+}
+
+export const SUNO_TRANSFORM_TARGETS: SunoTransformTarget[] = [
+  {
+    id: 'techno-electro',
+    label: 'Techno Electro (live, instruments réels)',
+    styleDescriptors: 'live techno electro, warm male vocals with audible breath, live kick drum and real bass guitar, analog synths played by hand, 128 BPM',
+    excludeAdditions: 'plastic drums, quantized drums, fake strings, riser, whoosh, glitch noise, robotic vocals',
+    productionNote: 'Techno jouée en live : kick et basse réels, synthés analogiques à la main, voix soufflée — aucun bruit IA.',
+  },
+  {
+    id: 'classique',
+    label: 'Classique orchestral',
+    styleDescriptors: 'classical orchestral, warm female vocals with audible breath, real string orchestra and grand piano, 90 BPM',
+    excludeAdditions: 'synthetic choir, fake strings, electronic drums, robotic vocals, glitch noise',
+    productionNote: 'Orchestre réel (cordes, piano, bois) et voix humaine — pas de chœur synthétique.',
+  },
+  {
+    id: 'jazz',
+    label: 'Jazz swing',
+    styleDescriptors: 'jazz swing, warm male vocals with audible breath, upright piano and double bass, brushed drums, 120 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, glitch noise',
+    productionNote: 'Trio jazz réel (piano, contrebasse, batterie aux balais) et voix de crooner soufflée.',
+  },
+  {
+    id: 'rock',
+    label: 'Rock live',
+    styleDescriptors: 'live rock, raspy male vocals with audible breath, real electric guitar and live drums, 130 BPM',
+    excludeAdditions: 'synthetic choir, electronic drums, robotic vocals, plastic drums',
+    productionNote: 'Rock joué en groupe : guitare électrique réelle, batterie live, voix éraillée et respirante.',
+  },
+  {
+    id: 'folk',
+    label: 'Folk acoustique',
+    styleDescriptors: 'acoustic folk, warm female vocals with audible breath, fingerpicked guitar and upright piano, 95 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, over-compressed loudness',
+    productionNote: 'Folk intime : guitare fingerpicking, piano droit, voix proche du micro.',
+  },
+  {
+    id: 'lo-fi',
+    label: 'Lo-fi hip hop',
+    styleDescriptors: 'lo-fi hip hop, soft female vocals with audible breath, dusty piano and live drums, 82 BPM',
+    excludeAdditions: 'synthetic choir, robotic vocals, glitch noise, over-compressed loudness',
+    productionNote: 'Lo-fi chaleureux : piano poussiéreux, batterie live feutrée, voix douce et respirante.',
+  },
+  {
+    id: 'house',
+    label: 'House deep (live)',
+    styleDescriptors: 'deep house, soulful female vocals with audible breath, live drums and real bass guitar, 122 BPM',
+    excludeAdditions: 'plastic drums, quantized drums, robotic vocals, riser, whoosh',
+    productionNote: 'House deep jouée : batterie live, basse réelle, voix soul soufflée — pas de drums plastiques.',
+  },
+  {
+    id: 'synthwave',
+    label: 'Synthwave 80s (analogique)',
+    styleDescriptors: 'synthwave 80s, breathy male vocals with audible breath, analog synths played by hand and live drums, 105 BPM',
+    excludeAdditions: 'plastic drums, fake strings, robotic vocals, glitch noise, bitcrush',
+    productionNote: 'Synthwave analogique : synthés joués à la main, batterie live, voix respirante.',
+  },
+  {
+    id: 'trap',
+    label: 'Trap moderne (live)',
+    styleDescriptors: 'modern trap, melodic male vocals with audible breath, live drums and real bass guitar, 140 BPM',
+    excludeAdditions: 'synthetic choir, robotic vocals, plastic drums, glitch noise',
+    productionNote: 'Trap moderne : batterie live, basse réelle, voix mélodique soufflée.',
+  },
+  {
+    id: 'metal',
+    label: 'Metal live',
+    styleDescriptors: 'live metal, powerful male vocals with audible breath, real electric guitar and live drums, 150 BPM',
+    excludeAdditions: 'synthetic choir, electronic drums, robotic vocals, plastic drums',
+    productionNote: 'Metal joué en groupe : guitares réelles, batterie live, voix puissante et humaine.',
+  },
+  {
+    id: 'bossa',
+    label: 'Bossa nova',
+    styleDescriptors: 'bossa nova, soft female vocals with audible breath, nylon guitar and brushed drums, 110 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, glitch noise',
+    productionNote: 'Bossa nova : guitare nylon, batterie aux balais, voix douce et respirante.',
+  },
+];
+
+export const SUNO_TRANSFORM_TARGET_IDS = SUNO_TRANSFORM_TARGETS.map((t) => t.id) as readonly string[];
+
+/** Retrouve un mode cible par id (insensible à la casse) ; null si inconnu. */
+export function getSunoTransformTarget(id: string): SunoTransformTarget | null {
+  const k = (id || '').trim().toLowerCase();
+  return SUNO_TRANSFORM_TARGETS.find((t) => t.id === k || t.label.toLowerCase() === k) || null;
+}
+
+/**
+ * Style Suno déterministe pour une transformation (repli sans IA).
+ * Combine l'indice du style original avec les descripteurs du mode cible,
+ * en gardant voix humaine + instruments réels. Toujours une seule ligne,
+ * sans crochets ni nom d'artiste.
+ */
+export function composeSunoStyleForTransform(originalHint: string, targetId: string, bpm?: number): string {
+  const target = getSunoTransformTarget(targetId);
+  const base = target ? target.styleDescriptors : 'warm vocals with audible breath, real instruments played live';
+  const hint = (originalHint || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const tempo = bpm && Number.isFinite(bpm) ? `, ${Math.round(bpm)} BPM` : '';
+  const withHint = hint ? `${base}, ${hint}` : base;
+  return (withHint + tempo).replace(/,\s*,/g, ',').slice(0, 300);
+}
 
 export const SUNO_SECTION_TAGS = [
   'Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Hook', 'Bridge', 'Breakdown', 'Build', 'Drop',
@@ -332,7 +487,12 @@ export interface SunoPack {
 const norm = (s: string) => s.toLowerCase().replace(/\s+\d+$/, '').trim();
 const KNOWN_TAGS = new Set(SUNO_SECTION_TAGS.map((t) => t.toLowerCase()));
 
-export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean } = {}): PromptCheck {
+export type SunoPromptMode = 'libre' | 'analyse' | 'transform';
+
+export function validateSunoPack(
+  pack: SunoPack,
+  opts: { instrumental?: boolean; mode?: SunoPromptMode; targetId?: string } = {},
+): PromptCheck {
   const errors: string[] = [];
   const warnings: string[] = [];
   const { title, style, excludeStyles, lyrics } = pack;
@@ -353,7 +513,7 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
 
   // Priorité « voix et instruments humains » : on signale ce qui produit une
   // voix IA flagrante (machine) et ce qui manque pour sonner humain (souffle).
-  const humanCue = /\b(breath|breathy|breathing|breaths|whisper|whispered|rasp|raspy|air|airy|sigh|sighs|grain|chest|fistul|falsetto|close-miked|intimate|live take|room)\b/i;
+  const humanCue = /\b(breath|breathy|breathing|breaths|whisper|whispered|rasp|raspy|air|airy|sigh|sighs|grain|chest|fistul|falsetto|close-miked|intimate|live take|room|live|real|played)\b/i;
   const machineCue = /\b(robotic|robot|autotune|auto-tune|vocoder|synthetic|android|cyborg|talk ?box|ai voice)\b/i;
   if (!opts.instrumental && machineCue.test(style)) {
     warnings.push('Style : « robotic / autotune / synthetic » donne une voix IA flagrante — décrire plutôt un grain humain et mettre ces mots dans Exclude Styles.');
@@ -363,6 +523,46 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
   }
   if (!opts.instrumental && !/\b(autotune|auto-tune|vocoder|robotic|synthetic)\b/i.test(excludeStyles)) {
     warnings.push('Exclude Styles : écarter autotune, vocoder et robotic vocals (voix IA sans émotion).');
+  }
+
+  // Artefacts IA reconnaissables : risers, whooshes, glitch, bitcrush, fausses
+  // cordes, batteries plastiques — à écarter, jamais à demander dans le Style.
+  const aiArtifactCue = /\b(riser|whoosh|glitch|bitcrush|fake strings|plastic drums|quantized drums|stock sound|digital noise|cheap synth)\b/i;
+  if (aiArtifactCue.test(style)) {
+    warnings.push('Style : bruit reconnaissable « IA » (riser, whoosh, glitch, bitcrush, fausses cordes, batterie plastique) — le retirer du Style et l\'écarter dans Exclude Styles.');
+  }
+  if (!/\b(riser|whoosh|glitch|bitcrush|plastic drums|fake strings)\b/i.test(excludeStyles)) {
+    warnings.push('Exclude Styles : écarter les bruits IA (riser, whoosh, glitch, bitcrush, plastic drums, fake strings).');
+  }
+
+  // Mode Transformation : le genre cible doit être présent et les instruments
+  // réels doivent être nommés (même en électro/techno).
+  if (opts.mode === 'transform' && opts.targetId) {
+    const target = getSunoTransformTarget(opts.targetId);
+    if (target) {
+      // Le genre cible doit apparaître : on compare aux mots de genre du libellé et
+      // des deux premiers descripteurs (le Style reste en anglais), en ignorant les
+      // mots génériques de voix / production qui reviennent dans tous les modes.
+      const GENERIC = new Set([
+        'instruments', 'reels', 'warm', 'female', 'male', 'vocals', 'vocal', 'singer', 'voice',
+        'audible', 'breath', 'breathy', 'live', 'real', 'played', 'analog', 'hand', 'drums', 'with',
+      ]);
+      const genreText = `${target.label} ${target.styleDescriptors.split(',').slice(0, 2).join(' ')}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const words = genreText
+        .replace(/[()]/g, ' ')
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 5 && !GENERIC.has(w));
+      const styleNorm = style.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (!words.some((w) => styleNorm.includes(w))) {
+        warnings.push(`Style (transformation) : le genre cible « ${target.label} » n\'apparaît pas dans le Style — commencer par le genre cible.`);
+      }
+      if (!/\b(live|real|played|acoustic|upright|orchestra|bass guitar|live drums)\b/i.test(style)) {
+        warnings.push('Style (transformation) : préciser les instruments réels joués (live / real / played / analog), même en électro.');
+      }
+    }
   }
 
   if (excludeStyles.length > SUNO_LIMITS.exclude) errors.push(`Exclude Styles trop long : ${excludeStyles.length}/${SUNO_LIMITS.exclude}.`);
@@ -411,6 +611,25 @@ export function parseSunoPack(markdown: string): SunoPack | null {
   return { title, style, excludeStyles: exclude && !/^none$/i.test(exclude) ? exclude : '', lyrics };
 }
 
+export interface SunoAnalysisPack {
+  /** Résumé d'analyse du style (genre, époque, BPM, voix, instruments, structure). */
+  analysis: string;
+  pack: SunoPack;
+}
+
+/**
+ * Extrait l'analyse + le pack d'une réponse en mode Analyse / Transformation :
+ * ### Analyse du style (bloc texte) puis les 4 blocs du pack. L'analyse est
+ * optionnelle : si absente, seul le pack est renvoyé avec analysis vide.
+ */
+export function parseSunoAnalysisPack(markdown: string): SunoAnalysisPack | null {
+  const pack = parseSunoPack(markdown);
+  if (!pack) return null;
+  const re = /###\s*Analyse du style\s*\n```[a-z]*\n([\s\S]*?)\n```/i;
+  const m = markdown.match(re);
+  return { analysis: m ? m[1].trim() : '', pack };
+}
+
 export const SUNO_FORMAT_RULES = `FORMAT SUNO v6 (aide officielle Suno + API) — réponds EXACTEMENT avec ces quatre blocs, rien d'autre :
 
 ### Title
@@ -434,7 +653,7 @@ export const SUNO_FORMAT_RULES = `FORMAT SUNO v6 (aide officielle Suno + API) �
 \`\`\`
 
 Règles :
-- Voix et instruments humains AVANT tout effet : décrire une personne qui chante (âge, timbre, souffle, respirations audibles) et 2–3 instruments acoustiques réellement joués ; écarter autotune, vocoder et voix robotique dans Exclude Styles (voir « VOIX ET INSTRUMENTS HUMAINS »).
+- Voix et instruments humains AVANT tout effet : décrire une personne qui chante (âge, timbre, souffle, respirations audibles) et 2–3 instruments réellement joués ; écarter autotune, vocoder et voix robotique dans Exclude Styles (voir « VOIX ET INSTRUMENTS HUMAINS »).
 - Style of Music (champ séparé, 1 000 caractères max ; viser 100–300) : genre et sous-genre D'ABORD, puis ambiance, type de voix (genre + timbre + souffle), 2–3 instruments clés, tempo (BPM) et tonalité si utile, production. 4 à 8 descripteurs, texte simple, AUCUN crochet, AUCUN nom d'artiste ni "in the style of" : décrire époque, genre et traits sonores.
 - Exclude Styles (1 000 max) : ce qu'on ne veut pas (instruments, genres, types de voix), mots simples. "none" si rien.
 - Lyrics (5 000 max ; viser 3 000 : au-delà les sections sont souvent expédiées) : chaque balise de structure SEULE sur sa ligne — [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Chorus], [Bridge], [Instrumental Break], [Chorus], [Outro], [End]. Un descripteur court après deux-points est permis ("[Verse 1: soft, intimate vocals]", 6 mots max). Le tempo, la tonalité et les instruments vont dans Style, pas dans les balises.
@@ -442,19 +661,69 @@ Règles :
 - Durée : une génération v6 dure jusqu'à 8 min ; 3–4 min ≈ 2 couplets + 3 refrains + pont. Instrumental : seulement des balises ([Intro], [Solo], [Instrumental Break], [Outro], [End]) ; mettre "instrumental" dans Style et "vocals" dans Exclude Styles.
 - Aucune promesse de rendu ("qualité studio", fréquence d'échantillonnage, matériel de studio) : Suno ne les garantit pas.`;
 
-export function buildSunoSystemInstruction(): string {
-  return `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+/** Format de sortie des modes Analyse / Transformation : analyse + pack Suno. */
+export const SUNO_ANALYSIS_FORMAT_RULES = `FORMAT DE SORTIE (MODES ANALYSE / TRANSFORMATION) — réponds EXACTEMENT avec ces cinq blocs, rien d'autre :
+
+### Analyse du style
+\`\`\`text
+<résumé en français : genre, époque, BPM, tonalité, instruments, type de voix, structure, thèmes — ce qui est gardé et ce qui change>
+\`\`\`
+### Title
+\`\`\`text
+<titre NOUVEAU, 80 caractères maximum>
+\`\`\`
+### Style of Music
+\`\`\`text
+<UNE ligne de descripteurs en anglais séparés par des virgules>
+\`\`\`
+### Exclude Styles
+\`\`\`text
+<éléments à bannir séparés par des virgules, ou none>
+\`\`\`
+### Lyrics
+\`\`\`text
+[Intro]
+[Verse 1]
+…
+[End]
+\`\`\`
+
+L'analyse est courte (5 à 8 lignes) et factuelle : elle explique ce qui est conservé de l'original et ce qui est transformé. Le pack suit les mêmes règles que le format Suno v6 (voix humaine, instruments réels, balises seules sur leur ligne).`;
+
+export function buildSunoSystemInstruction(mode: SunoPromptMode = 'libre', opts: { targetId?: string } = {}): string {
+  const base = `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.`;
+  if (mode === 'analyse') {
+    return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+  }
+  if (mode === 'transform') {
+    const target = opts.targetId ? getSunoTransformTarget(opts.targetId) : null;
+    const targetLine = target
+      ? `\n\nMODE CIBLE DEMANDÉ : ${target.label}. Descripteurs de référence : "${target.styleDescriptors}". À écarter : ${target.excludeAdditions}. ${target.productionNote}`
+      : `\n\nMODE CIBLE DEMANDÉ : celui indiqué dans la demande utilisateur (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).`;
+    return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+  }
+  return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+}
+
+/** Instruction système du mode Analyse (style connu → inspiration ultra-proche). */
+export function buildSunoAnalysisSystemInstruction(): string {
+  return buildSunoSystemInstruction('analyse');
+}
+
+/** Instruction système du mode Transformation (original gardé, mode changé). */
+export function buildSunoTransformSystemInstruction(targetId?: string): string {
+  return buildSunoSystemInstruction('transform', { targetId });
 }
 
 /** Style Suno plain-text issu d'une analyse audio (tempo + énergie), sans crochets ni jargon inventé. */
 export function buildSunoStyleFromAnalysis(bpm: number, energy: 'low' | 'moderate' | 'high' | 'explosive'): string {
   const tempo = bpm >= 135 ? 'fast tempo' : bpm <= 90 ? 'slow downtempo' : 'midtempo';
   const feel =
-    energy === 'explosive' ? 'high energy, punchy drums, aggressive drive'
-    : energy === 'high' ? 'driving rhythm, warm bass, tight drums'
-    : energy === 'low' ? 'intimate, soft dynamics, spacious reverb'
+    energy === 'explosive' ? 'high energy, live drums, real bass guitar'
+    : energy === 'high' ? 'driving rhythm, real bass guitar, live drums'
+    : energy === 'low' ? 'intimate, soft dynamics, upright piano'
     : 'balanced, organic, steady groove';
-  return `${tempo}, ${bpm} BPM, ${feel}`;
+  return `${tempo}, ${bpm} BPM, warm vocals with audible breath, ${feel}`;
 }
 
 /* ───────────────────────────── LTX-2.3 22B Distilled ───────────────────────────── */

@@ -47,8 +47,10 @@ describe('Prompts vidéo unifiés', () => {
     assert.ok(!all.some((p) => p.id === 'p8_ltx2_cinematic'));
     for (const id of LEGACY_MUSIC_PROMPT_IDS) assert.ok(!all.some((p) => p.id === id), id);
   });
-  it('musique : liste déroulante [MODE] à 3 choix, variables propres à chaque mode présentes dans la carte', () => {
-    assert.equal(MUSIC_MODES.length, 3);
+  it('musique : liste déroulante [MODE] à 5 choix (A–C + analyse D + transformation E), variables propres à chaque mode présentes dans la carte', () => {
+    assert.equal(MUSIC_MODES.length, 5);
+    assert.equal(MUSIC_MODES[3], 'Analyse style connu (inspiration ultra-proche)');
+    assert.equal(MUSIC_MODES[4], "Transformation de style (garder l'original, changer le mode)");
     const music = DEFAULT_PROMPTS.find((p) => p.id === MUSIC_UNIFIED_PROMPT_ID)!;
     // Chaque mode a une entrée dans la table des variables additionnelles.
     for (const mode of MUSIC_MODES) assert.ok(Array.isArray(MUSIC_MODE_EXTRA_VARS[mode]), mode);

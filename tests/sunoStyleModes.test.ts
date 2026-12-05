@@ -1,0 +1,292 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  HUMAN_VOICE_AND_INSTRUMENTS_RULES,
+  SUNO_TRANSFORM_TARGETS,
+  SUNO_TRANSFORM_TARGET_IDS,
+  buildSunoAnalysisSystemInstruction,
+  buildSunoTransformSystemInstruction,
+  buildSunoSystemInstruction,
+  composeSunoStyleForTransform,
+  getSunoTransformTarget,
+  parseSunoAnalysisPack,
+  validateSunoPack,
+} from '../src/lib/promptStructures';
+import {
+  buildFallbackSunoModePack,
+  buildSunoModeUserPrompt,
+  cleanSunoModeResponse,
+  generateSunoStylePack,
+  sunoPackToText,
+  validateSunoModeRequest,
+} from '../src/lib/sunoStylePrompt';
+import { MUSIC_MODES, MEDIA_MUSIC_CARDS, MUSIC_MODE_EXTRA_VARS } from '../src/data/mediaPromptCards';
+
+const GOOD_PACK_MD = `### Analyse du style
+\`\`\`text
+Genre : chanson de Noël française des années 1940.
+Voix : homme chaleureux, souffle audible, micro proche.
+Instruments : piano droit, cordes discrètes, chœur léger.
+Structure : intro, deux couplets, refrain répété.
+Gardé : époque, timbre, instrumentation. Recréé : mélodie et paroles.
+\`\`\`
+### Title
+\`\`\`text
+La Nuit des Petits Souliers
+\`\`\`
+### Style of Music
+\`\`\`text
+1940s French Christmas ballad, warm male vocals with audible breath, close-miked, upright piano, brushed drums, 95 BPM
+\`\`\`
+### Exclude Styles
+\`\`\`text
+autotune, vocoder, robotic vocals, riser, whoosh, glitch noise, bitcrush, plastic drums, fake strings
+\`\`\`
+### Lyrics
+\`\`\`text
+[Intro]
+
+[Verse 1]
+La neige tombe sur le toit
+Les enfants rêvent tout bas
+
+[Chorus]
+Petits souliers, petits souliers
+Gardez la nuit pour nous
+
+[Outro]
+[End]
+\`\`\`
+`;
+
+describe('Suno — mode Analyse (inspiration ultra-proche)', () => {
+  it('l’instruction système interdit le clonage et exige la voix humaine', () => {
+    const s = buildSunoAnalysisSystemInstruction();
+    assert.match(s, /INSPIRATION ULTRA-PROCHE/);
+    assert.match(s, /INTERDIT/);
+    assert.match(s, /in the style of/);
+    assert.match(s, /RESPIRATION EST AUDIBLE/);
+    assert.match(s, /Analyse du style/);
+    assert.ok(s.includes(HUMAN_VOICE_AND_INSTRUMENTS_RULES));
+    // Le type d'instruction historique reste compatible (mode libre par défaut).
+    assert.match(buildSunoSystemInstruction(), /FORMAT SUNO v6/);
+  });
+
+  it('refuse une analyse sans référence', () => {
+    assert.equal(validateSunoModeRequest('analyse', {}).length, 1);
+    assert.equal(validateSunoModeRequest('analyse', { reference: 'Petit Papa Noël' }).length, 0);
+  });
+
+  it('le prompt utilisateur demande l’analyse internet sans paroles complètes', () => {
+    const u = buildSunoModeUserPrompt('analyse', { reference: 'Petit Papa Noël', keep: 'voix chaude' }, true);
+    assert.match(u, /Petit Papa Noël/);
+    assert.match(u, /internet/);
+    assert.match(u, /jamais les paroles complètes/);
+    assert.match(u, /voix chaude/);
+    assert.match(u, /ULTRA-PROCHE/);
+  });
+
+  it('génère un pack validé, avec analyse et recherche web', async () => {
+    const calls: Array<{ model: string; system: string; user: string }> = [];
+    const r = await generateSunoStylePack({
+      mode: 'analyse',
+      reference: 'Petit Papa Noël',
+      llm: async (a) => { calls.push(a); return GOOD_PACK_MD; },
+      models: ['agnes/agnes-2.5-flash'],
+    });
+    assert.equal(r.mode, 'analyse');
+    assert.equal(r.webSearch, true);
+    assert.equal(r.pack.title, 'La Nuit des Petits Souliers');
+    assert.match(r.analysis, /Gardé : époque/);
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].system, /SANS CLONAGE/);
+  });
+
+  it('relance une fois quand le format est faux, puis accepte', async () => {
+    let n = 0;
+    const r = await generateSunoStylePack({
+      mode: 'analyse',
+      reference: 'Petit Papa Noël',
+      llm: async () => (n++ === 0 ? 'Voici un style : pop de Noël sympa.' : GOOD_PACK_MD),
+      models: ['auto'],
+    });
+    assert.equal(n, 2);
+    assert.equal(r.retried, true);
+    assert.equal(r.check.ok, true);
+  });
+
+  it('repli déterministe valide quand aucun modèle ne répond', async () => {
+    const r = await generateSunoStylePack({
+      mode: 'analyse',
+      reference: 'Petit Papa Noël',
+      llm: async () => { throw new Error('réseau'); },
+      models: ['auto', 'agnes/agnes-3.0-flash'],
+    });
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+    assert.match(r.analysis, /Référence : Petit Papa Noël/);
+    assert.ok(r.log.some((l) => /gabarit de secours/.test(l)));
+  });
+});
+
+describe('Suno — mode Transforme (garder l’original, changer le mode)', () => {
+  it('11 modes cibles, tous avec descripteurs réels et exclusions', () => {
+    assert.equal(SUNO_TRANSFORM_TARGETS.length, 11);
+    assert.deepEqual(SUNO_TRANSFORM_TARGET_IDS, SUNO_TRANSFORM_TARGETS.map((t) => t.id));
+    for (const t of SUNO_TRANSFORM_TARGETS) {
+      assert.ok(t.label && t.styleDescriptors && t.excludeAdditions && t.productionNote, t.id);
+      assert.match(t.styleDescriptors, /audible breath/, `${t.id} : voix humaine avec souffle`);
+      assert.match(t.styleDescriptors, /\b(live|real|analog|played|piano|guitar|bass|drums|orchestra)\b/, `${t.id} : instruments réels`);
+      assert.doesNotMatch(t.styleDescriptors, /[[\]]/, `${t.id} : pas de crochets`);
+    }
+    const techno = getSunoTransformTarget('techno-electro')!;
+    assert.match(techno.styleDescriptors, /live kick drum and real bass guitar/);
+    assert.equal(getSunoTransformTarget('inconnu'), null);
+  });
+
+  it('l’instruction système rappelle de garder l’original et les instruments réels même en électro', () => {
+    const s = buildSunoTransformSystemInstruction('techno-electro');
+    assert.match(s, /CONSERVE de l'original/);
+    assert.match(s, /MÊME EN ÉLECTRO/);
+    assert.match(s, /live kick drum and real bass guitar/);
+    assert.match(s, /plastic drums/);
+    assert.match(s, /Analyse du style/);
+  });
+
+  it('exige un mode cible', () => {
+    assert.equal(validateSunoModeRequest('transform', { originalStyle: 'Papa Noël' }).length, 1);
+    assert.equal(validateSunoModeRequest('transform', { originalStyle: 'Papa Noël', targetId: 'classique' }).length, 0);
+  });
+
+  it('composeSunoStyleForTransform reste court, sans crochets, avec BPM', () => {
+    const s = composeSunoStyleForTransform('chanson de Noël', 'classique', 90);
+    assert.ok(s.length <= 300, s);
+    assert.match(s, /classical orchestral/);
+    assert.match(s, /90 BPM/);
+    assert.doesNotMatch(s, /[[\]]/);
+  });
+
+  it('génère un pack de transformation validé et conserve des paroles fournies', async () => {
+    const lyrics = '[Verse 1]\nMon petit traîneau\nGlisse sur la neige\n\n[Chorus]\nVole, vole au ciel\n\n[End]';
+    const md = GOOD_PACK_MD
+      .replace('La Nuit des Petits Souliers', 'Petit Papa Noël en techno')
+      .replace(
+        '1940s French Christmas ballad, warm male vocals with audible breath, close-miked, upright piano, brushed drums, 95 BPM',
+        'live techno electro, warm male vocals with audible breath, live kick drum and real bass guitar, analog synths played by hand, 128 BPM',
+      )
+      .replace(/\[Verse 1\][\s\S]*\[End\]/, lyrics.replace(/^\[Verse 1\]\n/, '[Verse 1]\n'));
+    let sentUser = '';
+    const r = await generateSunoStylePack({
+      mode: 'transform',
+      originalStyle: 'Petit Papa Noël',
+      targetId: 'techno-electro',
+      lyrics,
+      llm: async (a) => { sentUser = a.user; return md; },
+      models: ['auto'],
+    });
+    assert.equal(r.webSearch, false);
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+    assert.match(r.pack.style, /live techno electro/);
+    assert.match(sentUser, /techno/);
+    assert.match(sentUser, /Mode cible demandé/);
+    assert.match(sentUser, /mot pour mot/);
+  });
+
+  it('ancre la transformation dans les mesures réelles du fichier audio analysé', () => {
+    const u = buildSunoModeUserPrompt('transform', {
+      originalStyle: 'chanson de Noël',
+      targetId: 'house',
+      sourceHint: '118 BPM estimés, énergie high, 187 s',
+    });
+    assert.match(u, /118 BPM estimés/);
+    assert.match(u, /Mesures du fichier audio analysé/);
+    assert.match(u, /deep house/);
+  });
+
+  it('le pack de secours est toujours valide et parle du mode cible', () => {
+    for (const t of SUNO_TRANSFORM_TARGETS) {
+      const fb = buildFallbackSunoModePack('transform', { originalStyle: 'Papa Noël', targetId: t.id });
+      const c = validateSunoPack(fb.pack, { mode: 'transform', targetId: t.id });
+      assert.equal(c.ok, true, `${t.id} : ${c.errors.join(' | ')}`);
+      assert.ok(fb.analysis.length > 0);
+    }
+    const inst = buildFallbackSunoModePack('analyse', { reference: 'Petit Papa Noël', instrumental: true });
+    assert.equal(validateSunoPack(inst.pack, { instrumental: true }).ok, true);
+  });
+});
+
+describe('Suno — garde-fous qualité par mode', () => {
+  const pack = {
+    title: 'Essai',
+    style: 'dark electro, female vocals, analog synth played by hand, 120 BPM',
+    excludeStyles: 'autotune, vocoder, robotic vocals, riser, whoosh, glitch, bitcrush, plastic drums, fake strings',
+    lyrics: '[Verse 1]\nUn vers court\nUn autre vers\n\n[Chorus]\nRefrain ici\n\n[End]',
+  };
+
+  it('signale un bruit IA demandé dans le Style', () => {
+    const c = validateSunoPack({ ...pack, style: 'techno with riser and whoosh, female vocals, real drums, 130 BPM' });
+    assert.ok(c.warnings.some((w) => /bruit reconnaissable « IA »/.test(w)), c.warnings.join(' | '));
+  });
+
+  it('signale un Exclude qui n’écarte pas les bruits IA', () => {
+    const c = validateSunoPack({ ...pack, excludeStyles: 'acoustic guitar, spoken word' });
+    assert.ok(c.warnings.some((w) => /bruits IA/.test(w)), c.warnings.join(' | '));
+  });
+
+  it('en transformation, exige le genre cible et des instruments réels', () => {
+    const c = validateSunoPack(
+      { ...pack, style: 'female vocals with audible breath, analog synth, 120 BPM' },
+      { mode: 'transform', targetId: 'classique' },
+    );
+    assert.ok(c.warnings.some((w) => /genre cible/.test(w)), c.warnings.join(' | '));
+    assert.ok(c.warnings.some((w) => /instruments réels/.test(w)), c.warnings.join(' | '));
+  });
+
+  it('nettoie les artefacts markdown et produit un texte de collage lisible', () => {
+    const clean = cleanSunoModeResponse('```markdown\n**Title** :\nNeon\n```');
+    assert.ok(!/```/.test(clean));
+    const text = sunoPackToText(pack);
+    assert.match(text, /^TITRE : Essai/);
+    assert.match(text, /STYLE OF MUSIC : dark electro/);
+    assert.match(text, /EXCLUDE STYLES : autotune/);
+    assert.match(text, /\[Verse 1\]/);
+    assert.doesNotMatch(text, /```/);
+    assert.ok(!sunoPackToText(pack, { withTitle: false }).startsWith('TITRE'));
+  });
+
+  it('parseSunoAnalysisPack tolère l’absence d’analyse', () => {
+    const md = GOOD_PACK_MD.replace(/### Analyse du style\n```text\n[\s\S]*?```\n/, '');
+    const parsed = parseSunoAnalysisPack(md)!;
+    assert.equal(parsed.analysis, '');
+    assert.equal(parsed.pack.title, 'La Nuit des Petits Souliers');
+  });
+});
+
+describe('Suno — bibliothèque et studio', () => {
+  it('les deux nouveaux modes sont proposés dans la liste déroulante avec leurs variables', () => {
+    assert.deepEqual([...MUSIC_MODES].slice(3), ['Analyse style connu (inspiration ultra-proche)', "Transformation de style (garder l'original, changer le mode)"]);
+    const card = MEDIA_MUSIC_CARDS[0].text;
+    assert.match(card, /## MODE D/);
+    assert.match(card, /## MODE E/);
+    for (const mode of MUSIC_MODES) {
+      for (const v of MUSIC_MODE_EXTRA_VARS[mode]) assert.ok(card.includes(`[${v}]`), `${mode} → [${v}]`);
+    }
+  });
+
+  it('le studio audio expose le sélecteur Analyse / Transforme', () => {
+    const src = readFileSync(new URL('../src/components/audioStudio/SunoStylePromptWidget.tsx', import.meta.url), 'utf8');
+    assert.match(src, /suno-mode-\$\{m\.id\}/);
+    assert.match(src, /id: 'analyse'/);
+    assert.match(src, /id: 'transform'/);
+    assert.match(src, /SUNO_TRANSFORM_TARGETS/);
+    assert.match(src, /data-testid="suno-style-output"/);
+    const studio = readFileSync(new URL('../src/components/audioStudio/SunoAudioLtxStudioView.tsx', import.meta.url), 'utf8');
+    assert.match(studio, /<SunoStylePromptWidget/);
+    // L'accès aux deux modes depuis la bibliothèque de prompts (bandeau Suno v6).
+    const library = readFileSync(new URL('../src/components/PromptLibraryView.tsx', import.meta.url), 'utf8');
+    assert.match(library, /Mode Analyse/);
+    assert.match(library, /Mode Transforme/);
+    assert.match(library, /onNavigateTab\('suno_audio'\)/);
+  });
+});

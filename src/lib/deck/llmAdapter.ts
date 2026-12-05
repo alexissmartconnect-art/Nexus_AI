@@ -9,8 +9,12 @@ export function modelChain(selected: string): string[] {
   return Array.from(new Set([first, 'agnes/agnes-3.0-flash', 'auto']));
 }
 
-/** LLM texte : passe par la cascade serveur (quotas gratuits d'abord, clés du Coffre de l'utilisateur). */
-export function makeClientLlm(apiKeys: ApiKeyRecord[]): DeckLlm {
+/**
+ * LLM texte : passe par la cascade serveur (quotas gratuits d'abord, clés du Coffre de l'utilisateur).
+ * `webSearch` active la recherche web côté serveur (utile pour documenter un morceau
+ * connu avant de rédiger un prompt Suno — mode Analyse).
+ */
+export function makeClientLlm(apiKeys: ApiKeyRecord[], opts: { webSearch?: boolean } = {}): DeckLlm {
   return async ({ model, system, user, signal, images }) => {
     const res = await executeOrchestratedChat({
       systemInstruction: system,
@@ -19,6 +23,7 @@ export function makeClientLlm(apiKeys: ApiKeyRecord[]): DeckLlm {
       apiKeys,
       signal,
       suppressMcpTools: true,
+      webSearch: opts.webSearch === true,
       attachments: images?.length ? images.map((dataUrl, i) => imageAttachment(dataUrl, i)) : undefined,
     });
     if (!res?.text?.trim()) throw new Error('Réponse vide du modèle.');
