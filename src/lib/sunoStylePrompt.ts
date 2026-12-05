@@ -19,7 +19,9 @@ import {
   sanitizeSunoPackForSuno,
   buildSunoTransformSystemInstruction,
   composeSunoStyleForTransform,
+  checkSunoLyricCraft,
   getSunoTransformTarget,
+  repairSunoLyricsFormatting,
   parseSunoAnalysisPack,
   validateSunoPack,
   type SunoAnalysisPack,
@@ -73,6 +75,8 @@ export interface SunoModeResult {
   pack: SunoPack;
   /** Nettoyages anti-blocage copyright appliqués au pack (référence retirée, titre remplacé…). */
   safety: string[];
+  /** Checklist « machine à tube » : structure, refrain répété, accroche, rimes, vers, clichés IA. */
+  lyricCraft: ReturnType<typeof checkSunoLyricCraft>;
   /** Analyse en français (5 à 8 lignes) : ce qui est gardé, ce qui change. */
   analysis: string;
   model?: string;
@@ -111,7 +115,12 @@ export function sunoReferenceLabels(o: SunoModeOptions): string[] {
  */
 function guardPack(mode: SunoMode, o: SunoModeOptions, pack: SunoPack): { pack: SunoPack; safety: string[] } {
   const res = sanitizeSunoPackForSuno(pack, { references: sunoReferenceLabels(o), userLyrics: o.lyrics });
-  return { pack: res.pack, safety: res.changes };
+  // Balisage Suno réparé AVANT l'affichage : une balise collée au vers casse la
+  // structure et fait perdre l'intro / le refrain au moment de la génération.
+  const fixed = repairSunoLyricsFormatting(res.pack.lyrics);
+  const changes = [...res.changes];
+  if (fixed.changed) changes.push('Lyrics : balises de section remises seules sur leur ligne (format Suno)');
+  return { pack: { ...res.pack, lyrics: fixed.lyrics }, safety: changes };
 }
 
 /** Message utilisateur envoyé au modèle (aucune consigne de format ici : il est dans le système). */
@@ -143,6 +152,11 @@ export function buildSunoModeUserPrompt(mode: SunoMode, o: SunoModeOptions, with
   }
   if (o.sourceHint?.trim()) lines.push(`Mesures du fichier audio analysé (référence factuelle) : ${o.sourceHint.trim()}`);
   if (o.theme?.trim()) lines.push(`Thème / histoire : ${o.theme.trim()}`);
+  lines.push(
+    'PAROLES ATTENDUES — machine à tube : structure complète [Intro] [Verse 1] [Pre-Chorus] [Chorus] [Verse 2] [Pre-Chorus] [Chorus] [Bridge] [Chorus] [Outro], chaque balise seule sur sa ligne.',
+    'Le refrain est répété À L’IDENTIQUE et contient une accroche de 3 à 6 mots répétée au moins deux fois ; cette accroche peut servir de titre.',
+    'Rimes qui claquent (AABB ou ABAB), vers de 6 à 10 syllabes, enchaînements percutants (le dernier mot appelle le suivant), zéro formule creuse (« je m’envole vers l’infini », « briser mes chaînes », « danser sous les étoiles »…).',
+  );
   lines.push(`Langue des paroles : ${lang}.`);
   if (o.instrumental) lines.push('Morceau instrumental : aucune voix, paroles réduites aux balises de structure.');
   if (o.lyrics?.trim()) {
@@ -182,26 +196,45 @@ export function buildFallbackSunoModePack(mode: SunoMode, o: SunoModeOptions): S
   const style = instrumental
     ? `${targetStyle}, instrumental`.slice(0, 300)
     : targetStyle;
-  const labels = [
-    '[Intro]',
-    '[Verse 1]',
-    '(à écrire : 6 à 10 syllabes par vers)',
-    '',
-    '[Chorus]',
-    '(refrain à écrire, répété à l’identique)',
-    '',
-    '[Verse 2]',
-    '(second couplet, même thème)',
-    '',
-    '[Chorus]',
-    '(refrain identique)',
-    '',
-    '[Outro]',
-    '[End]',
-  ];
+  // Gabarit chantable (6 à 10 syllabes, refrain identique, accroche répétée) :
+  // sert de point de départ quand aucun modèle n'a répondu, jamais d'écran vide.
+  const theme = (o.theme || o.keep || '').trim();
+  const hook = (theme ? theme.split(/[,.;:]/)[0].trim().split(/\s+/).slice(0, 4).join(' ') : 'On chante plus fort').replace(/^./, (c) => c.toUpperCase());
   const lyrics = instrumental
     ? '[Intro]\n\n[Instrumental Break]\n\n[Solo]\n\n[Outro]\n[End]'
-    : labels.join('\n');
+    : [
+        '[Intro]', '',
+        '[Verse 1]',
+        'On allume la lumière',
+        `${hook}, la première`,
+        'On avance dans la nuit',
+        'Sans faire aucun bruit', '',
+        '[Pre-Chorus]',
+        'Le jour se rallume',
+        'On sort de la brume',
+        'Et tout recommence',
+        'On avance en silence', '',
+        '[Chorus]',
+        hook,
+        hook,
+        'On chante plus fort',
+        'On y croit encore', '',
+        '[Verse 2]',
+        'On empile les habitudes',
+        'On oublie les certitudes',
+        'On regarde passer les jours',
+        'En parlant de nos amours', '',
+        '[Bridge]',
+        'Si tout s’écroule',
+        'On reste debout', '',
+        '[Chorus]',
+        hook,
+        hook,
+        'On chante plus fort',
+        'On y croit encore', '',
+        '[Outro]',
+        '[End]',
+      ].join('\n');
   const title = `${mode === 'analyse' ? 'Inspiration originale' : 'Transformation originale'}${target ? ` ${target.label}` : ''}`.trim().slice(0, SUNO_LIMITS.title);
   const baseExclude = 'autotune, vocoder, robotic vocals, riser, whoosh, glitch noise, bitcrush, plastic drums, fake strings';
   const exclude = target ? `${baseExclude}, ${target.excludeAdditions}`.slice(0, SUNO_LIMITS.exclude) : baseExclude;
@@ -272,6 +305,7 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
       const safe = guardPack(mode, req, parsed.pack);
       return {
         mode, pack: safe.pack, safety: safe.safety,
+        lyricCraft: checkSunoLyricCraft(safe.pack.lyrics, { instrumental: !!req.instrumental }),
         analysis: parsed.analysis || fallbackAnalysis(mode, req),
         model, retried: false,
         check: { ok: check.ok, errors: check.errors, warnings: check.warnings },
@@ -304,6 +338,7 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
           const safe = guardPack(mode, req, parsed.pack);
           return {
             mode, pack: safe.pack, safety: safe.safety,
+            lyricCraft: checkSunoLyricCraft(safe.pack.lyrics, { instrumental: !!req.instrumental }),
             analysis: parsed.analysis || fallbackAnalysis(mode, req),
             model, retried: true,
             check: { ok: check.ok, errors: check.errors, warnings: check.warnings },
@@ -323,7 +358,11 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
   const safe = guardPack(mode, req, fb.pack);
   const check = validateSunoPack(safe.pack, { instrumental: !!req.instrumental, mode, targetId: target?.id });
   log.push('Aucun modèle n’a fourni un pack conforme : gabarit de secours renvoyé.');
-  return { mode, pack: safe.pack, safety: safe.safety, analysis: fb.analysis, retried: false, check, log, webSearch };
+  return {
+    mode, pack: safe.pack, safety: safe.safety,
+    lyricCraft: checkSunoLyricCraft(safe.pack.lyrics, { instrumental: !!req.instrumental }),
+    analysis: fb.analysis, retried: false, check, log, webSearch,
+  };
 }
 
 /** Texte prêt à coller dans Suno (Style + Exclude + Lyrics), sans markdown. */

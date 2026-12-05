@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic, ShieldCheck } from 'lucide-react';
+import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic, ShieldCheck, Flame, X } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { SUNO_TRANSFORM_TARGETS, HUMAN_VOICE_AND_INSTRUMENTS_RULES } from '../../lib/promptStructures';
@@ -218,6 +218,25 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
             <ul className="mt-1 space-y-0.5 text-[11px] text-emerald-100/90">
               {result.safety.map((c) => <li key={c}>• {c}</li>)}
             </ul>
+          </div>
+        )}
+
+        {result && result.lyricCraft.length > 1 && (
+          <div data-testid="suno-lyric-craft" className="rounded-lg border border-fuchsia-500/30 bg-fuchsia-500/10 p-2 text-fuchsia-100">
+            <p className="flex items-center gap-1.5 font-semibold text-fuchsia-200"><Flame className="h-3.5 w-3.5" />Machine à tube — paroles</p>
+            <ul className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+              {result.lyricCraft.map((item) => (
+                <li key={item.id} title={item.hint} className={item.ok ? 'text-emerald-200' : 'text-amber-200'}>
+                  {item.ok ? <Check className="mr-1 inline h-3 w-3" /> : <X className="mr-1 inline h-3 w-3" />}
+                  {item.label}
+                </li>
+              ))}
+            </ul>
+            {result.lyricCraft.some((i) => !i.ok) && (
+              <ul className="mt-1 space-y-0.5 text-[11px] text-amber-200/90">
+                {result.lyricCraft.filter((i) => !i.ok).map((i) => <li key={i.id}>• {i.hint}</li>)}
+              </ul>
+            )}
           </div>
         )}
 

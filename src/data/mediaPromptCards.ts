@@ -11,6 +11,7 @@ import {
   SUNO_ANTI_CLONE_RULES,
   SUNO_ANALYSIS_FORMAT_RULES,
   SUNO_COPYRIGHT_SAFETY_RULES,
+  SUNO_HIT_LYRICS_RULES,
   SUNO_FORMAT_RULES,
   SUNO_TRANSFORM_RULES,
   SUNO_TRANSFORM_TARGETS,
@@ -175,6 +176,8 @@ Une seule obsession, avant le genre et avant tout effet : une VOIX HUMAINE créd
 ${HUMAN_VOICE_AND_INSTRUMENTS_RULES}
 
 ${SUNO_COPYRIGHT_SAFETY_RULES}
+
+${SUNO_HIT_LYRICS_RULES}
 
 Mode demandé (un seul : A, B, C, D ou E) : [MODE]
 Thème / histoire / idée du morceau : [THÈME DU MORCEAU]

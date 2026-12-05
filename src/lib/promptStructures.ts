@@ -659,6 +659,28 @@ export function composeSunoStyleForTransform(originalHint: string, targetId: str
   return (withHint + tempo).replace(/,\s*,/g, ',').slice(0, 300);
 }
 
+/**
+ * ÉCRITURE DE PAROLES — « machine à tube ».
+ *
+ * Constat : un prompt de musique IA se juge sur son refrain. Les paroles molles
+ * (vers longs, pas de rime, refrain jamais répété, formules vagues « je m'envole
+ * vers l'infini ») donnent un morceau plat que personne ne retient. Ce bloc impose
+ * la craft d'un vrai tube : accroche courte et répétée, rimes qui claquent,
+ * enchaînements percutants, structure identifiable.
+ */
+export const SUNO_HIT_LYRICS_RULES = `PAROLES — MACHINE À TUBE (aussi important que la voix) :
+- STRUCTURE RECONNAISSABLE : [Intro] → [Verse 1] → [Pre-Chorus] → [Chorus] → [Verse 2] → [Chorus] → [Bridge] → [Chorus] → [Outro]. Deux couplets minimum, au moins DEUX refrains, un pont qui casse la monotonie, une intro et une fin courtes.
+- BALISES SUNO : chaque balise [Section] est SEULE sur sa ligne, en crochets carrés, sans texte avant ni après. Un descripteur court après deux-points est permis (« [Verse 1: soft, intimate vocals] », 6 mots max). Jamais de balise dans une phrase, jamais de parenthèses à la place des crochets, jamais de Markdown.
+- L'ACCROCHE AVANT TOUT : le refrain doit contenir UNE phrase de 3 à 6 mots qui se retient au premier écoute, et cette phrase revient au moins deux fois, à l'identique, dans le morceau. Le titre peut reprendre cette accroche.
+- REFRAIN RÉPÉTÉ À L'IDENTIQUE : même texte, même ordre, même rythme. C'est la répétition qui rend un refrain mémorable — inutile de le réécrire à chaque passage.
+- RIMES QUI CLAQUENT : rimes consonantes et régulières (AABB ou ABAB), sur la dernière syllabe accentuée, et la rime tombe sur le temps fort. Une rime pauvre (« toi / moi ») ne porte pas : chercher des sons pleins.
+- ENCHAÎNEMENTS PERCUTANTS : le dernier mot d'un vers appelle le premier du suivant (question/réponse, opposition, relance). Le pre-chorus crée la tension, le refrain la libère ; le pont surprend puis ramène le refrain.
+- VERS COURTS ET CHANTABLES : 6 à 10 syllabes par vers, une idée par vers, une image concrète plutôt qu'un concept abstrait. Le rythme des vers reste régulier d'une strophe à l'autre.
+- PAS DE « LANGUE IA » : interdits — « je m'envole vers l'infini », « briser mes chaînes », « un océan de larmes », « des étoiles plein les yeux », « libre comme un oiseau », « au bout de mes rêves », « je suis né pour briller », « la vie est un voyage », « dans la nuit infinie », « toujours plus haut ». Être concret, sensoriel, spécifique : un objet, un geste, un lieu, une heure.
+- PAS DE REMPLISSAGE : supprimer « vraiment », « tellement », « juste », « un peu », « tout le temps » quand ils ne portent pas le rythme. Un vers = une image, pas une explication.
+- EXACTEMENT CE QU'IL FAUT : 6 à 10 lignes par couplet, 4 à 6 lignes par refrain, 2 à 4 lignes par pont, intro et outro réduites aux balises (+ éventuellement un ad-lib de 3 mots max entre parenthèses).
+- CHANTABLE DANS LA LANGUE DEMANDÉE : rimer et compter les syllabes dans cette langue (pas une traduction de l'anglais), avec des sons ouverts sur les voyelles finales des refrains.`;
+
 export const SUNO_SECTION_TAGS = [
   'Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Hook', 'Bridge', 'Breakdown', 'Build', 'Drop',
   'Interlude', 'Instrumental', 'Instrumental Break', 'Solo', 'Guitar Solo', 'Drum Break', 'Outro', 'End', 'Fade Out', 'Spoken', 'Refrain',
@@ -673,6 +695,212 @@ export interface SunoPack {
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+\d+$/, '').trim();
 const KNOWN_TAGS = new Set(SUNO_SECTION_TAGS.map((t) => t.toLowerCase()));
+
+const LYRIC_VOWELS = 'aeiouyàâäéèêëîïôöùûüœæ';
+const VOWEL_RE = new RegExp(`[${LYRIC_VOWELS}]+`, 'g');
+const FRENCH_SHORT_WORDS = /^(le|de|ce|je|me|ne|se|que|te|re|la|ma|ta|sa)$/;
+
+/** Nombre de syllabes approximatif d'un vers (français / anglais), pour la prosodie. */
+export function countSyllables(line: string): number {
+  const words = (line || '').toLowerCase().replace(/[^a-zà-ÿœæ' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  let total = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    let n = (w.match(VOWEL_RE) || []).length;
+    // Le e final ne se chante que devant une consonne : « chante plus » (chan-te
+    // plus) mais « tombe au loin » et « la ville » gardent le e muet.
+    const mute = /e?s?e$/.test(w) && w.length > 3 && n > 1 && !FRENCH_SHORT_WORDS.test(w);
+    if (mute) {
+      const next = words[i + 1];
+      const beforeConsonant = !!next && !/^[aeiouyàâäéèêëîïôöùûüœæh]/.test(next);
+      if (!beforeConsonant) n -= 1;
+    }
+    total += Math.max(1, n);
+  }
+  return total;
+}
+
+/**
+ * Clé de rime : à partir de la dernière voyelle accentuée du dernier mot
+ * (« fort » → « or », « décor » → « or », « encore » → « or », « lumière » →
+ * « ere », « bruit » → « ui »). Le e final muet est ignoré, comme au chant.
+ */
+export function rhymeKey(line: string): string {
+  const words = (line || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  let last = (words[words.length - 1] || '').replace(/'/g, '');
+  if (!last) return '';
+  // « encore » → « encor » : le e final muet ne porte pas la rime.
+  if (/e$/.test(last) && last.length > 3) last = last.slice(0, -1);
+  // Consonnes finales muettes du français : « fort » rime avec « encore »,
+  // « nuit » avec « lui », « amours » avec « toujours ».
+  if (/[tsxz]$/.test(last) && last.length > 3) last = last.slice(0, -1);
+  if (/e?s$/.test(last) && last.length > 3) last = last.replace(/e?s$/, '');
+  // Son de rime = dernière voyelle + consonne(s) qui suivent : « fort » → « or »,
+  // « encore » → « or », « nuit » → « ui », « amours » → « our ».
+  const src = last.replace(/[^a-z]/g, '');
+  const m = src.match(new RegExp(`([${LYRIC_VOWELS}][^${LYRIC_VOWELS}]*)$`));
+  return m ? m[1] : src.slice(-2);
+}
+
+/** Formules creuses typiques d'un texte écrit par une IA (à bannir). */
+const SUNO_AI_LYRIC_CLICHES: Array<[RegExp, string]> = [
+  [/m'envole vers l'infini|m'envoler vers l'infini/i, '« je m’envole vers l’infini »'],
+  [/briser? (les|mes|nos|tes) cha[iî]nes/i, '« briser les chaînes »'],
+  [/(un )?oc[ée]an de larmes/i, '« un océan de larmes »'],
+  [/[ée]toiles plein les yeux/i, '« des étoiles plein les yeux »'],
+  [/libre comme (un oiseau|l'oiseau)/i, '« libre comme un oiseau »'],
+  [/au bout de (mes|nos) r[êe]ves/i, '« au bout de mes rêves »'],
+  [/(je suis )?n[ée]e? pour briller/i, '« né pour briller »'],
+  [/la vie est un voyage/i, '« la vie est un voyage »'],
+  [/dans la nuit infinie/i, '« dans la nuit infinie »'],
+  [/toujours plus haut/i, '« toujours plus haut »'],
+  [/comme un papillon dans la nuit/i, '« comme un papillon dans la nuit »'],
+  [/quand la nuit tombe sur la ville/i, '« quand la nuit tombe sur la ville »'],
+  [/la musique dans (le|mon) c[œoe]ur/i, '« la musique dans le cœur »'],
+  [/danser? sous les [ée]toiles/i, '« danser sous les étoiles »'],
+];
+
+export interface SunoLyricCraftItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  hint: string;
+}
+
+/**
+ * Contrôle éditorial des paroles : balises, refrain répété, accroche, rimes,
+ * longueur des vers, clichés IA, structure. Utilisé à la fois par le validateur
+ * (avertissements) et par l'interface (checklist « machine à tube »).
+ */
+export function checkSunoLyricCraft(lyrics: string, opts: { instrumental?: boolean } = {}): SunoLyricCraftItem[] {
+  const items: SunoLyricCraftItem[] = [];
+  const text = (lyrics || '').trim();
+  const rawLines = text.split('\n').map((l) => l.trim());
+  const isTag = (l: string) => /^\[[^\]]+\]$/.test(l);
+  const inlineTag = rawLines.some((l) => !isTag(l) && /\[[^\]]+\]/.test(l));
+  items.push({
+    id: 'tags',
+    label: 'Balises seules sur leur ligne',
+    ok: rawLines.filter(Boolean).length === 0 || (!inlineTag && rawLines.some(isTag)),
+    hint: 'Chaque [Section] est seule sur sa ligne, sans texte autour.',
+  });
+  if (opts.instrumental) return items;
+
+  // Découpage en sections.
+  const sections: Array<{ tag: string; lines: string[] }> = [];
+  for (const l of rawLines) {
+    if (!l) continue;
+    if (isTag(l)) sections.push({ tag: l.slice(1, -1).split(/[:|]/)[0].trim().toLowerCase().replace(/\s+\d+$/, ''), lines: [] });
+    else if (sections.length) sections[sections.length - 1].lines.push(l);
+    else sections.push({ tag: '', lines: [l] });
+  }
+  const nonEmpty = (s: { lines: string[] }) => s.lines.filter((l) => !/^\(.*\)$/.test(l));
+  const chorus = sections.filter((s) => s.tag === 'chorus');
+  const verses = sections.filter((s) => s.tag === 'verse');
+  const chorusTexts = chorus.map((s) => nonEmpty(s).join('\n').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z\n]/g, '').trim()).filter(Boolean);
+
+  items.push({
+    id: 'structure',
+    label: 'Deux couplets et au moins deux refrains',
+    ok: verses.length >= 2 && chorus.length >= 2,
+    hint: 'Structure : [Verse 1] … [Chorus] … [Verse 2] … [Chorus] … [Bridge] … [Chorus] … [Outro].',
+  });
+
+  items.push({
+    id: 'chorus-repeat',
+    label: 'Refrain répété à l’identique',
+    ok: chorusTexts.length >= 2 && new Set(chorusTexts).size === 1,
+    hint: 'Ne réécris pas le refrain : la répétition à l’identique est ce qui le rend mémorable.',
+  });
+
+  // Accroche : phrase courte répétée dans le morceau, priorité au refrain.
+  const lines = rawLines.filter((l) => l && !isTag(l) && !/^\(.*\)$/.test(l));
+  const normLine = (l: string) => l.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const counts = new Map<string, number>();
+  for (const l of lines) {
+    const first = normLine(l).split(/[,.;!?]/)[0].trim();
+    if (first) counts.set(first, (counts.get(first) || 0) + 1);
+  }
+  const hook = [...counts.entries()].filter(([l, n]) => n >= 2 && l.split(' ').length >= 2 && l.split(' ').length <= 6).map(([l]) => l)[0];
+  items.push({
+    id: 'hook',
+    label: 'Accroche courte répétée',
+    ok: !!hook,
+    hint: 'Une phrase de 3 à 6 mots qui revient au moins deux fois : c’est elle qu’on retient (et qui peut devenir le titre).',
+  });
+
+  // Rimes : proportion de vers adjacents qui riment.
+  let pairs = 0;
+  let rhymes = 0;
+  for (const s of sections) {
+    const ls = nonEmpty(s);
+    for (let i = 1; i < ls.length; i++) {
+      const a = rhymeKey(ls[i - 1]);
+      const b = rhymeKey(ls[i]);
+      if (!a || !b) continue;
+      pairs++;
+      if (a === b) rhymes++;
+    }
+  }
+  items.push({
+    id: 'rhyme',
+    label: 'Rimes qui claquent',
+    ok: pairs === 0 ? false : rhymes / pairs >= 0.5,
+    hint: 'Viser AABB ou ABAB avec des sons pleins sur la syllabe accentuée : une rime doit s’entendre.',
+  });
+
+  // Longueur des vers (6 à 10 syllabes, jamais plus de 12).
+  const longLines = lines.filter((l) => countSyllables(l) > 12);
+  items.push({
+    id: 'line-length',
+    label: 'Vers courts et chantables',
+    ok: longLines.length === 0,
+    hint: longLines.length ? `Vers trop long : « ${longLines[0].slice(0, 60)} »` : '6 à 10 syllabes par vers.',
+  });
+
+  // Clichés IA.
+  const cliche = SUNO_AI_LYRIC_CLICHES.find(([re]) => re.test(text));
+  items.push({
+    id: 'no-cliche',
+    label: 'Aucune formule « IA »',
+    ok: !cliche,
+    hint: cliche ? `Formule creuse détectée : ${cliche[1]} — préférer une image concrète.` : 'Images concrètes (objet, geste, lieu) plutôt que concepts abstraits.',
+  });
+
+  return items;
+}
+
+/**
+ * Corrige les maladresses de balisage les plus fréquentes des modèles, SANS
+ * toucher au texte des paroles : balise collée au vers, balise entre parenthèses,
+ * balise en fin de ligne.
+ */
+export function repairSunoLyricsFormatting(lyrics: string): { lyrics: string; changed: boolean } {
+  const original = lyrics || '';
+  let out = original;
+  // (Chorus) ou (Refrain) seuls sur la ligne → [Chorus] / [Refrain]
+  out = out.replace(/^\s*\((intro|verse\s*\d*|chorus|refrain|pre-chorus|bridge|pont|outro|hook|solo|instrumental|end|fade out)\)\s*$/gim, (_m, tag: string) => `[${tag.trim().replace(/^./, (c) => c.toUpperCase())}]`);
+  const lines = out.split('\n');
+  const fixed: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const m = line.match(/^\s*(\[[^\]]{1,80}\])\s*(.+)$/);
+    if (m && m[2].trim()) {
+      fixed.push(m[1]);
+      fixed.push(m[2].trim());
+      continue;
+    }
+    const end = line.match(/^\s*(.+?)\s*(\[[^\]]{1,80}\])$/);
+    if (end && end[1].trim()) {
+      fixed.push(end[2]);
+      fixed.push(end[1].trim());
+      continue;
+    }
+    fixed.push(line);
+  }
+  out = fixed.join('\n');
+  return { lyrics: out, changed: out !== original };
+}
 
 export type SunoPromptMode = 'libre' | 'analyse' | 'transform';
 
@@ -779,6 +1007,12 @@ export function validateSunoPack(
     if (/\b(Dm|Am|Cmaj7|G7|BPM)\b/.test(tagLines.join(' '))) warnings.push('Tempo/tonalité dans une balise de section : à placer dans Style.');
     const adlibs = lyrics.match(/\(([^)]*)\)/g) || [];
     if (adlibs.some((a) => countWords(a) > 3)) warnings.push('Ad-libs entre parenthèses : 3 mots maximum.');
+    // « Machine à tube » : un morceau se retient par son refrain. On signale ce qui
+    // rend un texte plat (pas de refrain répété, pas d'accroche, pas de rimes,
+    // vers trop longs, formules IA) sans bloquer la génération.
+    for (const item of checkSunoLyricCraft(lyrics, { instrumental: opts.instrumental })) {
+      if (!item.ok) warnings.push(`Paroles (${item.label}) : ${item.hint}`);
+    }
   }
   return finish(errors, warnings);
 }
@@ -844,7 +1078,8 @@ Règles :
 - Style of Music (champ séparé, 1 000 caractères max ; viser 100–300) : genre et sous-genre D'ABORD, puis ambiance, type de voix (genre + timbre + souffle), 2–3 instruments clés, tempo (BPM) et tonalité si utile, production. 4 à 8 descripteurs, texte simple, AUCUN crochet, AUCUN nom d'artiste ni "in the style of" : décrire époque, genre et traits sonores.
 - Exclude Styles (1 000 max) : ce qu'on ne veut pas (instruments, genres, types de voix), mots simples. "none" si rien.
 - Lyrics (5 000 max ; viser 3 000 : au-delà les sections sont souvent expédiées) : chaque balise de structure SEULE sur sa ligne — [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Chorus], [Bridge], [Instrumental Break], [Chorus], [Outro], [End]. Un descripteur court après deux-points est permis ("[Verse 1: soft, intimate vocals]", 6 mots max). Le tempo, la tonalité et les instruments vont dans Style, pas dans les balises.
-- Vers courts (6–10 syllabes), rimes cohérentes, refrain répété à l'identique. Ad-libs entre parenthèses rares, 3 mots maximum. Pas de Markdown, pas d'accords dans les paroles.
+- Vers courts (6–10 syllabes), rimes qui claquent, refrain répété à l'identique, accroche de 3 à 6 mots répétée. Ad-libs entre parenthèses rares, 3 mots maximum. Pas de Markdown, pas d'accords dans les paroles.
+- Applique intégralement « PAROLES — MACHINE À TUBE » : structure identifiable, refrain mémorable, images concrètes, zéro formule creuse. C'est le refrain qui fait le morceau, pas le couplet.
 - Durée : une génération v6 dure jusqu'à 8 min ; 3–4 min ≈ 2 couplets + 3 refrains + pont. Instrumental : seulement des balises ([Intro], [Solo], [Instrumental Break], [Outro], [End]) ; mettre "instrumental" dans Style et "vocals" dans Exclude Styles.
 - Aucune promesse de rendu ("qualité studio", fréquence d'échantillonnage, matériel de studio) : Suno ne les garantit pas.`;
 
@@ -878,18 +1113,18 @@ export const SUNO_ANALYSIS_FORMAT_RULES = `FORMAT DE SORTIE (MODES ANALYSE / TRA
 L'analyse est courte (5 à 8 lignes) et factuelle : elle explique ce qui est conservé de l'original et ce qui est transformé. Le pack suit les mêmes règles que le format Suno v6 (voix humaine, instruments réels, balises seules sur leur ligne).`;
 
 export function buildSunoSystemInstruction(mode: SunoPromptMode = 'libre', opts: { targetId?: string } = {}): string {
-  const base = `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.`;
+  const base = `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués — et dont le refrain doit rester en tête après une seule écoute.`;
   if (mode === 'analyse') {
-    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
   }
   if (mode === 'transform') {
     const target = opts.targetId ? getSunoTransformTarget(opts.targetId) : null;
     const targetLine = target
       ? `\n\nMODE CIBLE DEMANDÉ : ${target.label}. Descripteurs de référence : "${target.styleDescriptors}". À écarter : ${target.excludeAdditions}. ${target.productionNote}`
       : `\n\nMODE CIBLE DEMANDÉ : celui indiqué dans la demande utilisateur (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).`;
-    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
   }
-  return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+  return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
 }
 
 /** Instruction système du mode Analyse (style connu → inspiration ultra-proche). */

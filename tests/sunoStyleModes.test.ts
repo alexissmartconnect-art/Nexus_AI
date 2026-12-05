@@ -4,6 +4,11 @@ import { readFileSync } from 'node:fs';
 import {
   HUMAN_VOICE_AND_INSTRUMENTS_RULES,
   SUNO_COPYRIGHT_EXCLUDE_ADDITIONS,
+  SUNO_HIT_LYRICS_RULES,
+  checkSunoLyricCraft,
+  countSyllables,
+  repairSunoLyricsFormatting,
+  rhymeKey,
   SUNO_COPYRIGHT_SAFETY_RULES,
   SUNO_TRANSFORM_TARGETS,
   SUNO_TRANSFORM_TARGET_IDS,
@@ -283,6 +288,112 @@ describe('Suno — anti-blocage copyright', () => {
   it('la carte bibliothèque porte les règles anti-copyright', () => {
     assert.match(MEDIA_MUSIC_CARDS[0].text, /ANTI-BLOCAGE COPYRIGHT/);
     assert.match(MEDIA_MUSIC_CARDS[0].text, /aucun nom d'artiste ni aucun titre existant/);
+  });
+});
+
+describe('Suno — paroles « machine à tube »', () => {
+  const GOOD = [
+    '[Intro]', '',
+    '[Verse 1]',
+    'On allume la lumière',
+    'On avance dans la nuit',
+    'On écoute les rivières',
+    'Qui parlent dans la nuit', '',
+    '[Pre-Chorus]',
+    'Le jour se rallume',
+    'On sort de la brume', '',
+    '[Chorus]',
+    'On chante plus fort',
+    'On chante plus fort',
+    'On y croit encore',
+    'On y croit encore', '',
+    '[Verse 2]',
+    'On empile les habitudes',
+    'On oublie les certitudes',
+    'On regarde passer les jours',
+    'En parlant de nos amours', '',
+    '[Bridge]',
+    'Si tout s’écroule autour',
+    'On tiendra jusqu’au bout', '',
+    '[Chorus]',
+    'On chante plus fort',
+    'On chante plus fort',
+    'On y croit encore',
+    'On y croit encore', '',
+    '[Outro]', '[End]',
+  ].join('\n');
+
+  const status = (lyrics: string) => Object.fromEntries(checkSunoLyricCraft(lyrics).map((i) => [i.id, i.ok]));
+
+  it('les règles d’écriture sont injectées dans les trois modes et dans le format', () => {
+    for (const system of [buildSunoAnalysisSystemInstruction(), buildSunoTransformSystemInstruction('jazz'), buildSunoSystemInstruction()]) {
+      assert.ok(system.includes(SUNO_HIT_LYRICS_RULES));
+      assert.match(system, /MACHINE À TUBE/);
+      assert.match(system, /refrain répété à l’identique|REFRAIN RÉPÉTÉ À L'IDENTIQUE/);
+    }
+    assert.match(SUNO_HIT_LYRICS_RULES, /rime/i);
+    assert.match(SUNO_HIT_LYRICS_RULES, /LANGUE IA/);
+    assert.match(SUNO_HIT_LYRICS_RULES, /m'envole vers l'infini/);
+    assert.match(SUNO_HIT_LYRICS_RULES, /balise \[Section\] est SEULE/);
+  });
+
+  it('un texte de tube passe la checklist complète', () => {
+    const st = status(GOOD);
+    assert.deepEqual(Object.values(st).every(Boolean), true, JSON.stringify(st));
+  });
+
+  it('détecte absence de refrain répété, pas d’accroche, pas de rimes, cliché IA', () => {
+    const plat = ['[Verse 1]', 'Je m’envole vers l’infini', 'Briser les chaînes du temps', '[Chorus]', 'Un océan de larmes', '[Outro]'].join('\n');
+    const st = status(plat);
+    assert.equal(st['structure'], false);
+    assert.equal(st['chorus-repeat'], false);
+    assert.equal(st['hook'], false);
+    assert.equal(st['no-cliche'], false);
+    const crof = checkSunoLyricCraft(plat).filter((i) => !i.ok).map((i) => i.hint).join(' | ');
+    assert.match(crof, /je m’envole vers l’infini|briser les chaînes/);
+  });
+
+  it('signale les vers trop longs', () => {
+    const long = '[Verse 1]\n' + 'Je marche dans les rues désertes de cette ville abandonnée pour toujours et encore'.repeat(2) + '\n[Chorus]\nOn chante plus fort\nOn chante plus fort\n[End]';
+    assert.equal(status(long)['line-length'], false);
+  });
+
+  it('validateSunoPack remonte la checklist en avertissements (sans bloquer)', () => {
+    const c = validateSunoPack({ title: 'Essai', style: 'folk, warm vocals with audible breath, guitar and piano, 90 BPM', excludeStyles: 'autotune, vocoder, riser, glitch', lyrics: '[Verse 1]\nJe m’envole vers l’infini\n[End]' });
+    assert.equal(c.ok, true);
+    assert.ok(c.warnings.some((w) => /Paroles \(/.test(w)), c.warnings.join(' | '));
+  });
+
+  it('compte les syllabes et les rimes comme au chant', () => {
+    assert.equal(countSyllables('On chante plus fort'), 5);
+    assert.equal(rhymeKey('On chante plus fort'), rhymeKey('On y croit encore'));
+    assert.equal(rhymeKey('On avance dans la nuit'), 'i');
+    assert.equal(rhymeKey('En parlant de nos amours'), 'ur');
+    assert.equal(countSyllables('Les murs se souviennent') > 0, true);
+  });
+
+  it('répare les balises collées au vers (format Suno)', () => {
+    const bad = '[Verse 1] On allume la lumière\nOn avance dans la nuit [Chorus]\n(Refrain)\nOn chante plus fort';
+    const r = repairSunoLyricsFormatting(bad);
+    assert.equal(r.changed, true);
+    const lines = r.lyrics.split('\n').map((l) => l.trim()).filter(Boolean);
+    assert.ok(lines.includes('[Verse 1]'));
+    assert.ok(lines.includes('[Chorus]'));
+    assert.ok(lines.includes('[Refrain]'));
+    assert.ok(lines.every((l) => !/\[[^\]]+\]\s*\S/.test(l)), r.lyrics);
+  });
+
+  it('le gabarit de secours respecte le format et la checklist', async () => {
+    const r = await generateSunoStylePack({ mode: 'analyse', reference: 'Petit Papa Noël', theme: 'la nuit de Noël', llm: async () => { throw new Error('x'); }, models: ['a'] });
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+    const failed = r.lyricCraft.filter((i) => !i.ok).map((i) => i.id);
+    assert.deepEqual(failed, [], failed.join(','));
+  });
+
+  it('le contenu affiché porte la checklist dans le studio', () => {
+    const src = readFileSync(new URL('../src/components/audioStudio/SunoStylePromptWidget.tsx', import.meta.url), 'utf8');
+    assert.match(src, /data-testid="suno-lyric-craft"/);
+    assert.match(src, /Machine à tube/);
   });
 });
 
