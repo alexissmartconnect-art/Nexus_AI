@@ -307,15 +307,379 @@ export const SUNO_LIMITS = {
  * un tapis de bruits électroniques. Ce bloc recentre le modèle sur ce qui rend
  * une prise crédible : un souffle, une respiration, un grain de gorge, un
  * instrument réellement joué dans une pièce.
+ *
+ * Renforcé (2026-12) : même en mode électro/techno, les instruments restent
+ * réels et joués (batterie live, basse réelle, synthés analogiques joués à la
+ * main) et la voix garde souffle + respirations audibles. Les bruits
+ * reconnaissables « IA » (risers, whooshes, glitch, bitcrush, fausses cordes,
+ * batteries plastiques quantifiées) sont systématiquement écartés.
  */
 export const HUMAN_VOICE_AND_INSTRUMENTS_RULES = `VOIX ET INSTRUMENTS HUMAINS — PRIORITÉ ABSOLUE (avant tout effet, tout genre, toute ambiance) :
 - LA VOIX D'ABORD. Décris une personne qui chante, pas un « type de voix » : âge, registre, timbre de poitrine ou de tête, grain légèrement voilé, air dans la voix, accent, débit, fragilité assumée. Exemple : "warm alto with audible breath, close-miked, slight rasp, intimate whisper on the verses".
-- LA RESPIRATION EST AUDIBLE. Une inspiration avant la phrase, une reprise de souffle entre deux lignes, une fin de mot qui s'éteint, une note qui se casse ou glisse légèrement : ces imperfections sont ce qui rend la voix humaine crédible.
-- LES INSTRUMENTS SONT JOUÉS. Nomme 2 à 3 instruments acoustiques réels et leur geste : piano droit avec pédale et bruit de touches, guitare nylon dont les doigts glissent, contrebasse frottée avec le bois qui craque, batterie aux baguettes, violoncelle avec l'archet qui accroche, cuivres avec les respirations de section.
+- LA RESPIRATION EST AUDIBLE. Une inspiration avant la phrase, une reprise de souffle entre deux lignes, une fin de mot qui s'éteint, une note qui se casse ou glisse légèrement : ces imperfections sont ce qui rend la voix humaine crédible. Toujours : souffle, respirations, micro proche, prise vivante.
+- LES INSTRUMENTS SONT JOUÉS. Nomme 2 à 3 instruments réels et leur geste : piano droit avec pédale et bruit de touches, guitare nylon dont les doigts glissent, contrebasse frottée avec le bois qui craque, batterie aux baguettes, violoncelle avec l'archet qui accroche, cuivres avec les respirations de section.
+- MÊME EN ÉLECTRO / TECHNO, LES INSTRUMENTS RESTENT RÉELS. Batterie live (kick, caisse claire, charleston joués), basse électrique ou contrebasse réelle, synthés analogiques joués à la main, guitare ou piano réels en appui : jamais de batterie plastique quantifiée, de basse MIDI sans jeu, de cordes synthétiques « fausses » ni de pads génériques. L'électro reste une performance de musiciens, pas une grille.
 - LA PRISE DE SON SE SENT. Une seule prise, un peu de bruit de pièce, micro proche de la bouche, léger désaccord entre les musiciens, tempo qui respire : c'est une performance, pas une grille quantifiée.
 - L'ÉMOTION PASSE PAR LA VOIX, JAMAIS PAR UN EFFET. Un effet électronique reste discret et derrière la voix ; aucune voix ne doit sonner comme une machine.
-- EXCLUDE STYLES (ce qu'on écarte pour obtenir ce résultat) : robotic vocals, autotune, vocoder, synthetic choir, talk-box, AI voice artifacts, EDM synth lead, riser, whoosh, glitch noise, bitcrush, quantized drums, stock sound effects, over-compressed loudness.
+- EXCLUDE STYLES (ce qu'on écarte pour obtenir ce résultat) : robotic vocals, autotune, vocoder, synthetic choir, talk-box, AI voice artifacts, EDM synth lead, riser, whoosh, glitch noise, bitcrush, quantized drums, plastic drums, fake strings, stock sound effects, over-compressed loudness, digital noise, cheap synth presets.
 - Style : 4 à 8 descripteurs, la voix en premier, puis les instruments, puis le tempo — jamais de promesse de qualité ni de matériel de studio.`;
+
+/**
+ * Inspiration ultra-proche SANS clonage (mode Analyse d'un style connu).
+ *
+ * L'utilisateur donne un titre connu (ex. « Petit Papa Noël »). Le modèle
+ * analyse ses traits (genre, époque, BPM, tonalité, instrumentation, type de
+ * voix, structure, thèmes des paroles) puis produit un pack Suno ORIGINAL :
+ * même ADN sonore, nouvelle composition, nouveau titre, nouvelles paroles sur
+ * le même thème. Jamais de copie de mélodie, jamais de paroles recopiées,
+ * jamais de nom d'artiste dans le Style.
+ */
+export const SUNO_ANTI_CLONE_RULES = `INSPIRATION ULTRA-PROCHE, SANS CLONAGE (MODE ANALYSE) :
+- Tu analyses les TRAITS du morceau connu, jamais son identité : genre et sous-genre, époque, BPM, tonalité ressentie, instruments principaux, type de voix (âge, timbre, souffle), structure (intro / couplets / refrain / pont), thèmes et émotions des paroles.
+- Tu produis une composition ORIGINALE qui garde précisément ces traits : même famille sonore, même époque, même type de voix, même énergie, même structure — mais nouvelle mélodie, nouveau titre, nouvelles paroles sur le même thème.
+- INTERDIT : recopier les paroles du morceau d'origine, copier sa mélodie note pour note, mettre le nom de l'artiste ou « in the style of <artiste> » dans le Style, ou reprendre le titre d'origine.
+- Le Style décrit l'époque, le genre et les traits sonores (ex. « 1960s French Christmas ballad, warm male vocals with audible breath, upright piano and brushed drums, 95 BPM »), jamais une personne.
+- Les paroles sont neuves, dans la langue demandée, sur le même thème et la même émotion — pas une traduction ni une paraphrase ligne à ligne de l'original.`;
+
+/**
+ * Transformation de style : garder l'original, changer le mode.
+ *
+ * L'utilisateur donne un style original (ex. « Papa Noël ») et un mode cible
+ * (ex. « techno electro », « classique »). Le modèle conserve l'ADN de
+ * l'original (thème, structure, type de voix, arc émotionnel, paroles ou
+ * thème) et le re-skinne dans le mode demandé, avec des instruments réels
+ * même en électro.
+ */
+export const SUNO_TRANSFORM_RULES = `TRANSFORMATION DE STYLE (MODE TRANSFORME) :
+- CONSERVE de l'original : le thème et les paroles (ou le thème si les paroles ne sont pas fournies), la structure (intro / couplets / refrain / pont), le type de voix (âge, timbre, souffle), l'arc émotionnel et la langue.
+- CHANGE le mode : genre, instrumentation, rythme, production et ambiance selon le mode cible demandé (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).
+- MÊME EN ÉLECTRO / TECHNO : batterie live, basse réelle, synthés analogiques joués à la main, voix humaine avec souffle et respirations audibles. Jamais de batterie plastique, de basse MIDI sans jeu, de voix robotique ni de bruit IA (riser, whoosh, glitch, bitcrush).
+- Le titre est nouveau (variante du thème, pas le titre d'origine recopié). Les paroles gardent le thème et la structure ; si l'utilisateur fournit des paroles, les conserver mot pour mot dans la langue demandée.
+- Le Style commence par le genre cible, puis la voix humaine (timbre + souffle), puis les instruments réels du mode cible, puis le tempo. Exclude Styles écarte les artefacts IA et les genres non demandés.`;
+
+/**
+ * ANTI-BLOCAGE COPYRIGHT : le point le plus sensible du produit.
+ *
+ * Suno refuse (ou signale) un prompt qui contient un nom d'artiste, un titre de
+ * chanson protégée, une mention « cover / remix / tribute / in the style of » ou
+ * des paroles recopiées. L'utilisateur, lui, veut « un truc comme Petit Papa
+ * Noël » : c'est parfaitement légitime — mais ce nom ne doit JAMAIS quitter
+ * l'analyse interne pour atterrir dans le Style, le titre ou les paroles.
+ *
+ * Ces règles sont injectées dans TOUS les modes, et un filtre déterministe
+ * (`sanitizeSunoPackForSuno`) nettoie le pack avant de l'afficher.
+ */
+export const SUNO_COPYRIGHT_SAFETY_RULES = `ANTI-BLOCAGE COPYRIGHT (règle absolue, avant toute autre) :
+- Le nom d'artiste et le titre de la chanson de référence servent UNIQUEMENT à ton analyse interne : ils ne doivent apparaître NULLE PART dans le livrable — ni dans Title, ni dans Style of Music, ni dans Exclude Styles, ni dans Lyrics, ni dans l'analyse affichée.
+- INTERDIT littéralement : « in the style of », « à la manière de », « like <artiste> », « cover », « reprise de », « remix de », « tribute to », « soundalike », « version de <titre> », le nom de l'artiste, le titre du morceau. Un seul de ces mots peut faire refuser ou bloquer la génération.
+- Décris la MUSIQUE, pas l'identité : époque + genre + instrumentation + type de voix + tempo. Exemple correct : « 1940s French Christmas ballad, warm male vocals with audible breath, upright piano, brushed drums, 95 BPM ». Exemple INTERDIT : « like Petit Papa Noël ».
+- Aucune parole d'une chanson existante, aucune traduction ligne à ligne, aucun titre existant recopié : les paroles et le titre sont 100 % originaux.
+- Cas des chansons du domaine public (traditionnels, comptines anciennes) : tu peux en décrire le genre et l'époque, mais tu écris quand même des paroles NEUVES — c'est la seule façon de garantir zéro blocage.
+- Le titre généré est original et ne doit pas être la référence avec un mot ajouté (« Petit Papa Noël en techno » est interdit : préférer « Traîneau de néon »).`;
+
+/** Marqueurs de dérivation explicite que Suno refuse dans un Style (on coupe jusqu'au séparateur). */
+const SUNO_DERIVATIVE_MARKERS: Array<[RegExp, string]> = [
+  [/\b(in the style of|inspired by|à la manière de|a la maniere de|dans le style de|à la façon de)\b[^,;]*/gi, ''],
+  [/\b(like)\s+[A-ZÀ-Ý][^,;]*/g, ''],
+  [/\b(cover version|cover|reprise de|reprise|remix of|remix de|remix|tribute to|tribute|soundalike|sound-alike|version de)\b[^,;]*/gi, ''],
+  [/\b(chanson|song)\s+(de|by)\s+[^,;]*/gi, ''],
+];
+
+/** Retire les mentions dérivées (« cover », « in the style of X »…) d'un texte libre. */
+export function stripDerivativeMarkers(text: string): string {
+  let out = text || '';
+  for (const [re] of SUNO_DERIVATIVE_MARKERS) out = out.replace(re, '');
+  return out.replace(/\s*,\s*(?=,)/g, ', ').replace(/,\s*,/g, ',').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Normalise pour comparer (minuscules, sans accents, sans ponctuation). */
+function normForCompare(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const DERIVATIVE_TEXT = /\b(in the style of|à la manière de|a la maniere de|cover|reprise|remix|tribute|soundalike|sound-alike|version de|d'après|d apres)\b/i;
+
+export interface SunoCopyrightCheck {
+  errors: string[];
+  warnings: string[];
+  /** Références retrouvées dans le livrable (à retirer). */
+  leaked: string[];
+}
+
+/**
+ * Vérifie qu'un pack Suno ne contient pas de contenu qui ferait bloquer la
+ * génération : titre/artiste de référence, marqueur de dérivation, titre recopié.
+ * `references` = les libellés saisis par l'utilisateur (« Petit Papa Noël »).
+ */
+export function checkSunoCopyrightSafety(
+  pack: SunoPack,
+  opts: { references?: string[]; userLyrics?: string } = {},
+): SunoCopyrightCheck {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const leaked: string[] = [];
+  const refs = (opts.references || []).map((r) => r.trim()).filter((r) => r.length >= 3);
+  const fields: Array<[string, string]> = [
+    ['Title', pack.title],
+    ['Style of Music', pack.style],
+    ['Exclude Styles', pack.excludeStyles],
+    ['Lyrics', pack.lyrics],
+  ];
+
+  for (const ref of refs) {
+    const n = normForCompare(ref);
+    if (!n) continue;
+    const words = n.split(' ').filter((w) => w.length >= 4 && !['papa', 'noel', 'chanson', 'song', 'style'].includes(w));
+    for (const [name, value] of fields) {
+      const v = normForCompare(value);
+      const direct = v.includes(n);
+      // Titre approché : tous les mots significatifs de la référence sont présents.
+      const approx = words.length >= 2 && words.every((w) => v.includes(w));
+      if (direct || (approx && name === 'Title')) {
+        leaked.push(ref);
+        errors.push(`${name} : la référence « ${ref} » y apparaît — Suno peut bloquer la génération. Décris la musique (époque, genre, voix, instruments), jamais son identité.`);
+      } else if (approx && name === 'Style of Music' && v.length < 400) {
+        warnings.push(`Style of Music : le Style semble reprendre la référence « ${ref} » mot pour mot — décrire le genre et l'époque plutôt que le titre.`);
+      }
+    }
+  }
+
+  // Exclude Styles est une liste de ce qu'on REFUSE : y bannir « cover / soundalike »
+  // est au contraire souhaitable, on ne le signale donc pas comme une dérivation.
+  for (const [name, value] of fields) {
+    if (name === 'Exclude Styles') continue;
+    const m = value.match(DERIVATIVE_TEXT);
+    if (m) errors.push(`${name} : mention « ${m[0]} » interdite (cover / remix / à la manière de) — c'est exactement ce qui déclenche un refus Suno.`);
+  }
+
+  // Un titre qui n'est que la référence avec un mot de plus reste une dérivation.
+  if (!pack.title.trim()) errors.push('Titre manquant.');
+  if (pack.title.length > SUNO_LIMITS.title) errors.push(`Titre trop long : ${pack.title.length}/${SUNO_LIMITS.title}.`);
+  if (opts.userLyrics?.trim() && normForCompare(opts.userLyrics) && refs.some((r) => normForCompare(opts.userLyrics!).includes(normForCompare(r)))) {
+    warnings.push('Les paroles fournies mentionnent la chanson de référence : vérifie qu’elles sont bien les tiennes (des paroles protégées recopiées font bloquer la génération).');
+  }
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], leaked: [...new Set(leaked)] };
+}
+
+/** Termes ajoutés à Exclude Styles pour éloigner toute imitation d'artiste. */
+export const SUNO_COPYRIGHT_EXCLUDE_ADDITIONS = 'artist imitation, soundalike';
+
+export interface SunoSafetyResult {
+  pack: SunoPack;
+  /** Nettoyages appliqués (affichés à l'utilisateur). */
+  changes: string[];
+  warnings: string[];
+}
+
+/**
+ * Filtre déterministe appliqué AVANT affichage : retire les marqueurs de
+ * dérivation, efface toute trace du titre/de l'artiste de référence, remplace un
+ * titre trop proche de l'original et complète Exclude Styles contre l'imitation.
+ * Objectif : le texte collé dans Suno ne doit jamais pouvoir être lu comme une
+ * demande de reprise.
+ */
+export function sanitizeSunoPackForSuno(pack: SunoPack, opts: { references?: string[]; userLyrics?: string } = {}): SunoSafetyResult {
+  const changes: string[] = [];
+  const refs = (opts.references || []).map((r) => r.trim()).filter((r) => r.length >= 3);
+
+  const cleanField = (label: string, value: string): string => {
+    const stripped = stripDerivativeMarkers(value);
+    let out = stripped;
+    for (const ref of refs) {
+      const parts = ref.split(/\s+/).filter((w) => w.length >= 4);
+      const re = new RegExp(`\\b${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+      if (re.test(out)) {
+        out = out.replace(re, '');
+        changes.push(`${label} : référence « ${ref} » retirée`);
+      } else if (parts.length >= 2) {
+        // Forme approchée : chaque mot de la référence apparaît séparément.
+        const norm = normForCompare(out);
+        if (parts.every((w) => norm.includes(normForCompare(w)))) {
+          for (const w of parts) out = out.replace(new RegExp(`\\b${w}\\b`, 'gi'), '');
+          changes.push(`${label} : mots de la référence retirés`);
+        }
+      }
+      out = out.replace(/\s*,\s*(?=,)/g, ', ').replace(/,\s*,/g, ',').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+    }
+    if (stripped !== (value || '')) changes.push(`${label} : mention de dérivation retirée (cover / remix / « à la manière de »)`);
+    return out;
+  };
+
+  let title = cleanField('Title', pack.title);
+  const style = cleanField('Style of Music', pack.style) || 'warm human vocals with audible breath, real instruments played live';
+  const excludeStyles = cleanField('Exclude Styles', pack.excludeStyles);
+  const lyrics = pack.lyrics;
+
+  // Titre encore trop proche de l'original (ou réduit à des miettes après nettoyage)
+  // → titre neutre tiré du genre décrit.
+  const meaningful = (title.match(/[A-Za-zÀ-ÿ]{4,}/g) || []).length;
+  const titleRisk = meaningful < 2 || refs.some((r) => {
+    const n = normForCompare(title);
+    const rn = normForCompare(r);
+    return n && (n.includes(rn) || (rn.split(' ').filter((w) => w.length >= 4).every((w) => n.includes(w)) && rn.split(' ').filter((w) => w.length >= 4).length >= 2));
+  });
+  if (titleRisk || !title.trim()) {
+    const genre = style.split(',')[0].trim().replace(/[^\w\sÀ-ÿ'-]/g, '').trim();
+    const fallback = (genre ? genre.replace(/^./, (c) => c.toUpperCase()) + ' (original)' : 'Morceau original').slice(0, SUNO_LIMITS.title);
+    changes.push(`Title : remplacé par « ${fallback} » (titre trop proche de l’original)`);
+    title = fallback;
+  }
+
+  // Exclude Styles : écarter explicitement l'imitation d'artiste, sans dépasser la limite.
+  let exclude = excludeStyles;
+  const missing = SUNO_COPYRIGHT_EXCLUDE_ADDITIONS.split(', ').filter((t) => !exclude.toLowerCase().includes(t));
+  if (missing.length) {
+    const add = missing.join(', ');
+    exclude = exclude ? `${exclude}, ${add}` : add;
+    if (exclude.length > SUNO_LIMITS.exclude) exclude = `${excludeStyles.slice(0, SUNO_LIMITS.exclude - add.length - 2).replace(/,\s*$/, '')}, ${add}`;
+  }
+
+  const check = checkSunoCopyrightSafety({ ...pack, title, style, excludeStyles: exclude }, opts);
+  return { pack: { title, style, excludeStyles: exclude, lyrics }, changes: [...new Set(changes)], warnings: check.warnings };
+}
+
+/** Mode cible de transformation : instruments réels + voix humaine, même en électro. */
+export interface SunoTransformTarget {
+  id: string;
+  label: string;
+  /** Descripteurs anglais prêts pour le Style (genre + voix + instruments réels + tempo). */
+  styleDescriptors: string;
+  /** Ajouts à Exclude Styles pour ce mode. */
+  excludeAdditions: string;
+  /** Note de production (français, pour l'analyse affichée à l'utilisateur). */
+  productionNote: string;
+}
+
+export const SUNO_TRANSFORM_TARGETS: SunoTransformTarget[] = [
+  {
+    id: 'techno-electro',
+    label: 'Techno Electro (live, instruments réels)',
+    styleDescriptors: 'live techno electro, warm male vocals with audible breath, live kick drum and real bass guitar, analog synths played by hand, 128 BPM',
+    excludeAdditions: 'plastic drums, quantized drums, fake strings, riser, whoosh, glitch noise, robotic vocals',
+    productionNote: 'Techno jouée en live : kick et basse réels, synthés analogiques à la main, voix soufflée — aucun bruit IA.',
+  },
+  {
+    id: 'classique',
+    label: 'Classique orchestral',
+    styleDescriptors: 'classical orchestral, warm female vocals with audible breath, real string orchestra and grand piano, 90 BPM',
+    excludeAdditions: 'synthetic choir, fake strings, electronic drums, robotic vocals, glitch noise',
+    productionNote: 'Orchestre réel (cordes, piano, bois) et voix humaine — pas de chœur synthétique.',
+  },
+  {
+    id: 'jazz',
+    label: 'Jazz swing',
+    styleDescriptors: 'jazz swing, warm male vocals with audible breath, upright piano and double bass, brushed drums, 120 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, glitch noise',
+    productionNote: 'Trio jazz réel (piano, contrebasse, batterie aux balais) et voix de crooner soufflée.',
+  },
+  {
+    id: 'rock',
+    label: 'Rock live',
+    styleDescriptors: 'live rock, raspy male vocals with audible breath, real electric guitar and live drums, 130 BPM',
+    excludeAdditions: 'synthetic choir, electronic drums, robotic vocals, plastic drums',
+    productionNote: 'Rock joué en groupe : guitare électrique réelle, batterie live, voix éraillée et respirante.',
+  },
+  {
+    id: 'folk',
+    label: 'Folk acoustique',
+    styleDescriptors: 'acoustic folk, warm female vocals with audible breath, fingerpicked guitar and upright piano, 95 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, over-compressed loudness',
+    productionNote: 'Folk intime : guitare fingerpicking, piano droit, voix proche du micro.',
+  },
+  {
+    id: 'lo-fi',
+    label: 'Lo-fi hip hop',
+    styleDescriptors: 'lo-fi hip hop, soft female vocals with audible breath, dusty piano and live drums, 82 BPM',
+    excludeAdditions: 'synthetic choir, robotic vocals, glitch noise, over-compressed loudness',
+    productionNote: 'Lo-fi chaleureux : piano poussiéreux, batterie live feutrée, voix douce et respirante.',
+  },
+  {
+    id: 'house',
+    label: 'House deep (live)',
+    styleDescriptors: 'deep house, soulful female vocals with audible breath, live drums and real bass guitar, 122 BPM',
+    excludeAdditions: 'plastic drums, quantized drums, robotic vocals, riser, whoosh',
+    productionNote: 'House deep jouée : batterie live, basse réelle, voix soul soufflée — pas de drums plastiques.',
+  },
+  {
+    id: 'synthwave',
+    label: 'Synthwave 80s (analogique)',
+    styleDescriptors: 'synthwave 80s, breathy male vocals with audible breath, analog synths played by hand and live drums, 105 BPM',
+    excludeAdditions: 'plastic drums, fake strings, robotic vocals, glitch noise, bitcrush',
+    productionNote: 'Synthwave analogique : synthés joués à la main, batterie live, voix respirante.',
+  },
+  {
+    id: 'trap',
+    label: 'Trap moderne (live)',
+    styleDescriptors: 'modern trap, melodic male vocals with audible breath, live drums and real bass guitar, 140 BPM',
+    excludeAdditions: 'synthetic choir, robotic vocals, plastic drums, glitch noise',
+    productionNote: 'Trap moderne : batterie live, basse réelle, voix mélodique soufflée.',
+  },
+  {
+    id: 'metal',
+    label: 'Metal live',
+    styleDescriptors: 'live metal, powerful male vocals with audible breath, real electric guitar and live drums, 150 BPM',
+    excludeAdditions: 'synthetic choir, electronic drums, robotic vocals, plastic drums',
+    productionNote: 'Metal joué en groupe : guitares réelles, batterie live, voix puissante et humaine.',
+  },
+  {
+    id: 'bossa',
+    label: 'Bossa nova',
+    styleDescriptors: 'bossa nova, soft female vocals with audible breath, nylon guitar and brushed drums, 110 BPM',
+    excludeAdditions: 'electronic drums, synthetic choir, robotic vocals, glitch noise',
+    productionNote: 'Bossa nova : guitare nylon, batterie aux balais, voix douce et respirante.',
+  },
+];
+
+export const SUNO_TRANSFORM_TARGET_IDS = SUNO_TRANSFORM_TARGETS.map((t) => t.id) as readonly string[];
+
+/** Retrouve un mode cible par id (insensible à la casse) ; null si inconnu. */
+export function getSunoTransformTarget(id: string): SunoTransformTarget | null {
+  const k = (id || '').trim().toLowerCase();
+  return SUNO_TRANSFORM_TARGETS.find((t) => t.id === k || t.label.toLowerCase() === k) || null;
+}
+
+/**
+ * Style Suno déterministe pour une transformation (repli sans IA).
+ * Combine l'indice du style original avec les descripteurs du mode cible,
+ * en gardant voix humaine + instruments réels. Toujours une seule ligne,
+ * sans crochets ni nom d'artiste.
+ */
+export function composeSunoStyleForTransform(originalHint: string, targetId: string, bpm?: number): string {
+  const target = getSunoTransformTarget(targetId);
+  const base = target ? target.styleDescriptors : 'warm vocals with audible breath, real instruments played live';
+  const hint = (originalHint || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const tempo = bpm && Number.isFinite(bpm) ? `, ${Math.round(bpm)} BPM` : '';
+  const withHint = hint ? `${base}, ${hint}` : base;
+  return (withHint + tempo).replace(/,\s*,/g, ',').slice(0, 300);
+}
+
+/**
+ * ÉCRITURE DE PAROLES — « machine à tube ».
+ *
+ * Constat : un prompt de musique IA se juge sur son refrain. Les paroles molles
+ * (vers longs, pas de rime, refrain jamais répété, formules vagues « je m'envole
+ * vers l'infini ») donnent un morceau plat que personne ne retient. Ce bloc impose
+ * la craft d'un vrai tube : accroche courte et répétée, rimes qui claquent,
+ * enchaînements percutants, structure identifiable.
+ */
+export const SUNO_HIT_LYRICS_RULES = `PAROLES — MACHINE À TUBE (aussi important que la voix) :
+- STRUCTURE RECONNAISSABLE : [Intro] → [Verse 1] → [Pre-Chorus] → [Chorus] → [Verse 2] → [Chorus] → [Bridge] → [Chorus] → [Outro]. Deux couplets minimum, au moins DEUX refrains, un pont qui casse la monotonie, une intro et une fin courtes.
+- BALISES SUNO : chaque balise [Section] est SEULE sur sa ligne, en crochets carrés, sans texte avant ni après. Un descripteur court après deux-points est permis (« [Verse 1: soft, intimate vocals] », 6 mots max). Jamais de balise dans une phrase, jamais de parenthèses à la place des crochets, jamais de Markdown.
+- L'ACCROCHE AVANT TOUT : le refrain doit contenir UNE phrase de 3 à 6 mots qui se retient au premier écoute, et cette phrase revient au moins deux fois, à l'identique, dans le morceau. Le titre peut reprendre cette accroche.
+- REFRAIN RÉPÉTÉ À L'IDENTIQUE : même texte, même ordre, même rythme. C'est la répétition qui rend un refrain mémorable — inutile de le réécrire à chaque passage.
+- RIMES QUI CLAQUENT : rimes consonantes et régulières (AABB ou ABAB), sur la dernière syllabe accentuée, et la rime tombe sur le temps fort. Une rime pauvre (« toi / moi ») ne porte pas : chercher des sons pleins.
+- ENCHAÎNEMENTS PERCUTANTS : le dernier mot d'un vers appelle le premier du suivant (question/réponse, opposition, relance). Le pre-chorus crée la tension, le refrain la libère ; le pont surprend puis ramène le refrain.
+- VERS COURTS ET CHANTABLES : 6 à 10 syllabes par vers, une idée par vers, une image concrète plutôt qu'un concept abstrait. Le rythme des vers reste régulier d'une strophe à l'autre.
+- PAS DE « LANGUE IA » : interdits — « je m'envole vers l'infini », « briser mes chaînes », « un océan de larmes », « des étoiles plein les yeux », « libre comme un oiseau », « au bout de mes rêves », « je suis né pour briller », « la vie est un voyage », « dans la nuit infinie », « toujours plus haut ». Être concret, sensoriel, spécifique : un objet, un geste, un lieu, une heure.
+- PAS DE REMPLISSAGE : supprimer « vraiment », « tellement », « juste », « un peu », « tout le temps » quand ils ne portent pas le rythme. Un vers = une image, pas une explication.
+- EXACTEMENT CE QU'IL FAUT : 6 à 10 lignes par couplet, 4 à 6 lignes par refrain, 2 à 4 lignes par pont, intro et outro réduites aux balises (+ éventuellement un ad-lib de 3 mots max entre parenthèses).
+- CHANTABLE DANS LA LANGUE DEMANDÉE : rimer et compter les syllabes dans cette langue (pas une traduction de l'anglais), avec des sons ouverts sur les voyelles finales des refrains.`;
 
 export const SUNO_SECTION_TAGS = [
   'Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Hook', 'Bridge', 'Breakdown', 'Build', 'Drop',
@@ -332,7 +696,218 @@ export interface SunoPack {
 const norm = (s: string) => s.toLowerCase().replace(/\s+\d+$/, '').trim();
 const KNOWN_TAGS = new Set(SUNO_SECTION_TAGS.map((t) => t.toLowerCase()));
 
-export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean } = {}): PromptCheck {
+const LYRIC_VOWELS = 'aeiouyàâäéèêëîïôöùûüœæ';
+const VOWEL_RE = new RegExp(`[${LYRIC_VOWELS}]+`, 'g');
+const FRENCH_SHORT_WORDS = /^(le|de|ce|je|me|ne|se|que|te|re|la|ma|ta|sa)$/;
+
+/** Nombre de syllabes approximatif d'un vers (français / anglais), pour la prosodie. */
+export function countSyllables(line: string): number {
+  const words = (line || '').toLowerCase().replace(/[^a-zà-ÿœæ' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  let total = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    let n = (w.match(VOWEL_RE) || []).length;
+    // Le e final ne se chante que devant une consonne : « chante plus » (chan-te
+    // plus) mais « tombe au loin » et « la ville » gardent le e muet.
+    const mute = /e?s?e$/.test(w) && w.length > 3 && n > 1 && !FRENCH_SHORT_WORDS.test(w);
+    if (mute) {
+      const next = words[i + 1];
+      const beforeConsonant = !!next && !/^[aeiouyàâäéèêëîïôöùûüœæh]/.test(next);
+      if (!beforeConsonant) n -= 1;
+    }
+    total += Math.max(1, n);
+  }
+  return total;
+}
+
+/**
+ * Clé de rime : à partir de la dernière voyelle accentuée du dernier mot
+ * (« fort » → « or », « décor » → « or », « encore » → « or », « lumière » →
+ * « ere », « bruit » → « ui »). Le e final muet est ignoré, comme au chant.
+ */
+export function rhymeKey(line: string): string {
+  const words = (line || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  let last = (words[words.length - 1] || '').replace(/'/g, '');
+  if (!last) return '';
+  // « encore » → « encor » : le e final muet ne porte pas la rime.
+  if (/e$/.test(last) && last.length > 3) last = last.slice(0, -1);
+  // Consonnes finales muettes du français : « fort » rime avec « encore »,
+  // « nuit » avec « lui », « amours » avec « toujours ».
+  if (/[tsxz]$/.test(last) && last.length > 3) last = last.slice(0, -1);
+  if (/e?s$/.test(last) && last.length > 3) last = last.replace(/e?s$/, '');
+  // Son de rime = dernière voyelle + consonne(s) qui suivent : « fort » → « or »,
+  // « encore » → « or », « nuit » → « ui », « amours » → « our ».
+  const src = last.replace(/[^a-z]/g, '');
+  const m = src.match(new RegExp(`([${LYRIC_VOWELS}][^${LYRIC_VOWELS}]*)$`));
+  return m ? m[1] : src.slice(-2);
+}
+
+/** Formules creuses typiques d'un texte écrit par une IA (à bannir). */
+const SUNO_AI_LYRIC_CLICHES: Array<[RegExp, string]> = [
+  [/m'envole vers l'infini|m'envoler vers l'infini/i, '« je m’envole vers l’infini »'],
+  [/briser? (les|mes|nos|tes) cha[iî]nes/i, '« briser les chaînes »'],
+  [/(un )?oc[ée]an de larmes/i, '« un océan de larmes »'],
+  [/[ée]toiles plein les yeux/i, '« des étoiles plein les yeux »'],
+  [/libre comme (un oiseau|l'oiseau)/i, '« libre comme un oiseau »'],
+  [/au bout de (mes|nos) r[êe]ves/i, '« au bout de mes rêves »'],
+  [/(je suis )?n[ée]e? pour briller/i, '« né pour briller »'],
+  [/la vie est un voyage/i, '« la vie est un voyage »'],
+  [/dans la nuit infinie/i, '« dans la nuit infinie »'],
+  [/toujours plus haut/i, '« toujours plus haut »'],
+  [/comme un papillon dans la nuit/i, '« comme un papillon dans la nuit »'],
+  [/quand la nuit tombe sur la ville/i, '« quand la nuit tombe sur la ville »'],
+  [/la musique dans (le|mon) c[œoe]ur/i, '« la musique dans le cœur »'],
+  [/danser? sous les [ée]toiles/i, '« danser sous les étoiles »'],
+];
+
+export interface SunoLyricCraftItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  hint: string;
+}
+
+/**
+ * Contrôle éditorial des paroles : balises, refrain répété, accroche, rimes,
+ * longueur des vers, clichés IA, structure. Utilisé à la fois par le validateur
+ * (avertissements) et par l'interface (checklist « machine à tube »).
+ */
+export function checkSunoLyricCraft(lyrics: string, opts: { instrumental?: boolean } = {}): SunoLyricCraftItem[] {
+  const items: SunoLyricCraftItem[] = [];
+  const text = (lyrics || '').trim();
+  const rawLines = text.split('\n').map((l) => l.trim());
+  const isTag = (l: string) => /^\[[^\]]+\]$/.test(l);
+  const inlineTag = rawLines.some((l) => !isTag(l) && /\[[^\]]+\]/.test(l));
+  items.push({
+    id: 'tags',
+    label: 'Balises seules sur leur ligne',
+    ok: rawLines.filter(Boolean).length === 0 || (!inlineTag && rawLines.some(isTag)),
+    hint: 'Chaque [Section] est seule sur sa ligne, sans texte autour.',
+  });
+  if (opts.instrumental) return items;
+
+  // Découpage en sections.
+  const sections: Array<{ tag: string; lines: string[] }> = [];
+  for (const l of rawLines) {
+    if (!l) continue;
+    if (isTag(l)) sections.push({ tag: l.slice(1, -1).split(/[:|]/)[0].trim().toLowerCase().replace(/\s+\d+$/, ''), lines: [] });
+    else if (sections.length) sections[sections.length - 1].lines.push(l);
+    else sections.push({ tag: '', lines: [l] });
+  }
+  const nonEmpty = (s: { lines: string[] }) => s.lines.filter((l) => !/^\(.*\)$/.test(l));
+  const chorus = sections.filter((s) => s.tag === 'chorus');
+  const verses = sections.filter((s) => s.tag === 'verse');
+  const chorusTexts = chorus.map((s) => nonEmpty(s).join('\n').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z\n]/g, '').trim()).filter(Boolean);
+
+  items.push({
+    id: 'structure',
+    label: 'Deux couplets et au moins deux refrains',
+    ok: verses.length >= 2 && chorus.length >= 2,
+    hint: 'Structure : [Verse 1] … [Chorus] … [Verse 2] … [Chorus] … [Bridge] … [Chorus] … [Outro].',
+  });
+
+  items.push({
+    id: 'chorus-repeat',
+    label: 'Refrain répété à l’identique',
+    ok: chorusTexts.length >= 2 && new Set(chorusTexts).size === 1,
+    hint: 'Ne réécris pas le refrain : la répétition à l’identique est ce qui le rend mémorable.',
+  });
+
+  // Accroche : phrase courte répétée dans le morceau, priorité au refrain.
+  const lines = rawLines.filter((l) => l && !isTag(l) && !/^\(.*\)$/.test(l));
+  const normLine = (l: string) => l.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const counts = new Map<string, number>();
+  for (const l of lines) {
+    const first = normLine(l).split(/[,.;!?]/)[0].trim();
+    if (first) counts.set(first, (counts.get(first) || 0) + 1);
+  }
+  const hook = [...counts.entries()].filter(([l, n]) => n >= 2 && l.split(' ').length >= 2 && l.split(' ').length <= 6).map(([l]) => l)[0];
+  items.push({
+    id: 'hook',
+    label: 'Accroche courte répétée',
+    ok: !!hook,
+    hint: 'Une phrase de 3 à 6 mots qui revient au moins deux fois : c’est elle qu’on retient (et qui peut devenir le titre).',
+  });
+
+  // Rimes : proportion de vers adjacents qui riment.
+  let pairs = 0;
+  let rhymes = 0;
+  for (const s of sections) {
+    const ls = nonEmpty(s);
+    for (let i = 1; i < ls.length; i++) {
+      const a = rhymeKey(ls[i - 1]);
+      const b = rhymeKey(ls[i]);
+      if (!a || !b) continue;
+      pairs++;
+      if (a === b) rhymes++;
+    }
+  }
+  items.push({
+    id: 'rhyme',
+    label: 'Rimes qui claquent',
+    ok: pairs === 0 ? false : rhymes / pairs >= 0.5,
+    hint: 'Viser AABB ou ABAB avec des sons pleins sur la syllabe accentuée : une rime doit s’entendre.',
+  });
+
+  // Longueur des vers (6 à 10 syllabes, jamais plus de 12).
+  const longLines = lines.filter((l) => countSyllables(l) > 12);
+  items.push({
+    id: 'line-length',
+    label: 'Vers courts et chantables',
+    ok: longLines.length === 0,
+    hint: longLines.length ? `Vers trop long : « ${longLines[0].slice(0, 60)} »` : '6 à 10 syllabes par vers.',
+  });
+
+  // Clichés IA.
+  const cliche = SUNO_AI_LYRIC_CLICHES.find(([re]) => re.test(text));
+  items.push({
+    id: 'no-cliche',
+    label: 'Aucune formule « IA »',
+    ok: !cliche,
+    hint: cliche ? `Formule creuse détectée : ${cliche[1]} — préférer une image concrète.` : 'Images concrètes (objet, geste, lieu) plutôt que concepts abstraits.',
+  });
+
+  return items;
+}
+
+/**
+ * Corrige les maladresses de balisage les plus fréquentes des modèles, SANS
+ * toucher au texte des paroles : balise collée au vers, balise entre parenthèses,
+ * balise en fin de ligne.
+ */
+export function repairSunoLyricsFormatting(lyrics: string): { lyrics: string; changed: boolean } {
+  const original = lyrics || '';
+  let out = original;
+  // (Chorus) ou (Refrain) seuls sur la ligne → [Chorus] / [Refrain]
+  out = out.replace(/^\s*\((intro|verse\s*\d*|chorus|refrain|pre-chorus|bridge|pont|outro|hook|solo|instrumental|end|fade out)\)\s*$/gim, (_m, tag: string) => `[${tag.trim().replace(/^./, (c) => c.toUpperCase())}]`);
+  const lines = out.split('\n');
+  const fixed: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const m = line.match(/^\s*(\[[^\]]{1,80}\])\s*(.+)$/);
+    if (m && m[2].trim()) {
+      fixed.push(m[1]);
+      fixed.push(m[2].trim());
+      continue;
+    }
+    const end = line.match(/^\s*(.+?)\s*(\[[^\]]{1,80}\])$/);
+    if (end && end[1].trim()) {
+      fixed.push(end[2]);
+      fixed.push(end[1].trim());
+      continue;
+    }
+    fixed.push(line);
+  }
+  out = fixed.join('\n');
+  return { lyrics: out, changed: out !== original };
+}
+
+export type SunoPromptMode = 'libre' | 'analyse' | 'transform';
+
+export function validateSunoPack(
+  pack: SunoPack,
+  opts: { instrumental?: boolean; mode?: SunoPromptMode; targetId?: string } = {},
+): PromptCheck {
   const errors: string[] = [];
   const warnings: string[] = [];
   const { title, style, excludeStyles, lyrics } = pack;
@@ -353,7 +928,7 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
 
   // Priorité « voix et instruments humains » : on signale ce qui produit une
   // voix IA flagrante (machine) et ce qui manque pour sonner humain (souffle).
-  const humanCue = /\b(breath|breathy|breathing|breaths|whisper|whispered|rasp|raspy|air|airy|sigh|sighs|grain|chest|fistul|falsetto|close-miked|intimate|live take|room)\b/i;
+  const humanCue = /\b(breath|breathy|breathing|breaths|whisper|whispered|rasp|raspy|air|airy|sigh|sighs|grain|chest|fistul|falsetto|close-miked|intimate|live take|room|live|real|played)\b/i;
   const machineCue = /\b(robotic|robot|autotune|auto-tune|vocoder|synthetic|android|cyborg|talk ?box|ai voice)\b/i;
   if (!opts.instrumental && machineCue.test(style)) {
     warnings.push('Style : « robotic / autotune / synthetic » donne une voix IA flagrante — décrire plutôt un grain humain et mettre ces mots dans Exclude Styles.');
@@ -363,6 +938,46 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
   }
   if (!opts.instrumental && !/\b(autotune|auto-tune|vocoder|robotic|synthetic)\b/i.test(excludeStyles)) {
     warnings.push('Exclude Styles : écarter autotune, vocoder et robotic vocals (voix IA sans émotion).');
+  }
+
+  // Artefacts IA reconnaissables : risers, whooshes, glitch, bitcrush, fausses
+  // cordes, batteries plastiques — à écarter, jamais à demander dans le Style.
+  const aiArtifactCue = /\b(riser|whoosh|glitch|bitcrush|fake strings|plastic drums|quantized drums|stock sound|digital noise|cheap synth)\b/i;
+  if (aiArtifactCue.test(style)) {
+    warnings.push('Style : bruit reconnaissable « IA » (riser, whoosh, glitch, bitcrush, fausses cordes, batterie plastique) — le retirer du Style et l\'écarter dans Exclude Styles.');
+  }
+  if (!/\b(riser|whoosh|glitch|bitcrush|plastic drums|fake strings)\b/i.test(excludeStyles)) {
+    warnings.push('Exclude Styles : écarter les bruits IA (riser, whoosh, glitch, bitcrush, plastic drums, fake strings).');
+  }
+
+  // Mode Transformation : le genre cible doit être présent et les instruments
+  // réels doivent être nommés (même en électro/techno).
+  if (opts.mode === 'transform' && opts.targetId) {
+    const target = getSunoTransformTarget(opts.targetId);
+    if (target) {
+      // Le genre cible doit apparaître : on compare aux mots de genre du libellé et
+      // des deux premiers descripteurs (le Style reste en anglais), en ignorant les
+      // mots génériques de voix / production qui reviennent dans tous les modes.
+      const GENERIC = new Set([
+        'instruments', 'reels', 'warm', 'female', 'male', 'vocals', 'vocal', 'singer', 'voice',
+        'audible', 'breath', 'breathy', 'live', 'real', 'played', 'analog', 'hand', 'drums', 'with',
+      ]);
+      const genreText = `${target.label} ${target.styleDescriptors.split(',').slice(0, 2).join(' ')}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const words = genreText
+        .replace(/[()]/g, ' ')
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 5 && !GENERIC.has(w));
+      const styleNorm = style.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (!words.some((w) => styleNorm.includes(w))) {
+        warnings.push(`Style (transformation) : le genre cible « ${target.label} » n\'apparaît pas dans le Style — commencer par le genre cible.`);
+      }
+      if (!/\b(live|real|played|acoustic|upright|orchestra|bass guitar|live drums)\b/i.test(style)) {
+        warnings.push('Style (transformation) : préciser les instruments réels joués (live / real / played / analog), même en électro.');
+      }
+    }
   }
 
   if (excludeStyles.length > SUNO_LIMITS.exclude) errors.push(`Exclude Styles trop long : ${excludeStyles.length}/${SUNO_LIMITS.exclude}.`);
@@ -392,6 +1007,12 @@ export function validateSunoPack(pack: SunoPack, opts: { instrumental?: boolean 
     if (/\b(Dm|Am|Cmaj7|G7|BPM)\b/.test(tagLines.join(' '))) warnings.push('Tempo/tonalité dans une balise de section : à placer dans Style.');
     const adlibs = lyrics.match(/\(([^)]*)\)/g) || [];
     if (adlibs.some((a) => countWords(a) > 3)) warnings.push('Ad-libs entre parenthèses : 3 mots maximum.');
+    // « Machine à tube » : un morceau se retient par son refrain. On signale ce qui
+    // rend un texte plat (pas de refrain répété, pas d'accroche, pas de rimes,
+    // vers trop longs, formules IA) sans bloquer la génération.
+    for (const item of checkSunoLyricCraft(lyrics, { instrumental: opts.instrumental })) {
+      if (!item.ok) warnings.push(`Paroles (${item.label}) : ${item.hint}`);
+    }
   }
   return finish(errors, warnings);
 }
@@ -409,6 +1030,25 @@ export function parseSunoPack(markdown: string): SunoPack | null {
   const lyrics = block('Lyrics');
   if (title === null || style === null || lyrics === null) return null;
   return { title, style, excludeStyles: exclude && !/^none$/i.test(exclude) ? exclude : '', lyrics };
+}
+
+export interface SunoAnalysisPack {
+  /** Résumé d'analyse du style (genre, époque, BPM, voix, instruments, structure). */
+  analysis: string;
+  pack: SunoPack;
+}
+
+/**
+ * Extrait l'analyse + le pack d'une réponse en mode Analyse / Transformation :
+ * ### Analyse du style (bloc texte) puis les 4 blocs du pack. L'analyse est
+ * optionnelle : si absente, seul le pack est renvoyé avec analysis vide.
+ */
+export function parseSunoAnalysisPack(markdown: string): SunoAnalysisPack | null {
+  const pack = parseSunoPack(markdown);
+  if (!pack) return null;
+  const re = /###\s*Analyse du style\s*\n```[a-z]*\n([\s\S]*?)\n```/i;
+  const m = markdown.match(re);
+  return { analysis: m ? m[1].trim() : '', pack };
 }
 
 export const SUNO_FORMAT_RULES = `FORMAT SUNO v6 (aide officielle Suno + API) — réponds EXACTEMENT avec ces quatre blocs, rien d'autre :
@@ -434,27 +1074,78 @@ export const SUNO_FORMAT_RULES = `FORMAT SUNO v6 (aide officielle Suno + API) �
 \`\`\`
 
 Règles :
-- Voix et instruments humains AVANT tout effet : décrire une personne qui chante (âge, timbre, souffle, respirations audibles) et 2–3 instruments acoustiques réellement joués ; écarter autotune, vocoder et voix robotique dans Exclude Styles (voir « VOIX ET INSTRUMENTS HUMAINS »).
+- Voix et instruments humains AVANT tout effet : décrire une personne qui chante (âge, timbre, souffle, respirations audibles) et 2–3 instruments réellement joués ; écarter autotune, vocoder et voix robotique dans Exclude Styles (voir « VOIX ET INSTRUMENTS HUMAINS »).
 - Style of Music (champ séparé, 1 000 caractères max ; viser 100–300) : genre et sous-genre D'ABORD, puis ambiance, type de voix (genre + timbre + souffle), 2–3 instruments clés, tempo (BPM) et tonalité si utile, production. 4 à 8 descripteurs, texte simple, AUCUN crochet, AUCUN nom d'artiste ni "in the style of" : décrire époque, genre et traits sonores.
 - Exclude Styles (1 000 max) : ce qu'on ne veut pas (instruments, genres, types de voix), mots simples. "none" si rien.
 - Lyrics (5 000 max ; viser 3 000 : au-delà les sections sont souvent expédiées) : chaque balise de structure SEULE sur sa ligne — [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Chorus], [Bridge], [Instrumental Break], [Chorus], [Outro], [End]. Un descripteur court après deux-points est permis ("[Verse 1: soft, intimate vocals]", 6 mots max). Le tempo, la tonalité et les instruments vont dans Style, pas dans les balises.
-- Vers courts (6–10 syllabes), rimes cohérentes, refrain répété à l'identique. Ad-libs entre parenthèses rares, 3 mots maximum. Pas de Markdown, pas d'accords dans les paroles.
+- Vers courts (6–10 syllabes), rimes qui claquent, refrain répété à l'identique, accroche de 3 à 6 mots répétée. Ad-libs entre parenthèses rares, 3 mots maximum. Pas de Markdown, pas d'accords dans les paroles.
+- Applique intégralement « PAROLES — MACHINE À TUBE » : structure identifiable, refrain mémorable, images concrètes, zéro formule creuse. C'est le refrain qui fait le morceau, pas le couplet.
 - Durée : une génération v6 dure jusqu'à 8 min ; 3–4 min ≈ 2 couplets + 3 refrains + pont. Instrumental : seulement des balises ([Intro], [Solo], [Instrumental Break], [Outro], [End]) ; mettre "instrumental" dans Style et "vocals" dans Exclude Styles.
 - Aucune promesse de rendu ("qualité studio", fréquence d'échantillonnage, matériel de studio) : Suno ne les garantit pas.`;
 
-export function buildSunoSystemInstruction(): string {
-  return `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+/** Format de sortie des modes Analyse / Transformation : analyse + pack Suno. */
+export const SUNO_ANALYSIS_FORMAT_RULES = `FORMAT DE SORTIE (MODES ANALYSE / TRANSFORMATION) — réponds EXACTEMENT avec ces cinq blocs, rien d'autre :
+
+### Analyse du style
+\`\`\`text
+<résumé en français : genre, époque, BPM, tonalité, instruments, type de voix, structure, thèmes — ce qui est gardé et ce qui change>
+\`\`\`
+### Title
+\`\`\`text
+<titre NOUVEAU, 80 caractères maximum>
+\`\`\`
+### Style of Music
+\`\`\`text
+<UNE ligne de descripteurs en anglais séparés par des virgules>
+\`\`\`
+### Exclude Styles
+\`\`\`text
+<éléments à bannir séparés par des virgules, ou none>
+\`\`\`
+### Lyrics
+\`\`\`text
+[Intro]
+[Verse 1]
+…
+[End]
+\`\`\`
+
+L'analyse est courte (5 à 8 lignes) et factuelle : elle explique ce qui est conservé de l'original et ce qui est transformé. Le pack suit les mêmes règles que le format Suno v6 (voix humaine, instruments réels, balises seules sur leur ligne).`;
+
+export function buildSunoSystemInstruction(mode: SunoPromptMode = 'libre', opts: { targetId?: string } = {}): string {
+  const base = `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués — et dont le refrain doit rester en tête après une seule écoute.`;
+  if (mode === 'analyse') {
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+  }
+  if (mode === 'transform') {
+    const target = opts.targetId ? getSunoTransformTarget(opts.targetId) : null;
+    const targetLine = target
+      ? `\n\nMODE CIBLE DEMANDÉ : ${target.label}. Descripteurs de référence : "${target.styleDescriptors}". À écarter : ${target.excludeAdditions}. ${target.productionNote}`
+      : `\n\nMODE CIBLE DEMANDÉ : celui indiqué dans la demande utilisateur (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).`;
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+  }
+  return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${SUNO_HIT_LYRICS_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+}
+
+/** Instruction système du mode Analyse (style connu → inspiration ultra-proche). */
+export function buildSunoAnalysisSystemInstruction(): string {
+  return buildSunoSystemInstruction('analyse');
+}
+
+/** Instruction système du mode Transformation (original gardé, mode changé). */
+export function buildSunoTransformSystemInstruction(targetId?: string): string {
+  return buildSunoSystemInstruction('transform', { targetId });
 }
 
 /** Style Suno plain-text issu d'une analyse audio (tempo + énergie), sans crochets ni jargon inventé. */
 export function buildSunoStyleFromAnalysis(bpm: number, energy: 'low' | 'moderate' | 'high' | 'explosive'): string {
   const tempo = bpm >= 135 ? 'fast tempo' : bpm <= 90 ? 'slow downtempo' : 'midtempo';
   const feel =
-    energy === 'explosive' ? 'high energy, punchy drums, aggressive drive'
-    : energy === 'high' ? 'driving rhythm, warm bass, tight drums'
-    : energy === 'low' ? 'intimate, soft dynamics, spacious reverb'
+    energy === 'explosive' ? 'high energy, live drums, real bass guitar'
+    : energy === 'high' ? 'driving rhythm, real bass guitar, live drums'
+    : energy === 'low' ? 'intimate, soft dynamics, upright piano'
     : 'balanced, organic, steady groove';
-  return `${tempo}, ${bpm} BPM, ${feel}`;
+  return `${tempo}, ${bpm} BPM, warm vocals with audible breath, ${feel}`;
 }
 
 /* ───────────────────────────── LTX-2.3 22B Distilled ───────────────────────────── */

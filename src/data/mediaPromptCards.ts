@@ -8,7 +8,13 @@ import {
   KREA_FORMAT_RULES,
   LTX_DIALOGUE_RULES,
   LTX_FORMAT_RULES,
+  SUNO_ANTI_CLONE_RULES,
+  SUNO_ANALYSIS_FORMAT_RULES,
+  SUNO_COPYRIGHT_SAFETY_RULES,
+  SUNO_HIT_LYRICS_RULES,
   SUNO_FORMAT_RULES,
+  SUNO_TRANSFORM_RULES,
+  SUNO_TRANSFORM_TARGETS,
   UDIO_FORMAT_RULES,
 } from '../lib/promptStructures';
 import { CINEMATIC_SINGLE_SHOT_INSTRUCTION } from '../lib/cinematicVideoPrompt';
@@ -39,12 +45,24 @@ export const VIDEO_UNIFIED_PROMPT_ID = 'p_video_unified';
 export const LEGACY_MUSIC_PROMPT_IDS = ['p_suno_master', 'p_suno_style', 'p_suno_persona_v6'] as const;
 export const MUSIC_UNIFIED_PROMPT_ID = 'p_music_unified';
 /** Modes de la carte musique unique — proposés en liste déroulante à la place d'un champ libre. */
-export const MUSIC_MODES = ['Pack complet', 'Formule de style Suno + Udio', 'Voix récurrente + stems'] as const;
+export const MUSIC_MODES = [
+  'Pack complet',
+  'Formule de style Suno + Udio',
+  'Voix récurrente + stems',
+  'Analyse style connu (inspiration ultra-proche)',
+  "Transformation de style (garder l'original, changer le mode)",
+] as const;
 /** Variables propres à un mode : masquées quand un autre mode est choisi (concept : un seul jeu de champs pertinent). */
 export const MUSIC_MODE_EXTRA_VARS: Record<string, string[]> = {
   'Pack complet': ['TEMPO ET TONALITÉ', 'DURÉE EN MINUTES'],
   'Formule de style Suno + Udio': [],
   'Voix récurrente + stems': [],
+  'Analyse style connu (inspiration ultra-proche)': ['STYLE CONNU À ANALYSER', 'CE QUE TU VEUX GARDER'],
+  "Transformation de style (garder l'original, changer le mode)": [
+    'STYLE ORIGINAL À TRANSFORMER',
+    'MODE CIBLE DE TRANSFORMATION',
+    'PAROLES OU THÈME À CONSERVER',
+  ],
 };
 
 const guideTable = VIDEO_MODEL_LIMITS.map((m) => {
@@ -149,7 +167,7 @@ export const MEDIA_MUSIC_CARDS: PromptItem[] = [
   {
     id: MUSIC_UNIFIED_PROMPT_ID,
     cat: 'musique',
-    title: 'Prompt musique IA - Suno v6 & Udio (pack complet, formule de style, voix récurrente)',
+    title: 'Prompt musique IA - Suno v6 & Udio (pack complet, formule de style, voix récurrente, analyse style connu, transformation)',
     model: 'Suno v6 / Udio (texte rédigé par le LLM choisi)',
     color: 'amber',
     text: `Tu es parolier, producteur et directeur artistique musical (Suno v6 mode Custom, Udio).
@@ -157,7 +175,11 @@ Une seule obsession, avant le genre et avant tout effet : une VOIX HUMAINE créd
 
 ${HUMAN_VOICE_AND_INSTRUMENTS_RULES}
 
-Mode demandé (un seul : A, B ou C) : [MODE]
+${SUNO_COPYRIGHT_SAFETY_RULES}
+
+${SUNO_HIT_LYRICS_RULES}
+
+Mode demandé (un seul : A, B, C, D ou E) : [MODE]
 Thème / histoire / idée du morceau : [THÈME DU MORCEAU]
 Genre et sous-genre : [GENRE]
 Époque et traits sonores de référence (sans nom d'artiste) : [AMBIANCE]
@@ -165,6 +187,13 @@ Voix : âge, timbre, souffle, débit — ou "instrumental" : [VOIX]
 Langue des paroles : [LANGUE DES PAROLES]
 Tempo en BPM et tonalité (facultatif) : [TEMPO ET TONALITÉ]
 Durée visée en minutes (facultatif) : [DURÉE EN MINUTES]
+
+Champs des modes D et E (ignorer ceux qui ne concernent pas le mode choisi) :
+Style de musique connu de référence (titre — ex. "Petit Papa Noël") : [STYLE CONNU À ANALYSER]
+Mode D — ce que je veux garder précisément (voix, instruments, époque, structure) : [CE QUE TU VEUX GARDER]
+Mode E — style original de départ : [STYLE ORIGINAL À TRANSFORMER]
+Mode E — mode cible (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…) : [MODE CIBLE DE TRANSFORMATION]
+Mode E — paroles ou thème à conserver : [PAROLES OU THÈME À CONSERVER]
 
 ## MODE A — Pack complet : Title, Style of Music, Exclude Styles, Lyrics
 
@@ -192,6 +221,24 @@ Livre exactement :
    - Suno : "Voices" a remplacé "Personas" dans le menu Create ; les Style Personas restent dans Voices. Depuis un morceau de ta Library : More Actions → Create → Voice ; puis activer cette voix en mode Custom pour les nouveaux morceaux.
    - Stems : More Actions → Get Stems (comptes Pro et Premier ; Advanced Split réservé à Premier).
    - Version instrumentale : "instrumental" dans Style, "vocals" dans Exclude Styles, paroles réduites aux balises.
+
+
+## MODE D — Analyse d'un style connu (inspiration ultra-proche, sans clonage)
+
+Quand [STYLE CONNU À ANALYSER] est renseigné : analyse le morceau connu (genre, époque, BPM, tonalité ressentie, instruments, type de voix, structure, thèmes des paroles) puis livre un pack ORIGINAL qui garde précisément ce style — musique ou parole — avec de nouvelles paroles et un nouveau titre. Ne recopie ni la mélodie ni les paroles, et ne mets aucun nom d'artiste ni aucun titre existant dans le pack (Style, Title, Lyrics) : c'est la cause n°1 de blocage pour copyright chez Suno. Donne un titre original qui ne reprend pas la référence, même avec un mot ajouté. Livre d'abord « ### Analyse du style » (5 à 8 lignes en français : ce qui est gardé, ce qui est recréé), puis le pack au format Suno v6.
+
+${SUNO_ANTI_CLONE_RULES}
+
+## MODE E — Transformation de style (garder l'original, changer le mode)
+
+Quand [MODE CIBLE DE TRANSFORMATION] est renseigné : conserve de l'original le thème, les paroles ou le thème des paroles, la structure, le type de voix et l'arc émotionnel, puis transforme-le entièrement dans le mode cible demandé. Même en électro/techno, les instruments restent réels et joués et la voix garde souffle et respirations. Livre « ### Analyse du style » (ce qui est conservé / ce qui change), puis le pack au format Suno v6 avec le genre cible en tête du Style.
+
+${SUNO_TRANSFORM_RULES}
+
+Modes cibles proposés (descripteurs de référence) :
+${SUNO_TRANSFORM_TARGETS.map((t) => `- ${t.label} : ${t.styleDescriptors} — écarter : ${t.excludeAdditions}`).join('\n')}
+
+${SUNO_ANALYSIS_FORMAT_RULES}
 
 ## RÈGLES DE FORMAT COMMUNES
 

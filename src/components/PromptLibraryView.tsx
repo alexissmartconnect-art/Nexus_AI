@@ -439,6 +439,20 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
                     <Music className="h-3.5 w-3.5 text-black" />
                     <span>🎵 Configurer le Morceau Suno v6 (Thème, Genre &amp; Tempo)</span>
                   </button>
+                  {onNavigateTab && (
+                    <button
+                      onClick={() => onNavigateTab('suno_audio')}
+                      className="flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white border border-white/15 active:scale-95 transition-all cursor-pointer"
+                      title="Deux modes : analyser un style connu (ex. Petit Papa Noël) ou transformer ton morceau en techno electro, classique…"
+                    >
+                      <Headphones className="h-3.5 w-3.5" />
+                      <span>🎧 Analyser un style connu · Transformer en techno / classique</span>
+                    </button>
+                  )}
+
+                  <p className="pt-1 text-[11px] text-amber-200/90">
+                    <strong>Mode Analyse</strong> : tu donnes un style connu (ex. « Petit Papa Noël »), il est analysé et le pack garde précisément ce style sans le cloner. <strong>Mode Transforme</strong> : tu gardes ton original et tu le mixes dans le mode demandé (techno electro, classique, jazz…), voix humaine avec souffle et instruments réels même en électro.
+                  </p>
 
                   <div className="hidden sm:flex flex-wrap gap-1.5 text-[10px]">
                     <span className="px-2 py-1 rounded-md bg-white/5 text-zinc-300 border border-white/10">

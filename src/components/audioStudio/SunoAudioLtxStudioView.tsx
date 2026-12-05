@@ -35,6 +35,7 @@ import {
 import JSZip from 'jszip';
 import { ApiKeyRecord } from '../../types';
 import { executeOrchestratedChat } from '../../lib/orchestratorEngine';
+import { SunoStylePromptWidget } from './SunoStylePromptWidget';
 import { buildLtxStoryboardSystemInstruction, ltxFrameCount, sanitizeLtxClipPrompt } from '../../lib/promptStructures';
 import {
   decodeAudioFile,
@@ -58,6 +59,8 @@ interface SunoAudioLtxStudioViewProps {
   userEmail?: string;
   onSendToNotes?: (title: string, content: string) => void;
   onSendToOrchestrator?: (text: string) => void;
+  /** Clé stable du profil : mémorise le dernier modèle choisi dans les outils IA du studio. */
+  userKey?: string | null;
 }
 
 interface PresetScenario {
@@ -129,6 +132,7 @@ export const SunoAudioLtxStudioView: React.FC<SunoAudioLtxStudioViewProps> = ({
   userEmail,
   onSendToNotes,
   onSendToOrchestrator,
+  userKey,
 }) => {
   // Main Audio State
   const [sourceAudio, setSourceAudio] = useState<DecodedAudio | null>(null);
@@ -723,6 +727,18 @@ Génère le JSON complet avec l'analyse narratrice et les ${chunkCount} prompts 
           </div>
         </div>
       </div>
+
+      {/* Mode Analyse / Transforme : prompt Suno à partir d'un style connu ou d'un original à transformer */}
+      <SunoStylePromptWidget
+        apiKeys={apiKeys}
+        userKey={userKey}
+        onSendToOrchestrator={onSendToOrchestrator}
+        sourceHint={
+          acousticAnalysis
+            ? `${Math.round(acousticAnalysis.estimatedBpm)} BPM estimés, énergie ${acousticAnalysis.energyProfile}, ${Math.round(acousticAnalysis.durationSec)} s, dynamique ${Math.round(acousticAnalysis.dynamicRangeDb)} dB`
+            : undefined
+        }
+      />
 
       {/* Audio Uploader Zone */}
       <div className="rounded-2xl border border-white/10 bg-[#0d0f19] p-5 shadow-xl">

@@ -1803,6 +1803,7 @@ export default function App() {
               <SunoAudioLtxStudioView
                 apiKeys={apiKeys}
                 userEmail={currentUser?.email || undefined}
+                userKey={currentUser?.uid || null}
                 onSendToNotes={handleSendToNotes}
                 onSendToOrchestrator={handleInjectToOrchestrator}
               />
