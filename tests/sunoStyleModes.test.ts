@@ -28,7 +28,19 @@ import {
   generateSunoStylePack,
   sunoPackToText,
   validateSunoModeRequest,
+  presetGuidance,
+  sunoOptionPreset,
+  sunoReferenceLabels,
 } from '../src/lib/sunoStylePrompt';
+import {
+  SUNO_PRESET_FAMILIES,
+  SUNO_STYLE_PRESETS,
+  getSunoStylePreset,
+  presetExcludeText,
+  presetStyleText,
+  sunoPresetLabels,
+  sunoPresetsByFamily,
+} from '../src/lib/sunoStylePresets';
 import { MUSIC_MODES, MEDIA_MUSIC_CARDS, MUSIC_MODE_EXTRA_VARS } from '../src/data/mediaPromptCards';
 
 const GOOD_PACK_MD = `### Analyse du style
@@ -394,6 +406,103 @@ describe('Suno — paroles « machine à tube »', () => {
     const src = readFileSync(new URL('../src/components/audioStudio/SunoStylePromptWidget.tsx', import.meta.url), 'utf8');
     assert.match(src, /data-testid="suno-lyric-craft"/);
     assert.match(src, /Machine à tube/);
+  });
+});
+
+describe('Suno — styles pré-enregistrés (modernes + légendes FR/US)', () => {
+  it('catalogue complet : familles, identifiants uniques, 40 presets', () => {
+    assert.equal(SUNO_PRESET_FAMILIES.length, 4);
+    assert.deepEqual(SUNO_PRESET_FAMILIES.map((f) => f.id), ['moderne-fr', 'moderne-us', 'legende-fr', 'legende-us']);
+    assert.equal(SUNO_STYLE_PRESETS.length, 40);
+    assert.equal(new Set(SUNO_STYLE_PRESETS.map((p) => p.id)).size, 40);
+    assert.equal(new Set(SUNO_STYLE_PRESETS.map((p) => p.label)).size, 40);
+    // 40 presets répartis sur les 4 familles, aucune famille vide.
+    for (const f of SUNO_PRESET_FAMILIES) assert.ok(sunoPresetsByFamily(f.id).length >= 8, f.id);
+    assert.equal(SUNO_PRESET_FAMILIES.reduce((n, f) => n + sunoPresetsByFamily(f.id).length, 0), 40);
+    assert.equal(sunoPresetLabels().length, 40);
+  });
+
+  it('chaque preset est propre : Style court, voix humaine, instruments réels, sans nom d’artiste', () => {
+    for (const p of SUNO_STYLE_PRESETS) {
+      const style = presetStyleText(p);
+      assert.ok(style.length <= 300, `${p.id} : ${style.length}`);
+      assert.doesNotMatch(style, /[[\]]/, p.id);
+      assert.doesNotMatch(style, /\n/, p.id);
+      assert.match(style, /audible breath/, `${p.id} : souffle audible`);
+      assert.match(style, /\b(real|live|analog|played|upright|acoustic|nylon|brass|string)\b/i, `${p.id} : instruments réels`);
+      assert.match(style, /\d{2,3} BPM/, `${p.id} : tempo`);
+      // Le nom d'artiste de la référence ne doit jamais être dans le Style.
+      for (const name of p.reference.split(/,\s*/)) {
+        const n = name.toLowerCase();
+        if (n.length < 4) continue;
+        assert.ok(!style.toLowerCase().includes(n), `${p.id} : « ${name} » ne doit pas apparaître dans le Style`);
+      }
+      assert.ok(p.productionNote.length > 10, p.id);
+      assert.ok(p.excludeAdditions.length > 5, p.id);
+    }
+  });
+
+  it('les 4 familles couvrent bien modernes et légendes, FR et US', () => {
+    const byId = (id: string) => getSunoStylePreset(id)!;
+    assert.equal(byId('moderne-pop-urbaine-fr').family, 'moderne-fr');
+    assert.equal(byId('moderne-pop-us').family, 'moderne-us');
+    assert.equal(byId('legende-chanson-realiste').family, 'legende-fr');
+    assert.equal(byId('legende-soul-motown').family, 'legende-us');
+    assert.equal(getSunoStylePreset('nexiste-pas'), null);
+    // Exclusions propres au preset
+    assert.match(presetExcludeText(byId('legende-crooner'), 'autotune, vocoder'), /synthetic choir/);
+  });
+
+  it('le preset alimente le prompt utilisateur sans jamais nommer l’artiste', () => {
+    const preset = getSunoStylePreset('legende-soul-motown')!;
+    const guidance = presetGuidance(preset);
+    assert.match(guidance, /STYLE PRÉ-ENREGISTRÉ/);
+    assert.match(guidance, /Motown soul|1960s US Motown soul/);
+    assert.doesNotMatch(guidance.split('Descripteurs musicaux')[1] || '', /Aretha|Supremes/);
+    assert.match(guidance, /ne jamais la nommer/);
+    const u = buildSunoModeUserPrompt('analyse', { presetId: 'legende-soul-motown', reference: '' }, false);
+    assert.match(u, /1960s US Motown soul/);
+    assert.doesNotMatch(u, /Aretha Franklin/);
+    assert.equal(sunoOptionPreset({ presetId: 'legende-soul-motown' })?.id, 'legende-soul-motown');
+  });
+
+  it('un preset seul suffit à lancer une génération et le repli reprend son Style', async () => {
+    assert.equal(validateSunoModeRequest('analyse', { presetId: 'moderne-pop-us' }).length, 0);
+    assert.equal(validateSunoModeRequest('analyse', {}).length, 1);
+    const r = await generateSunoStylePack({
+      mode: 'analyse',
+      presetId: 'legende-crooner',
+      llm: async () => { throw new Error('hors ligne'); },
+      models: ['auto'],
+    });
+    assert.match(r.pack.style, /crooner|big band/i);
+    assert.doesNotMatch(`${r.pack.title} ${r.pack.style}`, /Sinatra/i);
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+  });
+
+  it('le filtre anti-copyright protège aussi la référence du preset', () => {
+    const preset = getSunoStylePreset('legende-metal-80s')!;
+    const labels = sunoReferenceLabels({ presetId: 'legende-metal-80s' });
+    assert.ok(labels.some((l) => /Metallica/i.test(l)));
+    assert.ok(labels.some((l) => /Metallica/i.test(l)));
+    void preset;
+  });
+
+  it('la carte bibliothèque liste le catalogue et sa variable à choix fini', () => {
+    const card = MEDIA_MUSIC_CARDS[0].text;
+    assert.match(card, /CATALOGUE DE STYLES PRÉ-ENREGISTRÉS/);
+    assert.ok(card.includes('[STYLE PRÉ-ENREGISTRÉ]'));
+    for (const p of SUNO_STYLE_PRESETS) assert.ok(card.includes(p.label), p.id);
+    const view = readFileSync(new URL('../src/components/PromptLibraryView.tsx', import.meta.url), 'utf8');
+    assert.match(view, /sunoPresetLabels/);
+  });
+
+  it('le studio propose le sélecteur de presets groupé par famille', () => {
+    const src = readFileSync(new URL('../src/components/audioStudio/SunoStylePromptWidget.tsx', import.meta.url), 'utf8');
+    assert.match(src, /data-testid="suno-preset"/);
+    assert.match(src, /SUNO_PRESET_FAMILIES/);
+    assert.match(src, /sunoPresetsByFamily/);
+    assert.match(src, /anti-blocage Suno/);
   });
 });
 

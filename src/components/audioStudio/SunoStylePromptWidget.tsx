@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic, ShieldCheck, Flame, X } from 'lucide-react';
+import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic, ShieldCheck, Flame, X, Star } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { SUNO_TRANSFORM_TARGETS, HUMAN_VOICE_AND_INSTRUMENTS_RULES } from '../../lib/promptStructures';
+import { SUNO_PRESET_FAMILIES, getSunoStylePreset, presetStyleText, sunoPresetsByFamily } from '../../lib/sunoStylePresets';
 import { generateSunoStylePack, sunoPackToText, type SunoMode, type SunoModeResult } from '../../lib/sunoStylePrompt';
 
 interface SunoStylePromptWidgetProps {
@@ -52,6 +53,7 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
   const [keep, setKeep] = useState('');
   const [originalStyle, setOriginalStyle] = useState('');
   const [targetId, setTargetId] = useState(SUNO_TRANSFORM_TARGETS[0].id);
+  const [presetId, setPresetId] = useState('');
   const [lyrics, setLyrics] = useState('');
   const [theme, setTheme] = useState('');
   const [language, setLanguage] = useState('Français');
@@ -62,7 +64,13 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const ready = useMemo(() => (mode === 'analyse' ? reference.trim().length > 0 : (originalStyle.trim() || lyrics.trim() || theme.trim()).length > 0), [mode, reference, originalStyle, lyrics, theme]);
+  const preset = useMemo(() => getSunoStylePreset(presetId), [presetId]);
+  const ready = useMemo(
+    () => (mode === 'analyse'
+      ? reference.trim().length > 0 || !!presetId
+      : (originalStyle.trim() || lyrics.trim() || theme.trim()).length > 0 || !!presetId),
+    [mode, reference, originalStyle, lyrics, theme, presetId],
+  );
 
   const run = async () => {
     setBusy(true);
@@ -82,6 +90,7 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
           theme,
           language,
           instrumental,
+          presetId: presetId || undefined,
           sourceHint,
           webSearch: mode === 'analyse' ? useWeb : false,
         }),
@@ -133,10 +142,41 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
         })}
       </div>
 
+      {/* 1 bis. Styles pré-enregistrés (modernes + légendes FR/US) */}
+      <div className="rounded-xl border border-amber-500/20 bg-black/20 p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-semibold text-amber-200"><Star className="h-3.5 w-3.5" />Styles pré-enregistrés (modernes &amp; légendes FR / US)</span>
+          {presetId && (
+            <button type="button" onClick={() => { setPresetId(''); setResult(null); }} className="text-[11px] text-zinc-400 underline cursor-pointer">
+              Retirer le style
+            </button>
+          )}
+        </div>
+        <select data-testid="suno-preset" value={presetId} onChange={(e) => { setPresetId(e.target.value); setResult(null); }} className={field}>
+          <option value="">— Aucun : je décris le style moi-même —</option>
+          {SUNO_PRESET_FAMILIES.map((f) => (
+            <optgroup key={f.id} label={f.label}>
+              {sunoPresetsByFamily(f.id).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        {preset ? (
+          <div className="space-y-1 rounded-lg bg-amber-500/5 p-2 text-[11px] text-zinc-300">
+            <p>{preset.productionNote}</p>
+            <p className="font-mono text-[11px] text-amber-200/90 break-words">{presetStyleText(preset)}</p>
+            <p className="text-zinc-500">
+              Le nom de l’artiste / du groupe ci-dessus n’est qu’une référence interne : il n’est <strong>jamais</strong> écrit dans le Style, le titre ou les paroles (anti-blocage Suno).
+            </p>
+          </div>
+        ) : (
+          <p className="text-[11px] text-zinc-500">{SUNO_PRESET_FAMILIES.map((f) => f.label).join(' · ')} — 40 styles prêts à coller, voix humaine et instruments réels.</p>
+        )}
+      </div>
+
       {/* 2. Champs propres au mode */}
       {mode === 'analyse' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="space-y-1 sm:col-span-2"><span className="font-semibold text-zinc-300">Style connu à analyser</span>
+          <label className="space-y-1 sm:col-span-2"><span className="font-semibold text-zinc-300">Style connu à analyser <span className="font-normal text-zinc-500">(ou choisis un style pré-enregistré ci-dessus)</span></span>
             <input data-testid="suno-reference" value={reference} onChange={(e) => { setReference(e.target.value); setResult(null); }} placeholder="Petit Papa Noël" className={field} />
             <span className="block text-[11px] text-zinc-500">On garde le style (voix, époque, instruments, tempo) — jamais les paroles ni la mélodie d’origine. Le titre sert uniquement à l’analyse : il n’est jamais recopié dans le pack (c’est ce qui évite un blocage Suno).</span>
           </label>

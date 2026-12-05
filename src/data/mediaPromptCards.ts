@@ -17,6 +17,7 @@ import {
   SUNO_TRANSFORM_TARGETS,
   UDIO_FORMAT_RULES,
 } from '../lib/promptStructures';
+import { SUNO_STYLE_PRESETS, sunoPresetLabels } from '../lib/sunoStylePresets';
 import { CINEMATIC_SINGLE_SHOT_INSTRUCTION } from '../lib/cinematicVideoPrompt';
 import { VIDEO_MODEL_LIMITS } from '../lib/videoModelLimits';
 import { getVideoModelGuide } from '../lib/videoModelGuides';
@@ -189,6 +190,7 @@ Tempo en BPM et tonalité (facultatif) : [TEMPO ET TONALITÉ]
 Durée visée en minutes (facultatif) : [DURÉE EN MINUTES]
 
 Champs des modes D et E (ignorer ceux qui ne concernent pas le mode choisi) :
+Style pré-enregistré (moderne / légendes FR-US, ou "aucun") : [STYLE PRÉ-ENREGISTRÉ]
 Style de musique connu de référence (titre — ex. "Petit Papa Noël") : [STYLE CONNU À ANALYSER]
 Mode D — ce que je veux garder précisément (voix, instruments, époque, structure) : [CE QUE TU VEUX GARDER]
 Mode E — style original de départ : [STYLE ORIGINAL À TRANSFORMER]
@@ -222,6 +224,14 @@ Livre exactement :
    - Stems : More Actions → Get Stems (comptes Pro et Premier ; Advanced Split réservé à Premier).
    - Version instrumentale : "instrumental" dans Style, "vocals" dans Exclude Styles, paroles réduites aux balises.
 
+
+## CATALOGUE DE STYLES PRÉ-ENREGISTRÉS (choix dans [STYLE PRÉ-ENREGISTRÉ])
+
+${SUNO_STYLE_PRESETS.length} styles prêts à l'emploi. Chaque entrée donne le Style exact à recopier (voix humaine + instruments réels) et les exclusions à ajouter. **Le nom d'artiste ou de groupe n'est qu'une référence interne** : il ne doit JAMAIS être écrit dans le Style, le titre ou les paroles (anti-blocage Suno). Si ce champ est renseigné, applique ce style sans en chercher d'autre.
+
+${SUNO_STYLE_PRESETS.map((p) => `- ${p.label} — Style : ${p.styleDescriptors} — Écarter : ${p.excludeAdditions}`).join('\n')}
+
+(La liste déroulante de la fenêtre « Compléter les variables » propose ces ${sunoPresetLabels().length} styles, plus « aucun ».)
 
 ## MODE D — Analyse d'un style connu (inspiration ultra-proche, sans clonage)
 
