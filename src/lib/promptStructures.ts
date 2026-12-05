@@ -357,6 +357,193 @@ export const SUNO_TRANSFORM_RULES = `TRANSFORMATION DE STYLE (MODE TRANSFORME) :
 - Le titre est nouveau (variante du thème, pas le titre d'origine recopié). Les paroles gardent le thème et la structure ; si l'utilisateur fournit des paroles, les conserver mot pour mot dans la langue demandée.
 - Le Style commence par le genre cible, puis la voix humaine (timbre + souffle), puis les instruments réels du mode cible, puis le tempo. Exclude Styles écarte les artefacts IA et les genres non demandés.`;
 
+/**
+ * ANTI-BLOCAGE COPYRIGHT : le point le plus sensible du produit.
+ *
+ * Suno refuse (ou signale) un prompt qui contient un nom d'artiste, un titre de
+ * chanson protégée, une mention « cover / remix / tribute / in the style of » ou
+ * des paroles recopiées. L'utilisateur, lui, veut « un truc comme Petit Papa
+ * Noël » : c'est parfaitement légitime — mais ce nom ne doit JAMAIS quitter
+ * l'analyse interne pour atterrir dans le Style, le titre ou les paroles.
+ *
+ * Ces règles sont injectées dans TOUS les modes, et un filtre déterministe
+ * (`sanitizeSunoPackForSuno`) nettoie le pack avant de l'afficher.
+ */
+export const SUNO_COPYRIGHT_SAFETY_RULES = `ANTI-BLOCAGE COPYRIGHT (règle absolue, avant toute autre) :
+- Le nom d'artiste et le titre de la chanson de référence servent UNIQUEMENT à ton analyse interne : ils ne doivent apparaître NULLE PART dans le livrable — ni dans Title, ni dans Style of Music, ni dans Exclude Styles, ni dans Lyrics, ni dans l'analyse affichée.
+- INTERDIT littéralement : « in the style of », « à la manière de », « like <artiste> », « cover », « reprise de », « remix de », « tribute to », « soundalike », « version de <titre> », le nom de l'artiste, le titre du morceau. Un seul de ces mots peut faire refuser ou bloquer la génération.
+- Décris la MUSIQUE, pas l'identité : époque + genre + instrumentation + type de voix + tempo. Exemple correct : « 1940s French Christmas ballad, warm male vocals with audible breath, upright piano, brushed drums, 95 BPM ». Exemple INTERDIT : « like Petit Papa Noël ».
+- Aucune parole d'une chanson existante, aucune traduction ligne à ligne, aucun titre existant recopié : les paroles et le titre sont 100 % originaux.
+- Cas des chansons du domaine public (traditionnels, comptines anciennes) : tu peux en décrire le genre et l'époque, mais tu écris quand même des paroles NEUVES — c'est la seule façon de garantir zéro blocage.
+- Le titre généré est original et ne doit pas être la référence avec un mot ajouté (« Petit Papa Noël en techno » est interdit : préférer « Traîneau de néon »).`;
+
+/** Marqueurs de dérivation explicite que Suno refuse dans un Style (on coupe jusqu'au séparateur). */
+const SUNO_DERIVATIVE_MARKERS: Array<[RegExp, string]> = [
+  [/\b(in the style of|inspired by|à la manière de|a la maniere de|dans le style de|à la façon de)\b[^,;]*/gi, ''],
+  [/\b(like)\s+[A-ZÀ-Ý][^,;]*/g, ''],
+  [/\b(cover version|cover|reprise de|reprise|remix of|remix de|remix|tribute to|tribute|soundalike|sound-alike|version de)\b[^,;]*/gi, ''],
+  [/\b(chanson|song)\s+(de|by)\s+[^,;]*/gi, ''],
+];
+
+/** Retire les mentions dérivées (« cover », « in the style of X »…) d'un texte libre. */
+export function stripDerivativeMarkers(text: string): string {
+  let out = text || '';
+  for (const [re] of SUNO_DERIVATIVE_MARKERS) out = out.replace(re, '');
+  return out.replace(/\s*,\s*(?=,)/g, ', ').replace(/,\s*,/g, ',').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Normalise pour comparer (minuscules, sans accents, sans ponctuation). */
+function normForCompare(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const DERIVATIVE_TEXT = /\b(in the style of|à la manière de|a la maniere de|cover|reprise|remix|tribute|soundalike|sound-alike|version de|d'après|d apres)\b/i;
+
+export interface SunoCopyrightCheck {
+  errors: string[];
+  warnings: string[];
+  /** Références retrouvées dans le livrable (à retirer). */
+  leaked: string[];
+}
+
+/**
+ * Vérifie qu'un pack Suno ne contient pas de contenu qui ferait bloquer la
+ * génération : titre/artiste de référence, marqueur de dérivation, titre recopié.
+ * `references` = les libellés saisis par l'utilisateur (« Petit Papa Noël »).
+ */
+export function checkSunoCopyrightSafety(
+  pack: SunoPack,
+  opts: { references?: string[]; userLyrics?: string } = {},
+): SunoCopyrightCheck {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const leaked: string[] = [];
+  const refs = (opts.references || []).map((r) => r.trim()).filter((r) => r.length >= 3);
+  const fields: Array<[string, string]> = [
+    ['Title', pack.title],
+    ['Style of Music', pack.style],
+    ['Exclude Styles', pack.excludeStyles],
+    ['Lyrics', pack.lyrics],
+  ];
+
+  for (const ref of refs) {
+    const n = normForCompare(ref);
+    if (!n) continue;
+    const words = n.split(' ').filter((w) => w.length >= 4 && !['papa', 'noel', 'chanson', 'song', 'style'].includes(w));
+    for (const [name, value] of fields) {
+      const v = normForCompare(value);
+      const direct = v.includes(n);
+      // Titre approché : tous les mots significatifs de la référence sont présents.
+      const approx = words.length >= 2 && words.every((w) => v.includes(w));
+      if (direct || (approx && name === 'Title')) {
+        leaked.push(ref);
+        errors.push(`${name} : la référence « ${ref} » y apparaît — Suno peut bloquer la génération. Décris la musique (époque, genre, voix, instruments), jamais son identité.`);
+      } else if (approx && name === 'Style of Music' && v.length < 400) {
+        warnings.push(`Style of Music : le Style semble reprendre la référence « ${ref} » mot pour mot — décrire le genre et l'époque plutôt que le titre.`);
+      }
+    }
+  }
+
+  // Exclude Styles est une liste de ce qu'on REFUSE : y bannir « cover / soundalike »
+  // est au contraire souhaitable, on ne le signale donc pas comme une dérivation.
+  for (const [name, value] of fields) {
+    if (name === 'Exclude Styles') continue;
+    const m = value.match(DERIVATIVE_TEXT);
+    if (m) errors.push(`${name} : mention « ${m[0]} » interdite (cover / remix / à la manière de) — c'est exactement ce qui déclenche un refus Suno.`);
+  }
+
+  // Un titre qui n'est que la référence avec un mot de plus reste une dérivation.
+  if (!pack.title.trim()) errors.push('Titre manquant.');
+  if (pack.title.length > SUNO_LIMITS.title) errors.push(`Titre trop long : ${pack.title.length}/${SUNO_LIMITS.title}.`);
+  if (opts.userLyrics?.trim() && normForCompare(opts.userLyrics) && refs.some((r) => normForCompare(opts.userLyrics!).includes(normForCompare(r)))) {
+    warnings.push('Les paroles fournies mentionnent la chanson de référence : vérifie qu’elles sont bien les tiennes (des paroles protégées recopiées font bloquer la génération).');
+  }
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], leaked: [...new Set(leaked)] };
+}
+
+/** Termes ajoutés à Exclude Styles pour éloigner toute imitation d'artiste. */
+export const SUNO_COPYRIGHT_EXCLUDE_ADDITIONS = 'artist imitation, soundalike';
+
+export interface SunoSafetyResult {
+  pack: SunoPack;
+  /** Nettoyages appliqués (affichés à l'utilisateur). */
+  changes: string[];
+  warnings: string[];
+}
+
+/**
+ * Filtre déterministe appliqué AVANT affichage : retire les marqueurs de
+ * dérivation, efface toute trace du titre/de l'artiste de référence, remplace un
+ * titre trop proche de l'original et complète Exclude Styles contre l'imitation.
+ * Objectif : le texte collé dans Suno ne doit jamais pouvoir être lu comme une
+ * demande de reprise.
+ */
+export function sanitizeSunoPackForSuno(pack: SunoPack, opts: { references?: string[]; userLyrics?: string } = {}): SunoSafetyResult {
+  const changes: string[] = [];
+  const refs = (opts.references || []).map((r) => r.trim()).filter((r) => r.length >= 3);
+
+  const cleanField = (label: string, value: string): string => {
+    const stripped = stripDerivativeMarkers(value);
+    let out = stripped;
+    for (const ref of refs) {
+      const parts = ref.split(/\s+/).filter((w) => w.length >= 4);
+      const re = new RegExp(`\\b${ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+      if (re.test(out)) {
+        out = out.replace(re, '');
+        changes.push(`${label} : référence « ${ref} » retirée`);
+      } else if (parts.length >= 2) {
+        // Forme approchée : chaque mot de la référence apparaît séparément.
+        const norm = normForCompare(out);
+        if (parts.every((w) => norm.includes(normForCompare(w)))) {
+          for (const w of parts) out = out.replace(new RegExp(`\\b${w}\\b`, 'gi'), '');
+          changes.push(`${label} : mots de la référence retirés`);
+        }
+      }
+      out = out.replace(/\s*,\s*(?=,)/g, ', ').replace(/,\s*,/g, ',').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+    }
+    if (stripped !== (value || '')) changes.push(`${label} : mention de dérivation retirée (cover / remix / « à la manière de »)`);
+    return out;
+  };
+
+  let title = cleanField('Title', pack.title);
+  const style = cleanField('Style of Music', pack.style) || 'warm human vocals with audible breath, real instruments played live';
+  const excludeStyles = cleanField('Exclude Styles', pack.excludeStyles);
+  const lyrics = pack.lyrics;
+
+  // Titre encore trop proche de l'original (ou réduit à des miettes après nettoyage)
+  // → titre neutre tiré du genre décrit.
+  const meaningful = (title.match(/[A-Za-zÀ-ÿ]{4,}/g) || []).length;
+  const titleRisk = meaningful < 2 || refs.some((r) => {
+    const n = normForCompare(title);
+    const rn = normForCompare(r);
+    return n && (n.includes(rn) || (rn.split(' ').filter((w) => w.length >= 4).every((w) => n.includes(w)) && rn.split(' ').filter((w) => w.length >= 4).length >= 2));
+  });
+  if (titleRisk || !title.trim()) {
+    const genre = style.split(',')[0].trim().replace(/[^\w\sÀ-ÿ'-]/g, '').trim();
+    const fallback = (genre ? genre.replace(/^./, (c) => c.toUpperCase()) + ' (original)' : 'Morceau original').slice(0, SUNO_LIMITS.title);
+    changes.push(`Title : remplacé par « ${fallback} » (titre trop proche de l’original)`);
+    title = fallback;
+  }
+
+  // Exclude Styles : écarter explicitement l'imitation d'artiste, sans dépasser la limite.
+  let exclude = excludeStyles;
+  const missing = SUNO_COPYRIGHT_EXCLUDE_ADDITIONS.split(', ').filter((t) => !exclude.toLowerCase().includes(t));
+  if (missing.length) {
+    const add = missing.join(', ');
+    exclude = exclude ? `${exclude}, ${add}` : add;
+    if (exclude.length > SUNO_LIMITS.exclude) exclude = `${excludeStyles.slice(0, SUNO_LIMITS.exclude - add.length - 2).replace(/,\s*$/, '')}, ${add}`;
+  }
+
+  const check = checkSunoCopyrightSafety({ ...pack, title, style, excludeStyles: exclude }, opts);
+  return { pack: { title, style, excludeStyles: exclude, lyrics }, changes: [...new Set(changes)], warnings: check.warnings };
+}
+
 /** Mode cible de transformation : instruments réels + voix humaine, même en électro. */
 export interface SunoTransformTarget {
   id: string;
@@ -693,16 +880,16 @@ L'analyse est courte (5 à 8 lignes) et factuelle : elle explique ce qui est con
 export function buildSunoSystemInstruction(mode: SunoPromptMode = 'libre', opts: { targetId?: string } = {}): string {
   const base = `Tu es parolier, producteur et prompt-designer Suno v6. Tu produis un pack prêt à coller dans le mode Custom de Suno, dont la priorité absolue est une voix humaine crédible et des instruments réellement joués.`;
   if (mode === 'analyse') {
-    return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_ANTI_CLONE_RULES}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
   }
   if (mode === 'transform') {
     const target = opts.targetId ? getSunoTransformTarget(opts.targetId) : null;
     const targetLine = target
       ? `\n\nMODE CIBLE DEMANDÉ : ${target.label}. Descripteurs de référence : "${target.styleDescriptors}". À écarter : ${target.excludeAdditions}. ${target.productionNote}`
       : `\n\nMODE CIBLE DEMANDÉ : celui indiqué dans la demande utilisateur (techno electro, classique, jazz, rock, folk, lo-fi, house, synthwave, trap, metal, bossa nova…).`;
-    return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
+    return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_TRANSFORM_RULES}${targetLine}\n\n${SUNO_FORMAT_RULES}\n\n${SUNO_ANALYSIS_FORMAT_RULES}`;
   }
-  return `${base}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
+  return `${base}\n\n${SUNO_COPYRIGHT_SAFETY_RULES}\n\n${HUMAN_VOICE_AND_INSTRUMENTS_RULES}\n\n${SUNO_FORMAT_RULES}`;
 }
 
 /** Instruction système du mode Analyse (style connu → inspiration ultra-proche). */

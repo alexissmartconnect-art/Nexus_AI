@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic } from 'lucide-react';
+import { Music4, Search, Shuffle, Sparkles, RefreshCw, Copy, Check, Send, AlertTriangle, Info, Mic, ShieldCheck } from 'lucide-react';
 import { ApiKeyRecord } from '../../types';
 import { makeClientLlm, modelChain } from '../../lib/deck/llmAdapter';
 import { SUNO_TRANSFORM_TARGETS, HUMAN_VOICE_AND_INSTRUMENTS_RULES } from '../../lib/promptStructures';
@@ -138,7 +138,7 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1 sm:col-span-2"><span className="font-semibold text-zinc-300">Style connu à analyser</span>
             <input data-testid="suno-reference" value={reference} onChange={(e) => { setReference(e.target.value); setResult(null); }} placeholder="Petit Papa Noël" className={field} />
-            <span className="block text-[11px] text-zinc-500">On garde le style (voix, époque, instruments, tempo) — jamais les paroles ni la mélodie d’origine.</span>
+            <span className="block text-[11px] text-zinc-500">On garde le style (voix, époque, instruments, tempo) — jamais les paroles ni la mélodie d’origine. Le titre sert uniquement à l’analyse : il n’est jamais recopié dans le pack (c’est ce qui évite un blocage Suno).</span>
           </label>
           <label className="space-y-1"><span className="font-semibold text-zinc-300">Ce que tu veux garder précisément</span>
             <input value={keep} onChange={(e) => { setKeep(e.target.value); setResult(null); }} placeholder="voix d’homme chaude, piano droit, ambiance féerique" className={field} />
@@ -212,6 +212,15 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
           {text || 'Choisis un mode, décris le style : le pack Suno (Style, Exclude, paroles) s’affiche ici.'}
         </pre>
 
+        {result && result.safety.length > 0 && (
+          <div data-testid="suno-safety" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2 text-emerald-200">
+            <p className="flex items-center gap-1.5 font-semibold"><ShieldCheck className="h-3.5 w-3.5" />Anti-blocage Suno : pack nettoyé</p>
+            <ul className="mt-1 space-y-0.5 text-[11px] text-emerald-100/90">
+              {result.safety.map((c) => <li key={c}>• {c}</li>)}
+            </ul>
+          </div>
+        )}
+
         {result?.analysis && (
           <details className="rounded-lg bg-white/5 p-2 text-zinc-300">
             <summary className="cursor-pointer font-semibold">Analyse du style</summary>
@@ -229,7 +238,8 @@ export const SunoStylePromptWidget: React.FC<SunoStylePromptWidgetProps> = ({
         <div className="flex gap-1.5 rounded-lg bg-white/5 p-2 text-zinc-400">
           <Info className="h-3.5 w-3.5 shrink-0 mt-px" />
           <div>
-            <p><span className="font-semibold text-zinc-300">Garde-fou qualité : </span>aucun nom d’artiste ni « in the style of », paroles neuves en mode Analyse, instruments réels et voix soufflée dans les deux modes.</p>
+            <p className="flex items-start gap-1.5"><ShieldCheck className="h-3 w-3 mt-0.5 shrink-0 text-emerald-400" /><span><span className="font-semibold text-zinc-300">Anti-blocage copyright : </span>aucun nom d’artiste, aucun titre d’origine, aucune mention « cover / remix / à la manière de », paroles neuves et titre original. Le Style ne décrit que la musique — c’est ce que Suno accepte sans broncher.</span></p>
+            <p><span className="font-semibold text-zinc-300">Garde-fou qualité : </span>instruments réels et voix soufflée dans les deux modes.</p>
             <p className="mt-1 flex items-start gap-1.5"><Mic className="h-3 w-3 mt-0.5 shrink-0" />{HUMAN_VOICE_AND_INSTRUMENTS_RULES.split('\n')[1]}</p>
           </div>
         </div>

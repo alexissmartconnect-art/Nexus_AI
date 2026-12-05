@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   HUMAN_VOICE_AND_INSTRUMENTS_RULES,
+  SUNO_COPYRIGHT_EXCLUDE_ADDITIONS,
+  SUNO_COPYRIGHT_SAFETY_RULES,
   SUNO_TRANSFORM_TARGETS,
   SUNO_TRANSFORM_TARGET_IDS,
   buildSunoAnalysisSystemInstruction,
@@ -11,6 +13,7 @@ import {
   composeSunoStyleForTransform,
   getSunoTransformTarget,
   parseSunoAnalysisPack,
+  sanitizeSunoPackForSuno,
   validateSunoPack,
 } from '../src/lib/promptStructures';
 import {
@@ -213,6 +216,73 @@ describe('Suno — mode Transforme (garder l’original, changer le mode)', () =
     }
     const inst = buildFallbackSunoModePack('analyse', { reference: 'Petit Papa Noël', instrumental: true });
     assert.equal(validateSunoPack(inst.pack, { instrumental: true }).ok, true);
+  });
+});
+
+describe('Suno — anti-blocage copyright', () => {
+  const pack = {
+    title: 'Petit Papa Noël en techno',
+    style: 'live techno electro, in the style of Petit Papa Noël, warm male vocals with audible breath, live kick drum and real bass guitar, 128 BPM',
+    excludeStyles: 'autotune, vocoder, robotic vocals',
+    lyrics: '[Verse 1]\nMon petit traîneau glisse\n\n[Chorus]\nVole au ciel\n\n[End]',
+  };
+
+  it('les règles anti-copyright sont injectées dans les trois modes', () => {
+    for (const system of [buildSunoAnalysisSystemInstruction(), buildSunoTransformSystemInstruction('classique'), buildSunoSystemInstruction()]) {
+      assert.match(system, /ANTI-BLOCAGE COPYRIGHT/);
+      assert.match(system, /« in the style of »/);
+      assert.match(system, /Titre généré est original|titre généré est original/);
+    }
+    assert.match(SUNO_COPYRIGHT_SAFETY_RULES, /NULLE PART/);
+    assert.match(SUNO_COPYRIGHT_SAFETY_RULES, /domaine public/);
+  });
+
+  it('le filtre efface la référence, retire « in the style of » et remplace un titre trop proche', () => {
+    const r = sanitizeSunoPackForSuno(pack, { references: ['Petit Papa Noël'] });
+    const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    assert.ok(!norm(r.pack.title).includes('petit papa noel'), r.pack.title);
+    assert.ok(!norm(r.pack.style).includes('petit papa noel'), r.pack.style);
+    assert.doesNotMatch(r.pack.style, /in the style of/i);
+    assert.match(r.pack.style, /live techno electro/);
+    assert.match(r.pack.style, /audible breath/);
+    assert.match(r.pack.excludeStyles, new RegExp(SUNO_COPYRIGHT_EXCLUDE_ADDITIONS));
+    assert.equal(validateSunoPack(r.pack).ok, true);
+    assert.ok(r.changes.length >= 2, r.changes.join(' | '));
+  });
+
+  it('un titre qui n’est pas la référence est conservé tel quel', () => {
+    const r = sanitizeSunoPackForSuno({ ...pack, title: 'Traîneau de néon' }, { references: ['Petit Papa Noël'] });
+    assert.equal(r.pack.title, 'Traîneau de néon');
+  });
+
+  it('aucune fuite de la référence dans le pack final, même si le modèle la cite partout', async () => {
+    const leaky = GOOD_PACK_MD
+      .replace('La Nuit des Petits Souliers', 'Petit Papa Noël revisited')
+      .replace('1940s French Christmas ballad', '1940s French Christmas ballad like Petit Papa Noël, cover version');
+    const r = await generateSunoStylePack({
+      mode: 'analyse',
+      reference: 'Petit Papa Noël',
+      llm: async () => leaky,
+      models: ['auto'],
+    });
+    const text = sunoPackToText(r.pack).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    assert.ok(!text.includes('petit papa noel'), text);
+    assert.doesNotMatch(text, /cover|remix|in the style of/);
+    assert.equal(r.check.ok, true, r.check.errors.join(' | '));
+    assert.ok(r.safety.length > 0);
+  });
+
+  it('le repli de secours ne contient jamais la référence', () => {
+    for (const o of [{ reference: 'Petit Papa Noël' }, { originalStyle: 'Petit Papa Noël', targetId: 'classique' }] as const) {
+      const fb = buildFallbackSunoModePack('reference' in o ? 'analyse' : 'transform', o as never);
+      const text = `${fb.pack.title} ${fb.pack.style} ${fb.pack.lyrics}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      assert.ok(!text.includes('petit papa noel'), text);
+    }
+  });
+
+  it('la carte bibliothèque porte les règles anti-copyright', () => {
+    assert.match(MEDIA_MUSIC_CARDS[0].text, /ANTI-BLOCAGE COPYRIGHT/);
+    assert.match(MEDIA_MUSIC_CARDS[0].text, /aucun nom d'artiste ni aucun titre existant/);
   });
 });
 

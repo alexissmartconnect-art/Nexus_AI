@@ -15,6 +15,8 @@
 import {
   SUNO_LIMITS,
   buildSunoAnalysisSystemInstruction,
+  checkSunoCopyrightSafety,
+  sanitizeSunoPackForSuno,
   buildSunoTransformSystemInstruction,
   composeSunoStyleForTransform,
   getSunoTransformTarget,
@@ -69,6 +71,8 @@ export interface SunoModeRequest extends SunoModeOptions {
 export interface SunoModeResult {
   mode: SunoMode;
   pack: SunoPack;
+  /** Nettoyages anti-blocage copyright appliqués au pack (référence retirée, titre remplacé…). */
+  safety: string[];
   /** Analyse en français (5 à 8 lignes) : ce qui est gardé, ce qui change. */
   analysis: string;
   model?: string;
@@ -93,6 +97,21 @@ export function validateSunoModeRequest(mode: SunoMode, o: SunoModeOptions): str
     }
   }
   return errors;
+}
+
+/** Libellés saisis par l'utilisateur : jamais autorisés dans le livrable (anti-blocage Suno). */
+export function sunoReferenceLabels(o: SunoModeOptions): string[] {
+  return [o.reference, o.originalStyle].map((r) => (r || '').trim()).filter((r) => r.length >= 3);
+}
+
+/**
+ * Applique le filtre anti-copyright : aucune trace du titre / de l'artiste de
+ * référence, aucune mention « cover / remix / à la manière de ». C'est ce pack-là
+ * qui est affiché, copié et envoyé à Suno.
+ */
+function guardPack(mode: SunoMode, o: SunoModeOptions, pack: SunoPack): { pack: SunoPack; safety: string[] } {
+  const res = sanitizeSunoPackForSuno(pack, { references: sunoReferenceLabels(o), userLyrics: o.lyrics });
+  return { pack: res.pack, safety: res.changes };
 }
 
 /** Message utilisateur envoyé au modèle (aucune consigne de format ici : il est dans le système). */
@@ -154,9 +173,12 @@ function fallbackAnalysis(mode: SunoMode, o: SunoModeOptions): string {
 export function buildFallbackSunoModePack(mode: SunoMode, o: SunoModeOptions): SunoAnalysisPack {
   const target = o.targetId ? getSunoTransformTarget(o.targetId) : null;
   const instrumental = !!o.instrumental;
-  const targetStyle = target
-    ? composeSunoStyleForTransform(o.originalStyle || o.reference || '', target.id)
-    : composeSunoStyleForTransform(o.reference || '', target?.id || 'techno-electro');
+  // Aucun titre / artiste de référence dans le Style de secours : on ne garde que
+  // la description musicale (c'est exactement ce qui évite un blocage copyright).
+  const targetStyle =
+    mode === 'analyse' && !target
+      ? composeSunoStyleForTransform('', 'folk') // ballade acoustique neutre, voix humaine
+      : composeSunoStyleForTransform('', target?.id || 'techno-electro');
   const style = instrumental
     ? `${targetStyle}, instrumental`.slice(0, 300)
     : targetStyle;
@@ -180,7 +202,7 @@ export function buildFallbackSunoModePack(mode: SunoMode, o: SunoModeOptions): S
   const lyrics = instrumental
     ? '[Intro]\n\n[Instrumental Break]\n\n[Solo]\n\n[Outro]\n[End]'
     : labels.join('\n');
-  const title = `${mode === 'analyse' ? 'Inspiration' : 'Transformation'} ${target?.label || ''}`.trim().slice(0, SUNO_LIMITS.title);
+  const title = `${mode === 'analyse' ? 'Inspiration originale' : 'Transformation originale'}${target ? ` ${target.label}` : ''}`.trim().slice(0, SUNO_LIMITS.title);
   const baseExclude = 'autotune, vocoder, robotic vocals, riser, whoosh, glitch noise, bitcrush, plastic drums, fake strings';
   const exclude = target ? `${baseExclude}, ${target.excludeAdditions}`.slice(0, SUNO_LIMITS.exclude) : baseExclude;
   return { analysis: fallbackAnalysis(mode, o), pack: { title, style, excludeStyles: exclude, lyrics } };
@@ -220,7 +242,20 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
   const models = req.models?.length ? req.models : ['auto'];
   const log: string[] = [];
 
-  const checkPack = (pack: SunoPack) => validateSunoPack(pack, { instrumental: !!req.instrumental, mode, targetId: target?.id });
+  // Le copyright passe AVANT la conformité : un pack qui cite la référence est
+  // nettoyé, puis validé. S'il reste une fuite, il y a relance.
+  const refs = sunoReferenceLabels(req);
+  const checkPack = (pack: SunoPack) => {
+    const safe = guardPack(mode, req, pack);
+    const copy = checkSunoCopyrightSafety(safe.pack, { references: refs, userLyrics: req.lyrics });
+    const std = validateSunoPack(safe.pack, { instrumental: !!req.instrumental, mode, targetId: target?.id });
+    return {
+      ok: copy.errors.length === 0 && std.ok,
+      errors: [...copy.errors, ...std.errors],
+      warnings: [...copy.warnings, ...std.warnings],
+      pack: safe.pack,
+    };
+  };
 
   for (const model of models) {
     let raw: string;
@@ -234,7 +269,14 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
     let parsed = parseSunoAnalysisPack(raw);
     let check = parsed ? checkPack(parsed.pack) : { ok: false, errors: ['Format Suno non respecté (Title / Style of Music / Exclude Styles / Lyrics).'], warnings: [] };
     if (parsed && check.ok) {
-      return { mode, pack: parsed.pack, analysis: parsed.analysis || fallbackAnalysis(mode, req), model, retried: false, check, log, webSearch };
+      const safe = guardPack(mode, req, parsed.pack);
+      return {
+        mode, pack: safe.pack, safety: safe.safety,
+        analysis: parsed.analysis || fallbackAnalysis(mode, req),
+        model, retried: false,
+        check: { ok: check.ok, errors: check.errors, warnings: check.warnings },
+        log, webSearch,
+      };
     }
     log.push(`${model} : ${parsed ? 'pack hors règles' : 'format non respecté'}, une relance`);
     try {
@@ -259,7 +301,14 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
           check = c2;
         }
         if (check.ok) {
-          return { mode, pack: parsed.pack, analysis: parsed.analysis || fallbackAnalysis(mode, req), model, retried: true, check, log, webSearch };
+          const safe = guardPack(mode, req, parsed.pack);
+          return {
+            mode, pack: safe.pack, safety: safe.safety,
+            analysis: parsed.analysis || fallbackAnalysis(mode, req),
+            model, retried: true,
+            check: { ok: check.ok, errors: check.errors, warnings: check.warnings },
+            log, webSearch,
+          };
         }
       }
     } catch {
@@ -268,11 +317,13 @@ export async function generateSunoStylePack(req: SunoModeRequest): Promise<SunoM
     }
   }
 
-  // Repli déterministe : on ne renvoie jamais un écran vide.
+  // Repli déterministe : on ne renvoie jamais un écran vide, et jamais un pack
+  // qui citerait la référence.
   const fb = buildFallbackSunoModePack(mode, req);
-  const check = checkPack(fb.pack);
+  const safe = guardPack(mode, req, fb.pack);
+  const check = validateSunoPack(safe.pack, { instrumental: !!req.instrumental, mode, targetId: target?.id });
   log.push('Aucun modèle n’a fourni un pack conforme : gabarit de secours renvoyé.');
-  return { mode, pack: fb.pack, analysis: fb.analysis, retried: false, check, log, webSearch };
+  return { mode, pack: safe.pack, safety: safe.safety, analysis: fb.analysis, retried: false, check, log, webSearch };
 }
 
 /** Texte prêt à coller dans Suno (Style + Exclude + Lyrics), sans markdown. */

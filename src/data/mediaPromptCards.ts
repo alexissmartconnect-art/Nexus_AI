@@ -10,6 +10,7 @@ import {
   LTX_FORMAT_RULES,
   SUNO_ANTI_CLONE_RULES,
   SUNO_ANALYSIS_FORMAT_RULES,
+  SUNO_COPYRIGHT_SAFETY_RULES,
   SUNO_FORMAT_RULES,
   SUNO_TRANSFORM_RULES,
   SUNO_TRANSFORM_TARGETS,
@@ -173,6 +174,8 @@ Une seule obsession, avant le genre et avant tout effet : une VOIX HUMAINE créd
 
 ${HUMAN_VOICE_AND_INSTRUMENTS_RULES}
 
+${SUNO_COPYRIGHT_SAFETY_RULES}
+
 Mode demandé (un seul : A, B, C, D ou E) : [MODE]
 Thème / histoire / idée du morceau : [THÈME DU MORCEAU]
 Genre et sous-genre : [GENRE]
@@ -219,7 +222,7 @@ Livre exactement :
 
 ## MODE D — Analyse d'un style connu (inspiration ultra-proche, sans clonage)
 
-Quand [STYLE CONNU À ANALYSER] est renseigné : analyse le morceau connu (genre, époque, BPM, tonalité ressentie, instruments, type de voix, structure, thèmes des paroles) puis livre un pack ORIGINAL qui garde précisément ce style — musique ou parole — avec de nouvelles paroles et un nouveau titre. Ne recopie ni la mélodie ni les paroles, et ne mets aucun nom d'artiste dans le Style. Livre d'abord « ### Analyse du style » (5 à 8 lignes en français : ce qui est gardé, ce qui est recréé), puis le pack au format Suno v6.
+Quand [STYLE CONNU À ANALYSER] est renseigné : analyse le morceau connu (genre, époque, BPM, tonalité ressentie, instruments, type de voix, structure, thèmes des paroles) puis livre un pack ORIGINAL qui garde précisément ce style — musique ou parole — avec de nouvelles paroles et un nouveau titre. Ne recopie ni la mélodie ni les paroles, et ne mets aucun nom d'artiste ni aucun titre existant dans le pack (Style, Title, Lyrics) : c'est la cause n°1 de blocage pour copyright chez Suno. Donne un titre original qui ne reprend pas la référence, même avec un mot ajouté. Livre d'abord « ### Analyse du style » (5 à 8 lignes en français : ce qui est gardé, ce qui est recréé), puis le pack au format Suno v6.
 
 ${SUNO_ANTI_CLONE_RULES}
 
