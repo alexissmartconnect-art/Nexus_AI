@@ -32,6 +32,7 @@ import { ApiKeyRecord, PromptItem } from '../types';
 import { FEATURE_FLAGS, visiblePromptCategories, resolvePromptCategory } from '../lib/featureFlags';
 import { hasVideoChainPrefill, peekVideoChainOpenTab } from '../lib/videoChainPrefill';
 import { MUSIC_UNIFIED_PROMPT_ID, MUSIC_MODES, MUSIC_MODE_EXTRA_VARS } from '../data/mediaPromptCards';
+import { sunoPresetLabels } from '../lib/sunoStylePresets';
 const WanGpDatabaseModal = React.lazy(() => import('./WanGpDatabaseModal').then(m => ({ default: m.WanGpDatabaseModal })));
 const UnifiedVideoGenerator = React.lazy(() => import('./videoStudio/UnifiedVideoGenerator').then(m => ({ default: m.UnifiedVideoGenerator })));
 
@@ -131,6 +132,7 @@ export const PromptLibraryView: React.FC<PromptLibraryViewProps> = ({
   // musique unique se choisit ici ; oui/non pour l'image de référence de la carte vidéo.
   const getVariableOptions = (key: string): string[] | null => {
     if (key === 'MODE') return [...MUSIC_MODES];
+    if (key === 'STYLE PRÉ-ENREGISTRÉ' || key === 'STYLE PRÉ-ENREGISTRÉ (MODERNE / LÉGENDES FR-US)') return ['aucun', ...sunoPresetLabels()];
     if (key === 'IMAGE DE RÉFÉRENCE') return ['non', 'oui'];
     return null;
   };

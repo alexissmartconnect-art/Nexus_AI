@@ -29,6 +29,7 @@ import {
   type SunoPromptMode,
   type SunoTransformTarget,
 } from './promptStructures';
+import { getSunoStylePreset, presetStyleText, type SunoStylePreset } from './sunoStylePresets';
 
 export type SunoMode = Extract<SunoPromptMode, 'analyse' | 'transform'>;
 
@@ -58,6 +59,11 @@ export interface SunoModeOptions {
    * En mode Transforme, elles ancrent la nouvelle version dans le tempo de l'original.
    */
   sourceHint?: string;
+  /**
+   * Style pré-enregistré (catalogue `SUNO_STYLE_PRESETS`) : la référence de
+   * l'artiste reste interne, seuls les descripteurs musicaux partent dans le pack.
+   */
+  presetId?: string;
   signal?: AbortSignal;
 }
 
@@ -89,11 +95,11 @@ export interface SunoModeResult {
 /** Garde-fou : on refuse de partir sur un mode Analyse / Transformation vide. */
 export function validateSunoModeRequest(mode: SunoMode, o: SunoModeOptions): string[] {
   const errors: string[] = [];
-  if (mode === 'analyse' && !(o.reference || '').trim()) {
-    errors.push('Mode Analyse : indique le style de musique connu à analyser (ex. « Petit Papa Noël »).');
+  if (mode === 'analyse' && !(o.reference || '').trim() && !(o.presetId || '').trim()) {
+    errors.push('Mode Analyse : indique le style de musique connu à analyser (ex. « Petit Papa Noël ») ou choisis un style pré-enregistré.');
   }
   if (mode === 'transform') {
-    if (!(o.originalStyle || '').trim() && !(o.lyrics || '').trim() && !(o.theme || '').trim()) {
+    if (!(o.originalStyle || '').trim() && !(o.lyrics || '').trim() && !(o.theme || '').trim() && !(o.presetId || '').trim()) {
       errors.push('Mode Transforme : indique le style original (ou les paroles / le thème) à transformer.');
     }
     if (!(o.targetId || '').trim()) {
@@ -103,9 +109,31 @@ export function validateSunoModeRequest(mode: SunoMode, o: SunoModeOptions): str
   return errors;
 }
 
+/** Preset sélectionné (catalogue moderne / légendes), ou null. */
+export function sunoOptionPreset(o: SunoModeOptions): SunoStylePreset | null {
+  return getSunoStylePreset(o.presetId);
+}
+
+/**
+ * Bloc « style pré-enregistré » du message utilisateur : on transmet les traits
+ * musicaux du preset, jamais le nom de l'artiste de référence.
+ */
+export function presetGuidance(preset: SunoStylePreset, bpm?: number): string {
+  return [
+    `STYLE PRÉ-ENREGISTRÉ À RESPECTER (référence interne, ne jamais la nommer) : ${preset.family.startsWith('legende') ? 'légende' : 'son actuel'} — ${preset.productionNote}`,
+    `Descripteurs musicaux à reprendre : ${presetStyleText(preset, bpm)}`,
+    `À écarter en plus : ${preset.excludeAdditions}`,
+    "Le nom de l'artiste ou du groupe associé à ce preset ne doit apparaître NI dans le Style, NI dans le titre, NI dans les paroles.",
+  ].join('\n');
+}
+
 /** Libellés saisis par l'utilisateur : jamais autorisés dans le livrable (anti-blocage Suno). */
 export function sunoReferenceLabels(o: SunoModeOptions): string[] {
-  return [o.reference, o.originalStyle].map((r) => (r || '').trim()).filter((r) => r.length >= 3);
+  const preset = sunoOptionPreset(o);
+  // La référence du preset (« Aya Nakamura », « Metallica »…) est protégée comme
+  // celle saisie à la main : elle ne doit jamais atterrir dans le pack.
+  const presetRefs = preset ? preset.reference.split(/,\s*/) : [];
+  return [o.reference, o.originalStyle, ...presetRefs].map((r) => (r || '').trim()).filter((r) => r.length >= 3);
 }
 
 /**
@@ -127,7 +155,10 @@ function guardPack(mode: SunoMode, o: SunoModeOptions, pack: SunoPack): { pack: 
 export function buildSunoModeUserPrompt(mode: SunoMode, o: SunoModeOptions, withWeb = false): string {
   const lang = (o.language || 'Français').trim();
   const lines: string[] = [];
-  if (mode === 'analyse') {
+  if (mode === 'analyse' && !(o.reference || '').trim() && sunoOptionPreset(o)) {
+    lines.push('Aucune référence à analyser : applique directement le style pré-enregistré ci-dessous et écris un morceau original dans ce style.');
+  }
+  if (mode === 'analyse' && (o.reference || '').trim()) {
     lines.push(`Style de musique connu à analyser : « ${(o.reference || '').trim()} ».`);
     if (withWeb) {
       lines.push(
@@ -150,6 +181,8 @@ export function buildSunoModeUserPrompt(mode: SunoMode, o: SunoModeOptions, with
       "Objectif : GARDER l'original (thème, structure, type de voix, arc émotionnel, paroles si elles sont fournies) et le MIXER entièrement dans le mode cible — instruments réels et voix humaine avec souffle, même en électro.",
     );
   }
+  const preset = sunoOptionPreset(o);
+  if (preset) lines.push(presetGuidance(preset));
   if (o.sourceHint?.trim()) lines.push(`Mesures du fichier audio analysé (référence factuelle) : ${o.sourceHint.trim()}`);
   if (o.theme?.trim()) lines.push(`Thème / histoire : ${o.theme.trim()}`);
   lines.push(
@@ -189,8 +222,10 @@ export function buildFallbackSunoModePack(mode: SunoMode, o: SunoModeOptions): S
   const instrumental = !!o.instrumental;
   // Aucun titre / artiste de référence dans le Style de secours : on ne garde que
   // la description musicale (c'est exactement ce qui évite un blocage copyright).
-  const targetStyle =
-    mode === 'analyse' && !target
+  const preset = sunoOptionPreset(o);
+  const targetStyle = preset
+    ? presetStyleText(preset)
+    : mode === 'analyse' && !target
       ? composeSunoStyleForTransform('', 'folk') // ballade acoustique neutre, voix humaine
       : composeSunoStyleForTransform('', target?.id || 'techno-electro');
   const style = instrumental
@@ -237,7 +272,7 @@ export function buildFallbackSunoModePack(mode: SunoMode, o: SunoModeOptions): S
       ].join('\n');
   const title = `${mode === 'analyse' ? 'Inspiration originale' : 'Transformation originale'}${target ? ` ${target.label}` : ''}`.trim().slice(0, SUNO_LIMITS.title);
   const baseExclude = 'autotune, vocoder, robotic vocals, riser, whoosh, glitch noise, bitcrush, plastic drums, fake strings';
-  const exclude = target ? `${baseExclude}, ${target.excludeAdditions}`.slice(0, SUNO_LIMITS.exclude) : baseExclude;
+  const exclude = `${baseExclude}${preset ? `, ${preset.excludeAdditions}` : target ? `, ${target.excludeAdditions}` : ''}`.slice(0, SUNO_LIMITS.exclude);
   return { analysis: fallbackAnalysis(mode, o), pack: { title, style, excludeStyles: exclude, lyrics } };
 }
 
