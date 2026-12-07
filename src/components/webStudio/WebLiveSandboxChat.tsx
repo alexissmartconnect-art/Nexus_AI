@@ -74,6 +74,8 @@ interface WebLiveSandboxChatProps {
   onOpenAuditor?: () => void;
   /** `app` : créateur d'applis (plan → code → aperçu → corrections bornées). Même studio, même aperçu. */
   kind?: 'site' | 'app';
+  /** Demande transmise par le chat, l'orbe ou la voix : pré-remplit « Créer » ou « Modifier » (jamais envoyée seule). */
+  prefill?: { id: string; prompt: string; mode: 'create' | 'edit' } | null;
 }
 
 type StudioTab = 'create' | 'edit' | 'export';
@@ -97,6 +99,7 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   apiKeys = [],
   onOpenAuditor,
   kind = 'site',
+  prefill = null,
 }) => {
   const isApp = kind === 'app';
   const noun = isApp ? 'appli' : 'site';
@@ -201,6 +204,20 @@ export const WebLiveSandboxChat: React.FC<WebLiveSandboxChatProps> = ({
   useEffect(() => {
     if (hasProject && tab === 'create' && !isProcessing) setTab('edit');
   }, [files]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Demande transmise depuis le chat : appliquée une seule fois par identifiant.
+  const appliedPrefill = useRef<string>('');
+  useEffect(() => {
+    if (!prefill || appliedPrefill.current === prefill.id) return;
+    appliedPrefill.current = prefill.id;
+    if (prefill.mode === 'edit' && hasProject) {
+      setDraft(prefill.prompt);
+      setTab('edit');
+    } else {
+      setHeroInput(prefill.prompt);
+      setTab('create');
+    }
+  }, [prefill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addMessage = (m: Omit<WebChatMessage, 'id' | 'timestamp'>) =>
     setChatMessages((prev) => [...prev, { ...m, id: uid(), timestamp: Date.now() }]);

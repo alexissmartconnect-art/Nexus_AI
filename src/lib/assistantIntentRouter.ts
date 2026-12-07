@@ -1,17 +1,15 @@
 /**
- * NEXUS AI ASSISTANT INTENT ROUTER & PLATFORM GUIDE ENGINE
- * 
- * Intercepts voice and text commands from the Orb, acts as the Master Guide and Conductor
- * of the entire platform ("Guide de l'outil complet").
- * 
- * - If the query is a casual conversation / greeting ("salut", "bonjour", "ça va", "qui es-tu"):
- *   Responds directly in real-time natural speech/chat on the Orb screen without redirecting.
- * 
- * - If the query targets a specialized platform tool (Web Studio, Suno Audio, Creative Studio,
- *   Technical Audit, Video Viral, Manus Browser, Arena, API Vault, Budget, Skills, Notes, etc.):
- *   Enthusiastically confirms with spoken voice ("Entendu, je lance l'Usine Web...") and
- *   immediately dispatches/routes to the dedicated tool with pre-filled execution!
+ * ROUTEUR D'INTENTIONS UNIQUE (chat, orbe, chat vocal).
+ *
+ * Une seule table « intention → fonction » : `INTENT_ROUTES`. Chaque entrée pointe vers un onglet qui
+ * existe réellement dans l'application (vérifié par tests/chatIntentRouting.test.ts).
+ *
+ * - Conversation simple ou question (« salut », « comment créer un site ? ») : réponse directe, aucune redirection.
+ * - Construire un site ou une appli : TOUJOURS l'Usine Web (onglet `project_auditor`), seul et unique studio,
+ *   avec la demande pré-remplie (voir `detectWebBuildRequest` et src/lib/toolRouting.ts).
+ * - Autres outils : ouverture de l'onglet correspondant (et du bon sous-onglet du Studio Créatif).
  */
+import type { StudioTab } from './studioFree';
 
 export type OrbToolTarget =
   | 'web_studio_live'
@@ -31,383 +29,260 @@ export type OrbToolTarget =
   | 'structured_prompt'
   | 'chat_conversation';
 
+/** Projet du studio web : site (vitrine, landing, boutique…) ou appli (React, mobile, tableau de bord…). */
+export type WebProjectKindIntent = 'site' | 'app';
+/** `create` : onglet « Créer » pré-rempli ; `edit` : onglet « Modifier » pré-rempli (projet existant). */
+export type WebStudioMode = 'create' | 'edit';
+
+export interface WebBuildRequest {
+  kind: WebProjectKindIntent;
+  mode: WebStudioMode;
+}
+
 export interface AssistantIntentResult {
   targetTool: OrbToolTarget;
   isDispatchable: boolean;
   assistantSpokenPhrase: string;
   displayMessage: string;
+  /** Destination passée telle quelle à `handleNavigateTab` (onglet ou alias connu). */
   routeTab: string;
-  openLivePreview?: boolean;
+  /** Sous-onglet du Studio Créatif (image, vidéo, document). */
+  studioTab?: StudioTab;
+  /** Présent uniquement pour la construction d'un site ou d'une appli. */
+  webStudio?: WebBuildRequest;
+  /** Le message part dans le chat principal (code, script) au lieu d'ouvrir un outil. */
   autoExecuteInChat?: boolean;
   actionBadge?: string;
 }
 
-/**
- * Normalizes text for intent detection (lowercase, accents removed, punctuation cleaned, trimmed)
- */
-function normalizePrompt(prompt: string): string {
-  return prompt
+/** Minuscules, sans accents ni ponctuation (les apostrophes et tirets deviennent des espaces). */
+export function normalizePrompt(prompt: string): string {
+  return (prompt || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // remove diacritics
-    .replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’«»]/g, ' ') // remove punctuation and special characters
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/https?:\/\/\S+/g, ' URL ')
+    .replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’«»]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-/**
- * Checks if prompt is purely a casual greeting or direct conversational question (should stay on Orb)
- */
-function isCasualGreeting(norm: string): boolean {
+const CASUAL_PHRASES = new Set([
+  'salut', 'salut a toi', 'salut laptek', 'salut nexus', 'salut l orb', 'salut l orbe', 'bonjour', 'bonjour a tous',
+  'coucou', 'hello', 'hi', 'hey', 'yo', 're', 'bonsoir', 'ca va', 'comment ca va', 'comment tu vas', 'comment vas tu',
+  'qui es tu', 'qui tu es', 'presente toi', 'c est quoi ton nom', 'tu es qui', 'tu fais quoi', 'merci', 'merci beaucoup',
+  'au revoir', 'a bientot', 'bonne journee', 'bonne nuit', 'aide moi', 'que sais tu faire', 'que peux tu faire',
+]);
+
+/** Question générale (« comment… », « c'est quoi… ») : on répond, on ne redirige pas. */
+const QUESTION_START = /^(qu est ce que|qu est ce qu|c est quoi|pourquoi|comment|raconte|explique|dis moi|que penses tu|donne moi des idees|qui a|quelle est|quel est|quels sont|quelles sont|combien|est ce qu il|difference)\b/;
+const TOOL_COMMAND = /\b(ouvre|ouvrir|lance|lancer|bascule|affiche|cree|creer|genere|generer|compose|audite|scrappe|fais|fait|faire)\b/;
+
+function isCasualOrQuestion(norm: string): boolean {
   if (!norm) return true;
-
-  // Exact casual expressions
-  const casualPhrases = [
-    'salut',
-    'salut a toi',
-    'salut laptek',
-    'salut nexus',
-    'salut l orb',
-    'salut l orbe',
-    'bonjour',
-    'bonjour a tous',
-    'coucou',
-    'hello',
-    'hi',
-    'hey',
-    'yo',
-    're',
-    'bonsoir',
-    'ca va',
-    'comment ca va',
-    'comment tu vas',
-    'comment vas tu',
-    'qui es tu',
-    'qui tu es',
-    'presente toi',
-    'c est quoi ton nom',
-    'tu es qui',
-    'tu fais quoi',
-    'merci',
-    'merci beaucoup',
-    'au revoir',
-    'a bientot',
-    'bonne journee',
-    'bonne nuit',
-    'aide moi',
-    'que sais tu faire',
-    'que peux tu faire',
-  ];
-
-  if (casualPhrases.includes(norm)) return true;
-
-  // Starts with greeting and does not explicitly request opening or creating a dedicated tool
-  const startsWithGreeting = /^(salut|bonjour|coucou|hello|hi|hey|bonsoir|yo)\b/.test(norm);
-  const hasExplicitToolCommand = /\b(ouvre|lance|bascule|affiche|cree|generer|genere|compose|audite|scrappe|duel|arène|arene|coffre|facture|budget)\b/.test(norm);
-
-  if (startsWithGreeting && !hasExplicitToolCommand) {
-    return true;
-  }
-
-  // General conversational / questions without actionable tool commands
-  const isGeneralQuestion = /^(qu est ce que|c est quoi|pourquoi|comment|raconte|explique|dis moi|que penses tu|donne moi des idees|qui a|quelle est|quel est)\b/.test(norm);
-  if (isGeneralQuestion && !hasExplicitToolCommand) {
-    return true;
-  }
-
-  return false;
+  if (CASUAL_PHRASES.has(norm)) return true;
+  if (/^(salut|bonjour|coucou|hello|hi|hey|bonsoir|yo)\b/.test(norm) && !TOOL_COMMAND.test(norm)) return true;
+  return QUESTION_START.test(norm);
 }
 
+// ------------------------------------------------------------------ construction de site / appli
+
+const PRONOUN = '(?: (?:moi|nous|me|m|lui|leur))?';
+const ARTICLE = '(?: (?:un|une|le|la|les|l|mon|ma|mes|notre|nos|des|du|ce|cet|cette|son|sa))?';
+const ADJECTIVES = '(?: (?:petit|petite|nouveau|nouvel|nouvelle|simple|beau|belle|joli|jolie|vrai|vraie|super|premier|premiere|autre|mini))*';
+const APP_SUBJECT = '(?:app|apps|appli|applis|application|applications|appli mobile|app mobile|application mobile|application web|web app|webapp|saas|dashboard|tableau de bord)';
+const SITE_SUBJECT = '(?:site|sites|site web|site internet|page web|landing|landing page|one page|onepage|boutique|e commerce|ecommerce|portfolio|vitrine|blog)';
+const CREATE_VERB = '(?:fais|fait|faire|cree|crees|creer|creez|genere|generer|developpe|developper|monte|monter|code|coder|construis|construire|programme|programmer|concois|concevoir|realise|realiser|prepare|preparer|clone|cloner|copie|copier|lance|lancer)';
+const EDIT_VERB = '(?:modifie|modifier|ameliore|ameliorer|refais|refaire|corrige|corriger|change|changer|mets a jour|mettre a jour)';
+const WANT = '(?:je veux|je voudrais|je souhaite|j aimerais|j ai besoin d|il me faut|tu peux|peux tu|tu pourrais|pourrais tu)(?: (?:creer|faire|avoir|monter|lancer|me faire|me creer))?';
+
+const RE_APP_CREATE = new RegExp(`\\b(?:${CREATE_VERB}${PRONOUN}|${WANT})${ARTICLE}${ADJECTIVES} ${APP_SUBJECT}\\b`);
+const RE_SITE_CREATE = new RegExp(`\\b(?:${CREATE_VERB}${PRONOUN}|${WANT})${ARTICLE}${ADJECTIVES} ${SITE_SUBJECT}\\b`);
+const RE_APP_EDIT = new RegExp(`\\b${EDIT_VERB}${PRONOUN}${ARTICLE} ${APP_SUBJECT}\\b`);
+const RE_SITE_EDIT = new RegExp(`\\b${EDIT_VERB}${PRONOUN}${ARTICLE} ${SITE_SUBJECT}\\b`);
+const RE_APP_EXPLICIT = /\b(app mobile|appli mobile|application mobile|application web|web app|createur d app|createur d applis?|creer une appli)\b/;
+const RE_SITE_EXPLICIT = /\b(landing page|site vitrine|boutique en ligne|site e commerce|usine web|web studio|studio web|constructeur web|nouveau site)\b/;
+
 /**
- * Analyzes the user's prompt to determine if it should be routed to a specific workspace tool
+ * Seule détection « construire un site ou une appli » de l'application (chat, orbe, chat vocal).
+ * Volontairement précise : un verbe de création suivi directement du sujet (« fais-moi un site »),
+ * jamais un simple mot (« recherche web », « une image pour mon site »).
  */
-export function analyzeAssistantIntent(rawPrompt: string): AssistantIntentResult {
+export function detectWebBuildRequest(rawPrompt: string): WebBuildRequest | null {
   const norm = normalizePrompt(rawPrompt);
+  if (!norm || QUESTION_START.test(norm)) return null;
+  if (RE_APP_CREATE.test(norm)) return { kind: 'app', mode: 'create' };
+  if (RE_SITE_CREATE.test(norm)) return { kind: 'site', mode: 'create' };
+  if (RE_APP_EDIT.test(norm)) return { kind: 'app', mode: 'edit' };
+  if (RE_SITE_EDIT.test(norm)) return { kind: 'site', mode: 'edit' };
+  if (RE_APP_EXPLICIT.test(norm)) return { kind: 'app', mode: 'create' };
+  if (RE_SITE_EXPLICIT.test(norm)) return { kind: 'site', mode: 'create' };
+  return null;
+}
 
-  // 0. Casual Conversation Check (Stays on Orb!)
-  if (isCasualGreeting(norm)) {
-    return {
-      targetTool: 'chat_conversation',
-      isDispatchable: false,
-      assistantSpokenPhrase: '',
-      displayMessage: rawPrompt,
-      routeTab: 'home',
-    };
-  }
+// ------------------------------------------------------------------ table intention → fonction
 
-  // 1. Web Studio / Live Sandbox Creation (Site web, Landing page, Boutique, E-commerce, App React, Dashboard, Vitrine)
-  const isWebCreationVerb = /\b(fais|fait|cree|creer|genere|generer|developpe|developper|monte|code|construis|construire|programme|programmer)\b/.test(norm);
-  const isWebSubject = /\b(site|web|page|boutique|landing|e-commerce|ecommerce|dashboard|portfolio|vitrine|application|app)\b/.test(norm);
-  const isSpecificWebQuery = /\b(site de vente|boutique en ligne|page web|landing page|site vitrine|application web|app react|app web|site pour|boutique pour)\b/.test(norm);
+interface IntentRoute {
+  tool: Exclude<OrbToolTarget, 'web_studio_live' | 'chat_conversation'>;
+  /** Destination réelle (onglet ou alias de `handleNavigateTab`). */
+  tab: string;
+  studioTab?: StudioTab;
+  badge: string;
+  spoken: string;
+  display: string;
+  matches: (norm: string) => boolean;
+  autoExecuteInChat?: boolean;
+}
 
-  if ((isWebCreationVerb && isWebSubject) || isSpecificWebQuery) {
-    // Extract topic if present (e.g., "vente de kiwi", "vente de pomme", "portfolio photographe")
-    let subject = 'votre application web';
-    const match = rawPrompt.match(/(?:site (?:de|pour|web)?|boutique (?:de|pour|en ligne)?|page (?:pour|web)?|landing page (?:pour)?|application (?:de|pour)?)\s+([^,.;!?]+)/i);
-    if (match && match[1]) {
-      subject = match[1].trim();
-    }
+const MAKE = /\b(cree|creer|fais|fait|faire|genere|generer|produis|produire|compose|composer|realise|realiser|ecris|redige|rediger|prepare|preparer|ouvre|ouvrir|lance|lancer|monte)\b/;
 
-    return {
-      targetTool: 'web_studio_live',
-      isDispatchable: true,
-      assistantSpokenPhrase: `Entendu, je te fais ça immédiatement ! Je lance l'Usine Web en direct pour concevoir votre ${subject} avec prévisualisation interactive.`,
-      displayMessage: `🌐 **Mission Usine Web acceptée** : Création de **${subject}** en direct.\n\nJe bascule immédiatement vers le Web Studio Live Sandbox pour générer le code React/HTML5, Tailwind CSS et JavaScript avec prévisualisation interactive en temps réel.`,
-      routeTab: 'orchestrator',
-      openLivePreview: true,
-      autoExecuteInChat: true,
-      actionBadge: '🌐 Usine Web & Live Preview',
-    };
-  }
+/** Ordre = priorité. La première entrée qui correspond gagne. */
+export const INTENT_ROUTES: readonly IntentRoute[] = [
+  {
+    tool: 'suno_audio', tab: 'suno_audio', badge: '🎵 Studio Audio',
+    spoken: "J'ouvre le Studio Audio pour ta musique.",
+    display: '🎵 **Studio Audio** : compose une musique, une voix off ou un effet sonore.',
+    matches: (n) => (/\b(musique|chanson|suno|audio|voix off|soundtrack|instrumental|bande son|jingle)\b/.test(n) && MAKE.test(n)) || /\b(suno ai|studio audio|generer une musique|composer une chanson)\b/.test(n),
+  },
+  {
+    tool: 'video_viral', tab: 'video_viral', badge: '📈 Analyseur vidéo virale',
+    spoken: "J'ouvre l'Analyseur de vidéos virales.",
+    display: '📈 **Analyseur de vidéos virales** : hooks, rétention et prompts vidéo.',
+    matches: (n) => /\b(video virale|tiktok viral|analyse video|analyser une video|analyse cette video|wangp|script viral|hook viral|viralite)\b/.test(n),
+  },
+  {
+    tool: 'creative_studio', tab: 'creative_studio', studioTab: 'video', badge: '🎬 Studio Créatif · Vidéo',
+    spoken: "J'ouvre le Studio Créatif, onglet Vidéo.",
+    display: '🎬 **Studio Créatif · Vidéo** : création de clip (gratuit d’abord ; coût affiché « ≈ » et confirmé avant tout modèle payant comme Gemini Omni).',
+    matches: (n) => (/\b(video|videos|clip|film|animation|storyboard)\b/.test(n) && MAKE.test(n)) || /\b(studio video|generer video)\b/.test(n),
+  },
+  {
+    tool: 'creative_studio', tab: 'creative_studio', studioTab: 'document', badge: '📄 Studio Créatif · Document',
+    spoken: "J'ouvre le Studio Créatif, onglet Document.",
+    display: '📄 **Studio Créatif · Document & présentation** : PDF, document, diapositives.',
+    matches: (n) => /\b(pdf|document|presentation|diaporama|diapositives|slides|powerpoint|pptx)\b/.test(n) && MAKE.test(n),
+  },
+  {
+    tool: 'creative_studio', tab: 'creative_studio', studioTab: 'image', badge: '🖼️ Studio Créatif · Image',
+    spoken: "J'ouvre le Studio Créatif, onglet Image.",
+    display: '🖼️ **Studio Créatif · Image** : créer ou retoucher une image.',
+    matches: (n) => (/\b(image|images|visuel|illustration|logo|photo|dessin|affiche)\b/.test(n) && MAKE.test(n)) || /\b(creative studio|studio creatif)\b/.test(n),
+  },
+  {
+    tool: 'dossier_renseignement', tab: 'dossier_renseignement', badge: '🗄️ Dossier Renseignement',
+    spoken: "J'ouvre le Dossier Renseignement.",
+    display: '🗄️ **Dossier Renseignement** : fiche d’investigation sur une personnalité publique.',
+    matches: (n) => /\b(dossier renseignement|fiche renseignement|dossier d enquete|portrait biometr|fiche d investigation|profil psychologique de|dossier confidentiel|renseignement sur)\b/.test(n),
+  },
+  {
+    tool: 'technical_audit', tab: 'technical_audit', badge: '🛡️ Diagnostic',
+    spoken: "J'ouvre le Diagnostic technique.",
+    display: '🛡️ **Diagnostic** : sécurité et qualité du code.',
+    matches: (n) => /\b(audite|audit|securite du code|vulnerabilite|owasp|refactorer|analyser le projet|analyse statique|tester le code|controleur de code|qualite du code)\b/.test(n),
+  },
+  {
+    tool: 'browser_operator', tab: 'browser_operator', badge: '🌐 Lecteur de page',
+    spoken: "J'ouvre le Lecteur de page.",
+    display: '🌐 **Lecteur de page** : colle l’adresse d’une page publique, j’en extrais le texte et les liens.',
+    matches: (n) => /\b(navigue sur|lis la page|lire la page|scrappe|scrape|extrais les donnees|agent navigateur|manus)\b/.test(n),
+  },
+  {
+    tool: 'agent_autonomous', tab: 'agent_autonomous', badge: '🤖 Agents autonomes',
+    spoken: "J'ouvre les Agents autonomes.",
+    display: '🤖 **Agents autonomes** : tâches en plusieurs étapes.',
+    matches: (n) => /\b(agent autonome|agents autonomes|workflow|chaine d agents|automatisation|squad autonome)\b/.test(n),
+  },
+  {
+    tool: 'arena', tab: 'arena', badge: '⚔️ Arène & équipes',
+    spoken: "J'ouvre l'Arène pour comparer les modèles.",
+    display: '⚔️ **Arène** : compare plusieurs IA côte à côte (équipes multi-API).',
+    matches: (n) => /\b(arene|arena|duel|comparer les modeles|compare les modeles|benchmark|qui est meilleur|versus|equipe multi api|equipes multi api|multi api)\b/.test(n),
+  },
+  {
+    tool: 'budget', tab: 'budget', badge: '📊 Coûts',
+    spoken: 'Voici le suivi de tes dépenses.',
+    display: '📊 **Coûts & tokens** : dépenses cumulées et répartition par modèle.',
+    matches: (n) => /\b(budget|ma consommation|mes depenses|mes couts|combien j ai consomme|tokens? restants?|statistiques de cout)\b/.test(n),
+  },
+  {
+    tool: 'api_vault', tab: 'api_vault', badge: '🔐 Coffre de clés',
+    spoken: "J'ouvre ton Coffre de clés.",
+    display: '🔐 **Coffre de clés API** : ajoute ou vérifie tes clés (stockées pour ton compte uniquement).',
+    matches: (n) => /\b(coffre|cles? api|clefs? api|cle gemini|cle openrouter|cle mistral|ajouter une cle|gerer les cles|coffre fort)\b/.test(n),
+  },
+  {
+    tool: 'skills_academy', tab: 'skills_academy', badge: '🎓 Mes méthodes IA',
+    spoken: 'Voici tes méthodes IA.',
+    display: '🎓 **Mes méthodes IA** : crée tes méthodes et applique-les dans le chat.',
+    matches: (n) => /\b(competence|competences|skills|academie|formation ia|tutoriel|apprendre les prompts)\b/.test(n),
+  },
+  {
+    tool: 'structured_prompt', tab: 'structured_prompt', badge: '📐 Prompt structuré',
+    spoken: "J'ouvre l'atelier de prompts structurés.",
+    display: '📐 **Prompt structuré** : variables, exemples et réglages.',
+    matches: (n) => /\b(prompt structure|few shot|studio prompt|prompt systeme|optimiseur de prompt|ingenierie de prompt)\b/.test(n),
+  },
+  {
+    tool: 'prompts_notes', tab: 'notes', badge: '📝 Notes',
+    spoken: "J'ouvre tes notes.",
+    display: '📝 **Notes** : retrouve et écris tes notes.',
+    matches: (n) => /\b(mes notes|ouvrir mes notes|ouvre mes notes|carnet|nouvelle note|prends une note|prendre une note|cree une note|creer une note)\b/.test(n),
+  },
+  {
+    tool: 'prompts_notes', tab: 'prompts', badge: '📝 Prompts',
+    spoken: "J'ouvre ta bibliothèque de prompts.",
+    display: '📝 **Bibliothèque de prompts** : tes prompts enregistrés.',
+    matches: (n) => /\b(mes prompts|bibliotheque de prompts|sauvegarder ce prompt)\b/.test(n),
+  },
+  {
+    tool: 'chat_code', tab: 'orchestrator', badge: '⚡ Chat (code)', autoExecuteInChat: true,
+    spoken: 'Je prépare le code dans le chat.',
+    display: '⚡ **Code** : je l’écris dans le chat.',
+    matches: (n) => /\b(ecris|code|developpe|fais|fait)\b/.test(n) && /\b(script|fonction|algorithme|classe|requete sql|regex|endpoint api|backend)\b/.test(n),
+  },
+];
 
-  // 2. Suno Audio & Music Studio (Musique, Chanson, Audio, Voix off, Sound effect, Composition)
-  const isAudioQuery =
-    /\b(musique|chanson|chante|suno|audio|voix off|soundtrack|compose|composition|generateur audio|instrumental|sample|son)\b/.test(norm) &&
-    /\b(cree|creer|fais|fait|compose|generer|genere|ecoute|produis|produire|ouvre)\b/.test(norm);
-
-  if (isAudioQuery || /\b(suno ai|studio audio|generer une musique|composer une chanson)\b/.test(norm)) {
-    return {
-      targetTool: 'suno_audio',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Je vous ouvre le Studio Audio Suno pour composer et générer votre musique ou bande sonore haute fidélité.",
-      displayMessage: `🎵 **Ouverture du Studio Audio & Suno v6**\n\nPrêt pour composer vos morceaux musicaux, générer des voix off et créer des effets sonores personnalisés.`,
-      routeTab: 'suno_audio',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🎵 Studio Audio & Musique',
-    };
-  }
-
-  // 3. Creative Studio / Video Wan 2.2 / Image Generation
-  const isVideoQuery =
-    /\b(video|visuel|image|storyboard|animation|wan 2\.2|wan|generer une image|creer une video|generer une video|rendu visuel)\b/.test(norm) &&
-    /\b(cree|creer|fais|fait|generer|genere|produis|monte|ouvre)\b/.test(norm);
-
-  if (isVideoQuery || /\b(studio video|creative studio|generer video)\b/.test(norm)) {
-    return {
-      targetTool: 'creative_studio',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Je bascule vers le Studio Créatif pour générer vos visuels et rendus vidéo Wan 2.2 en haute définition.",
-      displayMessage: `🎬 **Accès au Studio Créatif & Vidéo Wan 2.2**\n\nGénération d'images haute résolution, pipelines vidéo temporels et storyboards cinématographiques.`,
-      routeTab: 'creative_studio',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🎬 Studio Créatif & Vidéo',
-    };
-  }
-
-  // 4. Video Viral Analyzer & WanGP Prompts
-  const isVideoViralQuery =
-    /\b(video virale|tiktok viral|analyse video|shorts|reels|wangp|script viral|hook viral|viralite)\b/.test(norm);
-
-  if (isVideoViralQuery) {
-    return {
-      targetTool: 'video_viral',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'ouvre l'Analyseur Vidéo Viral pour décortiquer les tendances et concevoir vos prompts WanGP.",
-      displayMessage: `📈 **Lancement de l'Analyseur Vidéo Viral**\n\nOptimisation des hooks, calcul de rétention et générateur de prompts vidéo WanGP v12.72.`,
-      routeTab: 'video_viral',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '📈 Analyseur Vidéo Viral',
-    };
-  }
-
-  // 4bis. Dossier Renseignement — fiche biométrique & profil analytique d'une personnalité
-  const isDossierRenseignementQuery =
-    /\b(dossier renseignement|fiche renseignement|dossier d.enquete|portrait biometr|fiche d.investigation|profil psychologique de|dossier confidentiel|renseignement sur)\b/.test(norm);
-
-  if (isDossierRenseignementQuery) {
-    return {
-      targetTool: 'dossier_renseignement',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'ouvre l'unité Dossier Renseignement pour générer la fiche d'investigation biométrique et analytique.",
-      displayMessage: `🗄️ **Lancement de l'unité Dossier Renseignement**\n\nFiche biométrique, profil psychologique ancré dans les actes, 4 compétences /100, cloisonnement juridique strict et voix off 50 s — plus portrait IA et clips sociaux.`,
-      routeTab: 'dossier_renseignement',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🗄️ Dossier Renseignement',
-    };
-  }
-
-  // 5. Technical Audit & Code Controller (SecOps, Audit OWASP, Refactoring)
-  const isAuditQuery =
-    /\b(audite|audit|securite du code|vulnerabilite|owasp|refactorer|analyser le projet|analyse statique|tester le code|controleur de code|qualite du code)\b/.test(norm);
-
-  if (isAuditQuery) {
-    return {
-      targetTool: 'technical_audit',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Je lance l'Auditeur Technique et SecOps pour scanner vos fichiers et optimiser votre architecture.",
-      displayMessage: `🛡️ **Activation de l'Auditeur Technique & Contrôleur de Code**\n\nInspection de sécurité zero-trust, détection des failles OWASP et plan de refactoring de production.`,
-      routeTab: 'technical_audit',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🛡️ Auditeur Technique',
-    };
-  }
-
-  // 6. Lecteur de page (lecture d'une page web publique)
-  const isBrowserQuery =
-    /\b(navigue sur|lis la page|lire la page|scrappe|scrape|extrais les donnees|agent navigateur|manus)\b/.test(norm);
-
-  if (isBrowserQuery) {
-    return {
-      targetTool: 'browser_operator',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'ouvre le Lecteur de page pour lire une page web publique.",
-      displayMessage: `🌐 **Lecteur de page**\n\nColle l'adresse d'une page web publique : j'en extrais le texte et les liens.`,
-      routeTab: 'browser_operator',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🌐 Lecteur de page',
-    };
-  }
-
-  // 7. Autonomous Agents & Multi-Step Workflows
-  const isAgentQuery =
-    /\b(agent autonome|workflow|chaine d'agents|automatisation|squad autonome|agents autonomes)\b/.test(norm);
-
-  if (isAgentQuery) {
-    return {
-      targetTool: 'agent_autonomous',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Je configure vos Agents Autonomes pour orchestrer votre workflow multi-étapes.",
-      displayMessage: `🤖 **Gestionnaire d'Agents Autonomes**\n\nOrchestration de tâches en cascade, planification multi-agents et exécution automatisée.`,
-      routeTab: 'agent_autonomous',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🤖 Agents Autonomes',
-    };
-  }
-
-  // 8. Arena / Benchmark / Multi-Model Duel
-  const isArenaQuery =
-    /\b(arene|arena|duel|comparer les modeles|compare les modeles|benchmark|qui est meilleur|versus|vs)\b/.test(norm);
-
-  if (isArenaQuery) {
-    return {
-      targetTool: 'arena',
-      isDispatchable: true,
-      assistantSpokenPhrase: "C'est parti ! Je vous emmène dans l'Arène pour lancer le duel comparatif des modèles d'IA.",
-      displayMessage: `⚔️ **Bascule vers l'Arène Multi-Modèles**\n\nPrêt pour comparer Gemini, Claude, DeepSeek, Mistral et Qwen côte à côte avec métriques de latence et analyse en direct.`,
-      routeTab: 'arena',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '⚔️ Arène Multi-Modèles',
-    };
-  }
-
-  // 9. Token Economy / Budget / Costs
-  const isBudgetQuery =
-    /\b(budget|consommation|depenses|couts?|combien j'ai consomme|tokens? restants?|facture|economie|statistiques de cout)\b/.test(norm);
-
-  if (isBudgetQuery) {
-    return {
-      targetTool: 'budget',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Voici le tableau de bord de votre consommation de tokens et le suivi de vos dépenses.",
-      displayMessage: `📊 **Consultation de l'Économie de Tokens**\n\nAffichage en direct de vos dépenses cumulées, de la répartition par modèle et de vos métriques financières.`,
-      routeTab: 'budget',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '📊 Économie de Tokens',
-    };
-  }
-
-  // 10. API Keys Vault / Security & Encryption
-  const isVaultQuery =
-    /\b(coffre|cles? api|clefs? api|cle gemini|cle openrouter|cle mistral|ajouter une cle|gerer les cles|coffre fort)\b/.test(norm);
-
-  if (isVaultQuery) {
-    return {
-      targetTool: 'api_vault',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'ouvre votre Coffre sécurisé pour gérer et chiffrer vos clés d'API.",
-      displayMessage: `🔐 **Accès au Coffre de Clés d'API**\n\nGestion zero-trust de vos fournisseurs d'IA (Google, OpenRouter, Mistral, Anthropic) avec synchronisation Cloud isolée.`,
-      routeTab: 'api_vault',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🔐 Coffre de Clés',
-    };
-  }
-
-  // 11. Skills Academy (Formations & Compétences)
-  const isSkillsQuery =
-    /\b(competence|competences|skills|academie|formation ia|tutoriel|apprendre les prompts)\b/.test(norm);
-
-  if (isSkillsQuery) {
-    return {
-      targetTool: 'skills_academy',
-      isDispatchable: true,
-      assistantSpokenPhrase: "Voici tes méthodes IA.",
-      displayMessage: `🎓 **Mes méthodes IA**\n\nCrée tes méthodes et choisis de les appliquer dans le chat.`,
-      routeTab: 'skills_academy',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '🎓 Mes méthodes IA',
-    };
-  }
-
-  // 12. Notes & Prompts Library
-  const isNotesQuery =
-    /\b(mes notes|mes prompts|bibliotheque de prompts|sauvegarder ce prompt|carnet|ouvrir mes notes)\b/.test(norm);
-
-  if (isNotesQuery) {
-    return {
-      targetTool: 'prompts_notes',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'accède à votre bibliothèque de notes et de prompts enregistrés.",
-      displayMessage: `📝 **Bibliothèque de Notes & Prompts**\n\nRetrouvez vos documents, canevas de travail et modèles de prompts sauvegardés.`,
-      routeTab: 'prompts_notes',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '📝 Notes & Prompts',
-    };
-  }
-
-  // 13. Structured Prompt (Few-Shot Studio)
-  const isStructuredPromptQuery =
-    /\b(prompt structure|few shot|studio prompt|prompt systeme|optimiseur de prompt|ingenierie de prompt)\b/.test(norm);
-
-  if (isStructuredPromptQuery) {
-    return {
-      targetTool: 'structured_prompt',
-      isDispatchable: true,
-      assistantSpokenPhrase: "J'ouvre l'Atelier de Prompts Structurés Few-Shot pour calibrer vos instructions et exemples d'entraînement.",
-      displayMessage: `📐 **Accès à l'Atelier de Prompts Structurés Few-Shot**\n\nConfiguration des variables contextuelles, injection d'exemples d'apprentissage et calibrage des hyperparamètres.`,
-      routeTab: 'structured_prompt',
-      openLivePreview: false,
-      autoExecuteInChat: false,
-      actionBadge: '📐 Prompt Structuré (Few-Shot)',
-    };
-  }
-
-  // 14. General Code / Scripts / Backend Programming (Non-visual)
-  const isCodeScript =
-    /\b(ecris(-moi)?|code(-moi)?|developpe(-moi)?|fais(-moi)?)\b/.test(norm) &&
-    /\b(script|fonction|algorithme|classe|requete sql|programme|regex|endpoint api|backend)\b/.test(norm);
-
-  if (isCodeScript) {
-    return {
-      targetTool: 'chat_code',
-      isDispatchable: true,
-      assistantSpokenPhrase: "C'est noté ! Je prépare le code et je vous ouvre l'espace de développement dans le Chat pour l'exécuter et le modifier.",
-      displayMessage: `⚡ **Développement en cours** : Préparation de votre script dans le Chat Orchestrateur multi-IA avec coloration syntaxique et bac à sable.`,
-      routeTab: 'orchestrator',
-      openLivePreview: false,
-      autoExecuteInChat: true,
-      actionBadge: '⚡ Chat Orchestrateur',
-    };
-  }
-
-  // 14. Default: Direct conversational answer on Orb
+function webStudioIntent(rawPrompt: string, req: WebBuildRequest): AssistantIntentResult {
+  const isApp = req.kind === 'app';
+  const what = isApp ? 'ton appli' : 'ton site';
+  const step = req.mode === 'edit' ? 'Modifier' : 'Créer';
   return {
-    targetTool: 'chat_conversation',
-    isDispatchable: false,
-    assistantSpokenPhrase: '',
-    displayMessage: rawPrompt,
-    routeTab: 'home',
+    targetTool: 'web_studio_live',
+    isDispatchable: true,
+    assistantSpokenPhrase: `J'ouvre l'Usine Web avec ta demande. Vérifie-la puis clique sur ${step}.`,
+    displayMessage: `🌐 **Usine Web** · ${isApp ? 'Créer une appli' : 'Nouveau site'}\n\nJ’ouvre le studio avec ta demande déjà remplie (onglet « ${step} »). Vérifie-la puis lance ${what} : aperçu en direct, historique et export ZIP au même endroit.`,
+    routeTab: 'project_auditor',
+    webStudio: req,
+    autoExecuteInChat: false,
+    actionBadge: isApp ? '🌐 Usine Web · Appli' : '🌐 Usine Web · Site',
+  };
+}
+
+const CONVERSATION = (rawPrompt: string): AssistantIntentResult => ({
+  targetTool: 'chat_conversation',
+  isDispatchable: false,
+  assistantSpokenPhrase: '',
+  displayMessage: rawPrompt,
+  routeTab: 'home',
+});
+
+/** Analyse une demande (texte ou voix) et renvoie la fonction de l'outil à ouvrir. */
+export function analyzeAssistantIntent(rawPrompt: string): AssistantIntentResult {
+  const web = detectWebBuildRequest(rawPrompt);
+  if (web) return webStudioIntent(rawPrompt, web);
+  const norm = normalizePrompt(rawPrompt);
+  if (isCasualOrQuestion(norm)) return CONVERSATION(rawPrompt);
+  const route = INTENT_ROUTES.find((r) => r.matches(norm));
+  if (!route) return CONVERSATION(rawPrompt);
+  return {
+    targetTool: route.tool,
+    isDispatchable: true,
+    assistantSpokenPhrase: route.spoken,
+    displayMessage: route.display,
+    routeTab: route.tab,
+    studioTab: route.studioTab,
+    autoExecuteInChat: route.autoExecuteInChat ?? false,
+    actionBadge: route.badge,
   };
 }
 

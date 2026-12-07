@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { TAB_ALIASES } from '../src/lib/navigationTargets';
 import {
   SYSTEM_TOOLS_CATALOG,
   TOOL_THEMES,
@@ -169,10 +170,10 @@ describe('Catalogue des outils — raccourcis, thèmes & fonctions', () => {
 describe('Navigation App — le catalogue et App.tsx restent synchronisés', () => {
   const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 
-  const tabMapStart = appSrc.indexOf('const tabMap');
-  const tabMapBlock = appSrc.slice(tabMapStart, appSrc.indexOf('\n    };', tabMapStart));
-  const tabMapKeys = new Set([...tabMapBlock.matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1]));
-  const tabMapValues = new Set([...tabMapBlock.matchAll(/:\s*'([a-z_]+)'/g)].map((m) => m[1]));
+  // La table des alias vit dans src/lib/navigationTargets.ts (source unique, utilisée par App.tsx).
+  assert.match(appSrc, /const tabMap = TAB_ALIASES;/);
+  const tabMapKeys = new Set(Object.keys(TAB_ALIASES));
+  const tabMapValues = new Set(Object.values(TAB_ALIASES));
   const explicitBranches = new Set([...appSrc.matchAll(/rawTab === '([a-z_]+)'/g)].map((m) => m[1]));
   const directTabs = new Set([...appSrc.matchAll(/setActiveTab\('([a-z_]+)'\)/g)].map((m) => m[1]));
   const routable = new Set([...tabMapKeys, ...explicitBranches]);

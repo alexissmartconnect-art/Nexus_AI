@@ -1,5 +1,5 @@
 import { useAccountPreference } from '../hooks/useAccountPreference';
-import { loadWebProject, saveWebProject, webProjectStorageKey } from './webStudio/webProjectStorage';
+import { loadWebProject, webProjectStorageKey } from './webStudio/webProjectStorage';
 import { parseAtlasCommand, executeAtlasCommand } from '../lib/aiAtlas';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { appendSkillsToSystemPrompt, getChatSkillsPrompt } from '../lib/skillsStorage';
@@ -165,13 +165,11 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ChatMediaStudioModal } from './ChatMediaStudioModal';
 import { ChatMediaCard } from './ChatMediaCard';
 import { AiActivityProgress } from './AiActivityProgress';
-import { WebLiveSandboxChat } from './webStudio/WebLiveSandboxChat';
-import { WebProjectFile, type WebProjectRevision } from './webStudio/webStudioTypes';
+import { analyzeAssistantIntent, detectWebBuildRequest } from '../lib/assistantIntentRouter';
+import { requestRoute } from '../lib/toolRouting';
 import { VoiceAudioRecorder, VoiceRecorderState } from '../lib/voiceAudioRecorder';
 import {
   extractWebFilesFromMessage,
-  isWebBuildingQuery,
-  mergeProjectFiles,
 } from '../lib/webArtifactExtractor';
 import { useTaskTracker } from '../context/TaskActivityContext';
 import { mayTrainOnData, FREE_TRAINING_LABEL } from '../lib/freeModelPolicy';
@@ -204,6 +202,9 @@ interface OrchestratorViewProps {
   onNavigateTab?: (tab: string) => void;
   injectedPrompt?: string;
   injectedModel?: string | null;
+  /** Envoi automatique de `injectedPrompt` (une seule fois par `injectionId`). */
+  injectedAutoSend?: boolean;
+  injectionId?: string;
   onClearInjectedPrompt?: () => void;
   isAdmin?: boolean;
   userEmail?: string;
@@ -234,6 +235,8 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   onNavigateTab,
   injectedPrompt,
   injectedModel,
+  injectedAutoSend,
+  injectionId,
   onClearInjectedPrompt,
   isAdmin = false,
   userEmail,
@@ -495,69 +498,26 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     onUpdateConversation(updated);
   };
 
-  // Unified Live Web Preview & Artifact Studio state
-  const [isLivePreviewOpen, setIsLivePreviewOpen] = useState<boolean>(false);
-  const [livePreviewFiles, setLivePreviewFiles] = useState<WebProjectFile[]>([]);
-  const [livePreviewTitle, setLivePreviewTitle] = useState<string>('Site Web Live Sandbox');
-  const [livePreviewRevisions, setLivePreviewRevisions] = useState<WebProjectRevision[]>([]);
-  const [activeMobileWorkspaceTab, setActiveMobileWorkspaceTab] = useState<'chat' | 'preview'>('chat');
-  const chatStudioStorageKey = `chat:${webProjectStorageKey(userId)}:${currentConv.id}`;
-  const persistChatStudio = (files: WebProjectFile[], name: string, revisions: WebProjectRevision[]) => {
-    void saveWebProject(chatStudioStorageKey, {
-      files,
-      name,
-      revisions,
-      assets: null,
-    }).catch(() => setLivePreviewTitle('Sauvegarde locale impossible — export ZIP recommandé'));
+  // Studio web unique : le chat n'a plus de second studio caché. Tout site ou appli s'ouvre dans l'Usine Web.
+  const openInWebStudio = (files?: { path: string; content: string }[], name?: string) => {
+    requestRoute(files && files.length
+      ? { type: 'web_studio', kind: 'site', mode: 'edit', files, name }
+      : { type: 'web_studio', kind: 'site', mode: 'create' });
   };
-
-  // Restore locally edited files, otherwise rebuild the last artifact from conversation messages.
-  useEffect(() => {
-    let alive = true;
-    setLivePreviewFiles([]);
-    setLivePreviewRevisions([]);
-    const fallback = () => {
-      for (const msg of [...(currentConv.messages || [])].reverse()) {
-        if (msg.role !== 'assistant') continue;
-        const files = extractWebFilesFromMessage(msg.content);
-        if (files.length) { setLivePreviewFiles(files); break; }
-      }
-    };
-    loadWebProject(chatStudioStorageKey).then(saved => {
-      if (!alive) return;
-      if (saved) {
-        setLivePreviewFiles(saved.files);
-        setLivePreviewTitle(saved.name);
-        setLivePreviewRevisions(Array.isArray(saved.revisions) ? saved.revisions : []);
-      }
-      else fallback();
-    }).catch(() => { if (alive) fallback(); });
-    return () => { alive = false; };
-  }, [userId, currentConv.id]);
-
-  // Listen for external web code load events (e.g. from code blocks in chat)
-  useEffect(() => {
-    const handleLoadWebCode = (e: Event) => {
-      const customEvt = e as CustomEvent<{ code: string; language?: string; title?: string }>;
-      if (customEvt.detail?.code) {
-        const extracted = extractWebFilesFromMessage(customEvt.detail.code);
-        if (extracted.length > 0) {
-          setLivePreviewFiles(extracted);
-        } else {
-          setLivePreviewFiles([{ path: 'index.html', content: customEvt.detail.code }]);
-        }
-        setLivePreviewRevisions([]);
-        if (customEvt.detail.title) {
-          setLivePreviewTitle(customEvt.detail.title);
-        }
-        setIsLivePreviewOpen(true);
-        setActiveMobileWorkspaceTab('preview');
-      }
-    };
-
-    window.addEventListener('cockpit_load_web_code', handleLoadWebCode);
-    return () => window.removeEventListener('cockpit_load_web_code', handleLoadWebCode);
-  }, []);
+  // Ancien panneau « Nouveau site » du chat (sauvegarde chat:uid:conversation) : repris dans l'Usine Web, rien n'est perdu.
+  const openLegacyChatStudio = async () => {
+    const legacyKey = `chat:${webProjectStorageKey(userId)}:${currentConv.id}`;
+    try {
+      const saved = await loadWebProject(legacyKey);
+      if (saved?.files?.length) { openInWebStudio(saved.files, saved.name); return; }
+    } catch { /* lecture impossible : on reprend le dernier code de la conversation */ }
+    for (const msg of [...(currentConv.messages || [])].reverse()) {
+      if (msg.role !== 'assistant') continue;
+      const files = extractWebFilesFromMessage(msg.content);
+      if (files.length) { openInWebStudio(files); return; }
+    }
+    openInWebStudio();
+  };
 
   const [generatingMissingImageId, setGeneratingMissingImageId] = useState<string | null>(null);
 
@@ -720,18 +680,7 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     setIsChatOptionsMenuOpen(false);
   };
 
-  const handleToggleLivePreviewFromMenu = () => {
-    if (window.matchMedia('(max-width: 767px)').matches) {
-      if (isLivePreviewOpen && activeMobileWorkspaceTab === 'preview') {
-        setActiveMobileWorkspaceTab('chat');
-      } else {
-        setIsLivePreviewOpen(true);
-        setActiveMobileWorkspaceTab('preview');
-      }
-    } else {
-      setIsLivePreviewOpen((current) => !current);
-    }
-  };
+  const handleToggleLivePreviewFromMenu = () => { void openLegacyChatStudio(); };
 
   const getGeminiKey = () => {
     const k = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim());
@@ -919,65 +868,33 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     };
   }, [isAutoRouting]);
 
-  // Handle external prompt injection from Prompts Library, Command Palette, etc.
+  // Injection depuis la bibliothèque de prompts, la palette, l'orbe… : appliquée UNE fois par identifiant
+  // (props, plus d'événement global qui se perdait quand le chat n'était pas encore chargé).
+  const handledInjectionRef = useRef<string>('');
+  const sendMessageRef = useRef<(text: string) => void>(() => {});
   useEffect(() => {
-    if (injectedPrompt !== undefined && injectedPrompt !== '') {
-      setInputMessage(injectedPrompt);
-      if (injectedModel) {
-        setSelectedModel(injectedModel);
-      }
-      if (injectedPrompt.length > 180) {
-        setIsInputExpanded(true);
-      }
-      setTimeout(() => {
-        if (textareaRef.current) {
-          textareaRef.current.focus();
-          textareaRef.current.selectionStart = textareaRef.current.value.length;
-          textareaRef.current.selectionEnd = textareaRef.current.value.length;
-        }
-      }, 100);
+    if (!injectedPrompt) return;
+    const key = injectionId || injectedPrompt;
+    if (handledInjectionRef.current === key) return;
+    handledInjectionRef.current = key;
+    if (injectedModel) setSelectedModel(injectedModel);
+    if (injectedAutoSend) {
+      const text = injectedPrompt;
       onClearInjectedPrompt?.();
+      setTimeout(() => sendMessageRef.current(text), 0);
+      return;
     }
-
-    const handleInjectedEvent = (e: Event) => {
-      const customEvt = e as CustomEvent<{
-        prompt?: string;
-        autoSend?: boolean;
-        openLivePreview?: boolean;
-        modelId?: string;
-      }>;
-      if (customEvt.detail?.modelId) {
-        setSelectedModel(customEvt.detail.modelId);
+    setInputMessage(injectedPrompt);
+    if (injectedPrompt.length > 180) setIsInputExpanded(true);
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.selectionStart = textareaRef.current.value.length;
+        textareaRef.current.selectionEnd = textareaRef.current.value.length;
       }
-      if (customEvt.detail?.openLivePreview) {
-        setIsLivePreviewOpen(true);
-        setActiveMobileWorkspaceTab('preview');
-      }
-      if (customEvt.detail?.prompt) {
-        const text = customEvt.detail.prompt;
-        setInputMessage(text);
-        setIsInputExpanded(true);
-        if (customEvt.detail?.autoSend) {
-          setTimeout(() => {
-            handleSendMessage(text, { openPreview: customEvt.detail?.openLivePreview });
-          }, 180);
-        } else {
-          setTimeout(() => {
-            if (textareaRef.current) {
-              textareaRef.current.focus();
-              textareaRef.current.selectionStart = textareaRef.current.value.length;
-              textareaRef.current.selectionEnd = textareaRef.current.value.length;
-            }
-          }, 100);
-        }
-      }
-    };
-    window.addEventListener('cockpit_inject_prompt', handleInjectedEvent);
-
-    return () => {
-      window.removeEventListener('cockpit_inject_prompt', handleInjectedEvent);
-    };
-  }, [injectedPrompt, injectedModel, onClearInjectedPrompt]);
+    }, 100);
+    onClearInjectedPrompt?.();
+  }, [injectedPrompt, injectedModel, injectedAutoSend, injectionId, onClearInjectedPrompt]);
 
   // Live intelligent auto-routing prediction as user types or attaches files
   useEffect(() => {
@@ -1018,7 +935,6 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
     : 'Équipe';
   const isMobileViewport = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(max-width: 767px)').matches;
-  const isLivePreviewSelected = isLivePreviewOpen && (!isMobileViewport || activeMobileWorkspaceTab === 'preview');
 
   // Sync models in real-time from all configured independent APIs
   const handleSyncLiveCatalog = async (silent = false) => {
@@ -1369,14 +1285,29 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   // Send Message with optional programmatic override and live preview triggering
   const handleSendMessage = async (
     overridePrompt?: string | React.MouseEvent<HTMLButtonElement>,
-    options?: { openPreview?: boolean }
   ) => {
     const userText = typeof overridePrompt === 'string' ? overridePrompt.trim() : inputMessage.trim();
     if ((!userText && attachments.length === 0) || isGenerating) return;
 
-    if (options?.openPreview) {
-      setIsLivePreviewOpen(true);
-      setActiveMobileWorkspaceTab('preview');
+    // Construire un site ou une appli : chemin unique, l'Usine Web, avec la demande pré-remplie.
+    // Aucun appel IA ici (le chat ne génère plus de site en parallèle du studio).
+    const webBuild = userText ? detectWebBuildRequest(userText) : null;
+    if (webBuild) {
+      const intent = analyzeAssistantIntent(userText);
+      const now = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      const note = attachments.length > 0 ? '\n\nTes pièces jointes restent dans le chat : ajoute-les dans le studio avec le bouton « Joindre ».' : '';
+      setInputMessage('');
+      onUpdateConversation({
+        ...currentConv,
+        title: currentConv.messages.length === 0 ? userText.slice(0, 40) + (userText.length > 40 ? '...' : '') : currentConv.title,
+        messages: [
+          ...(currentConv.messages || []),
+          { id: `msg_${Date.now()}`, role: 'user', content: userText, time: now },
+          { id: `msg_${Date.now()}_web`, role: 'assistant', content: intent.displayMessage + note, model: 'Usine Web', time: now },
+        ],
+      });
+      requestRoute({ type: 'web_studio', kind: webBuild.kind, mode: webBuild.mode, prompt: userText });
+      return;
     }
 
     const currentAttachments = [...attachments];
@@ -1888,45 +1819,6 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
         activeModelSpec;
       const executionProviderName = (executionModelSpec.provider || 'gemini').toLowerCase();
 
-      // Check if user is asking to build or modify a website/app
-      const isWebQuery = isWebBuildingQuery(userText);
-      if (isWebQuery) {
-        setIsLivePreviewOpen(true);
-        setLivePreviewTitle('Site Web en Direct');
-        // Ne plus injecter la démo Bananes : elle écrasait / se mélangeait au site généré
-        // (ex. « site vitrine de banane néon punk ») via mergeProjectFiles.
-      }
-
-      const webInstructionAddition = isWebQuery
-        ? `\n\n[CRITIQUE - DÉVELOPPEMENT WEB LIVE EN DIRECT STYLE AI STUDIO / LOVABLE / V0] :
-L'utilisateur te demande de concevoir, créer ou modifier un site web ou une application web ("${userText}").
-Tu DOIS générer le code source COMPLET, SANS TRONCATURE, 100% exécutable dans le bac à sable direct.
-Format OBLIGATOIRE du code :
-\`\`\`html index.html
-<!DOCTYPE html>
-<html lang="fr" class="scroll-smooth">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Titre du site</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
-</head>
-<body class="bg-[#0b0d14] text-slate-100 min-h-screen">
-  ... (Toutes les sections : Header sticky avec logo et panier, Hero percutant, Catalogue produits avec cartes, prix, photos, boutons d'ajout, panier interactif JavaScript, avis clients, contact, footer) ...
-  <script>
-    // Code JavaScript complet et interactif
-  </script>
-</body>
-</html>
-\`\`\`
-Règles :
-1. Code 100% complet sans "<!-- Reste du code inchangé -->".
-2. Utilise Tailwind CSS pour un rendu visuel moderne, raffiné et responsive.
-3. Rends les boutons et formulaires interactifs en JavaScript pur (gestion d'état panier, modale, notifications toast).`
-        : '';
-
       // « Web Actif » : la plateforme active un outil de recherche web natif
       // (grounding Google / plugin web) AVANT l'appel. Instruction conditionnelle :
       // le modèle ne doit citer que les résultats réellement fournis par l'outil.
@@ -1935,8 +1827,8 @@ Règles :
         : '';
 
       const baseSystemPrompt = isAgentMode
-        ? getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur') + webInstructionAddition + webSearchInstruction
-        : systemPrompt + webInstructionAddition + webSearchInstruction;
+        ? getFormattedAgentSystemPrompt('cockpit-agent-v13', userEmail || 'utilisateur') + webSearchInstruction
+        : systemPrompt + webSearchInstruction;
       // « Mes méthodes » : seulement si l'utilisateur a allumé l'interrupteur, uniquement ses méthodes ACTIVES,
       // avec plafond de taille. Ajouté à l'envoi, jamais enregistré dans la conversation.
       // Mémoire automatique inter-conversations (faits durables du compte), puis méthodes de l'Académie.
@@ -2009,14 +1901,6 @@ Règles :
                 messages: [...updatedMessages, streamMsg],
               });
 
-              // Live progressive extraction during stream
-              if (streamedText.length > 300 && (streamedText.includes('</html>') || streamedText.includes('```'))) {
-                const liveFiles = extractWebFilesFromMessage(streamedText);
-                if (liveFiles.length > 0) {
-                  setLivePreviewFiles((prev) => mergeProjectFiles(prev, liveFiles));
-                  setIsLivePreviewOpen(true);
-                }
-              }
             },
             (streamErr) => {
               console.warn('[SSE Stream Warning] Repli sur orchestration :', streamErr);
@@ -2073,13 +1957,6 @@ Règles :
           webSearchApplied: streamServed?.webSearch?.applied === true,
           webSearchAuto: streamServed?.webSearch?.auto === true || undefined,
         } as OrchestratorResult;
-      }
-
-      // Extract final website files and update live preview sandbox
-      const finalExtracted = extractWebFilesFromMessage(result.text || streamedText);
-      if (finalExtracted.length > 0) {
-        setLivePreviewFiles((prev) => mergeProjectFiles(prev, finalExtracted));
-        setIsLivePreviewOpen(true);
       }
 
       const latency = result.latency || (Date.now() - t0);
@@ -2228,6 +2105,8 @@ Règles :
 
   // In-place Quick Action: Correct & Polish Text
   const [isCorrecting, setIsCorrecting] = useState(false);
+  sendMessageRef.current = (text: string) => { void handleSendMessage(text); };
+
   const handleQuickCorrect = async () => {
     if (!inputMessage.trim() || isCorrecting) return;
     setIsCorrecting(true);
@@ -3010,19 +2889,13 @@ ${transcript}`,
                       )}
                       <button
                         type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={isLivePreviewSelected}
+                        role="menuitem"
                         onClick={handleToggleLivePreviewFromMenu}
-                        title={isLivePreviewSelected ? 'Masquer le panneau ou revenir au chat' : 'Afficher l’aperçu en direct'}
-                        className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition-colors ${
-                          isLivePreviewSelected
-                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                            : 'border-white/[.07] bg-white/[.025] text-zinc-200 hover:bg-white/[.06]'
-                        }`}
+                        title="Ouvrir le site de cette conversation dans l’Usine Web"
+                        className="flex items-center gap-2 rounded-xl border border-white/[.07] bg-white/[.025] px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[.06]"
                       >
-                        <MonitorPlay className={`h-4 w-4 shrink-0 ${livePreviewFiles.length > 0 ? 'text-amber-400' : 'text-zinc-500'}`} />
-                        <span className="min-w-0 flex-1 truncate">Aperçu Live</span>
-                        {livePreviewFiles.length > 0 && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />}
+                        <MonitorPlay className="h-4 w-4 shrink-0 text-amber-400" />
+                        <span className="min-w-0 flex-1 truncate">Usine Web</span>
                       </button>
                       <button
                         type="button"
@@ -3125,51 +2998,11 @@ ${transcript}`,
           </div>
         )}
 
-        {/* Mobile Workspace Mode Switcher (Chat vs Live Preview) */}
-        {isLivePreviewOpen && (
-          <div className="flex md:hidden items-center justify-between px-3 py-1.5 bg-[#0c0e1a] border-b border-amber-500/20 shrink-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              <span className="text-xs font-bold text-amber-300 truncate">
-                {livePreviewTitle}
-              </span>
-            </div>
-            <div className="inline-flex rounded-xl bg-black/50 p-1 border border-white/10 text-xs shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveMobileWorkspaceTab('chat')}
-                className={`px-3 py-1 rounded-lg font-bold transition-all text-xs cursor-pointer ${
-                  activeMobileWorkspaceTab === 'chat'
-                    ? 'bg-violet-600 text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                💬 Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveMobileWorkspaceTab('preview')}
-                className={`flex items-center gap-1 px-3 py-1 rounded-lg font-bold transition-all text-xs cursor-pointer ${
-                  activeMobileWorkspaceTab === 'preview'
-                    ? 'bg-amber-400 text-black shadow-sm font-black'
-                    : 'text-amber-300 hover:text-white'
-                }`}
-              >
-                <span>🌐 Rendu Live</span>
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Unified Main Workspace (Split View: Chat + Live Web Sandbox) */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden w-full relative">
           {/* Column 1: Chat Stream + Input Bar */}
           <div
-            className={`flex flex-col min-h-0 ${
-              isLivePreviewOpen
-                ? 'w-full md:w-1/2 lg:w-5/12 border-b md:border-b-0 md:border-r border-white/10'
-                : 'w-full'
-            } ${isLivePreviewOpen && activeMobileWorkspaceTab === 'preview' ? 'hidden md:flex' : 'flex'}`}
+            className="flex w-full flex-col min-h-0"
           >
             {/* Live 3.8 Holographic Orb Companion Header */}
             {isOrbBannerOpen && (
@@ -4248,15 +4081,10 @@ ${transcript}`,
                       </div>
                     )}
 
-                    {/* Live Web Artifact Card if web files are detected in message */}
+                    {/* Code web détecté dans la réponse : ouverture dans l'Usine Web (studio unique) */}
                     {!isUser && (() => {
                       const webFiles = extractWebFilesFromMessage(msg.content);
                       if (webFiles.length === 0) return null;
-                      const isCurrentActiveVersion =
-                        livePreviewFiles.length > 0 &&
-                        webFiles.length > 0 &&
-                        livePreviewFiles[0]?.content === webFiles[0]?.content;
-
                       return (
                         <div className="mt-3 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-[#131728] to-amber-950/20 p-3.5 shadow-lg shadow-amber-500/10">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4266,19 +4094,10 @@ ${transcript}`,
                               </div>
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs font-black text-white uppercase tracking-wider">
-                                    Site Web &amp; Code Généré
+                                  <span className="text-xs font-black text-white uppercase tracking-wider">Code web</span>
+                                  <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 text-[9px] font-bold">
+                                    {webFiles.length} fichier(s)
                                   </span>
-                                  {isCurrentActiveVersion ? (
-                                    <span className="rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 text-[9px] font-bold flex items-center gap-1">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                      <span>Actif dans l'Aperçu Live</span>
-                                    </span>
-                                  ) : (
-                                    <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 text-[9px] font-bold">
-                                      {webFiles.length} fichier(s)
-                                    </span>
-                                  )}
                                 </div>
                                 <p className="text-[11px] text-zinc-300 mt-0.5 font-mono">
                                   {webFiles.map((f) => f.path).join(' • ')}
@@ -4288,35 +4107,12 @@ ${transcript}`,
 
                             <div className="flex items-center gap-2 flex-wrap">
                               <button
-                                onClick={() => {
-                                  setLivePreviewFiles(webFiles);
-                                  setLivePreviewRevisions([]);
-                                  setIsLivePreviewOpen(true);
-                                  setActiveMobileWorkspaceTab('preview');
-                                }}
-                                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer shadow-md active:scale-95 ${
-                                  isCurrentActiveVersion
-                                    ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-emerald-500/20'
-                                    : 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:scale-105 text-black shadow-amber-500/20'
-                                }`}
-                                title="Ouvrir cette version exacte dans Nouveau site"
+                                onClick={() => openInWebStudio(webFiles)}
+                                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer shadow-md active:scale-95 bg-gradient-to-r from-amber-400 to-yellow-500 hover:scale-105 text-black shadow-amber-500/20"
+                                title="Ouvrir ce code dans l’Usine Web (aperçu, modification, export)"
                               >
                                 <Eye className="h-3.5 w-3.5" />
-                                <span>{isCurrentActiveVersion ? 'Voir dans Nouveau site' : 'Ouvrir dans Nouveau site'}</span>
-                              </button>
-
-                              <button
-                                onClick={() => {
-                                  setLivePreviewFiles(webFiles);
-                                  setLivePreviewRevisions([]);
-                                  setIsLivePreviewOpen(true);
-                                  setActiveMobileWorkspaceTab('preview');
-                                }}
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs bg-gradient-to-r from-violet-600/30 to-cyan-500/30 hover:from-violet-600/50 hover:to-cyan-500/50 text-cyan-200 border border-cyan-400/40 shadow-sm transition-all cursor-pointer"
-                                title="Inspecter le rendu avec la Vision IA et corriger automatiquement"
-                              >
-                                <Sparkles className="h-3.5 w-3.5 text-cyan-300 animate-pulse" />
-                                <span>Vision &amp; Auto-Correction</span>
+                                <span>Ouvrir dans l’Usine Web</span>
                               </button>
 
                               <button
@@ -4593,18 +4389,13 @@ ${transcript}`,
                 </button>
               )}
               <button
-                onClick={() => {
-                  setIsLivePreviewOpen(true);
-                }}
+                onClick={() => { void openLegacyChatStudio(); }}
                 className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-300 hover:border-amber-400 hover:bg-amber-500/20 font-semibold transition-all shrink-0 cursor-pointer"
-                title="Ouvrir l'aperçu web du chat"
+                title="Ouvrir l'Usine Web (seul studio pour créer un site ou une appli)"
                 id="openWebBuilderToolbarBtn"
               >
                 <Layout className="h-3 w-3 text-amber-400" />
-                <span>Constructeur Web</span>
-                {livePreviewFiles.length > 0 && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                )}
+                <span>Usine Web</span>
               </button>
               <button
                 onClick={handleQuickCorrect}
@@ -5064,49 +4855,6 @@ ${transcript}`,
         </div>
       </div>
 
-      {/* Column 2: Nouveau site (WebLiveSandboxChat) — remplace l'ancien studio Chat */}
-      {isLivePreviewOpen && (
-        <div
-          className={`flex flex-col min-h-0 w-full md:w-1/2 lg:w-7/12 bg-[#090b14] relative ${
-            activeMobileWorkspaceTab === 'chat' ? 'hidden md:flex' : 'flex'
-          }`}
-        >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0d101c] px-3 py-2">
-            <span className="truncate text-xs font-semibold text-zinc-200">Nouveau site · studio actuel</span>
-            <button
-              type="button"
-              onClick={() => setIsLivePreviewOpen(false)}
-              className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-white/5"
-            >
-              Fermer
-            </button>
-          </div>
-          <div className="flex-1 min-h-0 w-full overflow-hidden">
-            <WebLiveSandboxChat
-              key={chatStudioStorageKey}
-              files={livePreviewFiles}
-              onFilesChange={(newFiles) => {
-                setLivePreviewFiles(newFiles);
-                persistChatStudio(newFiles, livePreviewTitle, livePreviewRevisions);
-              }}
-              projectName={livePreviewTitle}
-              onProjectNameChange={(name) => {
-                setLivePreviewTitle(name);
-                persistChatStudio(livePreviewFiles, name, livePreviewRevisions);
-              }}
-              revisions={livePreviewRevisions}
-              onRevisionsChange={(next) => {
-                setLivePreviewRevisions((prev) => {
-                  const revisions = typeof next === 'function' ? next(prev) : next;
-                  persistChatStudio(livePreviewFiles, livePreviewTitle, revisions);
-                  return revisions;
-                });
-              }}
-              apiKeys={apiKeys}
-            />
-          </div>
-        </div>
-      )}
     </div>
   </main>
 

@@ -134,6 +134,9 @@ import {
   upsertApiKeyRecord,
 } from './lib/accountState';
 import { clearCache } from './lib/semanticCache';
+import { NEXUS_ROUTE_EVENT, isRouteRequest, newRequestId, toWebStudioRequest, type RouteRequest, type WebStudioRequest } from './lib/toolRouting';
+import type { StudioTab } from './lib/studioFree';
+import { TAB_ALIASES } from './lib/navigationTargets';
 
 /* ------------------------------------------------------------------
  * VUES D'ONGLET CHARGÉES À LA DEMANDE
@@ -310,6 +313,9 @@ export default function App() {
   }, []);
 
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  // Studio web unique (Usine Web) : la demande est passée en props et consommée une seule fois.
+  const [webStudioRequest, setWebStudioRequest] = useState<WebStudioRequest | null>(null);
+  const [creativeStudioTab, setCreativeStudioTab] = useState<StudioTab | undefined>(undefined);
 
   // Centralized tab normalization & navigation handler
   const handleNavigateTab = useCallback((rawTab: string) => {
@@ -319,120 +325,16 @@ export default function App() {
       return false;
     }
     if (rawTab === 'live' || rawTab === 'preview') {
-      setActiveTab('orchestrator');
-      setTimeout(() => {
-        window.dispatchEvent(
-          new CustomEvent('cockpit_inject_prompt', {
-            detail: { openLivePreview: true },
-          })
-        );
-      }, 50);
+      // Ancien panneau « Live » du chat : un seul studio désormais, l'Usine Web.
+      setActiveTab('project_auditor');
       return;
     }
-    const tabMap: Record<string, string> = {
-      // Immersive Orb Home View
-      home: 'home',
-      accueil: 'home',
-      orb: 'home',
-      voice: 'home',
-
-      // Chat Studio & Orchestrator
-      ai_atlas: 'ai_atlas',
-      atlas: 'ai_atlas',
-      chat: 'orchestrator',
-      orchestrator: 'orchestrator',
-
-      // Web Factory & Project Auditor
-      project_auditor: 'project_auditor',
-      web_factory: 'project_auditor',
-      web_builder: 'project_auditor',
-      web_clone: 'project_auditor',
-      clone: 'project_auditor',
-      cloner: 'project_auditor',
-      code_interpreter: 'project_auditor',
-      sandbox: 'project_auditor',
-
-      // Studio Visuel & Images
-      creative_studio: 'creative_studio',
-      image_studio: 'creative_studio',
-      document_studio: 'creative_studio',
-      studio_creatif: 'creative_studio',
-      holospin: 'holospin',
-      holospin_3d: 'holospin',
-      'holospin-3d': 'holospin',
-      photo_album: 'photo_album',
-      album_photo: 'photo_album',
-      album_3d: 'photo_album',
-
-      // Audio Suno & LTX
-      suno_audio: 'suno_audio',
-      audio_studio: 'suno_audio',
-      suno: 'suno_audio',
-      music_studio: 'suno_audio',
-      ltx: 'suno_audio',
-
-      // Agent Smith Autonome
-      agent_autonomous: 'agent_autonomous',
-      autonomous_agent: 'agent_autonomous',
-      agent: 'agent_autonomous',
-
-      // Navigateur Autonome (Manus)
-      browser_operator: 'browser_operator',
-      manus: 'browser_operator',
-      web_operator: 'browser_operator',
-
-      // Analyseur Vidéo Viral
-      video_viral: 'video_viral',
-      viral_analyzer: 'video_viral',
-      video_studio: 'video_viral',
-
-      // Dossier Renseignement
-      dossier_renseignement: 'dossier_renseignement',
-      dossier: 'dossier_renseignement',
-      renseignement: 'dossier_renseignement',
-
-      // Wild Card 3D
-      wildcard: 'wildcard',
-      wild_card: 'wildcard',
-      wildcard3d: 'wildcard',
-
-      // Prompt Structuré Few-Shot
-      structured_prompt: 'structured_prompt',
-      prompt_studio: 'structured_prompt',
-      few_shot: 'structured_prompt',
-
-      // Académie des Compétences & Audit
-      skills_academy: 'skills_academy',
-      academy: 'skills_academy',
-      technical_audit: 'technical_audit',
-      audit: 'technical_audit',
-
-      // Arène Multi-IA
-      arena: 'arena',
-      team: 'arena',
-      arene: 'arena',
-
-      // Coffre API
-      keys: 'api_vault',
-      vault: 'api_vault',
-      api_vault: 'api_vault',
-
-      // Connecteurs (GitHub, MCP)
-      connecteurs: 'connecteurs',
-      connectors: 'connecteurs',
-      mcp: 'connecteurs',
-
-      // Budget & Tokens
-      budget: 'budget',
-      tokens: 'budget',
-      token: 'budget',
-      analytics: 'budget',
-
-      // Bibliothèque de Prompts & Notes
-      prompts: 'prompts_notes',
-      notes: 'prompts_notes',
-      prompts_notes: 'prompts_notes',
-    };
+    if (rawTab === 'app_builder' || rawTab === 'createur_appli') {
+      setWebStudioRequest({ id: newRequestId(), kind: 'app', mode: 'create' });
+      setActiveTab('project_auditor');
+      return;
+    }
+    const tabMap = TAB_ALIASES;
 
     // Sub-tab specific actions for Prompts & Notes
     if (rawTab === 'notes') {
@@ -685,9 +587,11 @@ export default function App() {
   // Prompts State : les prompts perso d'un compte ne sont chargés qu'à la connexion (clés par utilisateur)
   const [prompts, setPrompts] = useState<PromptItem[]>(DEFAULT_PROMPTS);
 
-  // Dynamic Prompt & Model Injection to Orchestrator
+  // Dynamic Prompt & Model Injection to Orchestrator (consommée une seule fois grâce à son identifiant)
   const [injectedPrompt, setInjectedPrompt] = useState<string>('');
   const [injectedModel, setInjectedModel] = useState<string | null>(null);
+  const [injectedAutoSend, setInjectedAutoSend] = useState(false);
+  const [injectionId, setInjectionId] = useState<string>('');
 
   // Sub-tab state for Prompts & Notes to avoid visual overlaps
   const [promptsNotesSubTab, setPromptsNotesSubTab] = useState<'prompts' | 'notes' | 'split'>('prompts');
@@ -1268,35 +1172,45 @@ export default function App() {
   const handleInjectToOrchestrator = (
     text: string,
     modelId?: string,
-    options?: { openLivePreview?: boolean; autoSend?: boolean }
+    options?: { autoSend?: boolean; keepConversation?: boolean }
   ) => {
-    if (text && text.trim()) {
-      setInjectedPrompt(text);
-    }
-    if (modelId && modelId.trim()) {
-      setInjectedModel(modelId);
-    }
+    setInjectedPrompt(text && text.trim() ? text : '');
+    setInjectedModel(modelId && modelId.trim() ? modelId : null);
+    setInjectedAutoSend(!!(options?.autoSend && text && text.trim()));
+    setInjectionId(newRequestId());
     // If the active conversation already has messages, create a fresh one for this prompt
     const currentConv = conversations.find((c) => c.id === activeConvId);
-    if (currentConv && currentConv.messages && currentConv.messages.length > 0) {
+    if (!options?.keepConversation && currentConv && currentConv.messages && currentConv.messages.length > 0) {
       handleNewConversation();
     }
     setActiveTab('orchestrator');
-
-    // Dispatch custom event for real-time live preview & auto-execution
-    setTimeout(() => {
-      window.dispatchEvent(
-        new CustomEvent('cockpit_inject_prompt', {
-          detail: {
-            prompt: text,
-            openLivePreview: options?.openLivePreview ?? false,
-            autoSend: options?.autoSend ?? false,
-            modelId,
-          },
-        })
-      );
-    }, 80);
   };
+
+
+  // Chemin unique vers les fonctions de l'outil (chat, orbe, voix, blocs de code, boutons).
+  const routeRequestRef = useRef<(req: RouteRequest) => void>(() => {});
+  routeRequestRef.current = (req: RouteRequest) => {
+    if (req.type === 'web_studio') {
+      setWebStudioRequest(toWebStudioRequest(req));
+      setNavigationError(null);
+      setActiveTab('project_auditor');
+      return;
+    }
+    if (req.type === 'chat') {
+      handleInjectToOrchestrator(req.prompt, req.modelId, { autoSend: req.autoSend });
+      return;
+    }
+    if (req.tab === 'creative_studio' || req.studioTab) setCreativeStudioTab(req.studioTab);
+    handleNavigateTab(req.tab);
+  };
+  useEffect(() => {
+    const onRoute = (e: Event) => {
+      const detail = (e as CustomEvent<unknown>).detail;
+      if (isRouteRequest(detail)) routeRequestRef.current(detail);
+    };
+    window.addEventListener(NEXUS_ROUTE_EVENT, onRoute);
+    return () => window.removeEventListener(NEXUS_ROUTE_EVENT, onRoute);
+  }, []);
 
   // Expense Logger
   const handleLogExpense = (
@@ -1759,9 +1673,12 @@ export default function App() {
                 onNavigateTab={handleNavigateTab}
                 injectedPrompt={injectedPrompt}
                 injectedModel={injectedModel || studioParams.modelId}
+                injectedAutoSend={injectedAutoSend}
+                injectionId={injectionId}
                 onClearInjectedPrompt={() => {
                   setInjectedPrompt('');
                   setInjectedModel(null);
+                  setInjectedAutoSend(false);
                 }}
                 isAdmin={isAdmin}
                 userEmail={currentUser?.email || undefined}
@@ -1775,6 +1692,8 @@ export default function App() {
               <ProjectAuditorView
                 key={currentUser?.uid || 'guest'}
                 userId={currentUser?.uid}
+                request={webStudioRequest}
+                onRequestHandled={(id) => setWebStudioRequest((cur) => (cur && cur.id === id ? null : cur))}
                 apiKeys={apiKeys}
                 onLogExpense={handleLogExpense}
                 onSendToNotes={handleSendToNotes}
@@ -1785,6 +1704,7 @@ export default function App() {
             {activeTab === 'creative_studio' && (
               <CreativeStudioView
                 apiKeys={apiKeys}
+                initialTab={creativeStudioTab}
                 onSaveApiKey={handleSaveKey}
                 onSendToNotes={handleSendToNotes}
               />
@@ -2254,18 +2174,7 @@ export default function App() {
         onClose={() => setIsTranscriberOpen(false)}
         apiKeys={apiKeys}
         userEmail={currentUser?.email || undefined}
-        onInsertToChat={(text) => {
-          window.dispatchEvent(
-            new CustomEvent('cockpit_inject_prompt', {
-              detail: {
-                prompt: text,
-                openLivePreview: false,
-                autoSend: false,
-              },
-            })
-          );
-          handleNavigateTab('orchestrator');
-        }}
+        onInsertToChat={(text) => handleInjectToOrchestrator(text, undefined, { keepConversation: true })}
         onInsertToNotes={(text) => {
           const newNote: NoteItem = {
             id: `note_${Date.now()}`,

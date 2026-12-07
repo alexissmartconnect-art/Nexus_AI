@@ -10,7 +10,9 @@ describe('Wild Card — intégration catalogue et routes', () => {
     assert.equal(tool?.target, 'wildcard');
     assert.equal(tool?.actionType, 'tab');
     const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-    assert.match(app, /wildcard: 'wildcard'/);
+    const nav = readFileSync(new URL('../src/lib/navigationTargets.ts', import.meta.url), 'utf8');
+    assert.match(nav, /wildcard: 'wildcard'/);
+    assert.match(app, /TAB_ALIASES/);
     assert.match(app, /activeTab === 'wildcard'/);
     const server = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
     assert.match(server, /registerWildcardRoutes/);

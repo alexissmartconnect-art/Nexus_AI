@@ -10,6 +10,7 @@ import { BTN_SECONDARY } from './webStudioUi';
 import { getSiteAssets, setSiteAssets } from './siteAssetStore';
 import { isStarterProject } from './webStarter';
 import { loadWebProject, saveWebProject, webProjectStorageKey, type WebProjectKind, type WebProjectSnapshot } from './webProjectStorage';
+import type { WebStudioRequest } from '../../lib/toolRouting';
 
 interface WebFactoryStudioViewProps {
   apiKeys?: ApiKeyRecord[];
@@ -17,6 +18,9 @@ interface WebFactoryStudioViewProps {
   initialMode?: WebFactoryMode;
   /** `app` : créateur d'applis (sauvegarde séparée par compte, mêmes aperçu/export/historique). */
   kind?: WebProjectKind;
+  /** Demande à appliquer une fois le projet restauré (pré-remplissage ou code à ouvrir). */
+  request?: WebStudioRequest | null;
+  onRequestHandled?: (id: string) => void;
 }
 
 const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
@@ -28,7 +32,7 @@ const TOOL_TITLES: Partial<Record<WebFactoryMode, string>> = {
  * Les anciens outils s'ouvrent depuis « Plus d'outils », avec un bouton retour.
  * Le studio reste monté pendant qu'un outil est ouvert : rien n'est perdu.
  */
-export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiKeys = [], userId, initialMode = 'chat_sandbox', kind = 'site' }) => {
+export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiKeys = [], userId, initialMode = 'chat_sandbox', kind = 'site', request = null, onRequestHandled }) => {
   const isApp = kind === 'app';
   const [currentMode, setCurrentMode] = useState<WebFactoryMode>(initialMode === 'chat_sandbox' || initialMode === 'auditor' ? initialMode : 'chat_sandbox');
   const [projectFiles, setProjectFiles] = useState<WebProjectFile[]>(DEFAULT_STARTER_FILES);
@@ -113,6 +117,18 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
     setCurrentMode('chat_sandbox');
   };
 
+  // Demande du chat / de l'orbe / de la voix : appliquée UNE fois, après la restauration (sinon écrasée).
+  const handledRequests = useRef<Set<string>>(new Set());
+  const [prefill, setPrefill] = useState<{ id: string; prompt: string; mode: 'create' | 'edit' } | null>(null);
+  useEffect(() => {
+    if (!request || saveStatus === 'loading' || handledRequests.current.has(request.id)) return;
+    handledRequests.current.add(request.id);
+    setCurrentMode('chat_sandbox');
+    if (request.files?.length) handleLoadProject(request.files, request.name || (isApp ? 'Mon appli' : 'Mon site'));
+    if (request.prompt) setPrefill({ id: request.id, prompt: request.prompt, mode: request.mode === 'edit' ? 'edit' : 'create' });
+    onRequestHandled?.(request.id);
+  }, [request?.id, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const inStudio = currentMode === 'chat_sandbox';
 
   return (
@@ -140,6 +156,7 @@ export const WebFactoryStudioView: React.FC<WebFactoryStudioViewProps> = ({ apiK
           apiKeys={apiKeys}
           kind={kind}
           onOpenAuditor={isApp ? undefined : () => setCurrentMode('auditor')}
+          prefill={prefill}
         />
       </div>
 
