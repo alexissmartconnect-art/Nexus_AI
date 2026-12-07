@@ -1,11 +1,15 @@
 /**
- * NEXUS LIVE API CLIENT (gemini-3.8-live & gemini-3.8-live-extended-thinking)
- * 
- * Provides real-time bidirectional full-duplex voice conversations via WebSocket:
- * - 16kHz microphone capture -> Int16 PCM Base64 -> WebSocket
- * - WebSocket -> Int16 PCM Base64 -> 24kHz AudioBuffer playback queue
- * - Instant Barge-In / Interruption handling (automatic response cutoff when user speaks)
- * - Live bidirectional transcription tracking (user & model)
+ * Client de la conversation vocale EN DIRECT (Gemini Live, modèle choisi par le serveur depuis l'API).
+ *
+ * Une session = un objet = une boucle audio :
+ *  - micro → rééchantillonnage 16 kHz → garde anti-écho (BargeInGate) → WebSocket /api/live ;
+ *  - WebSocket → PCM 24 kHz → contexte de sortie À 24 kHz (aucun rééchantillonnage par chunk, cause historique
+ *    du grésillement) → lecture enchaînée sans trou ;
+ *  - l'état (liveReducer) suit la LECTURE réelle : « parle » tant que du son sort, « écoute » ensuite.
+ *
+ * Nettoyage garanti : `disconnect()` est idempotent, détache tous les gestionnaires du socket (un ancien socket
+ * ne peut plus modifier l'état d'une nouvelle session), coupe les pistes micro et ferme les deux contextes audio,
+ * y compris si l'utilisateur arrête PENDANT la demande d'autorisation du micro.
  */
 import { getServerIdToken } from './serverIdentity';
 import { describeLiveClose } from './liveSessionClose';
@@ -16,498 +20,448 @@ import {
   base64ToBytes,
   downsampleTo16k,
   float32ToPcm16Bytes,
-  gateMicFrame,
   micOutputRate,
   pcm16ToFloat32,
   scheduleChunk,
 } from './voiceAudioCore';
+import { BargeInGate, LiveTurnAssembler, PlaybackClock, liveReducer, type LiveEvent, type LivePhase, type LiveTurn } from './liveVoiceCore';
 
-/** Rampe de coupure (barge-in / fin de tour) : évite le clac d'un arrêt à amplitude non nulle. */
+/** Rampe de coupure (interruption / arrêt) : évite le clac d'un arrêt à amplitude non nulle. */
 const OUTPUT_FADE_SEC = 0.01;
 
 export interface LiveApiClientConfig {
-  model?: 'gemini-3.8-live' | 'gemini-3.8-live-extended-thinking';
+  /** Réflexion approfondie (plus lente) : le serveur choisit le réglage adapté au modèle Live actuel. */
+  thinking?: boolean;
   voiceName?: LiveVoiceName;
   systemInstruction?: string;
   apiKey?: string;
   userEmail?: string;
 }
 
-export type LiveClientState =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'ready'
-  | 'listening'
-  | 'speaking'
-  | 'interrupted'
-  | 'error';
+export type LiveClientState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'error';
 
 export interface LiveApiClientCallbacks {
   onStateChange: (state: LiveClientState) => void;
-  onUserTranscript: (text: string) => void;
-  onModelTranscript: (text: string) => void;
+  /** Texte en cours (affichage) : ce que l'utilisateur dit / ce que Nexus répond. */
+  onTranscript?: (partial: LiveTurn) => void;
+  /** Échange terminé : UN message utilisateur + UN message Nexus à enregistrer. */
+  onTurn?: (turn: LiveTurn) => void;
   onAudioLevel: (userLevel: number, modelLevel: number) => void;
   onError: (error: string) => void;
+  /** Session prête : modèle réellement utilisé (pour l'affichage). */
+  onReady?: (info: { model: string }) => void;
 }
+
+const toClientState = (phase: LivePhase): LiveClientState => (phase === 'idle' ? 'disconnected' : phase);
 
 export class LiveApiClient {
   private ws: WebSocket | null = null;
-  private state: LiveClientState = 'disconnected';
+  private phase: LivePhase = 'idle';
   private config: LiveApiClientConfig;
   private callbacks: LiveApiClientCallbacks;
-  /** Vrai quand la fermeture vient de l'utilisateur (bouton Stop) : aucune alerte à afficher. */
-  private intentionalClose = false;
-  private closeErrorReported = false;
+  /** Incrémenté à chaque connect/disconnect : toute suite asynchrone d'une ancienne tentative est ignorée. */
+  private generation = 0;
+  private errorReported = false;
 
-  // Audio Capture (16kHz)
-  private inputAudioCtx: AudioContext | null = null;
+  private inputCtx: AudioContext | null = null;
+  private outputCtx: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
-  private scriptProcessor: ScriptProcessorNode | null = null;
+  private processor: ScriptProcessorNode | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
   private inputAnalyser: AnalyserNode | null = null;
-
-  // Audio Playback (24kHz)
-  private outputAudioCtx: AudioContext | null = null;
   private outputAnalyser: AnalyserNode | null = null;
-  /** Gain maître : rampes de fin de tour / interruption sans toucher aux buffers. */
   private outputGain: GainNode | null = null;
-  /** Octet orphelin d'un chunk PCM impair (alignement 16 bits préservé d'un chunk au suivant). */
-  private pcmCarry: number | null = null;
-  /** Vrai après turn_complete : le prochain chunk ouvre un nouveau segment (gain remis à 1, fondu d'entrée). */
-  private turnEnded = true;
-  private audioQueue: AudioBufferSourceNode[] = [];
-  private nextPlayTime: number = 0;
-  private isModelSpeaking: boolean = false;
 
-  // Level monitoring
-  private meterAnimFrame: number | null = null;
-  private userLevel: number = 0;
-  private modelLevel: number = 0;
+  private sources = new Set<AudioBufferSourceNode>();
+  private nextPlayTime = 0;
+  private pcmCarry: number | null = null;
+  private newSegment = true;
+  private readonly clock = new PlaybackClock();
+  private readonly gate = new BargeInGate();
+  private readonly turns = new LiveTurnAssembler();
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
+  private meterFrame: number | null = null;
 
   constructor(config: LiveApiClientConfig, callbacks: LiveApiClientCallbacks) {
-    // La voix est figée à l'ouverture de la session Live : on la valide une fois ici
-    // pour que toute la conversation garde exactement le même timbre.
+    // Voix figée pour toute la session (même timbre du début à la fin).
     this.config = { ...config, voiceName: sanitizeLiveVoice(config.voiceName) };
     this.callbacks = callbacks;
   }
 
-  public updateConfig(newConfig: Partial<LiveApiClientConfig>) {
-    this.config = { ...this.config, ...newConfig };
-    if (newConfig.voiceName !== undefined) {
-      this.config.voiceName = sanitizeLiveVoice(newConfig.voiceName);
-    }
-  }
-
   public getState(): LiveClientState {
-    return this.state;
+    return toClientState(this.phase);
   }
 
-  private setState(newState: LiveClientState) {
-    this.state = newState;
-    this.callbacks.onStateChange(newState);
+  private dispatch(event: LiveEvent): void {
+    const next = liveReducer(this.phase, event);
+    if (next === this.phase) return;
+    this.phase = next;
+    this.callbacks.onStateChange(toClientState(next));
   }
 
+  private fail(message: string): void {
+    if (this.errorReported) return;
+    this.errorReported = true;
+    this.releaseResources();
+    this.callbacks.onError(message);
+    this.dispatch({ type: 'fail' });
+  }
+
+  /** À appeler depuis le geste de l'utilisateur (tap) : les contextes audio sont créés AVANT tout `await` (iOS). */
   public async connect(): Promise<void> {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (this.phase === 'connecting' || this.phase === 'listening' || this.phase === 'speaking') return;
+    const gen = ++this.generation;
+    this.errorReported = false;
+    this.turns.reset();
+    this.dispatch({ type: 'connect' });
+
+    const AudioCtx: typeof AudioContext | undefined =
+      typeof window !== 'undefined'
+        ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : undefined;
+    if (!AudioCtx || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      this.fail('Ce navigateur ne permet pas la voix en direct. Utilisez Chrome, Edge ou Safari récent, en HTTPS.');
       return;
     }
 
-    this.intentionalClose = false;
-    this.closeErrorReported = false;
-    this.setState('connecting');
-
     try {
-      // 1. Setup Audio Output Context
-      const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      // Contexte de sortie À 24 kHz (cadence native du modèle) : aucun rééchantillonnage par chunk
-      // (les frontières de chunks rééchantillonnés séparément produisaient des artefacts audibles).
+      // Sortie À 24 kHz (cadence native du modèle) ; entrée à la cadence du matériel (Firefox refuse un micro
+      // branché sur un contexte à une autre fréquence).
       try {
-        this.outputAudioCtx = new AudioCtxClass({ sampleRate: TTS_PCM_RATE });
+        this.outputCtx = new AudioCtx({ sampleRate: TTS_PCM_RATE });
       } catch {
-        this.outputAudioCtx = new AudioCtxClass();
+        this.outputCtx = new AudioCtx();
       }
-      if (this.outputAudioCtx.state === 'suspended') {
-        await this.outputAudioCtx.resume().catch(() => {});
-      }
-      this.outputAnalyser = this.outputAudioCtx.createAnalyser();
+      this.inputCtx = new AudioCtx();
+      void this.outputCtx.resume?.().catch(() => {});
+      void this.inputCtx.resume?.().catch(() => {});
+
+      this.outputAnalyser = this.outputCtx.createAnalyser();
       this.outputAnalyser.fftSize = 256;
-      this.outputGain = this.outputAudioCtx.createGain();
+      this.outputGain = this.outputCtx.createGain();
       this.outputGain.gain.value = 1;
       this.outputGain.connect(this.outputAnalyser);
-      this.outputAnalyser.connect(this.outputAudioCtx.destination);
+      this.outputAnalyser.connect(this.outputCtx.destination);
+      this.nextPlayTime = this.outputCtx.currentTime;
+      this.newSegment = true;
       this.pcmCarry = null;
-      this.turnEnded = true;
-      this.nextPlayTime = this.outputAudioCtx.currentTime;
 
-      // 2. Setup Audio Input Context
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (gen !== this.generation) {
+        // Arrêté pendant la demande d'autorisation : on rend le micro tout de suite.
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      this.mediaStream = stream;
+      // iOS : l'ouverture du micro peut suspendre les contextes (session audio « lecture + enregistrement »).
+      void this.outputCtx.resume?.().catch(() => {});
+      void this.inputCtx.resume?.().catch(() => {});
 
-      try {
-        this.inputAudioCtx = new AudioCtxClass();
-      } catch {
-        this.inputAudioCtx = new AudioCtxClass();
-      }
-      if (this.inputAudioCtx.state === 'suspended') {
-        await this.inputAudioCtx.resume().catch(() => {});
-      }
-      this.inputAnalyser = this.inputAudioCtx.createAnalyser();
+      this.inputAnalyser = this.inputCtx.createAnalyser();
       this.inputAnalyser.fftSize = 256;
+      this.micSource = this.inputCtx.createMediaStreamSource(stream);
+      this.processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
+      this.micSource.connect(this.inputAnalyser);
+      this.inputAnalyser.connect(this.processor);
+      // La sortie du processeur est muette (aucune donnée écrite) : branchement requis pour qu'il tourne.
+      this.processor.connect(this.inputCtx.destination);
+      this.processor.onaudioprocess = (e) => this.onMicFrame(e.inputBuffer.getChannelData(0), e.inputBuffer.sampleRate);
 
-      const micSource = this.inputAudioCtx.createMediaStreamSource(this.mediaStream);
-      this.scriptProcessor = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
-      
-      micSource.connect(this.inputAnalyser);
-      this.inputAnalyser.connect(this.scriptProcessor);
-      this.scriptProcessor.connect(this.inputAudioCtx.destination);
-
-      // Start Audio Level Meter Loop
-      this.startLevelMonitoring();
-
-      // Process PCM audio stream and send over WebSocket
-      this.scriptProcessor.onaudioprocess = (e) => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        // Micro : vrai rééchantillonnage vers 16 kHz (le contexte tourne à 44,1/48 kHz ; l'ancien code
-        // envoyait ces échantillons étiquetés « 16 kHz » → voix 3× trop rapide/déformée pour le modèle).
-        const rawInput = e.inputBuffer.getChannelData(0);
-        const inRate = e.inputBuffer.sampleRate;
-        const gated = gateMicFrame(rawInput, this.isModelSpeaking);
-        const pcmBase64 = this.float32ToInt16Base64(downsampleTo16k(gated, inRate));
-        if (pcmBase64) {
-          this.ws.send(
-            JSON.stringify({
-              audio: pcmBase64,
-              mimeType: `audio/pcm;rate=${micOutputRate(inRate)}`,
-            })
-          );
-        }
-      };
-
-      // 3. Connect to WebSocket Server
-      const isHttps = window.location.protocol === 'https:';
-      const wsProtocol = isHttps ? 'wss:' : 'ws:';
-      const wsUrl = `${wsProtocol}//${window.location.host}/api/live`;
-
-      this.ws = new WebSocket(wsUrl);
-
-      this.ws.onopen = async () => {
-        this.setState('connected');
-        // Keep the ID token out of the URL; production transports it over WSS.
-        const idToken = await getServerIdToken();
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        this.ws.send(
-          JSON.stringify({
-            type: 'init',
-            model: this.config.model || 'gemini-3.8-live',
-            voiceName: this.config.voiceName || 'Zephyr',
-            systemInstruction:
-              this.config.systemInstruction ||
-              "Tu es l'assistant vocal Nexus IA en temps réel. Tu es ultra-réactif, concis, chaleureux et direct. Réponds en français fluide.",
-            apiKey: this.config.apiKey,
-            idToken,
-            userEmail: this.config.userEmail,
-          })
-        );
-      };
-
-      this.ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-
-          if (data.type === 'ready') {
-            this.setState('ready');
-          } else if (data.type === 'audio' && data.audio) {
-            this.playModelAudioChunk(data.audio);
-          } else if (data.type === 'interrupted') {
-            this.handleInterruption();
-          } else if (data.type === 'user_transcript' && data.text) {
-            this.callbacks.onUserTranscript(data.text);
-          } else if (data.type === 'model_transcript' && data.text) {
-            this.callbacks.onModelTranscript(data.text);
-          } else if (data.type === 'turn_complete') {
-            this.endOutputTurn();
-            this.isModelSpeaking = false;
-            if (this.state === 'speaking') {
-              this.setState('listening');
-            }
-          } else if (data.type === 'session_closed') {
-            // Google a fermé la session : sans ce traitement, le micro continuait d'émettre dans le vide.
-            // Le message dépend du code/motif réels (quota, clé, modèle, durée), jamais d'une cause supposée.
-            this.cleanupAudio();
-            if (!this.intentionalClose) {
-              this.closeErrorReported = true;
-              this.callbacks.onError(describeLiveClose({ code: data.code, reason: data.reason }));
-            }
-            this.setState('disconnected');
-          } else if (data.type === 'error') {
-            this.cleanupAudio();
-            this.closeErrorReported = true;
-            this.callbacks.onError(data.error || 'Erreur Live API');
-            this.setState('error');
-          }
-        } catch (parseErr) {
-          console.warn('[LiveApiClient] WebSocket message error:', parseErr);
-        }
-      };
-
-      this.ws.onclose = (event: CloseEvent) => {
-        const refused = event?.code === 4401 || event?.code === 4429 || event?.code === 1009;
-        const alreadyFailed = this.closeErrorReported;
-        this.cleanupAudio();
-        // Le serveur ferme avec un code applicatif quand il refuse la session : message clair, jamais un silence.
-        if (refused && !alreadyFailed && !this.intentionalClose) {
-          this.closeErrorReported = true;
-          this.callbacks.onError(
-            event.code === 4401
-              ? 'Connexion à votre compte requise pour la voix en direct : reconnectez-vous puis réessayez.'
-              : event.code === 4429
-              ? 'Trop de sessions vocales ou de messages : patientez un instant puis réessayez.'
-              : 'Message trop volumineux pour la voix en direct.'
-          );
-          this.setState('error');
-          return;
-        }
-        this.setState(alreadyFailed ? 'error' : 'disconnected');
-      };
-
-      this.ws.onerror = (err) => {
-        console.error('[LiveApiClient] WebSocket connection error:', err);
-        this.cleanupAudio();
-        if (!this.intentionalClose && !this.closeErrorReported) {
-          // Defer generic error by a microtask so an accompanying CloseEvent (4401/4429/1009) or server frame wins.
-          queueMicrotask(() => {
-            if (!this.intentionalClose && !this.closeErrorReported) {
-              this.closeErrorReported = true;
-              this.callbacks.onError('Échec de connexion au serveur Live API WebSocket.');
-              this.setState('error');
-            }
-          });
-        }
-      };
+      this.startLevelMeter();
+      this.openSocket(gen);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setState('error');
-      this.callbacks.onError(`Erreur d'accès microphone ou audio : ${msg}`);
-      this.cleanupAudio();
+      if (gen !== this.generation) return;
+      const name = (err as { name?: string })?.name;
+      this.fail(
+        name === 'NotAllowedError' || name === 'PermissionDeniedError'
+          ? 'Micro refusé. Autorisez le micro pour ce site (icône du cadenas dans la barre d’adresse), puis réessayez.'
+          : name === 'NotFoundError'
+          ? 'Aucun micro détecté sur cet appareil.'
+          : `Impossible de démarrer le micro ou l’audio : ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
-  public sendTextPrompt(text: string): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ text }));
-  }
+  private openSocket(gen: number): void {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/live`);
+    this.ws = ws;
 
-  public disconnect(): void {
-    this.intentionalClose = true;
-    if (this.ws) {
+    ws.onopen = async () => {
+      // Le jeton d'identité voyage dans le premier message (jamais dans l'URL).
+      const idToken = await getServerIdToken();
+      if (gen !== this.generation || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: 'init',
+          model: 'live',
+          thinking: Boolean(this.config.thinking),
+          voiceName: this.config.voiceName,
+          systemInstruction: this.config.systemInstruction,
+          apiKey: this.config.apiKey,
+          idToken,
+          userEmail: this.config.userEmail,
+        })
+      );
+    };
+
+    ws.onmessage = (event) => {
+      if (gen !== this.generation) return;
+      let data: any;
       try {
-        this.ws.close();
-      } catch {}
-      this.ws = null;
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      this.onServerFrame(data);
+    };
+
+    ws.onclose = (event: CloseEvent) => {
+      if (gen !== this.generation) return;
+      const code = event?.code;
+      if (code === 4401) return this.fail('Reconnectez-vous à votre compte pour parler en direct avec Nexus.');
+      if (code === 4429) return this.fail('Trop de sessions vocales ou de messages : patientez un instant puis réessayez.');
+      if (code === 1009) return this.fail('Message trop volumineux pour la voix en direct.');
+      if (!this.errorReported) this.fail('La connexion vocale s’est interrompue. Touchez le micro pour reprendre.');
+    };
+
+    ws.onerror = () => {
+      if (gen !== this.generation) return;
+      // Le CloseEvent qui suit porte la vraie cause (4401/4429…) : on lui laisse la priorité.
+      setTimeout(() => {
+        if (gen === this.generation && !this.errorReported) this.fail('Connexion au serveur vocal impossible. Vérifiez votre réseau puis réessayez.');
+      }, 300);
+    };
+  }
+
+  private onServerFrame(data: any): void {
+    switch (data?.type) {
+      case 'ready':
+        this.dispatch({ type: 'ready' });
+        this.callbacks.onReady?.({ model: String(data.model || '') });
+        return;
+      case 'audio':
+        if (typeof data.audio === 'string' && data.audio) this.playChunk(data.audio);
+        return;
+      case 'interrupted':
+        this.silenceOutput();
+        this.dispatch({ type: 'interrupted' });
+        return;
+      case 'user_transcript': {
+        const done = this.turns.addUser(String(data.text || ''));
+        if (done) this.callbacks.onTurn?.(done);
+        this.callbacks.onTranscript?.(this.turns.current());
+        return;
+      }
+      case 'model_transcript':
+        this.turns.addModel(String(data.text || ''));
+        this.callbacks.onTranscript?.(this.turns.current());
+        return;
+      case 'turn_complete': {
+        this.pcmCarry = null;
+        this.newSegment = true;
+        const done = this.turns.complete();
+        if (done) this.callbacks.onTurn?.(done);
+        return;
+      }
+      case 'session_closed':
+        this.fail(describeLiveClose({ code: data.code, reason: data.reason }));
+        return;
+      case 'error':
+        this.fail(String(data.error || 'Erreur du service vocal.'));
+        return;
+      default:
+        return;
     }
-    this.cleanupAudio();
-    this.setState('disconnected');
   }
 
-  /** Fin de tour : fondu de sortie de 10 ms calé sur la fin réelle de l'audio déjà planifié (pas de clac final). */
-  private endOutputTurn(): void {
-    this.pcmCarry = null;
-    this.turnEnded = true;
-    const ctx = this.outputAudioCtx;
+  private onMicFrame(raw: Float32Array, inRate: number): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN || (this.phase !== 'listening' && this.phase !== 'speaking')) return;
+    const now = this.outputCtx?.currentTime ?? 0;
+    const frameSec = raw.length / inRate;
+    const playing = this.clock.isPlaying(now);
+    // Niveau RÉEL joué pendant cette trame (+ latence d'écho), pas une moyenne de chunk.
+    const level = playing ? this.clock.peakLevel(now - frameSec, now) : 0;
+    // Copie : le navigateur réutilise le tampon d'entrée à la trame suivante.
+    const { frames } = this.gate.process(new Float32Array(raw), frameSec * 1000, { playing, level });
+    for (const f of frames) {
+      const bytes = float32ToPcm16Bytes(downsampleTo16k(f, inRate));
+      if (!bytes.length) continue;
+      ws.send(JSON.stringify({ audio: bytesToBase64(bytes), mimeType: `audio/pcm;rate=${micOutputRate(inRate)}` }));
+    }
+  }
+
+  private playChunk(base64Pcm: string): void {
+    const ctx = this.outputCtx;
     const gain = this.outputGain;
-    if (!ctx || !gain) return;
-    const end = Math.max(this.nextPlayTime, ctx.currentTime + OUTPUT_FADE_SEC);
-    try {
-      gain.gain.setValueAtTime(1, end - OUTPUT_FADE_SEC);
-      gain.gain.linearRampToValueAtTime(0, end);
-    } catch {}
+    if (!ctx || !gain || (this.phase !== 'listening' && this.phase !== 'speaking')) return;
+    // PCM 16 bits : un octet orphelin (chunk impair) est reporté au chunk suivant (alignement préservé).
+    const decoded = pcm16ToFloat32(base64ToBytes(base64Pcm), this.pcmCarry);
+    this.pcmCarry = decoded.carry;
+    const samples = decoded.samples;
+    if (!samples.length) return;
+
+    const duration = samples.length / TTS_PCM_RATE;
+    const plan = scheduleChunk(ctx.currentTime, this.nextPlayTime, duration);
+    const startsSegment = plan.startsSegment || this.newSegment;
+    // Fondu d'entrée de 6 ms en début de segment uniquement (aucun fondu aux raccords d'un flux continu).
+    if (startsSegment) applyEdgeFades(samples, TTS_PCM_RATE, 6, 0);
+
+    const buffer = ctx.createBuffer(1, samples.length, TTS_PCM_RATE);
+    buffer.getChannelData(0).set(samples);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gain);
+    if (startsSegment) {
+      try {
+        gain.gain.cancelScheduledValues(plan.startTime);
+        gain.gain.setValueAtTime(1, plan.startTime);
+      } catch { /* contexte fermé */ }
+      this.newSegment = false;
+    }
+    source.onended = () => {
+      this.sources.delete(source);
+      try { source.disconnect(); } catch { /* déjà débranchée */ }
+    };
+    source.start(plan.startTime);
+    this.sources.add(source);
+    this.nextPlayTime = plan.nextPlayTime;
+    this.clock.addSamples(plan.startTime, samples, TTS_PCM_RATE);
+    this.dispatch({ type: 'audio_scheduled' });
+    this.armDrainTimer();
   }
 
-  /** Coupe immédiatement les sources planifiées, avec une rampe de 10 ms (barge-in ou fermeture). */
+  /** « Parle » → « écoute » quand le DERNIER échantillon planifié est réellement joué (pas à turn_complete). */
+  private armDrainTimer(): void {
+    if (this.drainTimer) clearTimeout(this.drainTimer);
+    const ctx = this.outputCtx;
+    if (!ctx) return;
+    const waitMs = Math.max(0, (this.clock.endTime() - ctx.currentTime) * 1000) + 120;
+    this.drainTimer = setTimeout(() => {
+      this.drainTimer = null;
+      const c = this.outputCtx;
+      if (!c) return;
+      if (c.currentTime + 0.05 < this.clock.endTime()) return this.armDrainTimer();
+      this.dispatch({ type: 'playback_drained' });
+    }, waitMs);
+  }
+
+  /** Coupe immédiatement ce qui est planifié, avec une rampe de 10 ms (interruption ou arrêt). */
   private silenceOutput(): void {
-    const ctx = this.outputAudioCtx;
+    const ctx = this.outputCtx;
     const gain = this.outputGain;
-    const sources = this.audioQueue;
-    this.audioQueue = [];
-    this.pcmCarry = null;
-    this.turnEnded = true;
+    const t = ctx?.currentTime ?? 0;
     if (ctx && gain && ctx.state === 'running') {
-      const t = ctx.currentTime;
       try {
         gain.gain.cancelScheduledValues(t);
         gain.gain.setValueAtTime(gain.gain.value, t);
         gain.gain.linearRampToValueAtTime(0, t + OUTPUT_FADE_SEC);
-      } catch {}
-      sources.forEach((source) => {
-        try {
-          source.stop(t + OUTPUT_FADE_SEC + 0.002);
-        } catch {}
-      });
-      this.nextPlayTime = t;
-    } else {
-      sources.forEach((source) => {
-        try {
-          source.stop();
-          source.disconnect();
-        } catch {}
-      });
-      if (ctx) this.nextPlayTime = ctx.currentTime;
+      } catch { /* contexte fermé */ }
+    }
+    for (const s of this.sources) {
+      try { s.stop(t + OUTPUT_FADE_SEC + 0.002); } catch { /* déjà arrêtée */ }
+    }
+    this.sources.clear();
+    this.clock.clear();
+    this.gate.reset();
+    this.pcmCarry = null;
+    this.newSegment = true;
+    this.nextPlayTime = t;
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
     }
   }
 
-  private handleInterruption(): void {
-    // Barge-in : l'audio planifié est coupé en 10 ms (rampe), pas à sec.
-    this.silenceOutput();
-    this.isModelSpeaking = false;
-    this.setState('interrupted');
-    setTimeout(() => {
-      if (this.state === 'interrupted') {
-        this.setState('listening');
-      }
-    }, 150);
+  public sendTextPrompt(text: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN && text.trim()) this.ws.send(JSON.stringify({ text }));
   }
 
-  private playModelAudioChunk(base64Pcm: string): void {
-    if (!this.outputAudioCtx || !this.outputAnalyser || !this.outputGain) return;
-
-    try {
-      // Décodage sûr : un chunk de longueur impaire ne lève plus (et ne perd plus d'audio) ;
-      // l'octet orphelin est reporté sur le chunk suivant pour garder l'alignement 16 bits.
-      const decoded = pcm16ToFloat32(base64ToBytes(base64Pcm), this.pcmCarry);
-      this.pcmCarry = decoded.carry;
-      const samples = decoded.samples;
-      if (samples.length === 0) return;
-
-      const ctx = this.outputAudioCtx;
-      const rate = TTS_PCM_RATE; // le buffer est TOUJOURS étiqueté 24 kHz (le contexte rééchantillonne une fois, globalement)
-      const duration = samples.length / rate;
-      const now = ctx.currentTime;
-      const plan = scheduleChunk(now, this.nextPlayTime, duration);
-      const startsSegment = plan.startsSegment || this.turnEnded;
-      // Début de segment : fondu d'entrée de 6 ms ; les chunks intérieurs restent intacts (aucun fondu
-      // aux raccords d'un flux continu, sinon modulation d'amplitude audible).
-      if (startsSegment) applyEdgeFades(samples, rate, 6, 0);
-
-      const audioBuffer = ctx.createBuffer(1, samples.length, rate);
-      audioBuffer.getChannelData(0).set(samples);
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(this.outputGain);
-
-      if (startsSegment) {
-        // Remet le gain maître à 1 pile au début du segment (il a pu être rampé à 0 par la fin du tour précédent).
-        try { this.outputGain.gain.setValueAtTime(1, plan.startTime); } catch {}
-        this.turnEnded = false;
-      }
-      source.start(plan.startTime);
-      this.nextPlayTime = plan.nextPlayTime;
-
-      this.audioQueue.push(source);
-      source.onended = () => {
-        const idx = this.audioQueue.indexOf(source);
-        if (idx !== -1) {
-          this.audioQueue.splice(idx, 1);
-        }
-        try { source.disconnect(); } catch {}
-      };
-
-      this.isModelSpeaking = true;
-      if (this.state !== 'speaking') {
-        this.setState('speaking');
-      }
-    } catch (playErr) {
-      console.warn('[LiveApiClient] Audio playback chunk error:', playErr);
-    }
+  /** Arrêt volontaire : idempotent, aucune alerte, tout est libéré. Le tour en cours est enregistré. */
+  public disconnect(): void {
+    this.generation++;
+    const pending = this.turns.complete();
+    if (pending) this.callbacks.onTurn?.(pending);
+    this.releaseResources();
+    this.dispatch({ type: 'stop' });
   }
 
-  private float32ToInt16Base64(float32Array: Float32Array): string {
-    const uint8 = float32ToPcm16Bytes(float32Array);
-    let binary = '';
-    const chunk = 8192;
-    for (let i = 0; i < uint8.length; i += chunk) {
-      binary += String.fromCharCode.apply(null, Array.from(uint8.subarray(i, i + chunk)));
+  private releaseResources(): void {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      try { ws.close(); } catch { /* déjà fermé */ }
     }
-    return btoa(binary);
-  }
-
-  private startLevelMonitoring(): void {
-    const inputBuf = new Uint8Array(128);
-    const outputBuf = new Uint8Array(128);
-
-    const checkLevels = () => {
-      if (this.state === 'disconnected') return;
-
-      // User mic level
-      if (this.inputAnalyser) {
-        this.inputAnalyser.getByteFrequencyData(inputBuf);
-        let sum = 0;
-        for (let i = 0; i < inputBuf.length; i++) sum += inputBuf[i];
-        this.userLevel = Math.min(1, Math.max(0, sum / (inputBuf.length * 128)));
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+    if (this.meterFrame !== null) {
+      try { cancelAnimationFrame(this.meterFrame); } catch { /* hors navigateur */ }
+      this.meterFrame = null;
+    }
+    this.mediaStream?.getTracks().forEach((t) => t.stop());
+    this.mediaStream = null;
+    if (this.processor) {
+      this.processor.onaudioprocess = null;
+      try { this.processor.disconnect(); } catch { /* déjà débranché */ }
+      this.processor = null;
+    }
+    try { this.micSource?.disconnect(); } catch { /* déjà débranché */ }
+    this.micSource = null;
+    for (const s of this.sources) {
+      try { s.stop(); s.disconnect(); } catch { /* déjà arrêtée */ }
+    }
+    this.sources.clear();
+    this.clock.clear();
+    this.gate.reset();
+    for (const ctx of [this.inputCtx, this.outputCtx]) {
+      if (ctx && ctx.state !== 'closed') {
+        try { void ctx.close().catch(() => {}); } catch { /* déjà fermé */ }
       }
-
-      // Model speech level
-      if (this.outputAnalyser) {
-        this.outputAnalyser.getByteFrequencyData(outputBuf);
-        let sum = 0;
-        for (let i = 0; i < outputBuf.length; i++) sum += outputBuf[i];
-        this.modelLevel = Math.min(1, Math.max(0, sum / (outputBuf.length * 128)));
-      }
-
-      this.callbacks.onAudioLevel(this.userLevel, this.modelLevel);
-      this.meterAnimFrame = requestAnimationFrame(checkLevels);
-    };
-
-    checkLevels();
-  }
-
-  private cleanupAudio(): void {
-    if (this.meterAnimFrame) {
-      cancelAnimationFrame(this.meterAnimFrame);
-      this.meterAnimFrame = null;
     }
-
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => track.stop());
-      this.mediaStream = null;
-    }
-
-    if (this.scriptProcessor) {
-      try {
-        this.scriptProcessor.disconnect();
-      } catch {}
-      this.scriptProcessor = null;
-    }
-
-    if (this.inputAudioCtx) {
-      try {
-        this.inputAudioCtx.close();
-      } catch {}
-      this.inputAudioCtx = null;
-    }
-
-    this.audioQueue.forEach((source) => {
-      try {
-        source.stop();
-        source.disconnect();
-      } catch {}
-    });
-    this.audioQueue = [];
+    this.inputCtx = null;
+    this.outputCtx = null;
+    this.inputAnalyser = null;
+    this.outputAnalyser = null;
     this.outputGain = null;
     this.pcmCarry = null;
-
-    if (this.outputAudioCtx) {
-      try {
-        this.outputAudioCtx.close();
-      } catch {}
-      this.outputAudioCtx = null;
-    }
-
-    this.isModelSpeaking = false;
+    this.callbacks.onAudioLevel(0, 0);
   }
+
+  private startLevelMeter(): void {
+    const inBuf = new Uint8Array(128);
+    const outBuf = new Uint8Array(128);
+    const level = (a: AnalyserNode | null, buf: Uint8Array): number => {
+      if (!a) return 0;
+      a.getByteFrequencyData(buf as Uint8Array<ArrayBuffer>);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i];
+      return Math.min(1, sum / (buf.length * 128));
+    };
+    const tick = () => {
+      if (this.phase === 'idle' || this.phase === 'error') {
+        this.meterFrame = null;
+        return;
+      }
+      this.callbacks.onAudioLevel(level(this.inputAnalyser, inBuf), level(this.outputAnalyser, outBuf));
+      this.meterFrame = requestAnimationFrame(tick);
+    };
+    this.meterFrame = requestAnimationFrame(tick);
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 8192)));
+  }
+  return btoa(binary);
 }

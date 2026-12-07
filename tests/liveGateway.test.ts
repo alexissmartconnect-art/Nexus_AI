@@ -106,7 +106,9 @@ describe('/api/live : identité obligatoire', () => {
       c.ws.send(JSON.stringify({ type: 'init', idToken: 'tok.A.ok', apiKey: GEMINI_KEY, model: 'evil-model', voiceName: 'Puck' }));
       await t.waitFor(() => c.msgs.some((m) => m.type === 'ready'));
       assert.equal(t.connects[0].apiKey, GEMINI_KEY);
-      assert.equal(t.connects[0].model, 'gemini-3.8-live', 'modèle hors liste blanche ramené au défaut');
+      assert.equal(t.connects[0].model, 'live', 'modèle imposé par le client ignoré : alias « live » résolu côté serveur');
+      assert.equal(t.connects[0].uid, 'uid-A', 'remplacements de modèles mémorisés par compte vérifié');
+      assert.equal(t.connects[0].thinking, false);
       c.ws.send(JSON.stringify({ audio: 'AAAA', mimeType: 'audio/pcm;rate=16000' }));
       c.ws.send(JSON.stringify({ text: 'x'.repeat(20_000) }));
       await t.waitFor(() => t.sent.length >= 2);
@@ -252,6 +254,67 @@ describe('/api/live : limites', () => {
       const text = JSON.stringify(c.msgs);
       assert.ok(!text.includes(GEMINI_KEY) && !text.includes('/home/app') && !text.includes('boom'));
       c.ws.close();
+    } finally { await t.stop(); }
+  });
+});
+
+describe('/api/live : relais des messages Gemini', () => {
+  it('transcriptions lues dans inputTranscription / outputTranscription (noms réels du SDK)', async () => {
+    const { liveServerFrames } = await import('../server/live/gateway');
+    const frames = liveServerFrames({
+      serverContent: {
+        inputTranscription: { text: 'Bonjour Nexus' },
+        modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAA=' } }, { inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'BBB=' } }] },
+        outputTranscription: { text: 'Bonjour !' },
+        turnComplete: true,
+      },
+    });
+    assert.deepEqual(frames.map((f) => f.type), ['user_transcript', 'audio', 'audio', 'model_transcript', 'turn_complete']);
+    assert.equal(frames[0].text, 'Bonjour Nexus');
+    assert.equal(frames[3].text, 'Bonjour !');
+    assert.deepEqual(liveServerFrames({ serverContent: { interrupted: true } }), [{ type: 'interrupted', interrupted: true }]);
+    assert.deepEqual(liveServerFrames({ setupComplete: {} }), []);
+  });
+
+  it('ancien nom de modèle « extended-thinking » → réflexion demandée sur l’alias live', async () => {
+    const t = await setup();
+    try {
+      const c = t.open();
+      await c.opened;
+      c.ws.send(JSON.stringify({ type: 'init', idToken: 'tok.A.ok', apiKey: GEMINI_KEY, model: 'gemini-3.8-live-extended-thinking' }));
+      await t.waitFor(() => c.msgs.some((m) => m.type === 'ready'));
+      assert.equal(t.connects[0].model, 'live');
+      assert.equal(t.connects[0].thinking, true);
+      c.ws.close();
+    } finally { await t.stop(); }
+  });
+
+  it('le vrai modèle ouvert est renvoyé au navigateur ; un refus Google à l’ouverture garde son code et son motif', async () => {
+    let attempt = 0;
+    const t = await setup({
+      connectLive: async () => {
+        attempt += 1;
+        if (attempt === 2) throw Object.assign(new Error('x'), { code: 1008, reason: 'API key not valid. key=AIzaSySECRETSECRETSECRETSECRETSECRET00' });
+        return { model: 'gemini-4-live', sendRealtimeInput: () => {}, sendClientContent: () => {}, close: () => {} };
+      },
+    });
+    try {
+      const a = t.open();
+      await a.opened;
+      a.ws.send(JSON.stringify({ type: 'init', idToken: 'tok.A.ok', apiKey: GEMINI_KEY }));
+      await t.waitFor(() => a.msgs.some((m) => m.type === 'ready'));
+      assert.equal(a.msgs.find((m) => m.type === 'ready').model, 'gemini-4-live');
+      a.ws.close();
+      await a.closed;
+      const b = t.open();
+      await b.opened;
+      b.ws.send(JSON.stringify({ type: 'init', idToken: 'tok.B.ok', apiKey: GEMINI_KEY }));
+      await t.waitFor(() => b.msgs.some((m) => m.type === 'session_closed'));
+      const closed = b.msgs.find((m) => m.type === 'session_closed');
+      assert.equal(closed.code, 1008);
+      assert.match(closed.reason, /API key not valid/);
+      assert.ok(!String(closed.reason).includes('SECRETSECRET'), 'clé masquée dans le motif');
+      b.ws.close();
     } finally { await t.stop(); }
   });
 });

@@ -75,8 +75,8 @@ describe('Voix Gemini — source unique et stabilité', () => {
 
   it('client Live : fin de session Google prise en compte (plus de micro dans le vide)', () => {
     const client = read('src/lib/liveApiClient.ts');
-    assert.match(client, /data\.type === 'session_closed'/);
-    assert.match(client, /intentionalClose/);
+    assert.match(client, /case 'session_closed':/);
+    assert.match(client, /releaseResources\(\)/);
   });
 });
 

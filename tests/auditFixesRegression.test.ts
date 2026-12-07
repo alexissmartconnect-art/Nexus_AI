@@ -440,11 +440,9 @@ describe('Audit Regression Suite — Agents 1 to 5', () => {
         const errors: string[] = [];
         const states: string[] = [];
         const client = new LiveApiClient(
-          { model: 'gemini-3.8-live', voiceName: 'Zephyr', apiKey: 'test-gemini-key' },
+          { voiceName: 'Zephyr', apiKey: 'test-gemini-key' },
           {
             onStateChange: (s) => states.push(s),
-            onUserTranscript: () => {},
-            onModelTranscript: () => {},
             onAudioLevel: () => {},
             onError: (e) => errors.push(e),
           }

@@ -25,7 +25,9 @@ describe('Nexus AI Orb State Machine (Production Grade)', () => {
 
     // Invalid transitions
     assert.equal(isValidOrbTransition('ambient', 'thinking'), false);
-    assert.equal(isValidOrbTransition('listening', 'speaking'), false);
+    // Voix en direct : Gemini répond pendant que le micro reste ouvert.
+    assert.equal(isValidOrbTransition('listening', 'speaking'), true);
+    assert.equal(isValidOrbTransition('disconnected', 'speaking'), false);
     assert.equal(isValidOrbTransition('thinking', 'listening'), false);
   });
 
@@ -116,10 +118,17 @@ describe('Nexus AI Orb State Machine (Production Grade)', () => {
   });
 
   test('Disallows impossible transitions to protect system state', () => {
-    let state = INITIAL_ORB_MACHINE_STATE; // idle
-    // Directly transitioning from idle to speaking is not allowed
+    let state = orbMachineReducer(INITIAL_ORB_MACHINE_STATE, { type: 'DISCONNECT' });
+    assert.equal(state.current, 'disconnected');
+    // Hors ligne : impossible de « parler » ou d'« écouter » sans réseau
     state = orbMachineReducer(state, { type: 'START_SPEAKING' });
-    // State remains idle because transition was rejected
-    assert.equal(state.current, 'idle');
+    assert.equal(state.current, 'disconnected');
+    state = orbMachineReducer(state, { type: 'START_LISTENING' });
+    assert.equal(state.current, 'disconnected');
+  });
+
+  test('idle → speaking accepté : l’annonce de l’agent ne laisse plus l’orbe « au repos » pendant qu’il parle', () => {
+    const state = orbMachineReducer(INITIAL_ORB_MACHINE_STATE, { type: 'START_SPEAKING' });
+    assert.equal(state.current, 'speaking');
   });
 });

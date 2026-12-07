@@ -49,7 +49,12 @@ export const DEFAULT_LIVE_LIMITS: LiveLimits = {
 
 export interface LiveConnectParams {
   apiKey: string;
+  /** Alias demandé (« live ») : le vrai modèle est choisi côté serveur depuis l'API (règle d'or). */
   model: string;
+  /** Réflexion approfondie demandée par l'utilisateur. */
+  thinking: boolean;
+  /** Compte vérifié : remplacements de modèles mémorisés par uid + clé, jamais partagés. */
+  uid: string;
   voiceName: string;
   systemInstruction: string;
   callbacks: {
@@ -60,6 +65,8 @@ export interface LiveConnectParams {
 }
 
 export interface LiveSessionLike {
+  /** Modèle réellement ouvert (peut différer de l'alias demandé). */
+  model?: string;
   close?: () => void;
   sendRealtimeInput: (input: any) => void;
   sendClientContent: (input: any) => void;
@@ -80,7 +87,36 @@ export interface LiveGatewayDeps {
 }
 
 const DEFAULT_SYSTEM_INSTRUCTION = "Tu es l'assistant vocal Nexus IA, réactif, ultra-fluide, concis et empathique.";
-const ALLOWED_MODELS = new Set(['gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+/** Le client demande l'alias « live » ; les anciens noms (pages en cache) sont ramenés au même alias. */
+const LIVE_ALIAS = 'live';
+const LEGACY_THINKING_MODELS = new Set(['gemini-3.8-live-extended-thinking', 'live-thinking']);
+
+/**
+ * Extrait d'un message serveur Gemini Live ce que le navigateur doit recevoir. Les transcriptions arrivent
+ * dans `inputTranscription` / `outputTranscription` (SDK @google/genai) : l'ancien code lisait
+ * `inputAudioTranscription` / `outputAudioTranscription` (noms des champs de CONFIGURATION) et ne relayait
+ * donc jamais aucun texte — la conversation vocale n'apparaissait pas dans le chat.
+ */
+export function liveServerFrames(liveMsg: any): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  const sc = liveMsg?.serverContent;
+  if (!sc) {
+    if (liveMsg?.goAway) out.push({ type: 'go_away' });
+    return out;
+  }
+  if (sc.interrupted) out.push({ type: 'interrupted', interrupted: true });
+  const inputText = sc.inputTranscription?.text ?? sc.inputAudioTranscription?.text;
+  if (typeof inputText === 'string' && inputText) out.push({ type: 'user_transcript', text: inputText });
+  // TOUTES les parties audio du message sont relayées (sinon trous et claquements à chaque raccord).
+  for (const part of sc.modelTurn?.parts ?? []) {
+    const mime = String(part?.inlineData?.mimeType ?? 'audio/pcm');
+    if (part?.inlineData?.data && mime.startsWith('audio/')) out.push({ type: 'audio', audio: part.inlineData.data });
+  }
+  const outputText = sc.outputTranscription?.text ?? sc.outputAudioTranscription?.text;
+  if (typeof outputText === 'string' && outputText) out.push({ type: 'model_transcript', text: outputText });
+  if (sc.turnComplete) out.push({ type: 'turn_complete', turnComplete: true });
+  return out;
+}
 
 export function clientIpOf(req: http.IncomingMessage): string {
   // `trust proxy` = 1 côté Express : seule l'entrée ajoutée par NOTRE proxy (la dernière) est fiable.
@@ -224,7 +260,7 @@ export function attachLiveGateway(server: http.Server, deps: LiveGatewayDeps) {
     };
 
     const onInit = async (msg: Record<string, any>) => {
-      const model = ALLOWED_MODELS.has(msg.model) ? msg.model : 'gemini-3.8-live';
+      const thinking = msg.thinking === true || LEGACY_THINKING_MODELS.has(msg.model);
       const voiceName = deps.sanitizeVoice(msg.voiceName);
       const systemInstruction =
         typeof msg.systemInstruction === 'string' && msg.systemInstruction.trim()
@@ -236,35 +272,27 @@ export function attachLiveGateway(server: http.Server, deps: LiveGatewayDeps) {
         effectiveKey = deps.serverKey().trim();
       }
       if (!effectiveKey) {
-        send({ type: 'error', error: 'Clé API Gemini requise pour la session Live API.' });
+        send({ type: 'error', error: 'Ajoutez votre clé Gemini (Coffre API) pour parler en direct avec Nexus.', code: 'MISSING_API_KEY' });
         return;
       }
 
       try {
         cleanupSession();
-        session = await deps.connectLive({
+        const opened = await deps.connectLive({
           apiKey: effectiveKey,
-          model,
+          model: LIVE_ALIAS,
+          thinking,
+          uid,
           voiceName,
           systemInstruction,
           callbacks: {
             onmessage: (liveMsg: any) => {
               if (clientWs.readyState !== WebSocket.OPEN) return;
-              // TOUTES les parties audio du message sont relayées (sinon trous et claquements à chaque raccord).
-              for (const part of liveMsg.serverContent?.modelTurn?.parts ?? []) {
-                const mime = String(part?.inlineData?.mimeType ?? 'audio/pcm');
-                if (part?.inlineData?.data && mime.startsWith('audio/')) send({ type: 'audio', audio: part.inlineData.data });
-              }
-              if (liveMsg.serverContent?.interrupted) send({ type: 'interrupted', interrupted: true });
-              const outputText = liveMsg.serverContent?.outputAudioTranscription?.text;
-              if (outputText) send({ type: 'model_transcript', text: outputText });
-              const inputText = liveMsg.serverContent?.inputAudioTranscription?.text;
-              if (inputText) send({ type: 'user_transcript', text: inputText });
-              if (liveMsg.serverContent?.turnComplete) send({ type: 'turn_complete', turnComplete: true });
+              for (const frame of liveServerFrames(liveMsg)) send(frame);
             },
             onerror: (err: any) => {
               log('[Gemini Live Session error]:', redactSecrets(String(err?.message || err)));
-              send({ type: 'error', error: 'Erreur de communication avec le service vocal.' });
+              send({ type: 'error', error: 'La connexion avec le service vocal Google a été coupée.' });
             },
             onclose: (closeEvt: any) => {
               isSessionActive = false;
@@ -273,11 +301,22 @@ export function attachLiveGateway(server: http.Server, deps: LiveGatewayDeps) {
             },
           },
         });
+        if (released || clientWs.readyState !== WebSocket.OPEN) {
+          // Le navigateur est parti pendant l'ouverture : ne laisser aucune session Google ouverte.
+          try { opened.close?.(); } catch { /* déjà fermée */ }
+          return;
+        }
+        session = opened;
         isSessionActive = true;
-        send({ type: 'ready', model, voiceName });
+        send({ type: 'ready', model: opened.model || LIVE_ALIAS, voiceName });
       } catch (err: any) {
         log('[Live API connect failed]:', redactSecrets(String(err?.stack || err?.message || err)));
-        send({ type: 'error', error: "Échec d'initialisation de la session vocale. Vérifiez votre clé Gemini et réessayez." });
+        if (err && typeof err === 'object' && 'reason' in err && ('code' in err)) {
+          // Refus de Google pendant l'ouverture (clé, quota, modèle) : même message clair que pour une fermeture.
+          send({ type: 'session_closed', code: (err as any).code ?? null, reason: redactSecrets(String((err as any).reason ?? '')).slice(0, 300) });
+          return;
+        }
+        send({ type: 'error', error: "Impossible d'ouvrir la session vocale. Vérifiez votre clé Gemini puis réessayez." });
       }
     };
 

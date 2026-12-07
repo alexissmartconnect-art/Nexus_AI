@@ -51,6 +51,7 @@ import { parseSpokenConfirmation } from '../lib/agent/voice';
 import { createUserAbortError, executeOrchestratedChat, streamFailureNeedsFallback, streamOrchestratedChat } from '../lib/orchestratorEngine';
 import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
+import { isPlaceholderSecret } from '../lib/accountState';
 import {
   analyzeAssistantIntent,
   extractSpokenAssistantResponse,
@@ -58,6 +59,15 @@ import {
 
 // Mini-agent : chargé à la demande (ne pèse pas sur l'ouverture de l'Orbe).
 const AgentBox = React.lazy(() => import('./agent/AgentBox').then((m) => ({ default: m.AgentBox })));
+
+/** État de la session vocale en direct → état de l'orbe (une seule correspondance, pas de cas particuliers). */
+const LIVE_TO_ORB: Record<LiveClientState, NexusOrbState | null> = {
+  connecting: 'processing',
+  listening: 'listening',
+  speaking: 'speaking',
+  disconnected: 'idle',
+  error: null, // l'erreur est affichée par onError (message clair)
+};
 
 /** Ré-écoute post-réponse (« chat vocal normal ») : ~3 s de silence → retour au repos tout seul. */
 const QUIET_RELISTEN_NO_SPEECH_MS = 3000;
@@ -126,6 +136,11 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     }
   }, []);
   const [liveClientState, setLiveClientState] = useState<LiveClientState>('disconnected');
+  const hasGeminiKey = apiKeys.some((a) => (a.provider === 'google' || a.provider === 'gemini') && !isPlaceholderSecret(a.key));
+  // Modèle Live réellement ouvert par le serveur (choisi depuis l'API Gemini, règle d'or).
+  const [liveModel, setLiveModel] = useState<string>('');
+  const liveModelRef = useRef<string>('');
+  liveModelRef.current = liveModel;
 
   // Track modal open status in ref to prevent orphaned async callbacks from triggering speech when closed
   const isOpenRef = useRef<boolean>(isOpen);
@@ -204,7 +219,6 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   conversationRef.current = conversation;
   const onUpdateConversationRef = useRef(onUpdateConversation);
   onUpdateConversationRef.current = onUpdateConversation;
-  const liveSpecificErrorRef = useRef<string | null>(null);
   const processSpokenQueryRef = useRef<((text: string) => Promise<void>) | null>(null);
   // Ré-écoute post-réponse : via ref pour que le TTS et le bouton Stop appellent
   // toujours la version à jour (comme processSpokenQueryRef).
@@ -548,6 +562,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   const processSpokenQuery = useCallback(
     async (queryText: string) => {
       const cleanPrompt = queryText.trim();
+      // Écran fermé entre-temps (transcription tardive) : rien n'est envoyé ni prononcé.
+      if (!isOpenRef.current) return;
       if (!cleanPrompt) {
         dispatchOrbAction({ type: 'SET_IDLE' });
         return;
@@ -662,6 +678,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
         let replyText = '';
         let isStreamSuccess = false;
         let streamTtsSession: any = null;
+        let spokeFallback = false;
 
         // Initialize low-latency streaming TTS session if voice output is enabled
         if (isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
@@ -753,8 +770,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           if (!queryController.signal.aborted && isOpenRef.current && isVoiceOutputEnabled && speechSynthesizerRef.current) {
             const spokenText = extractSpokenAssistantResponse(replyText);
             if (spokenText) {
-              dispatchOrbAction({ type: 'START_SPEAKING' });
-              await speechSynthesizerRef.current.speak(spokenText, 'fr-FR', speechSpeed);
+              spokeFallback = await speechSynthesizerRef.current.speak(spokenText, 'fr-FR', speechSpeed);
             }
           }
         }
@@ -786,6 +802,13 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           messages: [...updatedMessages, assistantMessage],
         };
         onUpdateConversation(finalConv);
+
+        // Voix coupée (ou rien de prononçable) : la synthèse n'émettra jamais « fin de parole ».
+        // Avant, l'orbe restait bloqué sur « réflexion » jusqu'à un tap.
+        if (!streamTtsSession && !spokeFallback) {
+          dispatchOrbAction({ type: 'SET_IDLE' });
+          scheduleQuietRelistenRef.current?.();
+        }
 
         // 4. Log Expense
         if (result?.usage) {
@@ -822,97 +845,56 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
   );
   processSpokenQueryRef.current = processSpokenQuery;
 
-  // Live API Connection Handler
-  // voiceOverride : la voix Live est figée à l'ouverture de session. Changer de
-  // voix pendant une conversation relance donc la session avec la nouvelle voix.
+  // Conversation vocale en direct (Gemini Live). Le client gère une seule boucle audio et sa propre machine
+  // à états (liveVoiceCore.ts) ; ici on ne fait que refléter son état sur l'orbe et enregistrer les échanges.
+  // voiceOverride : la voix Live est figée à l'ouverture de session. Changer de voix pendant une conversation
+  // relance donc la session avec la nouvelle voix.
   const startLiveApiSession = useCallback(async (voiceOverride?: LiveVoiceName) => {
-    if (liveClientRef.current) {
-      liveClientRef.current.disconnect();
-    }
+    liveClientRef.current?.disconnect();
+    liveClientRef.current = null;
 
     const geminiKey = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim())?.key;
-    const model = liveExtendedThinking ? 'gemini-3.8-live-extended-thinking' : 'gemini-3.8-live';
+    setLiveTranscript('');
+    setLastAiResponseExcerpt('');
 
     const client = new LiveApiClient(
       {
-        model,
+        thinking: liveExtendedThinking,
         voiceName: sanitizeLiveVoice(voiceOverride ?? liveVoice),
         systemInstruction:
-          conversation.systemPrompt ||
-          "Tu es l'assistant vocal holographique Nexus IA en temps réel. Tu es ultra-réactif, naturel, concis et empathique. Réponds en français direct et fluide.",
+          conversationRef.current.systemPrompt ||
+          "Tu es Nexus, l'assistant vocal de l'utilisateur. Tu es naturel, chaleureux et concis. Réponds en français, en phrases courtes faites pour être écoutées.",
         apiKey: geminiKey,
         userEmail: userEmail,
       },
       {
         onStateChange: (state) => {
+          if (liveClientRef.current !== client) return;
           setLiveClientState(state);
-          if (state === 'connecting') {
-            liveSpecificErrorRef.current = null;
-          } else if (state === 'listening') {
-            liveSpecificErrorRef.current = null;
-            dispatchOrbAction({ type: 'START_LISTENING' });
-          } else if (state === 'speaking') {
-            // Respect VALID_ORB_TRANSITIONS: listening/idle/ambient must pass through 'processing' before 'speaking'
-            const cur = orbStateRef.current;
-            if (cur === 'ambient') {
-              dispatchOrbAction({ type: 'SET_IDLE' });
-              dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
-            } else if (cur === 'listening' || cur === 'idle') {
-              dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
-            }
-            dispatchOrbAction({ type: 'START_SPEAKING' });
-          } else if (state === 'interrupted') {
-            dispatchOrbAction({ type: 'START_LISTENING' });
-          } else if (state === 'ready') {
-            liveSpecificErrorRef.current = null;
-            dispatchOrbAction({ type: 'START_LISTENING' });
-          } else if (state === 'disconnected') {
-            if (!liveSpecificErrorRef.current) {
-              dispatchOrbAction({ type: 'SET_IDLE' });
-            }
-            setAudioLevel(0);
-          } else if (state === 'error') {
-            setAudioLevel(0);
-            if (!liveSpecificErrorRef.current) {
-              dispatchOrbAction({
-                type: 'FAIL',
-                errorMessage: 'Erreur session Live API (gemini-3.8-live)',
-                errorHint: 'Vérifiez la connexion réseau et votre clé API Gemini.',
-              });
-            }
+          const target = LIVE_TO_ORB[state];
+          if (target) dispatchOrbAction({ type: 'FORCE_TRANSITION', target });
+          if (state === 'disconnected' || state === 'error') setAudioLevel(0);
+        },
+        onReady: ({ model }) => {
+          if (liveClientRef.current === client) setLiveModel(model);
+        },
+        onTranscript: ({ user, model }) => {
+          if (liveClientRef.current !== client) return;
+          if (user) setLiveTranscript(user);
+          setLastAiResponseExcerpt(model);
+        },
+        onTurn: ({ user, model }) => {
+          // Un échange = un message utilisateur + un message Nexus (et non un message par fragment).
+          const time = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+          const stamp = Date.now();
+          const added: Message[] = [];
+          if (user) added.push({ id: `msg_${stamp}_live_user`, role: 'user', content: user, time });
+          if (model) {
+            added.push({ id: `msg_${stamp}_live_ai`, role: 'assistant', content: model, model: liveModelRef.current || 'gemini-live', provider: 'gemini', time });
           }
-        },
-        onUserTranscript: (text) => {
-          setLiveTranscript(text);
+          if (!added.length) return;
           const currentConv = conversationRef.current;
-          const userMsg: Message = {
-            id: `msg_${Date.now()}_live_user`,
-            role: 'user',
-            content: text,
-            time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-          };
-          const nextConv: Conversation = {
-            ...currentConv,
-            messages: [...(currentConv.messages || []), userMsg],
-          };
-          conversationRef.current = nextConv;
-          onUpdateConversationRef.current(nextConv);
-        },
-        onModelTranscript: (text) => {
-          setLastAiResponseExcerpt(text);
-          const currentConv = conversationRef.current;
-          const aiMsg: Message = {
-            id: `msg_${Date.now()}_live_ai`,
-            role: 'assistant',
-            content: text,
-            model: model,
-            provider: 'gemini',
-            time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-          };
-          const nextConv: Conversation = {
-            ...currentConv,
-            messages: [...(currentConv.messages || []), aiMsg],
-          };
+          const nextConv: Conversation = { ...currentConv, messages: [...(currentConv.messages || []), ...added] };
           conversationRef.current = nextConv;
           onUpdateConversationRef.current(nextConv);
         },
@@ -922,10 +904,10 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           diagnosticsMonitorRef.current?.updateSignalMetrics(activeLevel);
         },
         onError: (err) => {
-          liveSpecificErrorRef.current = err;
+          if (liveClientRef.current !== client) return;
           dispatchOrbAction({
             type: 'FAIL',
-            errorMessage: 'Erreur Live API (gemini-3.8-live)',
+            errorMessage: 'La voix en direct s’est arrêtée',
             errorHint: err,
           });
         },
@@ -934,14 +916,13 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
     liveClientRef.current = client;
     await client.connect();
-  }, [apiKeys, liveExtendedThinking, liveVoice, conversation, userEmail, onUpdateConversation]);
+  }, [apiKeys, liveExtendedThinking, liveVoice, userEmail]);
 
   const stopLiveApiSession = useCallback(() => {
     clearRelistenTimeout();
-    if (liveClientRef.current) {
-      liveClientRef.current.disconnect();
-      liveClientRef.current = null;
-    }
+    const client = liveClientRef.current;
+    liveClientRef.current = null;
+    client?.disconnect();
     setLiveClientState('disconnected');
     dispatchOrbAction({ type: 'SET_IDLE' });
     setAudioLevel(0);
@@ -949,12 +930,11 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
 
   // Main Action: Triggered on Central Button or Tap on the Holographic Orb
   const handlePrimaryAction = useCallback(async () => {
-    // Mode Live API (gemini-3.8-live)
-    if (engineMode === 'live_api') {
-      // Stop dès qu'une session existe et n'est pas déjà fermée — y compris
-      // pendant « connecting »/« interrupted » : avant, le bouton Stop dans
-      // ces états RELANÇAIT une session au lieu de l'arrêter.
-      if (liveClientRef.current && liveClientState !== 'disconnected') {
+    // Voix en direct (Gemini Live) : un tap démarre, un tap arrête (même pendant la connexion).
+    // Après une erreur, un tap relance une session neuve. Sans clé Gemini, la voix en direct est impossible :
+    // la conversation passe par le mode Multi-Modèles (modèles gratuits + voix neurale gratuite).
+    if (engineMode === 'live_api' && hasGeminiKey) {
+      if (liveClientRef.current && liveClientState !== 'disconnected' && liveClientState !== 'error') {
         stopLiveApiSession();
         return;
       }
@@ -1036,6 +1016,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
     handleStartListening();
   }, [
     engineMode,
+    hasGeminiKey,
     liveClientState,
     orbState,
     clearRelistenTimeout,
@@ -1260,7 +1241,8 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               }`}
             >
               <Zap className="h-3.5 w-3.5 text-yellow-300" />
-              <span>Live API 3.8</span>
+              <span>Direct</span>
+              {!hasGeminiKey && <span className="text-[9px] font-normal opacity-70">(clé Gemini requise)</span>}
             </button>
 
             <button
@@ -1275,7 +1257,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               }`}
             >
               <Mic className="h-3.5 w-3.5" />
-              <span>Transcription 3.5</span>
+              <span>Dictée</span>
             </button>
 
             <button
@@ -1338,7 +1320,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               className="absolute right-4 top-14 z-40 w-[min(20rem,calc(100vw-2rem))] max-h-[min(70dvh,calc(100dvh-12rem))] overflow-y-auto space-y-3 rounded-2xl border border-white/15 bg-[#0d101d]/95 p-4 text-xs shadow-2xl backdrop-blur-2xl"
             >
               <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold text-white">
-                <span>Paramètres Vocaux & Live API</span>
+                <span>Réglages de la voix</span>
                 <button
                   onClick={() => setIsSettingsOpen(false)}
                   className="text-zinc-400 hover:text-white"
@@ -1350,7 +1332,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               {/* Voice Persona Selector for Live API */}
               <div>
                 <div className="font-semibold text-zinc-200 mb-1.5 flex items-center justify-between">
-                  <span>Voix Persona (Live API 3.8)</span>
+                  <span>Voix de Nexus</span>
                   <span className="text-cyan-400 font-mono font-bold">{liveVoice}</span>
                 </div>
                 <div className="grid grid-cols-5 gap-1">
@@ -1383,7 +1365,7 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
               <div className="flex items-center justify-between pt-1">
                 <div>
                   <div className="font-semibold text-zinc-200">Raisonnement Avancé Live</div>
-                  <div className="text-[10px] text-zinc-400">gemini-3.8-live-extended-thinking</div>
+                  <div className="text-[10px] text-zinc-400">Réponses plus réfléchies, un peu plus lentes{liveModel ? ` · ${liveModel}` : ''}</div>
                 </div>
                 <button
                   onClick={() => {

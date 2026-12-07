@@ -41,7 +41,8 @@ export const VERIFIED_MODELS = {
     flash: GEMINI_FLASH,
     flashLite: GEMINI_FLASH_LITE,
     pro: 'gemini-3.1-pro-preview',
-    live: 'gemini-3.8-live',
+    // Vérifié par appel réel le 07/12/2026 (remplace gemini-3.8-live au même prix). Repli seulement si GET /models échoue.
+    live: 'gemini-4-live',
     image: 'gemini-3.1-flash-lite-image',
     tts: 'gemini-3.8-flash-lite-tts',
     cascade: [
