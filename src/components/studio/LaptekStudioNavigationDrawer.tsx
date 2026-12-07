@@ -9,6 +9,7 @@ import {
   BookMarked,
   BrainCircuit,
   GraduationCap,
+  BookmarkPlus,
   Flame,
   Columns2,
   PieChart,
@@ -148,6 +149,7 @@ export const LaptekStudioNavigationDrawer: React.FC<LaptekStudioNavigationDrawer
       badge: 'Flow',
       description: 'Fiche biométrique, profil analytique, voix off 50 s & portrait IA d’une personnalité',
     },
+    { id: 'skills_box', label: 'Boîte à skills', icon: BookmarkPlus, badge: 'Skills' },
     { id: 'skills_academy', label: 'Mes méthodes IA', icon: GraduationCap, badge: 'Méthodes' },
     { id: 'budget', label: 'Factures, Devis & Budget', icon: PieChart, badge: 'Cash' },
   ];

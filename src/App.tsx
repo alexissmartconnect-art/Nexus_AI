@@ -162,6 +162,7 @@ const ApiVaultView = React.lazy(() => import('./components/ApiVaultView').then((
 const BudgetAnalyticsView = React.lazy(() => import('./components/BudgetAnalyticsView').then((m) => ({ default: m.BudgetAnalyticsView })));
 const PromptLibraryView = React.lazy(() => import('./components/PromptLibraryView').then((m) => ({ default: m.PromptLibraryView })));
 const NotesView = React.lazy(() => import('./components/NotesView').then((m) => ({ default: m.NotesView })));
+const SkillsBoxView = React.lazy(() => import('./components/SkillsBoxView').then((m) => ({ default: m.SkillsBoxView })));
 const SkillsAcademyView = React.lazy(() => import('./components/SkillsAcademyView').then((m) => ({ default: m.SkillsAcademyView })));
 const TechnicalAuditView = React.lazy(() => import('./components/TechnicalAuditView').then((m) => ({ default: m.TechnicalAuditView })));
 const GoogleStudioStructuredPromptView = React.lazy(() => import('./components/studio/GoogleStudioStructuredPromptView').then((m) => ({ default: m.GoogleStudioStructuredPromptView })));
@@ -1197,7 +1198,7 @@ export default function App() {
       return;
     }
     if (req.type === 'chat') {
-      handleInjectToOrchestrator(req.prompt, req.modelId, { autoSend: req.autoSend });
+      handleInjectToOrchestrator(req.prompt, req.modelId, { autoSend: req.autoSend, keepConversation: req.keepConversation });
       return;
     }
     if (req.tab === 'creative_studio' || req.studioTab) setCreativeStudioTab(req.studioTab);
@@ -1798,6 +1799,10 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'skills_box' && (
+              <SkillsBoxView userId={currentUser?.uid} apiKeys={apiKeys} />
+            )}
+
             {activeTab === 'technical_audit' && (
               <TechnicalAuditView
                 apiKeys={apiKeys}
@@ -1906,6 +1911,7 @@ export default function App() {
               'photo_album',
               'structured_prompt',
               'skills_academy',
+              'skills_box',
               'technical_audit',
               'arena',
               'api_vault',

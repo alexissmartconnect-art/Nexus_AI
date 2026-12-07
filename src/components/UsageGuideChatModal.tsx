@@ -113,6 +113,24 @@ const MODULE_GUIDES: Record<
       'Comment mes clés API sont-elles sécurisées dans le chat ?',
     ],
   },
+  skills_box: {
+    title: 'Boîte à skills',
+    icon: Boxes,
+    complexity: 'Facile',
+    badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+    description:
+      'Garde ce qui a bien marché : une consigne réutilisable avec des variables comme {sujet}, à relancer dans le chat ou dans le bon outil.',
+    securityInfo:
+      'Tes skills restent dans ton compte. Les clés et mots de passe sont masqués avant l\'enregistrement, et un skill ne dépense rien sans ton accord (coût « ≈ » confirmé).',
+    prerequisites: ['Aucun prérequis. Sans IA disponible, la fiche se pré-remplit avec ta demande.'],
+    steps: [
+      { number: 1, title: 'Ajoute un skill', detail: 'Sous une réponse réussie du chat, clique sur « Ajouter comme skill », vérifie la fiche, enregistre.' },
+      { number: 2, title: 'Retrouve-le ici', detail: 'Cherche, modifie, supprime (avec confirmation), exporte ou importe en JSON.' },
+      { number: 3, title: 'Relance-le', detail: 'Bouton « Utiliser », ou dans le chat : « utilise mon skill … » ou « /nom ».' },
+    ],
+    proTips: ['Mets {sujet} à la place de ce qui change : la boîte te demandera la valeur à chaque utilisation.'],
+    suggestedQuestions: ['Comment ajouter un skill ?', 'Comment lancer un skill depuis le chat ?'],
+  },
   skills_academy: {
     title: 'Mes méthodes IA',
     icon: GraduationCap,

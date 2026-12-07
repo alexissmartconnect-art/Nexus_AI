@@ -167,6 +167,10 @@ import { ChatMediaCard } from './ChatMediaCard';
 import { AiActivityProgress } from './AiActivityProgress';
 import { analyzeAssistantIntent, detectWebBuildRequest } from '../lib/assistantIntentRouter';
 import { requestRoute } from '../lib/toolRouting';
+import { SkillSaveDialog } from './skills/SkillSaveDialog';
+import { isSkillWorthyMessage, matchSkillInvocation, mayBeSkillInvocation, parseInvocationValues, extractVariables, type SkillDraftInput, type SkillSourceKind } from '../lib/skillBoxCore';
+import { syncSkills, markSkillUsed } from '../lib/skillBoxStore';
+import { planSkillUse, useSkill } from '../lib/skillBoxRun';
 import { VoiceAudioRecorder, VoiceRecorderState } from '../lib/voiceAudioRecorder';
 import {
   extractWebFilesFromMessage,
@@ -452,6 +456,8 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
 
   // Anonymity & Telemetry Inspection Modal State
   const [isAnonymityModalOpen, setIsAnonymityModalOpen] = useState(false);
+  // « Ajouter comme skill » : demande + résultat de la réponse choisie (fiche ouverte tant que non null).
+  const [skillSource, setSkillSource] = useState<SkillDraftInput | null>(null);
   const [inspectedMessage, setInspectedMessage] = useState<Message | null>(null);
   const [lastRequestTelemetry, setLastRequestTelemetry] = useState<RequestTelemetry | null>(null);
   const [elapsedStreamSeconds, setElapsedStreamSeconds] = useState<number>(0);
@@ -1288,6 +1294,38 @@ export const OrchestratorView: React.FC<OrchestratorViewProps> = ({
   ) => {
     const userText = typeof overridePrompt === 'string' ? overridePrompt.trim() : inputMessage.trim();
     if ((!userText && attachments.length === 0) || isGenerating) return;
+
+    // « utilise mon skill X » ou « /X » : relance un skill de la boîte (chemin unique : le routeur).
+    if (userText && attachments.length === 0 && mayBeSkillInvocation(userText)) {
+      const skills = await syncSkills(userId || null);
+      const call = matchSkillInvocation(userText, skills);
+      if (call) {
+        setInputMessage('');
+        const vars = extractVariables(call.skill.instruction);
+        const values = parseInvocationValues(call.rest, vars);
+        const plan = planSkillUse(call.skill, values, { keepConversation: true });
+        const now = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        const say = (content: string) => onUpdateConversation({
+          ...currentConv,
+          messages: [...(currentConv.messages || []), { id: `msg_${Date.now()}`, role: 'user', content: userText, time: now }, { id: `msg_${Date.now()}_skill`, role: 'assistant', content, model: 'Boîte à skills', time: now }],
+        });
+        if (plan.status === 'missing') {
+          say(`🧰 Le skill **${call.skill.name}** a besoin de : ${plan.missing.map((m) => `\`{${m}}\``).join(', ')}.\n\nÉcris par exemple : \`/${call.skill.name} ${plan.missing.map((m) => `${m}=…`).join('; ')}\` ou ouvre la Boîte à skills pour les remplir.`);
+          return;
+        }
+        const outcome = await useSkill(call.skill, values, {
+          confirm: (text) => window.confirm(text),
+          copy: async (t) => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } },
+          markUsed: (id) => markSkillUsed(userId || null, id),
+        }, { keepConversation: true });
+        if (outcome.status === 'done' && outcome.route.type !== 'chat') {
+          say(`🧰 Skill **${call.skill.name}** : ${outcome.targetLabel} ouvert${outcome.copied ? ', consigne copiée (colle-la dans l’outil).' : '.'}`);
+        } else if (outcome.status === 'cancelled') {
+          say(`🧰 Skill **${call.skill.name}** annulé : rien n’a été lancé ni dépensé.`);
+        }
+        return;
+      }
+    }
 
     // Construire un site ou une appli : chemin unique, l'Usine Web, avec la demande pré-remplie.
     // Aucun appel IA ici (le chat ne génère plus de site en parallèle du studio).
@@ -2300,6 +2338,29 @@ ${transcript}`,
       return;
     }
     showChatToast({ text: 'Ajouté aux notes', kind: 'ok', noteId: outcome.noteId });
+  };
+
+  // « Ajouter comme skill » : la demande d'origine + ce qui a marché (type de résultat, modèle).
+  const handleAddMessageAsSkill = (idx: number) => {
+    const msgs = currentConv.messages || [];
+    const msg = msgs[idx];
+    if (!isSkillWorthyMessage(msg)) return;
+    let request = '';
+    for (let i = idx - 1; i >= 0; i--) if (msgs[i].role === 'user' && msgs[i].content.trim()) { request = msgs[i].content; break; }
+    const media = msg.media?.[0];
+    const kind: SkillSourceKind = media ? (media.type === 'video' ? 'video' : 'image')
+      : (msg.multiResponses?.length || msg.teamProgress || msg.teamStep || msg.teamRole) ? 'team'
+      : msg.model === 'Usine Web' ? 'site' : 'text';
+    const modelLabel = media?.model || msg.model || undefined;
+    const known = modelLabel ? MASTER_MODELS_CATALOG.find((m) => m.id === modelLabel || m.label === modelLabel || m.name === modelLabel) : undefined;
+    setSkillSource({
+      request: request || media?.prompt || msg.content,
+      response: media ? `[${media.type === 'video' ? 'Vidéo' : 'Image'} générée avec ${media.model}] ${media.prompt}` : msg.content,
+      kind,
+      modelLabel,
+      // Un modèle n'est mémorisé que s'il est gratuit : un skill ne dépense jamais sans ton accord.
+      ...(known && known.cost === 'free' ? { modelId: known.id } : {}),
+    });
   };
 
   // Coller dans la saisie (au curseur), avec gestion de la permission
@@ -4181,6 +4242,7 @@ ${transcript}`,
                       onCopy={() => handleCopy(msg.content, idx)}
                       notes={onAddToNotes ? notes : undefined}
                       onAddToNote={onAddToNotes ? (target) => handleAddMessageToNote(msg.content, target) : undefined}
+                      onAddSkill={isSkillWorthyMessage(msg) ? () => handleAddMessageAsSkill(idx) : undefined}
                       isSpeaking={playingMessageId === msg.id}
                       speakLabel={selectedVoice}
                       onSpeak={() => handleSpeakMessage(msg.id, msg.content)}
@@ -5225,6 +5287,10 @@ ${transcript}`,
         onUpdateTeam={handleUpdateTeamMembers}
         apiKeys={apiKeys}
       />
+
+      {skillSource && (
+        <SkillSaveDialog source={skillSource} uid={userId} apiKeys={apiKeys} onClose={() => setSkillSource(null)} />
+      )}
 
       {/* ANONYMITY & TELEMETRY INSPECTOR MODAL */}
       <AnonymityTelemetryModal

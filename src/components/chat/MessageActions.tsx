@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileDown, FilePlus2, NotebookPen, RotateCcw, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, FileDown, FilePlus2, NotebookPen, RotateCcw, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import type { NoteItem } from '../../types';
 import { pickRecentNotes } from '../../lib/chatShortcuts';
 
@@ -11,6 +11,8 @@ interface MessageActionsProps {
   /** Absent : le bouton « note » n'est pas affiché. */
   notes?: NoteItem[];
   onAddToNote?: (target: { noteId?: string }) => void;
+  /** Présent seulement sous une réponse réussie : ouvre la mini-fiche « Ajouter comme skill ». */
+  onAddSkill?: () => void;
   isSpeaking: boolean;
   speakLabel: string;
   onSpeak: () => void;
@@ -31,6 +33,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
   onCopy,
   notes,
   onAddToNote,
+  onAddSkill,
   isSpeaking,
   speakLabel,
   onSpeak,
@@ -128,6 +131,20 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {onAddSkill && (
+        <button
+          type="button"
+          onClick={onAddSkill}
+          className={`${BTN} w-auto gap-1 px-1.5`}
+          title="Garder ce qui a marché : ajouter cette demande à ta boîte à skills"
+          aria-label="Ajouter comme skill"
+          data-testid="add-skill-button"
+        >
+          <BookmarkPlus className="h-3.5 w-3.5" />
+          <span className="hidden text-xs font-semibold sm:inline">Skill</span>
+        </button>
       )}
 
       <button

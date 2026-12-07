@@ -25,6 +25,7 @@ export type OrbToolTarget =
   | 'budget'
   | 'api_vault'
   | 'skills_academy'
+  | 'skills_box'
   | 'prompts_notes'
   | 'structured_prompt'
   | 'chat_conversation';
@@ -211,10 +212,16 @@ export const INTENT_ROUTES: readonly IntentRoute[] = [
     matches: (n) => /\b(coffre|cles? api|clefs? api|cle gemini|cle openrouter|cle mistral|ajouter une cle|gerer les cles|coffre fort)\b/.test(n),
   },
   {
+    tool: 'skills_box', tab: 'skills_box', badge: '🧰 Boîte à skills',
+    spoken: 'Voici ta boîte à skills.',
+    display: '🧰 **Boîte à skills** : tes consignes qui ont bien marché, à relancer en un clic.',
+    matches: (n) => /\b(boite a skills?|boite de skills?|mes skills?|ajouter un skill|nouveau skill|creer un skill|gerer mes skills?|liste de mes skills?)\b/.test(n),
+  },
+  {
     tool: 'skills_academy', tab: 'skills_academy', badge: '🎓 Mes méthodes IA',
     spoken: 'Voici tes méthodes IA.',
     display: '🎓 **Mes méthodes IA** : crée tes méthodes et applique-les dans le chat.',
-    matches: (n) => /\b(competence|competences|skills|academie|formation ia|tutoriel|apprendre les prompts)\b/.test(n),
+    matches: (n) => /\b(competence|competences|academie|formation ia|tutoriel|apprendre les prompts)\b/.test(n),
   },
   {
     tool: 'structured_prompt', tab: 'structured_prompt', badge: '📐 Prompt structuré',

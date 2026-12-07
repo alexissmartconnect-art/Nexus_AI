@@ -4,6 +4,7 @@ import path from 'path';
 import type { Express, Request, Response } from 'express';
 import { getVerifiedClaims, getVerifiedUid, hasRecentSignIn, idTokenCandidateOf, verifyFirebaseIdToken } from '../middleware/auth.ts';
 import { isProductionMode } from '../runtime/mode.ts';
+import type { SkillBoxItem } from '../../src/lib/skillBoxCore.ts';
 
 export interface StoredApiKeyItem {
   id: string;
@@ -22,6 +23,8 @@ export interface AccountVaultRecord {
   updatedAt: number;
   apiKeys: StoredApiKeyItem[];
   settings: Record<string, unknown>;
+  /** Boîte à skills du compte (consignes réutilisables, sans aucun secret) : chiffrée avec le reste du coffre. */
+  skills?: SkillBoxItem[];
 }
 
 const OFFICIAL_PROVIDERS = new Set([
@@ -512,6 +515,8 @@ export function saveAccountState(
     clearSecretSettings?: string[];
     /** Écriture faite par le serveur MCP lui-même (jetons OAuth inclus) : pas de filtrage navigateur. */
     trustedMcpWrite?: boolean;
+    /** Boîte à skills complète (déjà nettoyée par `sanitizeSkillList`) ; absent = inchangée. */
+    skills?: SkillBoxItem[];
   }
 ): AccountVaultRecord {
   const current = getAccountState(uid);
@@ -564,6 +569,7 @@ export function saveAccountState(
     updatedAt: Date.now(),
     apiKeys: nextKeys,
     settings: nextSettings,
+    ...((input.skills ?? current.skills) ? { skills: input.skills ?? current.skills } : {}),
   };
   writeRecordToDisk(updated);
   rememberRecord(uid, updated);
@@ -707,7 +713,9 @@ function wantsReveal(req: Request): boolean {
 }
 
 function accountPayload(record: AccountVaultRecord, reveal: boolean, revealRequested = false) {
-  const shown = reveal ? record : maskAccountRecord(record);
+  // Les skills ont leur propre route (/api/skills) : jamais dupliqués dans la réponse du coffre.
+  const { skills: _skills, ...withoutSkills } = record;
+  const shown = reveal ? withoutSkills : maskAccountRecord(withoutSkills);
   return {
     ok: true,
     uid: shown.uid,
