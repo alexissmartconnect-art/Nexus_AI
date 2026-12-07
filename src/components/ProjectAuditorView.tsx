@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppWindow, Globe } from 'lucide-react';
 import { ApiKeyRecord, ExpenseRecord } from '../types';
 import { WebFactoryStudioView } from './webStudio/WebFactoryStudioView';
 import { getUserStorageKey } from '../lib/userStorageKeys';
+import type { WebStudioRequest } from '../lib/toolRouting';
 
 interface ProjectAuditorViewProps {
   apiKeys?: ApiKeyRecord[];
@@ -12,6 +13,9 @@ interface ProjectAuditorViewProps {
   onSendToNotes?: (title: string, content: string) => void;
   onInjectToOrchestrator?: (text: string, modelId?: string) => void;
   initialSubTab?: string;
+  /** Demande venue du chat, de l'orbe ou de la voix (« fais-moi un site ») : consommée une seule fois. */
+  request?: WebStudioRequest | null;
+  onRequestHandled?: (id: string) => void;
 }
 
 type FactoryKind = 'site' | 'app';
@@ -22,10 +26,13 @@ export const ProjectAuditorView: React.FC<ProjectAuditorViewProps> = ({
   userId,
   initialMode = 'chat_sandbox',
   initialSubTab,
+  request,
+  onRequestHandled,
 }) => {
   const mode = (initialSubTab === 'chat_sandbox' ? initialSubTab : initialMode) as 'chat_sandbox' | 'auditor';
   const kindKey = getUserStorageKey(userId, 'web_factory_kind');
   const [kind, setKind] = useState<FactoryKind>(() => {
+    if (request) return request.kind;
     if (initialSubTab === 'app_builder') return 'app';
     try { return typeof localStorage !== 'undefined' && localStorage.getItem(kindKey) === 'app' ? 'app' : 'site'; } catch { return 'site'; }
   });
@@ -33,6 +40,10 @@ export const ProjectAuditorView: React.FC<ProjectAuditorViewProps> = ({
     setKind(next);
     try { localStorage.setItem(kindKey, next); } catch { /* stockage indisponible : choix non mémorisé */ }
   };
+  // Une demande « appli » ouvre « Créer une appli », une demande « site » ouvre « Nouveau site ».
+  useEffect(() => {
+    if (request && request.kind !== kind) choose(request.kind);
+  }, [request?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const tab = (id: FactoryKind, label: string, Icon: typeof Globe) => (
     <button
       type="button"
@@ -60,6 +71,8 @@ export const ProjectAuditorView: React.FC<ProjectAuditorViewProps> = ({
         userId={userId}
         initialMode={kind === 'app' ? 'chat_sandbox' : mode}
         kind={kind}
+        request={request && request.kind === kind ? request : null}
+        onRequestHandled={onRequestHandled}
       />
     </div>
   );

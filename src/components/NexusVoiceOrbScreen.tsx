@@ -52,6 +52,7 @@ import { createUserAbortError, executeOrchestratedChat, streamFailureNeedsFallba
 import { GEMINI_VOICES, DEFAULT_LIVE_VOICE, sanitizeLiveVoice, type LiveVoiceName } from '../lib/liveVoice';
 import { calculateCostEur, getOrchestratorLeadModel } from '../lib/pricing';
 import { isPlaceholderSecret } from '../lib/accountState';
+import { requestRoute, routeForIntent } from '../lib/toolRouting';
 import {
   analyzeAssistantIntent,
   extractSpokenAssistantResponse,
@@ -635,22 +636,10 @@ export const NexusVoiceOrbScreen: React.FC<NexusVoiceOrbScreenProps> = ({
           dispatchOrbAction({ type: 'SET_IDLE' });
         }
 
-        // Dispatch to target tool and close modal
-        window.dispatchEvent(
-          new CustomEvent('cockpit_inject_prompt', {
-            detail: {
-              prompt: cleanPrompt,
-              openLivePreview: intent.openLivePreview,
-              autoSend: intent.autoExecuteInChat,
-              modelId: rawModel,
-            },
-          })
-        );
-
+        // Chemin unique vers la fonction de l'outil (Usine Web pour un site/une appli), puis fermeture
+        const route = routeForIntent(intent, cleanPrompt, rawModel);
         onClose();
-        if (onNavigateTab) {
-          onNavigateTab(intent.routeTab);
-        }
+        if (route) requestRoute(route);
         return;
       }
 

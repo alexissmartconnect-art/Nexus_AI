@@ -51,6 +51,7 @@ import { isUserAdmin } from '../types/subscription';
 import { Shield, Mail, Loader2, Cloud, CheckCircle2 } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { requestRoute, routeForIntent } from '../lib/toolRouting';
 import {
   analyzeAssistantIntent,
   extractSpokenAssistantResponse,
@@ -74,7 +75,7 @@ export interface NexusOrbHomeViewProps {
   onInjectToOrchestrator?: (
     prompt: string,
     modelId?: string,
-    options?: { openLivePreview?: boolean; autoSend?: boolean }
+    options?: { autoSend?: boolean }
   ) => void;
 }
 
@@ -398,39 +399,9 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           dispatchOrbAction({ type: 'SET_IDLE' });
         }
 
-        // 4. Dispatch to the target workspace tool
-        if (intent.targetTool === 'web_studio_live' || intent.targetTool === 'chat_code') {
-          if (onInjectToOrchestrator) {
-            onInjectToOrchestrator(cleanPrompt, rawModel, {
-              openLivePreview: intent.openLivePreview,
-              autoSend: intent.autoExecuteInChat,
-            });
-          } else {
-            window.dispatchEvent(
-              new CustomEvent('cockpit_inject_prompt', {
-                detail: {
-                  prompt: cleanPrompt,
-                  openLivePreview: intent.openLivePreview,
-                  autoSend: intent.autoExecuteInChat,
-                  modelId: rawModel,
-                },
-              })
-            );
-            onNavigateTab('orchestrator');
-          }
-        } else {
-          window.dispatchEvent(
-            new CustomEvent('cockpit_inject_prompt', {
-              detail: {
-                prompt: cleanPrompt,
-                openLivePreview: false,
-                autoSend: true,
-                modelId: rawModel,
-              },
-            })
-          );
-          onNavigateTab(intent.routeTab);
-        }
+        // 4. Chemin unique vers la fonction de l'outil (Usine Web pour un site/une appli, sinon l'onglet de l'outil)
+        const route = routeForIntent(intent, cleanPrompt, rawModel);
+        if (route) requestRoute(route);
         return;
       }
 

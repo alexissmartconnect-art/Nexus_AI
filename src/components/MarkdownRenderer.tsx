@@ -1,4 +1,6 @@
 import React, { useState, useMemo } from 'react';
+import { requestRoute } from '../lib/toolRouting';
+import { extractWebFilesFromMessage } from '../lib/webArtifactExtractor';
 import Markdown from 'react-markdown';
 import { Check, Copy, Terminal, Play, Loader2, RotateCcw, AlertCircle, CheckCircle2, Eye, Code2 } from 'lucide-react';
 import { analyzeCodeWithController } from '../lib/codeControllerEngine';
@@ -253,17 +255,19 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
             <>
               <button
                 onClick={() => {
-                  window.dispatchEvent(
-                    new CustomEvent('cockpit_load_web_code', {
-                      detail: { code, language: cleanLang },
-                    })
-                  );
+                  const files = extractWebFilesFromMessage(code);
+                  requestRoute({
+                    type: 'web_studio',
+                    kind: 'site',
+                    mode: 'edit',
+                    files: files.length ? files : [{ path: 'index.html', content: code }],
+                  });
                 }}
                 className="flex items-center gap-1 rounded px-2.5 py-0.5 text-[10px] font-sans font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 hover:text-white transition-all cursor-pointer"
-                title="Ouvrir ce code dans Nouveau site (studio actuel)"
+                title="Ouvrir ce code dans l’Usine Web (aperçu, modification, export)"
               >
                 <Eye className="h-3 w-3 text-amber-400" />
-                <span>Ouvrir dans Nouveau site</span>
+                <span>Ouvrir dans l’Usine Web</span>
               </button>
 
               <button

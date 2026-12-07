@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import 'fake-indexeddb/auto';
 import { saveWebProject, loadWebProject, webProjectStorageKey } from '../src/components/webStudio/webProjectStorage';
 
-test('réponse HTML Chat → stockage chat:uid:conv repris pour le nouveau studio', async () => {
+test('ancienne sauvegarde du panneau chat (chat:uid:conv) toujours lisible pour être reprise dans l’Usine Web', async () => {
   const uid = 'user-chat-studio';
   const conv = 'conv-apex';
   const key = `chat:${webProjectStorageKey(uid)}:${conv}`;
@@ -13,33 +13,31 @@ test('réponse HTML Chat → stockage chat:uid:conv repris pour le nouveau studi
   const restored = await loadWebProject(key);
   assert.ok(restored);
   assert.match(restored.files[0].content, /APEX MOTORS/);
-  assert.equal(restored.revisions.length, 1);
-  assert.equal(restored.name, 'APEX MOTORS');
+  const orch = readFileSync('src/components/OrchestratorView.tsx', 'utf8');
+  // Le bouton « Usine Web » du chat relit cette sauvegarde et l'ouvre dans le studio unique.
+  assert.match(orch, /chat:\$\{webProjectStorageKey\(userId\)\}:\$\{currentConv\.id\}/);
+  assert.match(orch, /openLegacyChatStudio/);
 });
 
-test('ORB/Chat : openLivePreview et cockpit_load_web_code ouvrent le panneau nouveau studio', () => {
+test('Chat / Orbe / voix / blocs de code : un seul chemin (requestRoute → Usine Web), plus de studio dans le chat', () => {
   const orch = readFileSync('src/components/OrchestratorView.tsx', 'utf8');
   const orb = readFileSync('src/components/NexusVoiceOrbScreen.tsx', 'utf8');
   const home = readFileSync('src/components/NexusOrbHomeView.tsx', 'utf8');
   const md = readFileSync('src/components/MarkdownRenderer.tsx', 'utf8');
-  assert.match(orch, /cockpit_load_web_code/);
-  assert.match(orch, /setIsLivePreviewOpen\(true\)/);
-  assert.match(orch, /openLivePreview/);
-  assert.match(orb, /openLivePreview: intent\.openLivePreview/);
-  assert.match(home, /openLivePreview: intent\.openLivePreview/);
-  assert.match(md, /cockpit_load_web_code/);
-  assert.match(md, /Ouvrir dans Nouveau site/);
-  assert.match(orch, /<WebLiveSandboxChat/);
-  assert.equal(orch.includes('<ProWebBuilderStudio'), false);
+  for (const src of [orch, orb, home, md]) {
+    assert.equal(src.includes('<WebLiveSandboxChat'), false, 'aucun second studio monté hors de l’Usine Web');
+    assert.equal(src.includes('cockpit_inject_prompt'), false, 'plus d’événement perdu ni de second envoi');
+    assert.equal(src.includes('cockpit_load_web_code'), false);
+    assert.match(src, /requestRoute/);
+  }
+  assert.match(orb, /routeForIntent\(intent, cleanPrompt, rawModel\)/);
+  assert.match(home, /routeForIntent\(intent, cleanPrompt, rawModel\)/);
+  assert.match(md, /Ouvrir dans l’Usine Web/);
+  assert.equal(/isLivePreviewOpen|livePreviewFiles/.test(orch), false);
 });
 
-test('ancien ProWebBuilderStudio désactivé et non monté depuis les parcours Chat/ORB', () => {
-  const studio = readFileSync('src/components/webStudio/ProWebBuilderStudio.tsx', 'utf8');
-  const orch = readFileSync('src/components/OrchestratorView.tsx', 'utf8');
+test('ancien ProWebBuilderStudio supprimé, WebLiveSandboxChat monté UNE fois (Usine Web)', () => {
+  assert.equal(existsSync('src/components/webStudio/ProWebBuilderStudio.tsx'), false);
   const factory = readFileSync('src/components/webStudio/WebFactoryStudioView.tsx', 'utf8');
-  const project = readFileSync('src/components/ProjectAuditorView.tsx', 'utf8');
-  assert.match(studio, /USE_LEGACY_PRO_WEB_BUILDER = false/);
-  for (const src of [orch, factory, project]) {
-    assert.equal(src.includes('ProWebBuilderStudio'), false);
-  }
+  assert.equal((factory.match(/<WebLiveSandboxChat/g) || []).length, 1);
 });

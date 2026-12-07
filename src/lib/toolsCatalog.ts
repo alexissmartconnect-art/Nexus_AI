@@ -222,7 +222,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     themeLabel: TOOL_THEMES.web_code.label,
     function: 'create',
     functionLabel: TOOL_FUNCTIONS.create.label,
-    shortDescription: 'Crée un site web à partir d’une idée ou d’une adresse, le montre en direct et l’exporte en ZIP.',
+    shortDescription: 'Le seul studio pour créer un site ou une appli : à partir d’une idée ou d’une adresse, aperçu en direct, export ZIP.',
     fullDescription: 'Concevez, clonez et éditez des applications web interactives complètes. Dispose d’un bac à sable React sécurisé, d’une inspection multi-fichiers et d’un export ZIP autonome.',
     details: ['Visualiseur interactif plein écran', 'Auditeur de code 5 piliers', 'Cloneur d’URL haute fidélité', 'Export ZIP prêt au déploiement'],
     capabilities: ['Live React 19', 'Tailwind CSS', 'Export ZIP', 'Inspection de code'],
@@ -232,7 +232,7 @@ export const SYSTEM_TOOLS_CATALOG: SystemToolRecord[] = [
     badge: 'Sites web',
     actionType: 'tab',
     target: 'project_auditor',
-    tags: ['web', 'code', 'site', 'react', 'zip', 'cloneur', 'html', 'javascript'],
+    tags: ['web', 'code', 'site', 'appli', 'application', 'app', 'landing', 'react', 'zip', 'cloneur', 'html', 'javascript'],
     shortcut: 'W',
   },
   {
