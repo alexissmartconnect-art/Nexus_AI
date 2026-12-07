@@ -53,4 +53,54 @@ describe('VoiceAudioRecorder stop concurrency', () => {
     await assert.rejects(recorder.stop(), /callback failed/);
     assert.equal(recorder.stopInFlight, false);
   });
+
+  test('cancel() pendant la transcription : rien n’est soumis (orbe fermé)', async () => {
+    const submissions: string[] = [];
+    const recorder: any = new VoiceAudioRecorder({
+      onStateChange: () => {},
+      onTranscriptResult: () => {},
+      onAutoSubmit: (text) => submissions.push(text),
+    });
+    let finish!: (t: string) => void;
+    recorder.transcribeAudioBlobWithFallback = () => new Promise<string>((r) => { finish = r; });
+    recorder.status = 'recording';
+    recorder.startTime = Date.now() - 3000;
+    recorder.hasDetectedSpeech = true;
+    recorder.audioChunks = [new Blob([new Uint8Array(4000)], { type: 'audio/webm' })];
+    const pending = recorder.stop();
+    await new Promise((r) => setTimeout(r, 5));
+    recorder.cancel();
+    finish('Bonjour Nexus');
+    assert.equal(await pending, null);
+    assert.deepEqual(submissions, []);
+  });
+
+  test('cancel() pendant la demande d’autorisation du micro : piste rendue, pas d’enregistrement', async () => {
+    let release!: () => void;
+    let trackStops = 0;
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: () => new Promise((resolve) => {
+            release = () => resolve({ getTracks: () => [{ stop: () => { trackStops++; } }] });
+          }),
+        },
+      },
+    });
+    try {
+      const recorder: any = new VoiceAudioRecorder({ onStateChange: () => {}, onTranscriptResult: () => {} });
+      recorder.setupWebSpeechApi = () => false;
+      const started = recorder.start();
+      await new Promise((r) => setTimeout(r, 5));
+      recorder.cancel();
+      release();
+      assert.equal(await started, false);
+      assert.equal(trackStops, 1);
+      assert.equal(recorder.getState().status, 'idle');
+    } finally {
+      if (saved) Object.defineProperty(globalThis, 'navigator', saved); else delete (globalThis as any).navigator;
+    }
+  });
 });

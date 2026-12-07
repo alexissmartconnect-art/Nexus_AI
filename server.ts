@@ -129,6 +129,7 @@ export {
   fetchWithTimeout,
 } from './server/security/ssrf';
 import { runGeminiTts, toTtsError } from './server/ai/tts';
+import { openGeminiLive } from './server/live/geminiLiveSession';
 import { synthesizeWithEdgeTts } from './server/ai/edgeTts';
 import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
 import { checkDeepSeekBalance, looksMaskedSecret, OPENROUTER_SUGGESTION, withHealthStatus } from './server/ai/keyHealth';
@@ -7373,23 +7374,10 @@ function setupLiveApiWebSocket(server: http.Server) {
     isValidApiKey: isValidGeminiApiKey,
     serverKey: () => (ALLOW_SERVER_KEY_FALLBACK && isValidGeminiApiKey(process.env.GEMINI_API_KEY) ? process.env.GEMINI_API_KEY!.trim() : ''),
     sanitizeVoice: sanitizeLiveVoice,
-    connectLive: async ({ apiKey, model, voiceName, systemInstruction, callbacks }) => {
-      const ai = withGeminiModelReplacement(new GoogleGenAI({ apiKey }), { apiKey });
-      return ai.live.connect({
-        model,
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            languageCode: LIVE_SPEECH_LANGUAGE,
-            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-          },
-          systemInstruction,
-          outputAudioTranscription: {},
-          inputAudioTranscription: {},
-        },
-        callbacks: callbacks as any,
-      }) as any;
-    },
+    // Règle d'or : modèle Live choisi depuis GET /models pour CETTE clé ; session rendue seulement après
+    // setupComplete ; modèle retiré → remplaçant essayé une fois puis mémorisé (server/live/geminiLiveSession.ts).
+    connectLive: ({ apiKey, thinking, uid, voiceName, systemInstruction, callbacks }) =>
+      openGeminiLive({ GoogleGenAI: GoogleGenAI as any, apiKey, uid, thinking, voiceName, languageCode: LIVE_SPEECH_LANGUAGE, systemInstruction, callbacks }) as any,
   });
 }
 

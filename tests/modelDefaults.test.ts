@@ -56,7 +56,7 @@ describe('Défauts et chaînes par tâche', () => {
     assert.equal(TASK_CHAINS.webStudio[1].model, 'gemini-3-flash-preview');
     assert.deepEqual(TASK_CHAINS.stt[1], { provider: 'groq', model: 'whisper-large-v3-turbo' });
     assert.deepEqual(TASK_CHAINS.orbChat[1], { provider: 'groq', model: 'openai/gpt-oss-120b' });
-    assert.equal(MODEL_DEFAULTS.live, 'gemini-3.8-live');
+    assert.equal(MODEL_DEFAULTS.live, 'gemini-4-live');
     assert.equal(MODEL_DEFAULTS.tts, 'gemini-3.8-flash-lite-tts');
   });
 

@@ -508,6 +508,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
         let streamSuccess = false;
         let streamTtsSession: any = null;
+        let willSpeakFallback = false;
 
         if (isVoiceOutputEnabled && speechSynthesizerRef.current) {
           streamTtsSession = speechSynthesizerRef.current.startStreamingSpeech({
@@ -584,6 +585,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           if (!queryController.signal.aborted && isVoiceOutputEnabled && speechSynthesizerRef.current && replyText) {
             const spokenText = extractSpokenAssistantResponse(replyText);
             if (spokenText) {
+              willSpeakFallback = true;
               speechSynthesizerRef.current.speak(spokenText);
             }
           }
@@ -627,6 +629,8 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           ...updatedConv,
           messages: [...updatedMessages, assistantMessage],
         });
+        // Voix coupée : aucune « fin de parole » ne viendra ; sans cela l'orbe restait sur « réflexion ».
+        if (!streamTtsSession && !willSpeakFallback) dispatchOrbAction({ type: 'SET_IDLE' });
       } catch (err: any) {
         stopThinkingTimer();
         if (err?.name === 'AbortError') {

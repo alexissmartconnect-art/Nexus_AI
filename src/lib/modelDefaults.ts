@@ -121,7 +121,7 @@ export const MODEL_DEFAULTS = {
   webStudio: GEMINI_FLASH_LITE,
   stt: GEMINI_FLASH_LITE,
   orbChat: GEMINI_FLASH_LITE,
-  live: 'gemini-3.8-live',
+  live: 'gemini-4-live',
   tts: 'gemini-3.8-flash-lite-tts',
   image: AGNES_IMAGE_PRIMARY,
 } as const;

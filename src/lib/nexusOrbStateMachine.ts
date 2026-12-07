@@ -40,9 +40,13 @@ export type OrbAction =
 
 export const VALID_ORB_TRANSITIONS: Readonly<Record<NexusOrbState, readonly NexusOrbState[]>> = {
   ambient: ['idle', 'listening', 'disconnected', 'error'],
-  idle: ['listening', 'processing', 'thinking', 'ambient', 'disconnected', 'error'],
-  listening: ['processing', 'idle', 'error', 'disconnected'],
-  processing: ['thinking', 'speaking', 'idle', 'error', 'disconnected'],
+  // idle → speaking : message vocal de l'agent ou annonce sans réflexion préalable (avant : refusé, l'orbe
+  // restait « au repos » pendant que Nexus parlait, puis la ré-écoute coupait sa voix).
+  idle: ['listening', 'processing', 'thinking', 'speaking', 'ambient', 'disconnected', 'error'],
+  // listening → speaking : voix en direct (Gemini répond pendant que le micro reste ouvert).
+  listening: ['processing', 'speaking', 'idle', 'error', 'disconnected'],
+  // processing → listening : connexion de la voix en direct terminée.
+  processing: ['thinking', 'speaking', 'listening', 'idle', 'error', 'disconnected'],
   thinking: ['speaking', 'idle', 'error', 'disconnected'],
   speaking: ['idle', 'listening', 'error', 'disconnected'],
   error: ['idle', 'listening', 'ambient', 'disconnected'],

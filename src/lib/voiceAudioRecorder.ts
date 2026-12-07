@@ -80,6 +80,12 @@ export class VoiceAudioRecorder {
   private noiseFloor: number = 0; // plancher de bruit adaptatif (EMA)
   private lastVoiceAt: number = 0; // timestamp (ms) du dernier segment vocal détecté
   private stopInFlight: boolean = false; // garde anti double-stop (tap manuel + auto-stop)
+  /**
+   * Incrémenté par start() et cancel() : une suite asynchrone (autorisation micro, transcription) qui revient
+   * APRÈS une annulation est ignorée. Avant, fermer l'orbe pendant la demande d'autorisation laissait le micro
+   * ouvert, et une transcription tardive relançait une requête dans un écran fermé.
+   */
+  private session = 0;
 
   // Mode ré-écoute post-réponse (« chat vocal normal ») : après la réponse, Nexus
   // réécoute brièvement ; silence → retour au repos tout seul, SANS écran d'erreur.
@@ -270,6 +276,7 @@ export class VoiceAudioRecorder {
     }
 
     this.cleanup();
+    const session = ++this.session;
     this.status = 'requesting';
     this.errorMessage = null;
     this.errorActionHint = null;
@@ -349,10 +356,17 @@ export class VoiceAudioRecorder {
         }
       }
 
+      if (session !== this.session) {
+        // Annulé pendant la demande d'autorisation : le micro est rendu immédiatement.
+        this.stream?.getTracks().forEach((t) => t.stop());
+        this.stream = null;
+        return false;
+      }
       if (this.stream) {
         this.callbacks.onMediaStreamAttached?.(this.stream);
       }
     } catch (err: any) {
+      if (session !== this.session) return false;
       console.warn('[VoiceAudioRecorder] getUserMedia error:', err);
       mediaError = err;
     }
@@ -473,6 +487,7 @@ export class VoiceAudioRecorder {
     }
 
     this.stopInFlight = true;
+    const session = this.session;
 
     try {
       if (this.timerIntervalId) {
@@ -531,6 +546,7 @@ export class VoiceAudioRecorder {
           });
 
           recordedBlob = await Promise.race([blobPromise, timeoutPromise]);
+          if (session !== this.session) return null;
         } catch (recStopErr) {
           console.warn('[VoiceAudioRecorder] Error stopping MediaRecorder:', recStopErr);
           if (this.audioChunks.length > 0) {
@@ -622,6 +638,8 @@ export class VoiceAudioRecorder {
         try {
           const sttStart = Date.now();
           const transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
+          // Annulé pendant la transcription (orbe fermé, Stop) : rien n'est soumis.
+          if (session !== this.session) return null;
           this.lastTranscribeMs = Date.now() - sttStart;
           const resolvedText = transcript?.trim() || finalInterim;
 
@@ -641,6 +659,7 @@ export class VoiceAudioRecorder {
             return null;
           }
         } catch (transcribeErr: any) {
+          if (session !== this.session) return null;
           console.error('[VoiceAudioRecorder] Transcription error:', transcribeErr);
           if (finalInterim) {
             this.status = 'idle';
@@ -682,6 +701,7 @@ export class VoiceAudioRecorder {
    * Cancel recording immediately without transcribing
    */
   public cancel(): void {
+    this.session++;
     this.stopInFlight = false;
     this.cleanup();
     this.status = 'idle';
