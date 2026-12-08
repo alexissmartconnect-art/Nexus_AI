@@ -129,6 +129,7 @@ export {
   fetchWithTimeout,
 } from './server/security/ssrf';
 import { runGeminiTts, toTtsError } from './server/ai/tts';
+import { streamGeminiTts } from './server/ai/ttsStream';
 import { openGeminiLive } from './server/live/geminiLiveSession';
 import { synthesizeWithEdgeTts } from './server/ai/edgeTts';
 import { fetchWithTimeout as fetchT, readJsonWithin } from './server/net/fetchWithTimeout';
@@ -1647,6 +1648,44 @@ app.post('/api/gemini/tts', async (req, res) => {
     // Langue épinglée : sans elle, le modèle redétecte la langue à chaque phrase
     // et l'accent peut basculer en pleine réponse (voix « instable »).
     const languageCode = /^[a-z]{2}-[A-Z]{2}$/.test(String(req.body?.languageCode || '')) ? String(req.body.languageCode) : LIVE_SPEECH_LANGUAGE;
+
+    // Voix EN FLUX (opt-in `stream: true`) : l'audio part dès le 1er morceau (~0,3 s au lieu de ~1,7 s).
+    // Échec AVANT le 1er morceau : on retombe sur le chemin JSON ci-dessous (réessai, puis voix Edge gratuite).
+    if (req.body?.stream === true) {
+      const gone = new AbortController();
+      res.on('close', () => gone.abort());
+      try {
+        await streamGeminiTts({
+          signal: gone.signal,
+          firstChunkTimeoutMs: cleanText.length <= 400 ? 10_000 : 25_000,
+          generateStream: (modelName, signal) =>
+            ai.models.generateContentStream({
+              model: modelName,
+              contents: { parts: [{ text: cleanText }] },
+              config: {
+                abortSignal: signal,
+                responseModalities: [Modality.AUDIO],
+                speechConfig: { languageCode, voiceConfig: { prebuiltVoiceConfig: { voiceName: chosenVoice } } },
+              },
+            }),
+          start: () => {
+            res.status(200);
+            res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('X-Accel-Buffering', 'no');
+            (res as any).flushHeaders?.();
+          },
+          write: (line) => { res.write(line + '\n'); },
+          end: () => { res.end(); },
+        });
+        return;
+      } catch (streamErr: any) {
+        const se = toTtsError(streamErr);
+        // Clé/crédit/quota : inutile de réessayer en JSON, on passe directement au repli (voix Edge).
+        if ([400, 401, 402, 429].includes(se.status)) throw streamErr;
+        console.warn('[API /api/gemini/tts] flux indisponible, repli JSON :', se.code);
+      }
+    }
 
     // UN SEUL modèle TTS (timbre stable). Les erreurs gardent leur vraie cause (voir server/ai/tts.ts).
     const { audio, model, mimeType } = await runGeminiTts({

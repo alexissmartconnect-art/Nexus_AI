@@ -5,6 +5,7 @@ import { normalizeGeminiModel, VERIFIED_MODELS } from '../../config/models';
 import { callJson, requireText } from './common';
 import { extractGeminiGroundingSources, formatSourcesFooter } from '../webSearch';
 import { parseRecommendedModel } from '../modelResolver';
+import { geminiStreamSupported, markGeminiStreamUnsupported, runGeminiStream } from './geminiStream';
 
 type GeminiContent = { type: 'text'; text: string };
 type GeminiInputStep = { type: 'user_input' | 'model_output'; content: GeminiContent[] };
@@ -57,6 +58,17 @@ export async function run(req: AiRunRequest, ctx: AiAdapterContext): Promise<AiP
           continue;
         }
         throw err;
+      }
+    }
+    // Réponse vocale en flux (onDelta branché) : premier jeton en ~0,4 s au lieu d'attendre toute la réponse (Interactions ≈ 1,2 s).
+    // Compat/panne à l'ouverture (rien n'a été envoyé au client) → on retombe sur le chemin habituel ci-dessous.
+    if (ctx.onDelta && geminiStreamSupported(model)) {
+      try {
+        return await runGeminiStream(model, req, systemInstruction, ctx);
+      } catch (err) {
+        if (!(err instanceof AiProviderError)) throw err;
+        if (['credit', 'rate_limit', 'policy', 'config', 'timeout'].includes(err.kind) || (err.kind === 'auth' && err.status === 401)) throw err;
+        if (isApiCompatibilityError(err)) markGeminiStreamUnsupported(model);
       }
     }
     try {

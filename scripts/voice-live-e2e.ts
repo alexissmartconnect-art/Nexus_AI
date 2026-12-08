@@ -64,7 +64,7 @@ async function speech(text: string): Promise<Float32Array> {
 // ---------------------------------------------------------------------------------------------
 const t0 = performance.now();
 const nowSec = () => (performance.now() - t0) / 1000;
-interface Played { start: number; samples: Float32Array; stoppedAt: number | null }
+interface Played { start: number; samples: Float32Array; stoppedAt: number | null; arrivedAt: number }
 const played: Played[] = [];
 let micQueue: Float32Array[] = [];
 const processors: any[] = [];
@@ -85,7 +85,7 @@ class RtAudioContext {
   createBufferSource() {
     const src: any = { buffer: null, onended: null, connect() {}, disconnect() {} };
     let entry: Played | null = null;
-    src.start = (when: number) => { entry = { start: when, samples: Float32Array.from(src.buffer.getChannelData(0)), stoppedAt: null }; played.push(entry); };
+    src.start = (when: number) => { entry = { start: when, samples: Float32Array.from(src.buffer.getChannelData(0)), stoppedAt: null, arrivedAt: nowSec() }; played.push(entry); };
     src.stop = (when?: number) => { if (entry && entry.stoppedAt === null) entry.stoppedAt = when ?? nowSec(); };
     return src;
   }
@@ -162,21 +162,26 @@ async function main() {
   const origProcess = gate.process.bind(gate);
   gate.process = (...a: any[]) => { const r = origProcess(...a); if (r.bargeIn) gateOpenings += 1; return r; };
 
+  const connectT0 = performance.now();
   await client.connect();
   const waitFor = async (cond: () => boolean, ms: number) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 20)); return cond(); };
   if (!(await waitFor(() => client.getState() === 'listening', 20_000))) throw new Error(`session non prête : ${errors.join(' | ')}`);
+
+  const connectMs = Math.round(performance.now() - connectT0);
 
   // Faux micro temps réel : trames de 4096 échantillons à 48 kHz, écho du haut-parleur ajouté.
   let micBuffer = new Float32Array(0);
   const say = (s: Float32Array) => { const n = new Float32Array(micBuffer.length + s.length); n.set(micBuffer); n.set(s, micBuffer.length); micBuffer = n; };
   const frameSec = FRAME / MIC_RATE;
   let micT = nowSec();
+  let lastSpeechSampleAt = 0;
   const micTimer = setInterval(() => {
     while (micT + frameSec <= nowSec()) {
       const f = new Float32Array(FRAME);
       const take = Math.min(FRAME, micBuffer.length);
       f.set(micBuffer.subarray(0, take));
       micBuffer = micBuffer.subarray(take);
+      for (let i = 0; i < take; i++) if (Math.abs(f[i]) > 0.01) lastSpeechSampleAt = micT + i / MIC_RATE;
       for (let i = 0; i < FRAME; i++) f[i] += ECHO_GAIN * speakerAt(micT + i / MIC_RATE);
       micT += frameSec;
       processors[0]?.onaudioprocess?.({ inputBuffer: { sampleRate: MIC_RATE, getChannelData: () => f } });
@@ -188,14 +193,17 @@ async function main() {
   say(new Float32Array(MIC_RATE / 2));
   say(question);
   const firstAnswered = await waitFor(() => turns.length >= 1, 30_000);
+  const speechEnd1 = lastSpeechSampleAt;
   await waitFor(() => client.getState() === 'listening', 15_000);
   const interruptsTurn1 = serverInterrupts;
   const gateOpeningsTurn1 = gateOpenings;
   const turn1End = nowSec();
 
   // --- Échange 2 : longue histoire, puis l'utilisateur coupe la parole ----------------------------
+  const turn2Start = nowSec();
   say(story);
   const spoke = await waitFor(() => client.getState() === 'speaking', 30_000);
+  const speechEnd2 = lastSpeechSampleAt;
   await new Promise((r) => setTimeout(r, 2500));
   const bargeAt = nowSec();
   say(stop.map((x) => x * 1.3));
@@ -238,7 +246,17 @@ async function main() {
   const outSec = played.reduce((n, p) => n + p.samples.length, 0) / OUT_RATE;
   const costUsd = (inSec * 25 * 3 + outSec * 25 * 12) / 1e6 + 0.0005 /* TTS des 3 phrases + texte système */;
 
+  const firstArrival = (from: number) => played.filter((p) => p.arrivedAt >= from).sort((a, b) => a.arrivedAt - b.arrivedAt)[0];
+  const ms = (x: number) => Math.round(x * 1000);
+  const fa1 = firstArrival(turn1Start);
+  const fa2 = firstArrival(turn2Start);
+  const latency = {
+    connectToListeningMs: connectMs,
+    turn1_endOfSpeechToFirstAudioMs: fa1 ? ms(fa1.arrivedAt - speechEnd1) : null,
+    turn2_endOfSpeechToFirstAudioMs: fa2 ? ms(fa2.arrivedAt - speechEnd2) : null,
+  };
   const report = {
+    latency,
     model: sessionModel,
     turn1: {
       user: turns[0]?.user ?? null,
