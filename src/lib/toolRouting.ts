@@ -23,7 +23,14 @@ export interface WebStudioRoute {
   files?: WebProjectFile[];
   name?: string;
 }
-export interface ChatRoute { type: 'chat'; prompt: string; modelId?: string; autoSend: boolean }
+export interface ChatRoute {
+  type: 'chat';
+  prompt: string;
+  modelId?: string;
+  autoSend: boolean;
+  /** Reste dans la conversation en cours au lieu d'en ouvrir une nouvelle (skill lancé depuis le chat). */
+  keepConversation?: boolean;
+}
 export interface TabRoute { type: 'tab'; tab: string; studioTab?: StudioTab }
 export type RouteRequest = WebStudioRoute | ChatRoute | TabRoute;
 

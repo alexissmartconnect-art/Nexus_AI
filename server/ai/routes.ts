@@ -15,6 +15,7 @@ import { getVerifiedUid, idTokenCandidateOf, isServerAdminUser, isServerKeyFallb
 import { isProductionMode } from '../runtime/mode';
 import { probeAllProviders } from './providerProbe';
 import { registerAccountRoutes, resolveRequestAccountContext } from '../account/store';
+import { registerSkillRoutes } from '../account/skills';
 import { registerMcpRoutes } from '../mcp/routes';
 import { registerConnectorRoutes } from '../connectors/routes';
 import { attachMedia, mediaFromAttachments, mediaFromContent } from './chatMedia';
@@ -577,6 +578,7 @@ export function legacyProxy() {
 export function registerAiRoutes(app: Express, deps: AiRouteDeps = buildRouteDeps()): AiRouteDeps {
   app.locals.aiDeps = deps;
   registerAccountRoutes(app);
+  registerSkillRoutes(app);
   // Connecteurs MCP par compte (découverte / exécution d'outils, coffre chiffré).
   registerMcpRoutes(app);
   registerConnectorRoutes(app);

@@ -202,7 +202,7 @@ describe('Hub des outils : grille simple, raccourcis et lanceur commun', () => {
     // Une touche non attribuée ne doit rien déclencher
     navigated.length = 0;
     await actFn(async () => {
-      pressKey('z');
+      pressKey('9');
     });
     assert.deepEqual(navigated, []);
     await actFn(async () => root.unmount());

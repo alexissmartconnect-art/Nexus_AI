@@ -74,6 +74,13 @@ export const TAB_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   prompt_studio: 'structured_prompt',
   few_shot: 'structured_prompt',
 
+  // Boîte à skills (consignes réutilisables du compte)
+  skills_box: 'skills_box',
+  skills: 'skills_box',
+  skill: 'skills_box',
+  boite_skills: 'skills_box',
+  boite_a_skills: 'skills_box',
+
   // Académie des Compétences & Audit
   skills_academy: 'skills_academy',
   academy: 'skills_academy',
