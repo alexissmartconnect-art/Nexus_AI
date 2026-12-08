@@ -1,6 +1,6 @@
 import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory, writeVoiceModelPreference } from '../lib/voiceLatency';
 import { VoiceStageTimer } from '../lib/voiceAudioCore';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   Mic,
@@ -302,9 +302,18 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   }, [stopThinkingTimer]);
 
   // Initialize Speech Synthesizer with Gemini Neural Voice Options
-  useEffect(() => {
-    const geminiKey = apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim())?.key;
+  // Dépend de la CLÉ (chaîne), pas du tableau `apiKeys` : le parent en recrée un à chaque rendu, et chaque
+  // changement de référence détruisait le synthétiseur (réponse en cours coupée, AudioContext refermé et recréé).
+  const geminiKey = useMemo(
+    () => apiKeys.find((a) => (a.provider === 'google' || a.provider === 'gemini') && a.key?.trim())?.key,
+    [apiKeys]
+  );
+  const continuousModeRef = useRef(continuousMode);
+  continuousModeRef.current = continuousMode;
+  const voiceOutputEnabledRef = useRef(isVoiceOutputEnabled);
+  voiceOutputEnabledRef.current = isVoiceOutputEnabled;
 
+  useEffect(() => {
     const synth = new NexusSpeechSynthesizer(
       {
         onStart: () => {
@@ -319,7 +328,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           setAudioLevel(0);
           // Discussion mains libres : ré-écoute brève après la réponse. Jamais après un tap « arrêter »,
           // et un silence ne fait pas d'erreur (voir `quietRelisten`).
-          if (continuousMode && !manualStopRef.current) {
+          if (continuousModeRef.current && !manualStopRef.current) {
             clearRelistenTimer();
             relistenTimerRef.current = window.setTimeout(() => {
               relistenTimerRef.current = null;
@@ -345,7 +354,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         userEmail: userEmail || undefined,
       }
     );
-    synth.setMuted(!isVoiceOutputEnabled);
+    synth.setMuted(!voiceOutputEnabledRef.current);
     speechSynthesizerRef.current = synth;
 
     return () => {
@@ -353,7 +362,12 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       // ouvert (sortie audio active en permanence → souffle, limite de contextes du navigateur).
       synth.dispose();
     };
-  }, [apiKeys, liveVoice, userEmail, continuousMode, isVoiceOutputEnabled, clearRelistenTimer]);
+  }, [geminiKey, liveVoice, userEmail, clearRelistenTimer]);
+
+  // Voix coupée/rétablie : simple bascule, sans recréer le synthétiseur.
+  useEffect(() => {
+    speechSynthesizerRef.current?.setMuted(!isVoiceOutputEnabled);
+  }, [isVoiceOutputEnabled]);
 
   // Animation Loop for live input volume
   useEffect(() => {
@@ -505,6 +519,13 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         : voiceModel;
       const stageTimer = new VoiceStageTimer();
       voiceTimerRef.current = stageTimer;
+      // Attente de la transcription après la fin de parole (0 si lancée en avance pendant le silence) ; vide pour un texte tapé.
+      const recorder = voiceRecorderRef.current;
+      if (recorder && recorder.lastTranscribeMs !== null) {
+        stageTimer.record('stt_wait_ms', recorder.lastTranscribeMs);
+        if (recorder.lastSttSpeculative) stageTimer.record('stt_speculative', 1);
+        recorder.lastTranscribeMs = null;
+      }
 
       try {
         let replyText = '';
@@ -797,6 +818,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
     if (orbIsActive(orbStateRef.current) || isRequestingMic) {
       handleStopEverything();
     } else {
+      speechSynthesizerRef.current?.warmUp();
       void handleStartListening();
     }
   }, [handleStartListening, handleStopEverything, isRequestingMic, currentUser, userEmail, onOpenAuthModal]);

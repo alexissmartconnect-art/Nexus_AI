@@ -20,7 +20,10 @@ import {
   createTtsPlaybackContext,
   prepareUtterance,
   nextSentenceStart,
+  planStreamSegment,
+  prepareStreamSegment,
 } from './voiceAudioCore';
+import { TtsStreamFetch, readTtsNdjson } from './ttsStreamClient';
 
 /** La phrase suivante est planifiée ~200 ms avant la fin de la courante (enchaînement sans trou). */
 const SCHEDULE_AHEAD_SEC = 0.2;
@@ -153,6 +156,8 @@ interface QueuedAudioChunk {
   text: string;
   options: StreamingSpeechSessionOptions;
   audioBufferPromise?: Promise<AudioBuffer | null>;
+  /** TTS en flux démarré pour cette phrase (la lecture commence aux premiers morceaux). */
+  stream?: TtsStreamFetch;
 }
 
 export class NexusSpeechSynthesizer {
@@ -220,6 +225,22 @@ export class NexusSpeechSynthesizer {
     this.isMuted = muted;
     if (muted && this.isSpeaking) {
       this.stop();
+    }
+  }
+
+  /**
+   * À appeler dans un geste utilisateur (tap sur l'orbe) : crée et « débloque » l'AudioContext AVANT la réponse
+   * (sinon création + reprise sur le chemin critique, et blocage autoplay possible sur iOS). Il se re-suspend tout
+   * seul après 1,5 s si rien ne joue (pas de sortie audio active pendant l'écoute).
+   */
+  public warmUp(): void {
+    try {
+      if (typeof window === 'undefined' || this.isMuted) return;
+      const ctx = this.getOrCreateAudioContext();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (!this.isSpeaking) this.scheduleIdleSuspend();
+    } catch {
+      /* sans conséquence : la lecture créera le contexte */
     }
   }
 
@@ -317,11 +338,8 @@ export class NexusSpeechSynthesizer {
   private prefetchUpcoming() {
     if (!this.canUseGemini() || this.lockedTtsEngine === 'browser') return;
     for (const queued of this.audioQueue.slice(0, TTS_PREFETCH_AHEAD)) {
-      if (queued.audioBufferPromise) continue;
-      queued.audioBufferPromise = this.fetchPcmAudioBuffer(queued.text, queued.options).catch((err) => {
-        console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
-        return null;
-      });
+      if (queued.audioBufferPromise || queued.stream) continue;
+      queued.stream = this.startTtsStream(queued.text, queued.options);
     }
   }
 
@@ -359,27 +377,25 @@ export class NexusSpeechSynthesizer {
           continue;
         }
 
-        let audioBuffer: AudioBuffer | null = null;
+        let streamedPlayed = false;
 
-        if (item.audioBufferPromise) {
-          audioBuffer = await item.audioBufferPromise;
-        } else if (this.canUseGemini()) {
-          audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
-        }
-
-        // Un échec isolé (quota transitoire, timeout) ne doit ni changer de voix
-        // ni faire disparaître la phrase : un second essai avec la même voix.
-        // Pas de 2e essai si le disjoncteur s'est ouvert (quota/clé/panne) : il ne ferait qu'ajouter 20 s d'attente.
-        if (!audioBuffer && this.canUseGemini() && !isStale()) {
-          audioBuffer = await this.fetchPcmAudioBuffer(item.text, item.options).catch(() => null);
+        if (item.stream || this.canUseGemini()) {
+          // Voix en flux : la lecture démarre aux premiers morceaux reçus (~0,3 s) au lieu d'attendre la phrase entière.
+          if (!item.stream) item.stream = this.startTtsStream(item.text, item.options);
+          streamedPlayed = await this.playStreamedItem(item, isStale);
+          // Un échec isolé (quota transitoire, timeout) ne doit ni changer de voix
+          // ni faire disparaître la phrase : un second essai avec la même voix.
+          // Pas de 2e essai si le disjoncteur s'est ouvert (quota/clé/panne) : il ne ferait qu'ajouter 20 s d'attente.
+          if (!streamedPlayed && this.canUseGemini() && !isStale()) {
+            item.stream = this.startTtsStream(item.text, item.options);
+            streamedPlayed = await this.playStreamedItem(item, isStale);
+          }
         }
 
         if (isStale()) break;
 
-        if (audioBuffer) {
+        if (streamedPlayed) {
           this.lockedTtsEngine = 'gemini';
-          // Play via Web Audio PCM with real-time AnalyserNode envelope
-          await this.playAudioBuffer(audioBuffer);
         } else if (this.lockedTtsEngine === null) {
           // Rien n'a encore été prononcé avec la voix Gemini : bascule complète
           // et définitive de CETTE réponse vers la voix du navigateur.
@@ -462,9 +478,69 @@ export class NexusSpeechSynthesizer {
   }
 
   /**
+   * Lance la synthèse d'une phrase EN FLUX. Les échantillons arrivent dans l'objet retourné au fil de l'eau ;
+   * une réponse JSON complète (serveur sans flux, voix Edge de repli) arrive en `whole`.
+   */
+  private startTtsStream(text: string, options: StreamingSpeechSessionOptions): TtsStreamFetch {
+    const stream = new TtsStreamFetch();
+    void this.fetchPcmAudioBuffer(text, options, stream)
+      .then((buffer) => {
+        if (buffer) { stream.whole = buffer; stream.finish(); }
+        else if (!stream.done) stream.finish({ failed: stream.samples === 0 });
+      })
+      .catch((err) => {
+        console.warn('[NexusSpeechSynthesizer] Gemini TTS chunk notice:', err);
+        stream.finish({ failed: stream.samples === 0, truncated: true });
+      });
+    return stream;
+  }
+
+  /**
+   * Joue une phrase au fil de sa réception : l'amorce (~0,45 s) part dès qu'elle est arrivée, la suite est planifiée
+   * en continu (tête de lecture partagée), la fin est nettoyée comme avant (parasite, plafond de durée).
+   * Retourne vrai si du son a été planifié ; faux si rien n'est arrivé (l'appelant réessaie puis bascule sur la voix du navigateur).
+   */
+  private async playStreamedItem(item: QueuedAudioChunk, isStale: () => boolean): Promise<boolean> {
+    const stream = item.stream;
+    if (!stream) return false;
+    let played = false;
+    let scheduled = 0;
+    for (;;) {
+      if (isStale()) return played;
+      if (stream.whole) {
+        await this.playAudioBuffer(stream.whole);
+        return true;
+      }
+      if (stream.samples === 0) {
+        if (stream.done) return false;
+        await stream.waitForChange(250);
+        continue;
+      }
+      const ctx = this.getOrCreateAudioContext();
+      const ahead = played ? Math.max(0, this.playhead - ctx.currentTime) : 0;
+      const plan = planStreamSegment({ received: stream.samples, scheduled, done: stream.done, rate: stream.rate, aheadSec: ahead });
+      if (plan) {
+        const kind = plan.final ? (scheduled === 0 ? 'only' : 'final') : scheduled === 0 ? 'head' : 'middle';
+        const samples = prepareStreamSegment(stream.slice(plan.from, plan.to), stream.rate, kind, { textLength: item.text.length, scheduledBefore: plan.from });
+        scheduled = plan.to;
+        if (samples.length > 0) {
+          const buffer = ctx.createBuffer(1, samples.length, stream.rate);
+          buffer.getChannelData(0).set(samples);
+          await this.playAudioBuffer(buffer);
+          played = true;
+        }
+        if (plan.final) return played;
+        continue;
+      }
+      if (stream.done) return played;
+      await stream.waitForChange(played ? 40 : 250);
+    }
+  }
+
+  /**
    * Fetches 24kHz PCM from /api/gemini/tts and decodes into an AudioBuffer.
    */
-  private async fetchPcmAudioBuffer(text: string, options: StreamingSpeechSessionOptions): Promise<AudioBuffer | null> {
+  private async fetchPcmAudioBuffer(text: string, options: StreamingSpeechSessionOptions, into?: TtsStreamFetch): Promise<AudioBuffer | null> {
     if (!text.trim()) return null;
     // Quota / clé / panne constatés il y a peu : voix du navigateur immédiatement (pas d'attente de 20 s).
     if (sharedTtsBreaker.isOpen()) return null;
@@ -495,6 +571,8 @@ export class NexusSpeechSynthesizer {
           languageCode: options.lang || LIVE_SPEECH_LANGUAGE,
           apiKey: options.apiKey || this.options.apiKey,
           userEmail: options.userEmail || this.options.userEmail,
+          // Voix en flux (opt-in) : un serveur plus ancien ignore l'option et répond en JSON (géré plus bas).
+          ...(into ? { stream: true } : {}),
         }),
         signal: controller.signal,
       });
@@ -504,6 +582,13 @@ export class NexusSpeechSynthesizer {
         const info = await res.json().catch(() => ({} as any));
         console.warn(`[TTS Gemini] HTTP ${res.status}${info?.code ? ` ${info.code}` : ''} — ${info?.error || 'sans détail'} (repli voix du navigateur)`);
         sharedTtsBreaker.recordFailure(res.status);
+        return null;
+      }
+
+      // Réponse en flux : les échantillons arrivent dans `into` au fil de l'eau (la lecture démarre sans attendre la fin).
+      if (into && res.body && /ndjson/i.test(res.headers.get('content-type') || '')) {
+        await readTtsNdjson(res.body, into);
+        if (into.samples > 0) sharedTtsBreaker.recordSuccess();
         return null;
       }
 

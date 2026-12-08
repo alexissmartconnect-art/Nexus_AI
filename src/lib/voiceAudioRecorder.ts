@@ -13,6 +13,7 @@
  */
 
 import { VOICE_SILENCE_MS } from './voiceLatency';
+import { SpeculativeTranscription } from './speculativeStt';
 
 // Watchdogs d'auto-stop de l'enregistrement vocal (téléphone + PC)
 const MAX_RECORDING_MS = 60_000; // durée maximale dure : jamais d'enregistrement infini
@@ -54,6 +55,9 @@ export interface VoiceRecorderCallbacks {
 export class VoiceAudioRecorder {
   /** Durée de la dernière transcription (ms) : mesure de l'étape STT de la latence vocale. */
   public lastTranscribeMs: number | null = null;
+  /** La dernière transcription était-elle déjà lancée (en avance) pendant le silence de fin de parole ? */
+  public lastSttSpeculative = false;
+  private speculative = new SpeculativeTranscription();
   private status: VoiceRecorderState['status'] = 'idle';
   private stream: MediaStream | null = null;
   private mediaRecorder: MediaRecorder | null = null;
@@ -134,6 +138,22 @@ export class VoiceAudioRecorder {
       clearTimeout(this.silenceTimeoutId);
       this.silenceTimeoutId = null;
     }
+  }
+
+  /**
+   * Lance la transcription avant la fin du délai de silence. Ignorée quand le texte de la reconnaissance du navigateur
+   * sera de toute façon utilisé (rien à transcrire côté serveur).
+   */
+  private maybeStartSpeculativeStt(): void {
+    if (this.status !== 'recording' || this.stopInFlight) return;
+    if (this.webSpeechFinalCount > 0 && this.webSpeechConfidenceSum / this.webSpeechFinalCount >= WEB_SPEECH_MIN_CONFIDENCE) return;
+    const voiceAt = this.lastVoiceAt;
+    if (!this.speculative.shouldStart({ hasSpeech: this.hasDetectedSpeech, lastVoiceAt: voiceAt, now: Date.now(), hasAudio: this.audioChunks.length > 0 })) return;
+    const mime = this.mediaRecorder?.mimeType || this.audioChunks[0]?.type || 'audio/webm';
+    // Les morceaux sont émis toutes les 250 ms : 450 ms après la dernière voix, la fin de la phrase y est déjà.
+    const blob = new Blob(this.audioChunks, { type: mime });
+    if (blob.size < 200) return;
+    this.speculative.start(voiceAt, () => this.transcribeAudioBlobWithFallback(blob));
   }
 
   /**
@@ -296,6 +316,8 @@ export class VoiceAudioRecorder {
     this.hasDetectedSpeech = false;
     this.noiseFloor = 0;
     this.lastVoiceAt = 0;
+    this.lastTranscribeMs = null;
+    this.lastSttSpeculative = false;
     this.stopInFlight = false;
     this.webSpeechFinalCount = 0;
     this.webSpeechConfidenceSum = 0;
@@ -496,6 +518,7 @@ export class VoiceAudioRecorder {
 
     this.stopInFlight = true;
     const session = this.session;
+    const voiceAtStop = this.lastVoiceAt;
 
     try {
       if (this.timerIntervalId) {
@@ -646,7 +669,15 @@ export class VoiceAudioRecorder {
 
         try {
           const sttStart = Date.now();
-          const transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
+          // Transcription déjà lancée pendant le silence (si la voix n'est pas revenue depuis) : on récupère son résultat.
+          const early = this.speculative.take(voiceAtStop);
+          this.lastSttSpeculative = Boolean(early);
+          let transcript: string;
+          if (early) {
+            try { transcript = await early; } catch { transcript = await this.transcribeAudioBlobWithFallback(recordedBlob); }
+          } else {
+            transcript = await this.transcribeAudioBlobWithFallback(recordedBlob);
+          }
           // Annulé pendant la transcription (orbe fermé, Stop) : rien n'est soumis.
           if (session !== this.session) return null;
           this.lastTranscribeMs = Date.now() - sttStart;
@@ -1016,6 +1047,7 @@ export class VoiceAudioRecorder {
         this.clearSilenceTimer();
       } else if (this.hasDetectedSpeech) {
         this.triggerSilenceCountdown();
+        this.maybeStartSpeculativeStt();
       }
 
       this.animFrameId = requestAnimationFrame(updateMeter);
@@ -1086,6 +1118,7 @@ export class VoiceAudioRecorder {
    */
   private cleanup() {
     this.clearSilenceTimer();
+    this.speculative.reset();
     this.hasDetectedSpeech = false;
     if (this.timerIntervalId) {
       clearInterval(this.timerIntervalId);

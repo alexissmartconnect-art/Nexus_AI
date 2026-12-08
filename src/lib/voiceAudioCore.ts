@@ -137,12 +137,148 @@ export function prepareUtterance(
   textLength?: number
 ): { samples: Float32Array; sampleRate: number } {
   const { samples } = pcm16ToFloat32(bytes);
+  return { samples: prepareSamples(samples, sampleRate, textLength), sampleRate };
+}
+
+/** Même pipeline que `prepareUtterance`, sur des échantillons déjà décodés. */
+export function prepareSamples(samples: Float32Array, sampleRate = TTS_PCM_RATE, textLength?: number): Float32Array {
   const capped = typeof textLength === 'number' ? capUtteranceDuration(samples, sampleRate, textLength) : samples;
   const trimmed = trimSilence(stripTrailingArtifact(trimSilence(capped, sampleRate), sampleRate), sampleRate);
   // copie (la vue pointe sur le buffer d'origine) avant modification en place
   const copy = new Float32Array(trimmed);
   gateNoiseFloor(copy, sampleRate);
-  return { samples: applyEdgeFades(copy, sampleRate), sampleRate };
+  return applyEdgeFades(copy, sampleRate);
+}
+
+// ---------------------------------------------------------------------------
+// TTS EN FLUX : lecture dès les premiers morceaux, sans perdre le nettoyage de fin de phrase
+// ---------------------------------------------------------------------------
+
+/** Audio minimal reçu avant de lancer la lecture (≈ 4–5 morceaux Gemini : assez pour ne pas buter). */
+export const STREAM_HEAD_SEC = 0.45;
+/** Fin gardée en réserve tant que le flux n'est pas terminé : le parasite de queue du TTS (≤ 800 ms) est traité avec elle. */
+export const STREAM_HOLD_SEC = 0.8;
+/** Plus petit morceau intermédiaire planifié. */
+export const STREAM_MIN_PART_SEC = 0.2;
+/** On planifie la suite quand il reste moins que cela à jouer (évite un trou, sans avancer trop tôt). */
+export const STREAM_LOW_WATER_SEC = 0.3;
+
+export interface StreamPlanInput {
+  /** Échantillons reçus au total. */
+  received: number;
+  /** Échantillons déjà planifiés pour la lecture. */
+  scheduled: number;
+  /** Le flux est terminé (ou interrompu) : plus rien n'arrivera. */
+  done: boolean;
+  rate: number;
+  /** Audio encore à jouer devant la tête de lecture (s). */
+  aheadSec: number;
+}
+export interface StreamSegmentPlan {
+  from: number;
+  to: number;
+  /** Dernier morceau : la queue est nettoyée (parasite, silence, plafond de durée) et la rampe de sortie appliquée. */
+  final: boolean;
+}
+
+/**
+ * Décide quoi planifier maintenant :
+ * 1. rien tant que l'amorce (0,45 s) n'est pas arrivée ;
+ * 2. l'amorce part aussitôt, sans attendre la fin de la phrase ;
+ * 3. les morceaux suivants partent quand la file se vide, en gardant 0,8 s de réserve pour le nettoyage final ;
+ * 4. à la fin du flux, tout le reste part, nettoyé.
+ */
+export function planStreamSegment(i: StreamPlanInput): StreamSegmentPlan | null {
+  const remaining = i.received - i.scheduled;
+  if (i.done) return remaining > 0 ? { from: i.scheduled, to: i.received, final: true } : null;
+  if (i.scheduled === 0) return i.received >= Math.floor(STREAM_HEAD_SEC * i.rate) ? { from: 0, to: i.received, final: false } : null;
+  const available = remaining - Math.floor(STREAM_HOLD_SEC * i.rate);
+  if (i.aheadSec <= STREAM_LOW_WATER_SEC && available >= Math.floor(STREAM_MIN_PART_SEC * i.rate)) {
+    return { from: i.scheduled, to: i.scheduled + available, final: false };
+  }
+  return null;
+}
+
+/** Retire le silence de TÊTE (l'attente avant la 1re syllabe est de la latence perçue). Renvoie une vue. */
+export function trimLeadingSilence(samples: Float32Array, sampleRate: number, threshold = 0.012, keepMs = 30): Float32Array {
+  let start = 0;
+  while (start < samples.length && Math.abs(samples[start]) < threshold) start++;
+  if (start === samples.length) return samples.subarray(0, Math.min(samples.length, Math.floor(0.05 * sampleRate)));
+  return samples.subarray(Math.max(0, start - Math.floor((keepMs / 1000) * sampleRate)));
+}
+
+/** Retire le silence de QUEUE. Renvoie une vue. */
+export function trimTrailingSilence(samples: Float32Array, sampleRate: number, threshold = 0.012, keepMs = 30): Float32Array {
+  let end = samples.length - 1;
+  while (end > 0 && Math.abs(samples[end]) < threshold) end--;
+  return samples.subarray(0, Math.min(samples.length, end + 1 + Math.floor((keepMs / 1000) * sampleRate)));
+}
+
+/**
+ * Prépare un morceau du flux. `head` : silence de tête retiré + rampe d'entrée ; `middle` : porte de bruit seulement
+ * (raccord continu au morceau suivant, aucune rampe) ; `final` : plafond de durée sur TOUTE la phrase, parasite et silence
+ * de queue retirés, rampe de sortie ; `only` : phrase entière en un morceau (= `prepareSamples`).
+ */
+export function prepareStreamSegment(
+  samples: Float32Array,
+  sampleRate: number,
+  kind: 'head' | 'middle' | 'final' | 'only',
+  opts: { textLength?: number; scheduledBefore?: number } = {}
+): Float32Array {
+  if (kind === 'only') return prepareSamples(samples, sampleRate, opts.textLength);
+  let part = samples;
+  if (kind === 'final' && typeof opts.textLength === 'number') {
+    const maxTotal = Math.floor(((opts.textLength * MAX_MS_PER_CHAR + DURATION_MARGIN_MS) / 1000) * sampleRate);
+    part = part.subarray(0, Math.max(0, Math.min(part.length, maxTotal - (opts.scheduledBefore ?? 0))));
+  }
+  if (kind === 'head') part = trimLeadingSilence(part, sampleRate);
+  if (kind === 'final') part = trimTrailingSilence(stripTrailingArtifact(part, sampleRate), sampleRate);
+  const copy = new Float32Array(part);
+  gateNoiseFloor(copy, sampleRate);
+  if (kind === 'head') return applyEdgeFades(copy, sampleRate, FADE_IN_MS, 0);
+  if (kind === 'final') return applyEdgeFades(copy, sampleRate, 0, FADE_OUT_MS);
+  return copy;
+}
+
+/** Découpe un flux de texte en lignes complètes (le reste incomplet est gardé pour le prochain morceau). */
+export class LineSplitter {
+  private rest = '';
+  push(text: string): string[] {
+    this.rest += text;
+    const lines = this.rest.split('\n');
+    this.rest = lines.pop() ?? '';
+    return lines.filter((l) => l.trim().length > 0);
+  }
+  flush(): string[] {
+    const last = this.rest.trim();
+    this.rest = '';
+    return last ? [last] : [];
+  }
+}
+
+/** Accumule du PCM 16 bits en flux : alignement sûr (octet impair reporté), en-tête WAV éventuel sauté (1er morceau). */
+export class PcmStreamDecoder {
+  private carry: number | null = null;
+  private first = true;
+  push(bytes: Uint8Array): Float32Array {
+    let b = bytes;
+    if (this.first) {
+      this.first = false;
+      if (hasWavHeader(b)) b = b.subarray(44);
+    }
+    if (this.carry !== null) {
+      const merged = new Uint8Array(b.length + 1);
+      merged[0] = this.carry;
+      merged.set(b, 1);
+      b = merged;
+      this.carry = null;
+    }
+    const count = b.length >> 1;
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) out[i] = toSigned(b[2 * i] | (b[2 * i + 1] << 8)) / 32768;
+    if (b.length & 1) this.carry = b[b.length - 1];
+    return out;
+  }
 }
 
 // ---------------------------------------------------------------------------
