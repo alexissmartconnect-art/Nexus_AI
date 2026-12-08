@@ -43,7 +43,8 @@ export interface VoiceRecorderCallbacks {
   onTranscriptResult: (text: string) => void;
   onAutoSubmit?: (text: string) => void;
   /** Fin de ré-écoute post-réponse sans parole : retour au repos en douceur (pas d'écran d'erreur). */
-  onSilentCut?: () => void;
+  /** Silence sans parole : retour au repos en douceur (jamais une erreur). `reason` aide l'écran à choisir un message doux. */
+  onSilentCut?: (reason?: 'no_speech' | 'too_short') => void;
   onAudioContextAttached?: (ctx: AudioContext | null) => void;
   onMediaStreamAttached?: (stream: MediaStream | null) => void;
   getApiKey?: () => string | undefined;
@@ -90,6 +91,8 @@ export class VoiceAudioRecorder {
   // Mode ré-écoute post-réponse (« chat vocal normal ») : après la réponse, Nexus
   // réécoute brièvement ; silence → retour au repos tout seul, SANS écran d'erreur.
   private relistenMode: boolean = false;
+  /** Écoute à la demande : silence/trop court → `onSilentCut` (message doux) au lieu d'un écran d'erreur. */
+  private softSilence: boolean = false;
   /** Timeout « aucune parole détectée » de l'enregistrement courant (réglable par session). */
   private noSpeechTimeoutMs: number = NO_SPEECH_IDLE_MS;
 
@@ -114,6 +117,11 @@ export class VoiceAudioRecorder {
   /** Active/désactive le mode ré-écoute post-réponse (silence → retour au repos en douceur). */
   public setRelistenMode(on: boolean): void {
     this.relistenMode = on;
+  }
+
+  /** Silence sans parole = retour au repos + `onSilentCut`, pas une erreur (écoute au tap sur l'orbe). */
+  public setSoftSilence(on: boolean): void {
+    this.softSilence = on;
   }
 
   /** Timeout « aucune parole détectée » de la session suivante/courante. */
@@ -590,12 +598,13 @@ export class VoiceAudioRecorder {
           (this.webSpeechFinalCount > 0 && webSpeechAvgConfidence >= WEB_SPEECH_MIN_CONFIDENCE));
 
       // Ré-écoute post-réponse : silence → retour au repos en douceur, sans écran d'erreur.
-      const silentCut = (): string | null => {
+      const quiet = this.relistenMode || this.softSilence;
+      const silentCut = (reason: 'no_speech' | 'too_short' = 'no_speech'): string | null => {
         this.status = 'idle';
         this.errorMessage = null;
         this.errorActionHint = null;
         this.cleanup();
-        this.callbacks.onSilentCut?.();
+        this.callbacks.onSilentCut?.(reason);
         return null;
       };
 
@@ -610,7 +619,7 @@ export class VoiceAudioRecorder {
       // If recorded audio is too short and no text was produced
       if ((!recordedBlob || recordedBlob.size < 200) && finalInterim.length === 0) {
         if (recordedDuration < 0.5) {
-          if (this.relistenMode) return silentCut();
+          if (quiet) return silentCut('too_short');
           this.status = 'error';
           this.errorMessage = "Enregistrement trop court";
           this.errorActionHint = "Maintenez le bouton micro et parlez clairement pendant au moins 1 seconde.";
@@ -622,7 +631,7 @@ export class VoiceAudioRecorder {
       // Aucune voix détectée par la VAD et aucun texte reconnu : ne pas gaspiller
       // un appel de transcription (crédits/API) sur du bruit ambiant.
       if (!finalInterim && !this.hasDetectedSpeech && recordedDuration >= 1.5) {
-        if (this.relistenMode) return silentCut();
+        if (quiet) return silentCut();
         this.status = 'error';
         this.errorMessage = "Aucune parole détectée";
         this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio. L'enregistrement ne contenait que du bruit de fond.";
@@ -651,7 +660,7 @@ export class VoiceAudioRecorder {
             return resolvedText;
           } else {
             // Ré-écoute post-réponse : personne ne parle → retour au repos en douceur.
-            if (this.relistenMode) return silentCut();
+            if (quiet) return silentCut();
             this.status = 'error';
             this.errorMessage = "Aucune parole détectée";
             this.errorActionHint = "Parlez plus près du microphone ou vérifiez le volume d'entrée audio.";
@@ -1012,7 +1021,13 @@ export class VoiceAudioRecorder {
       this.animFrameId = requestAnimationFrame(updateMeter);
     };
 
-    updateMeter();
+    // Armé à la PROCHAINE image, pas tout de suite : start() appelle cette méthode alors que le statut est encore
+    // « requesting » (il passe à « recording » quelques lignes plus bas). L'ancien appel immédiat voyait ce statut,
+    // sortait aussitôt et la boucle ne tournait JAMAIS : niveau micro toujours à 0, aucune parole détectée par la VAD,
+    // donc « Aucune parole détectée » à chaque fois sur les navigateurs sans reconnaissance vocale (Brave, Firefox,
+    // iOS) et orbe qui ne suit pas la voix.
+    if (this.animFrameId) cancelAnimationFrame(this.animFrameId);
+    this.animFrameId = requestAnimationFrame(updateMeter);
   }
 
   /**

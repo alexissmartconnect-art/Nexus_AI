@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useLaptekTheme } from '../../context/LaptekThemeContext';
 import { useTaskActivity } from '../../context/TaskActivityContext';
+import { NAV_HEIGHT_VAR, setFloatingHeight } from '../../lib/floatingStack';
 
 interface LaptekMobileBottomBarProps {
   activeTab: string;
@@ -24,6 +25,28 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
 }) => {
   const { isDark } = useLaptekTheme();
   const { isProcessing, primaryTask, isTabBusy } = useTaskActivity();
+  const navRef = useRef<HTMLElement | null>(null);
+
+  // Publie la hauteur RÉELLE de la barre (avec la barre d'activité et la zone de sécurité) : le bouton d'aide et
+  // la bannière PWA se posent juste au-dessus au lieu de la recouvrir. 0 quand la barre est masquée (ordinateur).
+  useEffect(() => {
+    const el = navRef.current;
+    if (!el) return;
+    const publish = () => setFloatingHeight(NAV_HEIGHT_VAR, getComputedStyle(el).display === 'none' ? 0 : el.getBoundingClientRect().height);
+    publish();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publish) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', publish);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', publish);
+      setFloatingHeight(NAV_HEIGHT_VAR, 0);
+    };
+  }, []);
+
+  // La barre d'activité renvoie vers l'onglet de la tâche : inutile (et ça recouvrait des boutons) quand on y est déjà.
+  const aliasTab = (id?: string) => (id === 'orb' ? 'home' : id);
+  const showActivityBar = isProcessing && aliasTab(primaryTask?.tabId) !== aliasTab(activeTab);
 
   const navItems = [
     {
@@ -61,6 +84,7 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
 
   return (
     <nav
+      ref={navRef}
       aria-label="Navigation mobile principale"
       style={{ bottom: 'var(--keyboard-inset, 0px)' }}
       className={`fixed bottom-0 left-0 right-0 z-30 lg:hidden border-t backdrop-blur-xl transition-colors select-none safe-area-pb ${
@@ -71,7 +95,7 @@ export const LaptekMobileBottomBar: React.FC<LaptekMobileBottomBarProps> = ({
     >
       {/* Mobile Top Processing Bar Indicator */}
       <AnimatePresence>
-        {isProcessing && (
+        {showActivityBar && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
