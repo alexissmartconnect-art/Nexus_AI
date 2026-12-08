@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Download,
@@ -14,6 +14,7 @@ import {
   Info,
 } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
+import { NAV_HEIGHT_VAR, PWA_BANNER_HEIGHT_VAR, setFloatingHeight } from '../lib/floatingStack';
 
 export const PWAInstallBanner: React.FC = () => {
   const { isInstallable, isInstalled, isStandalone, isIOS, isMobile, install } = usePWAInstall();
@@ -26,6 +27,25 @@ export const PWAInstallBanner: React.FC = () => {
       return false;
     }
   });
+
+  // Publie la hauteur réelle de la bannière : le bouton d'aide flottant se pose au-dessus au lieu de la recouvrir.
+  const [bannerEl, setBannerEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!bannerEl) {
+      setFloatingHeight(PWA_BANNER_HEIGHT_VAR, 0);
+      return;
+    }
+    const publish = () => setFloatingHeight(PWA_BANNER_HEIGHT_VAR, getComputedStyle(bannerEl).display === 'none' ? 0 : bannerEl.getBoundingClientRect().height + 12);
+    publish();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publish) : null;
+    ro?.observe(bannerEl);
+    window.addEventListener('resize', publish);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', publish);
+      setFloatingHeight(PWA_BANNER_HEIGHT_VAR, 0);
+    };
+  }, [bannerEl]);
 
   const handleDismissBanner = () => {
     setIsBannerDismissed(true);
@@ -51,10 +71,12 @@ export const PWAInstallBanner: React.FC = () => {
         {/* Floating Mobile/Desktop Banner (if not dismissed) */}
         {!isBannerDismissed && (isInstallable || isIOS || isMobile) && (
           <motion.div
+            ref={setBannerEl}
             initial={{ y: 50, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 50, opacity: 0 }}
-            className="pwa-install-banner fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-3 right-3 z-40 mx-auto max-w-lg rounded-2xl border border-cyan-500/40 bg-[#0c0e18]/95 p-3 sm:p-4 shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-md"
+            style={{ bottom: `calc(var(${NAV_HEIGHT_VAR}, 0px) + 0.75rem)` }}
+            className="pwa-install-banner fixed left-3 right-3 z-40 mx-auto max-w-lg rounded-2xl border border-cyan-500/40 bg-[#0c0e18]/95 p-3 sm:p-4 shadow-2xl backdrop-blur-xl sm:left-auto sm:right-6 sm:max-w-md"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">

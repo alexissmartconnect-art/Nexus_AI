@@ -26,6 +26,7 @@ import { SubscriptionPaywall } from './components/SubscriptionPaywall';
 import { AdminSubscriptionModal } from './components/AdminSubscriptionModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
+import { FloatingHelpButton } from './components/FloatingHelpButton';
 import { UsageGuideChatModal } from './components/UsageGuideChatModal';
 import { NexusVoiceOrbScreen } from './components/NexusVoiceOrbScreen';
 import { AudioTranscriberModal } from './components/AudioTranscriberModal';
@@ -97,7 +98,7 @@ import {
 import { mergeConversationSources } from './lib/cloudLayout';
 import { conversationsScope, readAllLocalConversations, writeConversationsIfHydrated } from './lib/conversationStorage';
 import { addTextToNotes, type AddToNotesOutcome } from './lib/chatShortcuts';
-import { Bot, Loader2, Scale, ShieldCheck, Lock, HelpCircle, Sparkles, BookMarked, Columns2 } from 'lucide-react';
+import { Bot, Loader2, Scale, ShieldCheck, Lock, Sparkles, BookMarked, Columns2 } from 'lucide-react';
 import {
   Conversation,
   ApiKeyRecord,
@@ -1648,6 +1649,7 @@ export default function App() {
                 onOpenAdminModal={() => setIsAdminSubModalOpen(true)}
                 onNavigateTab={handleNavigateTab}
                 onOpenVault={() => handleNavigateTab('api_vault')}
+                onOpenHelp={() => setIsUsageGuideOpen(true)}
                 onInjectToOrchestrator={handleInjectToOrchestrator}
               />
             )}
@@ -2236,22 +2238,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Permanent Floating Usage Guide & Assistant Launcher */}
-      <button
-        onClick={() => setIsUsageGuideOpen(true)}
-        className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-5 right-4 z-40 min-h-11 items-center gap-2 rounded-full border border-cyan-500/40 bg-[#0d101d]/95 px-3.5 py-2.5 text-xs font-bold text-cyan-200 shadow-xl backdrop-blur-md hover:bg-cyan-600/20 hover:border-cyan-400 hover:scale-105 transition-all group active:scale-95 ${
-          activeTab === 'orchestrator' ? 'hidden md:flex' : 'flex'
-        }`}
-        title="Ouvrir le Guide Pas à Pas & Chat d'Assistance Dédié"
-        id="floatingUsageGuideBtn"
-      >
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-cyan-400" />
-        </span>
-        <HelpCircle className="h-4 w-4 text-cyan-400 group-hover:rotate-12 transition-transform" />
-        <span className="hidden sm:inline">Guide & Chat Support</span>
-      </button>
+      {/* Bouton d'aide flottant : posé au-dessus des barres du bas, masqué sur l'Orbe (voir FloatingHelpButton) */}
+      <FloatingHelpButton activeTab={activeTab} onOpen={() => setIsUsageGuideOpen(true)} />
       <McpConfirmHost />
     </div>
   );

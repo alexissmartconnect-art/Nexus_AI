@@ -1,7 +1,7 @@
 import { VOICE_FIRST_BYTE_TIMEOUT_MS, VOICE_MAX_OUTPUT_TOKENS, buildVoiceSystemPrompt, pickVoiceModel, readVoiceModelPreference, trimVoiceHistory, writeVoiceModelPreference } from '../lib/voiceLatency';
 import { VoiceStageTimer } from '../lib/voiceAudioCore';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   Mic,
   MicOff,
@@ -32,10 +32,26 @@ import {
   Palette,
   ExternalLink,
   Sliders,
+  HelpCircle,
 } from 'lucide-react';
-import { NexusHolographicOrb3D, NexusOrbState } from './NexusHolographicOrb3D';
+import type { NexusOrbState } from '../lib/nexusOrbStateMachine';
+import { NexusPlasmaOrb } from './NexusPlasmaOrb';
+import { OrbToggleGlyph, ORB_FX_COLORS } from './OrbVoiceFx';
+import {
+  ORB_ERROR_RESET_MS,
+  ORB_RELISTEN_DELAY_MS,
+  ORB_RELISTEN_NO_SPEECH_MS,
+  ORB_SOFT_NOTICE_MS,
+  ORB_SOFT_SILENCE_MESSAGE,
+  orbAriaLabel,
+  orbIsActive,
+  orbStatusLabel,
+  orbTaskLabel,
+  orbUiMode,
+  shouldIgnoreMicError,
+} from '../lib/orbVoiceUi';
 import { orbMachineReducer, INITIAL_ORB_MACHINE_STATE } from '../lib/nexusOrbStateMachine';
-import { VoiceAudioRecorder, VoiceRecorderState, VoiceRecorderCallbacks } from '../lib/voiceAudioRecorder';
+import { VoiceAudioRecorder, VoiceRecorderState, VoiceRecorderCallbacks, NO_SPEECH_IDLE_MS } from '../lib/voiceAudioRecorder';
 import { NexusSpeechSynthesizer } from '../lib/nexusSpeechSynthesis';
 import { WebAudioLifecycleMonitor } from '../lib/webAudioDiagnostics';
 import { WebAudioDiagnosticsModal } from './WebAudioDiagnosticsModal';
@@ -72,6 +88,8 @@ export interface NexusOrbHomeViewProps {
   onOpenAdminModal?: () => void;
   onNavigateTab: (tab: string) => void;
   onOpenVault: () => void;
+  /** Ouvre le guide d'aide (le bouton flottant d'aide est masqué sur l'Orbe : l'entrée est dans « Réglages »). */
+  onOpenHelp?: () => void;
   onInjectToOrchestrator?: (
     prompt: string,
     modelId?: string,
@@ -100,6 +118,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   onOpenAdminModal,
   onNavigateTab,
   onOpenVault,
+  onOpenHelp,
   onInjectToOrchestrator,
 }) => {
   // State Machine
@@ -191,16 +210,13 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   // Synchronisation avec l'indicateur d'activité visuel de la barre de navigation
   const isOrbWorking = orbState === 'thinking' || orbState === 'speaking' || orbState === 'listening';
   const [showHistory, setShowHistory] = useState<boolean>(false);
-
-  const orbTaskLabel =
-    orbState === 'thinking'
-      ? 'Orbe Vocal : Réflexion cognitive & outils...'
-      : orbState === 'speaking'
-      ? 'Orbe Vocal : Synthèse vocale Gemini...'
-      : 'Orbe Vocal : Écoute active...';
+  const reducedMotion = Boolean(useReducedMotion());
+  // Demande d'autorisation du micro en cours (1er tap) et message doux « rien entendu » (efface tout seul).
+  const [isRequestingMic, setIsRequestingMic] = useState<boolean>(false);
+  const [softNotice, setSoftNotice] = useState<string | null>(null);
 
   useTaskTracker('nexus-voice-orb', isOrbWorking, {
-    label: orbTaskLabel,
+    label: orbTaskLabel(orbState),
     tabId: 'orb',
     type: orbState === 'thinking' ? 'ai' : 'audio',
   });
@@ -218,6 +234,20 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   const animFrameIdRef = useRef<number | null>(null);
   const orbStateRef = useRef<NexusOrbState>(orbState);
   orbStateRef.current = orbState;
+  // Appels toujours « frais » depuis les callbacks longue durée (synthétiseur, enregistreur).
+  const startListeningRef = useRef<(opts?: { quietRelisten?: boolean }) => Promise<void>>(async () => {});
+  const processQueryRef = useRef<(prompt: string) => Promise<void> | void>(() => {});
+  const relistenTimerRef = useRef<number | null>(null);
+  // Vrai après un tap « arrêter » : aucune ré-écoute automatique ne doit relancer le micro derrière.
+  const manualStopRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+
+  const clearRelistenTimer = useCallback(() => {
+    if (relistenTimerRef.current !== null) {
+      window.clearTimeout(relistenTimerRef.current);
+      relistenTimerRef.current = null;
+    }
+  }, []);
 
   // Sync settings
   const handleToggleVoiceOutput = () => {
@@ -287,13 +317,16 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           voiceTimerRef.current = null;
           dispatchOrbAction({ type: 'STOP_SPEAKING' });
           setAudioLevel(0);
-          // Continuous Hands-Free Discussion: Automatically re-listen after speech ends
-          if (continuousMode) {
-            setTimeout(() => {
-              if (orbStateRef.current === 'idle') {
-                handleStartListening();
+          // Discussion mains libres : ré-écoute brève après la réponse. Jamais après un tap « arrêter »,
+          // et un silence ne fait pas d'erreur (voir `quietRelisten`).
+          if (continuousMode && !manualStopRef.current) {
+            clearRelistenTimer();
+            relistenTimerRef.current = window.setTimeout(() => {
+              relistenTimerRef.current = null;
+              if (isMountedRef.current && !manualStopRef.current && orbStateRef.current === 'idle') {
+                void startListeningRef.current({ quietRelisten: true });
               }
-            }, 600);
+            }, ORB_RELISTEN_DELAY_MS);
           }
         },
         onError: (err) => {
@@ -320,7 +353,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       // ouvert (sortie audio active en permanence → souffle, limite de contextes du navigateur).
       synth.dispose();
     };
-  }, [apiKeys, liveVoice, userEmail, continuousMode, isVoiceOutputEnabled]);
+  }, [apiKeys, liveVoice, userEmail, continuousMode, isVoiceOutputEnabled, clearRelistenTimer]);
 
   // Animation Loop for live input volume
   useEffect(() => {
@@ -346,13 +379,17 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       const cleanPrompt = prompt.trim();
       if (!cleanPrompt) return;
 
+      manualStopRef.current = false;
+      clearRelistenTimer();
+      setSoftNotice(null);
       setLastUserPrompt(cleanPrompt);
       if (speechSynthesizerRef.current && speechSynthesizerRef.current.getIsSpeaking()) {
         speechSynthesizerRef.current.stop();
       }
 
+      // Texte envoyé pendant l'écoute : le micro est coupé sans transcription (sinon double envoi).
       if (voiceRecorderRef.current && voiceRecorderRef.current.getState().status === 'recording') {
-        await voiceRecorderRef.current.stop();
+        voiceRecorderRef.current.cancel();
       }
 
       const rawModel =
@@ -540,6 +577,11 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
         // Si le flux direct n'a rien produit, tenter l'orchestration complète avec cascade
         if (!streamSuccess || !replyText.trim()) {
+          // Le flux n'a rien donné : sa session vocale ne sera jamais terminée (l'orbe restait bloqué sur « réflexion »).
+          if (streamTtsSession) {
+            streamTtsSession.abort();
+            streamTtsSession = null;
+          }
           const directResult = await executeOrchestratedChat({
             messages: trimVoiceHistory(updatedMessages),
             selectedModel: activeExecutionModel,
@@ -615,11 +657,17 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         });
       }
     },
-    [conversation, onUpdateConversation, selectedModel, apiKeys, userEmail, isVoiceOutputEnabled, isWebSearchActive, startThinkingTimer, stopThinkingTimer, collaborationMode, onNavigateTab, onOpenVault]
+    [conversation, onUpdateConversation, selectedModel, apiKeys, userEmail, isVoiceOutputEnabled, isWebSearchActive, startThinkingTimer, stopThinkingTimer, collaborationMode, onNavigateTab, onOpenVault, clearRelistenTimer]
   );
 
-  // Start listening
-  const handleStartListening = useCallback(async () => {
+  // Start listening. `quietRelisten` : ré-écoute automatique après une réponse (silence → retour à l'arrêt sans bruit).
+  const handleStartListening = useCallback(async (opts?: { quietRelisten?: boolean }) => {
+    // Déjà en écoute ou en attente d'autorisation : on ignore (tap double, ré-écoute + tap quasi simultanés).
+    if (orbStateRef.current === 'listening') return;
+    manualStopRef.current = false;
+    clearRelistenTimer();
+    setSoftNotice(null);
+
     if (speechSynthesizerRef.current && speechSynthesizerRef.current.getIsSpeaking()) {
       speechSynthesizerRef.current.stop();
     }
@@ -632,6 +680,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
     const callbacks: VoiceRecorderCallbacks = {
       onStateChange: (state: VoiceRecorderState) => {
+        if (!isMountedRef.current) return;
         if (state.interimText) {
           setLiveTranscript(state.interimText);
         }
@@ -639,6 +688,8 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
           dispatchOrbAction({ type: 'FINALIZE_AUDIO_INPUT' });
         }
         if (state.status === 'error') {
+          // Erreur périmée d'une session micro déjà finie pendant que l'orbe réfléchit ou parle : on l'ignore.
+          if (shouldIgnoreMicError(orbStateRef.current)) return;
           dispatchOrbAction({
             type: 'FAIL',
             errorMessage: state.errorMessage || "Erreur d'accès au microphone",
@@ -650,9 +701,19 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         setLiveTranscript(text);
       },
       onAutoSubmit: (text: string) => {
+        if (!isMountedRef.current || manualStopRef.current) return;
         setLiveTranscript(text);
         if (text.trim()) {
-          processQuery(text.trim());
+          void processQueryRef.current(text.trim());
+        }
+      },
+      onSilentCut: () => {
+        // Personne n'a parlé : retour à l'arrêt en douceur. Message doux seulement si l'utilisateur avait tapé.
+        if (!isMountedRef.current) return;
+        setAudioLevel(0);
+        dispatchOrbAction({ type: 'SET_IDLE' });
+        if (!opts?.quietRelisten && !manualStopRef.current) {
+          setSoftNotice(ORB_SOFT_SILENCE_MESSAGE);
         }
       },
       onAudioContextAttached: (ctx) => {
@@ -677,43 +738,97 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
       voiceRecorderRef.current.setCallbacks(callbacks);
     }
 
-    const success = await voiceRecorderRef.current.start();
+    // Un silence sans parole n'est jamais une erreur : retour à l'arrêt (message doux si tap manuel).
+    const recorder = voiceRecorderRef.current;
+    recorder.setSoftSilence(true);
+    recorder.setRelistenMode(Boolean(opts?.quietRelisten));
+    recorder.setNoSpeechTimeout(opts?.quietRelisten ? ORB_RELISTEN_NO_SPEECH_MS : NO_SPEECH_IDLE_MS);
+
+    setIsRequestingMic(true);
+    let success = false;
+    try {
+      success = await recorder.start();
+    } finally {
+      if (isMountedRef.current) setIsRequestingMic(false);
+    }
+    if (!isMountedRef.current) {
+      recorder.cancel();
+      return;
+    }
+    // Tap « arrêter » pendant la demande d'autorisation : le micro qui vient de s'ouvrir est fermé aussitôt.
+    if (manualStopRef.current) {
+      recorder.cancel();
+      return;
+    }
     if (success) {
       dispatchOrbAction({ type: 'START_LISTENING' });
     }
-  }, [apiKeys, processQuery, userEmail]);
+  }, [apiKeys, userEmail, clearRelistenTimer]);
+  startListeningRef.current = handleStartListening;
+  processQueryRef.current = processQuery;
 
-  // Stop listening
-  const handleStopListening = useCallback(async () => {
-    if (voiceRecorderRef.current) {
-      await voiceRecorderRef.current.stop();
+  // Tout arrêter d'un coup : micro coupé (sans transcription), voix coupée, réponse en cours annulée,
+  // minuteurs et ré-écoute annulés, niveau remis à zéro. Retour à l'arrêt.
+  const handleStopEverything = useCallback(() => {
+    manualStopRef.current = true;
+    clearRelistenTimer();
+    setSoftNotice(null);
+    setIsRequestingMic(false);
+    voiceRecorderRef.current?.cancel();
+    speechSynthesizerRef.current?.stop();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
-  }, []);
+    stopThinkingTimer();
+    setAudioLevel(0);
+    dispatchOrbAction({ type: 'SET_IDLE' });
+  }, [clearRelistenTimer, stopThinkingTimer]);
 
-  // Handle Primary Orb Click
+  // L'orbe est LE bouton marche/arrêt : un tap démarre l'écoute, un tap pendant l'écoute, la réflexion ou la parole arrête tout.
   const handlePrimaryOrbClick = useCallback(() => {
     if (!currentUser && !userEmail) {
       if (onOpenAuthModal) onOpenAuthModal();
       return;
     }
-    if (orbState === 'listening') {
-      handleStopListening();
-    } else if (orbState === 'speaking') {
-      if (speechSynthesizerRef.current) {
-        speechSynthesizerRef.current.stop();
-      }
-      dispatchOrbAction({ type: 'SET_IDLE' });
-    } else if (orbState === 'thinking') {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
-      }
-      stopThinkingTimer();
-      dispatchOrbAction({ type: 'SET_IDLE' });
+    try {
+      navigator.vibrate?.(12);
+    } catch {}
+    if (orbIsActive(orbStateRef.current) || isRequestingMic) {
+      handleStopEverything();
     } else {
-      handleStartListening();
+      void handleStartListening();
     }
-  }, [orbState, handleStartListening, handleStopListening, stopThinkingTimer, currentUser, userEmail, onOpenAuthModal]);
+  }, [handleStartListening, handleStopEverything, isRequestingMic, currentUser, userEmail, onOpenAuthModal]);
+
+  // Quitter l'onglet : micro libéré, voix coupée, requête annulée, minuteurs nettoyés.
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      manualStopRef.current = true;
+      if (relistenTimerRef.current !== null) window.clearTimeout(relistenTimerRef.current);
+      voiceRecorderRef.current?.cancel();
+      speechSynthesizerRef.current?.stop();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      if (thinkingTimerRef.current !== null) window.clearInterval(thinkingTimerRef.current);
+    };
+  }, []);
+
+  // Message doux : il s'efface tout seul.
+  useEffect(() => {
+    if (!softNotice) return;
+    const t = window.setTimeout(() => setSoftNotice(null), ORB_SOFT_NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [softNotice]);
+
+  // Erreur : brève, puis retour à l'arrêt tout seul.
+  useEffect(() => {
+    if (orbState !== 'error') return;
+    const t = window.setTimeout(() => dispatchOrbAction({ type: 'SET_IDLE' }), ORB_ERROR_RESET_MS);
+    return () => window.clearTimeout(t);
+  }, [orbState, errorMessage]);
 
   const handleCopyResponse = () => {
     if (!lastResponse) return;
@@ -744,11 +859,22 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
   );
   const messageCount = conversation.messages?.length || 0;
   const hasCodeInResponse = lastResponse.includes('```');
+  const orbMode = orbUiMode(orbState);
+  const orbToggleActive = orbIsActive(orbState) || isRequestingMic;
+  const orbToggleLabel = orbToggleActive ? 'Appuie pour arrêter' : orbAriaLabel(orbState);
 
   return (
-    <div className="relative min-h-[calc(100vh-3.5rem)] w-full flex flex-col items-center justify-center px-3 sm:px-6 py-4 bg-black text-zinc-100 select-none overflow-hidden">
+    <div
+      className="relative h-full min-h-0 flex-1 w-full flex flex-col items-center bg-black px-3 sm:px-6 pt-4 text-zinc-100 select-none overflow-y-auto overflow-x-hidden"
+      style={{
+        // Réserve la place de la barre du bas et de la bannière PWA : le champ de saisie n'est jamais recouvert.
+        paddingBottom: 'calc(var(--app-bottom-live-h, var(--app-bottom-h, 0px)) + var(--pwa-banner-h, 0px) + 0.75rem)',
+      }}
+    >
       {/* BACKGROUND ATMOSPHERE - Deep Obsidian Black with Subtle Pure Ambient Voids */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
+        {/* Faisceau de lumière volumétrique venant du haut à gauche */}
+        <div className="absolute" style={{ top: '-8%', left: '-12%', width: '78%', height: '72%', background: 'linear-gradient(118deg, rgba(150,210,255,0.22), rgba(150,210,255,0.05) 55%, rgba(150,210,255,0) 80%)', clipPath: 'polygon(0 0, 52% 0, 100% 100%, 18% 100%)', filter: 'blur(14px)', opacity: orbMode === 'stopped' ? 0.6 : 1, transition: 'opacity 700ms' }} />
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full bg-radial from-cyan-600/8 via-indigo-600/3 to-transparent blur-3xl opacity-50" />
       </div>
 
@@ -813,6 +939,22 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
                 </span>
               </button>
 
+              {onOpenHelp && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onOpenHelp}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[.06]"
+                  title="Ouvrir le guide et le chat d'aide"
+                >
+                  <HelpCircle className="h-4 w-4 shrink-0 text-cyan-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-semibold text-zinc-100">Aide et guide</span>
+                    <span className="block text-[10px] text-zinc-500">Pas à pas et chat d'assistance</span>
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -835,79 +977,78 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
 
       {/* CENTERPIECE: IMMERSIVE 3D HOLOGRAPHIC ORB */}
       <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center w-full max-w-4xl py-2">
-        {/* Luminous Organic 3D Holographic Orb (Zero Parallax / Zero Tilt) */}
-        <div
-          onClick={handlePrimaryOrbClick}
-          className="relative w-72 h-72 sm:w-96 sm:h-96 md:w-[480px] md:h-[480px] flex items-center justify-center cursor-pointer group select-none"
-          title="Cliquer pour activer le microphone ou interagir avec l'Orbe NEXUS"
-        >
+        {/* L'orbe EST le bouton marche/arrêt : tap = parler, tap pendant l'écoute ou la parole = tout arrêter. */}
+        <div className="relative flex aspect-square w-[min(18rem,72vw,36dvh)] items-center justify-center select-none sm:w-[min(24rem,46dvh)] md:w-[min(30rem,52dvh)]">
           {/* Subtle Dynamic Ambient Aura Halo (Pure Radial, Perfectly Centered, Seamless Fade) */}
           <div
             className={`pointer-events-none absolute inset-8 rounded-full transition-all duration-1000 blur-3xl -z-10 ${
-              orbState === 'listening'
-                ? 'bg-gradient-to-tr from-amber-500/20 via-yellow-500/12 to-orange-500/16 opacity-75 scale-95'
-                : orbState === 'thinking'
-                ? 'bg-gradient-to-tr from-fuchsia-600/20 via-pink-500/12 to-purple-600/16 opacity-75 scale-95'
-                : orbState === 'speaking'
+              orbMode === 'listening'
+                ? 'bg-gradient-to-tr from-cyan-400/20 via-sky-400/12 to-indigo-500/16 opacity-75 scale-95'
+                : orbMode === 'thinking'
+                ? 'bg-gradient-to-tr from-indigo-500/22 via-fuchsia-500/12 to-sky-500/16 opacity-80 scale-95'
+                : orbMode === 'speaking'
                 ? 'bg-gradient-to-tr from-cyan-500/22 via-sky-400/15 to-blue-600/15 opacity-80 scale-100'
+                : orbMode === 'error'
+                ? 'bg-gradient-to-tr from-red-600/20 via-red-500/10 to-orange-600/12 opacity-70 scale-95'
                 : 'bg-gradient-to-tr from-cyan-500/8 via-blue-500/5 to-indigo-500/6 opacity-40'
             }`}
           />
 
-          <NexusHolographicOrb3D
-            state={orbState}
-            audioLevel={audioLevel}
-            className="w-full h-full"
+          {/* Orbe plasma (style vidéo de référence) : un peu plus grand que la zone de tap pour laisser respirer panneaux et gerbes */}
+          <div className="pointer-events-none absolute -inset-[12%] transition-[filter,opacity] duration-700" style={orbMode === 'stopped' ? { filter: 'saturate(0.6) brightness(0.8)' } : undefined}>
+            <NexusPlasmaOrb mode={orbMode} level={audioLevel} reducedMotion={reducedMotion} />
+          </div>
+
+          <button
+            type="button"
+            id="orbToggleBtn"
+            data-orb-toggle=""
+            data-orb-mode={orbMode}
+            onClick={handlePrimaryOrbClick}
+            aria-pressed={orbToggleActive}
+            aria-label={orbToggleLabel}
+            title={orbToggleLabel}
+            className="absolute inset-0 z-10 cursor-pointer rounded-full bg-transparent outline-none transition-transform active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-cyan-300/80 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+            style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}
+          >
+            <OrbToggleGlyph mode={orbMode} />
+          </button>
+          {/* Sol sombre : reflet discret sous l'orbe */}
+          <div
+            className="pointer-events-none absolute left-1/2 -bottom-[3%] h-[7%] w-[66%] -translate-x-1/2 rounded-full blur-xl transition-opacity duration-700"
+            style={{ background: 'radial-gradient(ellipse at center, rgba(0,229,255,0.55), rgba(65,105,225,0.25) 55%, transparent 80%)', opacity: orbMode === 'stopped' ? 0.35 : 0.8 }}
           />
+        </div>
 
-          {/* Minimal status indicator */}
-          <AnimatePresence>
-            {orbState !== 'idle' && (
-              <motion.div
-                initial={{ opacity: 0, y: 12, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                transition={{ duration: 0.2 }}
-                className="absolute -bottom-8 px-4 py-1.5 rounded-full bg-[#0a0d18]/90 backdrop-blur-xl border border-white/15 text-[10px] font-mono tracking-[0.25em] uppercase shadow-2xl z-20 pointer-events-none"
-              >
-                {orbState === 'listening' ? (
-                  <span className="flex items-center gap-2 text-amber-300 font-bold">
-                    <span className="h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-                    Écoute Active
-                  </span>
-                ) : orbState === 'thinking' ? (
-                  <span className="flex items-center gap-2 text-fuchsia-300 font-bold">
-                    <span className="h-2 w-2 rounded-full bg-fuchsia-400 animate-spin" />
-                    Raisonnement
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-2 text-cyan-300 font-bold">
-                    <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
-                    Synthèse Vocale
-                  </span>
-                )}
-              </motion.div>
-            )}
-
-            {/* Auth Gate Notification on Orb if Unauthenticated */}
-            {!currentUser && !userEmail && orbState === 'idle' && (
-              <motion.button
-                type="button"
-                onClick={onOpenAuthModal}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 10 }}
-                className="absolute -bottom-9 px-4 py-1.5 rounded-full bg-cyan-950/70 hover:bg-cyan-900/80 border border-cyan-400/40 text-cyan-200 text-[11px] font-semibold tracking-wide shadow-xl shadow-cyan-950/50 backdrop-blur-xl flex items-center gap-2 cursor-pointer transition-all z-20 group"
-              >
-                <Lock className="w-3.5 h-3.5 text-cyan-400 group-hover:scale-110 transition-transform" />
-                <span>Connexion Google / Email requise</span>
-              </motion.button>
-            )}
-          </AnimatePresence>
+        {/* Libellé d'état sous l'orbe (dans le flux : ne recouvre rien) */}
+        <div className="mt-4 flex min-h-9 w-full items-center justify-center px-4" role="status" aria-live="polite" data-orb-status="">
+          {!currentUser && !userEmail ? (
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              className="group flex cursor-pointer items-center gap-2 rounded-full border border-cyan-400/40 bg-cyan-950/70 px-4 py-1.5 text-[11px] font-semibold tracking-wide text-cyan-200 shadow-xl shadow-cyan-950/50 backdrop-blur-xl transition-all hover:bg-cyan-900/80"
+            >
+              <Lock className="h-3.5 w-3.5 text-cyan-400 transition-transform group-hover:scale-110" />
+              <span>Connexion Google / Email requise</span>
+            </button>
+          ) : softNotice && orbMode === 'stopped' ? (
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-1.5 text-xs text-zinc-300" data-orb-soft-notice="">
+              {softNotice}
+            </span>
+          ) : (
+            <span
+              className="flex items-center gap-2 rounded-full border border-white/10 bg-black/50 px-4 py-1.5 text-xs font-semibold backdrop-blur-xl"
+              style={{ color: ORB_FX_COLORS[isRequestingMic ? 'listening' : orbMode] }}
+              data-orb-label=""
+            >
+              <span className="h-2 w-2 rounded-full" style={{ background: ORB_FX_COLORS[isRequestingMic ? 'listening' : orbMode], opacity: orbMode === 'stopped' ? 0.6 : 1 }} />
+              {isRequestingMic ? 'Autorise le micro…' : orbStatusLabel(orbState)}
+            </span>
+          )}
         </div>
 
         {/* Dynamic Context Display (Minimal) */}
-        <div className="mt-12 w-full max-w-2xl min-h-[40px] flex items-center justify-center px-4">
+        <div className="mt-3 w-full max-w-2xl min-h-[40px] flex items-center justify-center px-4">
           {orbState === 'thinking' ? (
             <div className="text-zinc-400 text-sm font-light tracking-wide animate-pulse">
               {thinkingStep}
@@ -917,9 +1058,16 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
               « {liveTranscript} »
             </div>
           ) : !lastResponse && (
-            <div className="text-zinc-600 text-sm font-medium tracking-widest uppercase">
-              KAI / NEXUS OS
-            </div>
+            <motion.div
+              initial={{ opacity: reducedMotion ? 1 : 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: reducedMotion ? 0 : 1.4, delay: reducedMotion ? 0 : 0.4 }}
+              className="select-none pl-[0.6em] text-xl font-light uppercase tracking-[0.6em] text-white sm:text-2xl"
+              style={{ textShadow: '0 0 18px rgba(0,229,255,0.55), 0 0 40px rgba(65,105,225,0.35)' }}
+              data-orb-wordmark=""
+            >
+              Nexus
+            </motion.div>
           )}
         </div>
 
@@ -1063,7 +1211,7 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
         </div>
       ) : (
         /* MINIMAL FLOATING INPUT CAPSULE WHEN LOGGED IN */
-        <div className="relative z-20 w-full max-w-xl mb-8 flex flex-col items-center gap-3">
+        <div className="relative z-20 w-full max-w-xl mb-2 mt-3 flex flex-col items-center gap-3">
           {/* User Session & Multi-Tenant Privacy Banner */}
           <div className="flex w-full items-center justify-between gap-3 px-3 text-xs">
             <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-400">
@@ -1102,24 +1250,12 @@ export const NexusOrbHomeView: React.FC<NexusOrbHomeViewProps> = ({
                   <AlertCircle className="h-3.5 w-3.5" />
                   <span>{errorMessage}</span>
                 </div>
-                <button onClick={() => setIsDiagnosticsOpen(true)} className="underline font-bold cursor-pointer">Fix</button>
+                <button type="button" onClick={() => setIsDiagnosticsOpen(true)} className="ml-3 min-h-9 shrink-0 cursor-pointer px-1 font-bold underline">Corriger</button>
               </motion.div>
             )}
           </AnimatePresence>
 
-          <div className="w-full flex items-center gap-2 p-1 rounded-full border border-white/10 bg-white/[0.03] backdrop-blur-xl shadow-2xl focus-within:border-cyan-500/30 transition-all group">
-            {/* Mic / Action Button */}
-            <button
-              onClick={handlePrimaryOrbClick}
-              className={`h-10 w-10 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-all cursor-pointer ${
-                orbState === 'listening'
-                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/20 animate-pulse'
-                  : 'bg-white/10 hover:bg-white/20 text-white'
-              }`}
-            >
-              {orbState === 'listening' ? <Square className="h-4 w-4 fill-white" /> : <Mic className="h-4 w-4" />}
-            </button>
-
+          <div className="w-full flex items-center gap-2 p-1 pl-3 rounded-full border border-white/10 bg-white/[0.03] backdrop-blur-xl shadow-2xl focus-within:border-cyan-500/30 transition-all group">
             {/* Simple Text Input */}
             <input
               type="text"
