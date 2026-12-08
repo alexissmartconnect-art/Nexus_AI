@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { HelpCircle } from 'lucide-react';
-import { helpButtonBottomCss } from '../lib/floatingStack';
+import { FOOTER_VISIBLE_VAR, helpButtonBottomCss, setFloatingHeight, visibleHeightInViewport } from '../lib/floatingStack';
 import { isHelpButtonHiddenOnTab } from '../lib/orbVoiceUi';
 
 interface FloatingHelpButtonProps {
@@ -14,7 +14,31 @@ interface FloatingHelpButtonProps {
  * « Réglages ») et sur le chat mobile (zone de saisie).
  */
 export const FloatingHelpButton: React.FC<FloatingHelpButtonProps> = ({ activeTab, onOpen }) => {
-  if (isHelpButtonHiddenOnTab(activeTab)) return null;
+  const hidden = isHelpButtonHiddenOnTab(activeTab);
+  // Pied de page de l'ordinateur : publie la hauteur de sa partie visible (0 s'il est hors écran ou masqué).
+  useEffect(() => {
+    if (hidden) return;
+    const footer = document.querySelector('footer');
+    if (!footer) return;
+    const publish = () => {
+      const shown = getComputedStyle(footer).display !== 'none';
+      setFloatingHeight(FOOTER_VISIBLE_VAR, shown ? visibleHeightInViewport(footer.getBoundingClientRect(), window.innerHeight) : 0);
+    };
+    publish();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publish) : null;
+    ro?.observe(footer);
+    ro?.observe(document.body);
+    window.addEventListener('scroll', publish, { passive: true, capture: true });
+    window.addEventListener('resize', publish);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('scroll', publish, { capture: true } as EventListenerOptions);
+      window.removeEventListener('resize', publish);
+      setFloatingHeight(FOOTER_VISIBLE_VAR, 0);
+    };
+  }, [hidden, activeTab]);
+
+  if (hidden) return null;
   return (
     <button
       type="button"
