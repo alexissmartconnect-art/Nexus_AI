@@ -277,6 +277,20 @@ export const OFFICIAL_PROVIDERS: OfficialProviderItem[] = [
     isServerCapable: false,
   },
   {
+    id: 'meta',
+    name: 'Meta Muse',
+    badge: 'Payant — à l’usage',
+    emoji: '🔷',
+    color: 'text-sky-400',
+    borderColor: 'border-sky-500/30',
+    bgLight: 'bg-sky-500/10',
+    keyUrl: providerKeyUrl('meta'),
+    tagline: 'Modèles Muse de Meta (texte). Payant à l’usage, aucun palier gratuit : une carte bancaire doit être validée sur dev.meta.ai. Nexus ne l’appelle qu’en dernier, après vos modèles gratuits, et demande votre accord avec une estimation du coût (≈). Meta ne garantit pas la rétention zéro : à éviter pour des données sensibles.',
+    modelsSummary: 'Muse Wonder, Muse Spark, Muse Ember (liste lue depuis votre clé)',
+    placeholder: 'Clé API Meta (dev.meta.ai)',
+    isServerCapable: false,
+  },
+  {
     id: 'ifm',
     name: 'IFM K2 Horizon',
     badge: 'Gratuit — 10 M tokens/jour',
@@ -1432,7 +1446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       statusBadge = (
                         <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                           <CheckCircle2 className="h-3 w-3" />
-                          {provider.id === 'cloudflare' ? 'Accès lecture confirmé' : provider.id === 'pollinations' ? 'Clé active' : 'Opérationnel'} {testRes.latency ? `(${testRes.latency} ms)` : ''}
+                          {provider.id === 'cloudflare' ? 'Accès lecture confirmé' : provider.id === 'meta' ? 'Clé reconnue (facturation non vérifiée)' : provider.id === 'pollinations' ? 'Clé active' : 'Opérationnel'} {testRes.latency ? `(${testRes.latency} ms)` : ''}
                         </span>
                       );
                     } else {

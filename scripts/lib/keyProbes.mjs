@@ -45,7 +45,7 @@ function verdict(status, extra = {}) {
 const zaiCode = (json) => (json && json.error && json.error.code != null ? String(json.error.code) : undefined);
 
 /**
- * Teste une clé. provider : 'openrouter' | 'gemini' | 'ifm' | 'zai'.
+ * Teste une clé. provider : 'openrouter' | 'gemini' | 'ifm' | 'zai' | 'meta'.
  * Z.ai : essaie International, puis Coding Plan, puis Chine et indique laquelle accepte la clé.
  */
 export async function probeKey(provider, key, { fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
@@ -60,6 +60,11 @@ export async function probeKey(provider, key, { fetchImpl = globalThis.fetch, ti
   }
   if (provider === 'ifm') {
     const r = await timed(fetchImpl, 'https://api.ifm.ai/v1/chat/completions', { headers: auth, ...pong('IFM/K2-Horizon-375B-A23B') }, timeoutMs);
+    return verdict(r.status);
+  }
+  if (provider === 'meta') {
+    // Lecture seule : GET /models ne génère rien. 401 = clé refusée. La facturation (402 à la génération) n'est pas testée ici.
+    const r = await timed(fetchImpl, 'https://api.meta.ai/v1/models', { headers: auth }, timeoutMs);
     return verdict(r.status);
   }
   if (provider === 'zai') {

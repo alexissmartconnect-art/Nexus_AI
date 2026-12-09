@@ -5,7 +5,7 @@ import { TEAM_PHASES, formatDuration, summarizeTeamProgress, type ProgressTask, 
 import { ProgressShell } from './ProgressShell';
 
 const SHORT_PROVIDER: Record<string, string> = {
-  gemini: 'Gemini', google: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', cloudflare: 'Cloudflare',
+  gemini: 'Gemini', google: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', meta: 'Meta Muse', cloudflare: 'Cloudflare',
   qwen: 'Qwen', agnes: 'Agnes', mistral: 'Mistral', openai: 'OpenAI', anthropic: 'Claude', deepseek: 'DeepSeek', ollama: 'Ollama',
 };
 /** Nom court du fournisseur réellement servi (lisible sur mobile). */

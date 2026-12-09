@@ -218,7 +218,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
       const isOpenRouterRecord =
         k.id === 'k_openrouter' ||
         (k.service && k.service.toLowerCase().includes('openrouter')) ||
-        (k.key && k.key.trim().startsWith('sk-or-') && !['ifm', 'zai', 'cloudflare', 'huggingface', 'pollinations'].includes(k.provider));
+        (k.key && k.key.trim().startsWith('sk-or-') && !['ifm', 'zai', 'meta', 'cloudflare', 'huggingface', 'pollinations'].includes(k.provider));
 
       if (isOpenRouterRecord && k.provider !== 'openrouter') {
         const repaired: ApiKeyRecord = {
@@ -2079,7 +2079,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                           ) : ping?.ok ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
                               <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400" />
-                              {k.provider === 'cloudflare' ? 'Accès Workers AI (lecture)' : k.provider === 'pollinations' ? 'Clé active (modèles non testés)' : hasRealKey ? 'Validée & Active' : 'Passerelle Serveur Active'}
+                              {k.provider === 'cloudflare' ? 'Accès Workers AI (lecture)' : k.provider === 'meta' ? 'Clé reconnue (facturation non vérifiée)' : k.provider === 'pollinations' ? 'Clé active (modèles non testés)' : hasRealKey ? 'Validée & Active' : 'Passerelle Serveur Active'}
                             </span>
                           ) : ping && !ping.ok && (ping.state ?? 'rejected') === 'rejected' ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[10px] font-bold text-red-300">
@@ -2258,6 +2258,7 @@ export const ApiVaultView: React.FC<ApiVaultViewProps> = ({
                   </div>
 
                   {/* Dedicated Full-Width Diagnostic Alert Banner (Prevents layout overflow) */}
+                  {k.provider === 'meta' && <p className="text-[11px] text-zinc-400">Diagnostiquer lit seulement la liste des modèles (aucune génération, aucun coût) : la facturation Meta n’est pas vérifiée.</p>}
                   {(k.provider === 'ifm' || k.provider === 'zai') && <p className="text-[11px] text-zinc-400">Diagnostiquer lance une courte requête sur le modèle gratuit et utilise votre quota.</p>}
                   {ping && !ping.ok && (
                     <div className={`w-full rounded-xl border p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 animate-in fade-in ${(ping.state ?? 'rejected') === 'rejected' ? 'border-red-500/30 bg-red-950/25 text-red-200' : 'border-amber-500/30 bg-amber-950/20 text-amber-200'}`}>

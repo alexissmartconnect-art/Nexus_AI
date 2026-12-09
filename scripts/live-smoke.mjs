@@ -40,11 +40,13 @@ const FREE_PROVIDERS = [
   { id: 'groq', model: 'openai/gpt-oss-120b' },
   { id: 'gemini', model: 'gemini-3.5-flash-lite' },
   { id: 'openrouter', model: 'openrouter/free' },
+  // Meta Muse : PAYANT et classé « collects » ⇒ clé vérifiée en lecture seule (GET /v1/models), jamais appelé en génération (budget 0, ZDR).
+  { id: 'meta', model: 'muse-wonder-1.0' },
 ];
 /** Région Z.ai détectée par la vérification (partagée par les appels simples et d'équipe). */
 const providerRegions = {};
 /** Fournisseurs vérifiés chez eux avant le test (appel minimal, sans génération pour OpenRouter et Gemini). */
-const PROBED = new Set(['ifm', 'zai', 'openrouter', 'gemini']);
+const PROBED = new Set(['ifm', 'zai', 'openrouter', 'gemini', 'meta']);
 
 function loadEnvFile(file) {
   if (!existsSync(file)) throw new Error('Fichier de secrets introuvable.');
@@ -214,7 +216,7 @@ async function main() {
       continue;
     }
     if (!zdrCompatible.has(p.id)) {
-      rows.push({ name: p.id, status: 'ZDR', http: '—', ms: 0, detail: 'non appelé : classé « paid-only », incompatible ZDR sans palier payant' });
+      rows.push({ name: p.id, status: 'ZDR', http: '—', ms: 0, detail: p.id === 'meta' ? 'non appelé en génération : payant et classé « collects » (ZDR non garanti), budget payant 0 — clé vérifiée par GET /v1/models seulement' : 'non appelé : classé « paid-only », incompatible ZDR sans palier payant' });
       continue;
     }
     const ok = await callPinned(p.id, p.model, { session: p.session });

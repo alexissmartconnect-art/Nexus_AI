@@ -41,6 +41,7 @@ const PROVIDERS: ProviderId[] = [
   'huggingface',
   'ifm',
   'zai',
+  'meta',
 ];
 const STRATEGIES = ['FREE', 'ECO', 'BALANCED', 'MAX_QUALITY'] as const;
 const ROLES: ChatRole[] = ['system', 'user', 'assistant'];
@@ -95,6 +96,7 @@ export function buildRouteDeps(env: NodeJS.ProcessEnv = process.env, fetchImpl: 
       huggingface: env.HF_TOKEN,
       ifm: env.IFM_API_KEY,
       zai: env.ZAI_API_KEY,
+      meta: env.META_API_KEY,
     };
     for (const p of PROVIDERS) {
       const v = (map[p] || '').trim();
@@ -456,6 +458,7 @@ export function inferProviderFromModel(model: string | undefined): ProviderId {
   if (m.startsWith('@cf/')) return 'cloudflare';
   if (m.startsWith('ifm/') || m.includes('k2-horizon')) return 'ifm';
   if (m.startsWith('glm-') || m.startsWith('zai/')) return 'zai';
+  if (m.startsWith('meta/') || /^muse-(wonder|spark|ember)-/.test(m)) return 'meta';
   if (m.startsWith('huggingface/')) return 'huggingface';
   if (m.startsWith('gemini')) return 'gemini';
   if (m.startsWith('claude')) return 'anthropic';

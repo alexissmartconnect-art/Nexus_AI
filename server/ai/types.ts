@@ -20,7 +20,8 @@ export type ProviderId =
   | 'fal'
   | 'huggingface'
   | 'ifm'
-  | 'zai';
+  | 'zai'
+  | 'meta';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
 /** Pièce jointe binaire (image, PDF) transmise au modèle — base64 sans préfixe data:. */

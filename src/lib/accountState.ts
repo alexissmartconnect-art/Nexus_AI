@@ -68,6 +68,7 @@ export const OFFICIAL_PROVIDER_IDS = [
   'agnes',
   'ifm',
   'zai',
+  'meta',
   'cloudflare',
   'pollinations',
 ] as const;
@@ -146,6 +147,9 @@ export function normalizeProviderId(rawProvider?: string, rawId?: string): AIPro
   }
   if (p === 'ifm' || p === 'k2' || p === 'k2-horizon' || p === 'k2horizon' || id === 'k_ifm') {
     return 'ifm';
+  }
+  if (p === 'meta' || p === 'meta ai' || p === 'muse' || p === 'meta muse' || id === 'k_meta') {
+    return 'meta';
   }
   if (p === 'zai' || p === 'z.ai' || p === 'z-ai' || p === 'zhipu' || p === 'glm' || id === 'k_zai') {
     return 'zai';

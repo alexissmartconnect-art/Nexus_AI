@@ -10,10 +10,11 @@
  */
 import { createHash } from 'node:crypto';
 import { providerApiBase, resolveProviderApiBase } from '../config/providerUrls';
+import { parseMetaModels } from './metaCatalog';
 
-export type CatalogProvider = 'openrouter' | 'openai' | 'groq' | 'mistral' | 'deepseek' | 'qwen' | 'agnes' | 'gemini' | 'anthropic' | 'huggingface';
+export type CatalogProvider = 'openrouter' | 'openai' | 'groq' | 'mistral' | 'deepseek' | 'qwen' | 'agnes' | 'gemini' | 'anthropic' | 'huggingface' | 'meta';
 
-export const CATALOG_PROVIDERS: readonly CatalogProvider[] = ['openrouter', 'openai', 'groq', 'mistral', 'deepseek', 'qwen', 'agnes', 'gemini', 'anthropic', 'huggingface'];
+export const CATALOG_PROVIDERS: readonly CatalogProvider[] = ['openrouter', 'openai', 'groq', 'mistral', 'deepseek', 'qwen', 'agnes', 'gemini', 'anthropic', 'huggingface', 'meta'];
 
 const MAX_ENTRIES = 200;
 const MAX_STALE_MS = 24 * 3_600_000;
@@ -52,6 +53,8 @@ export function parseModelIds(provider: CatalogProvider, json: any): string[] {
       .map((m) => String(m?.name ?? '').replace(/^models\//, ''))
       .filter(Boolean);
   }
+  // Meta : seulement les modèles de texte Standard (jamais image/voix/SAM ni variantes « contributor » qui entraînent sur le contenu).
+  if (provider === 'meta') return parseMetaModels(json);
   const list: any[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
   return list.map((m) => (typeof m === 'string' ? m : String(m?.id ?? ''))).filter(Boolean);
 }

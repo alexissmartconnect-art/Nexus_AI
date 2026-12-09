@@ -7,6 +7,7 @@ export const normalizeVaultProviderId = (provOrService?: string, keyVal: string 
     if (p === 'openrouter' || p.includes('openrouter')) return 'openrouter';
     // Les fournisseurs explicitement nommés ne doivent jamais être redirigés vers une autre API.
     if (p === 'ifm' || p === 'k2' || p.includes('ifm') || p.includes('k2 horizon')) return 'ifm';
+    if (p === 'meta' || p === 'meta ai' || p === 'meta muse' || p === 'muse' || p.includes('meta muse') || p.includes('meta model api')) return 'meta';
     if (p === 'zai' || p === 'z.ai' || p === 'z-ai' || p.includes('zhipu') || p.includes('glm')) return 'zai';
     if (p === 'cloudflare' || p.includes('cloudflare') || p.includes('workers-ai') || p.includes('workers ai')) return 'cloudflare';
     if (p === 'huggingface' || p.includes('hugging face') || p.includes('huggingface')) return 'huggingface';

@@ -16,6 +16,7 @@ export type AIProviderId =
   | 'huggingface'
   | 'ifm'
   | 'zai'
+  | 'meta'
   | 'cloudflare'
   | 'fal'
   | 'other';

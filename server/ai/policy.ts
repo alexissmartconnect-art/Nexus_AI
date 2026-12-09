@@ -246,6 +246,11 @@ export const PROVIDER_RETENTION: Record<string, RetentionClass> = {
   // Z.ai international (api.z.ai) : pas d'entraînement sur le contenu sauf accord, pas de conservation du contenu (docs.z.ai, vérifié 2026-11).
   // La région Chine (open.bigmodel.cn) n'offre pas les mêmes garanties : voir retentionOf().
   zai: 'zero',
+  // Meta Muse : mode Standard = pas d'entraînement, mais le contenu est conservé (store) et Meta peut le traiter contre les abus ;
+  // la rétention zéro (ZDR) n'est accordée qu'aux équipes validées par Meta (vente), non vérifiable depuis une clé BYOK
+  // (dev.meta.ai/help/policies-and-privacy/zero-data-retention, 09/12/2026). Classe prudente « collects » : jamais choisi quand la
+  // rétention zéro est exigée. Ne passer à « paid-only » que si l'opérateur confirme un ZDR activé sur son équipe.
+  meta: 'collects',
 };
 
 /** Rétention effective, éventuellement selon la région (Z.ai Chine ≠ ZDR). */

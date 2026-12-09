@@ -10,7 +10,7 @@ import { AiOrchestratorError, runWildcardEngine } from './engine';
 const MODES: CharacterMode[] = ['real', 'historical', 'fictional'];
 const PROVIDERS: ProviderId[] = [
   'openrouter', 'gemini', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek',
-  'qwen', 'agnes', 'cloudflare', 'fal', 'huggingface', 'ifm', 'zai',
+  'qwen', 'agnes', 'cloudflare', 'fal', 'huggingface', 'ifm', 'zai', 'meta',
 ];
 
 function parseApiKeys(raw: unknown): Partial<Record<ProviderId, string>> {

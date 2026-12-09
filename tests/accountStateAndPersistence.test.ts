@@ -97,6 +97,7 @@ describe('Persistance des clés API et paramètres par compte utilisateur', () =
       'k_agnes',
       'k_ifm',
       'k_zai',
+      'k_meta',
       'k_cloudflare',
       'k_pollinations',
     ]);

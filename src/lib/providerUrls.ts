@@ -178,6 +178,13 @@ export const PROVIDER_URLS = {
       },
     },
   },
+  // Meta Muse (Meta Model API) : compatible OpenAI, Bearer. Docs et tarifs vérifiés le 09/12/2026.
+  meta: {
+    apiBase: 'https://api.meta.ai/v1',
+    keyUrl: 'https://dev.meta.ai/',
+    docsUrl: 'https://dev.meta.ai/docs/overview',
+    pricingUrl: 'https://dev.meta.ai/docs/pricing-rate-limits',
+  },
   ifm: {
     apiBase: 'https://api.ifm.ai/v1',
     keyUrl: 'https://platform.ifm.ai/api-keys',
