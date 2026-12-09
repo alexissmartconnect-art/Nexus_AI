@@ -23,12 +23,14 @@ describe('Official API Providers Architecture & Whitelist Tests', () => {
     'huggingface',
     'ifm',
     'zai',
+    // Meta Muse (BYOK payant, ajouté le 09/12/2026).
+    'meta',
     'cloudflare',
     'pollinations',
   ];
 
   test('1. OFFICIAL_PROVIDERS contains the official providers including Pollinations', () => {
-    assert.equal(OFFICIAL_PROVIDERS.length, 16, 'Must contain exactly 16 official providers');
+    assert.equal(OFFICIAL_PROVIDERS.length, 17, 'Must contain exactly 17 official providers');
     const ids = OFFICIAL_PROVIDERS.map((p) => p.id);
     for (const allowed of allowedProviderIds) {
       assert.ok(ids.includes(allowed as any), `Provider ${allowed} must be present`);

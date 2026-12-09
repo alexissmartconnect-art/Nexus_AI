@@ -13,6 +13,7 @@ import {
 export const DEFAULT_TEAM_MODELS: Record<string, string> = {
   ifm: 'IFM/K2-Horizon-375B-A23B',
   zai: 'glm-4.7-flash',
+  meta: 'muse-wonder-1.0',
   cloudflare: '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
   groq: 'groq/openai/gpt-oss-120b',
   gemini: 'gemini-3.5-flash-lite',
@@ -41,7 +42,7 @@ export function providersFromVault(apiKeys: ApiKeyRecord[] | undefined): TeamAva
     const provider = String(key.provider || '').trim();
     if (!provider || !String(key.key || '').trim() || seen.has(provider)) continue;
     seen.add(provider);
-    const free = !['anthropic', 'openai', 'deepseek', 'mistral', 'huggingface', 'krea', 'minimax', 'fal', 'venice'].includes(provider);
+    const free = !['anthropic', 'openai', 'deepseek', 'mistral', 'huggingface', 'meta', 'krea', 'minimax', 'fal', 'venice'].includes(provider);
     out.push({
       provider,
       model: DEFAULT_TEAM_MODELS[provider],
@@ -58,7 +59,7 @@ function statusBody(brief: string, events: Map<string, TeamProgressEvent>, title
 }
 
 const SHORT_TEAM_PROVIDER: Record<string, string> = {
-  gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', cloudflare: 'Cloudflare',
+  gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', zai: 'Z.ai', ifm: 'IFM', meta: 'Meta Muse', cloudflare: 'Cloudflare',
   qwen: 'Qwen', agnes: 'Agnes', mistral: 'Mistral', openai: 'OpenAI', anthropic: 'Claude', deepseek: 'DeepSeek',
 };
 

@@ -61,6 +61,7 @@ export function candidateKeys(secrets, names) {
 export const SMOKE_KEY_VARIABLES = {
   ifm: ['IFM_API_KEY_NEW', 'IFM_API_KEY'],
   zai: ['ZAI_API_KEY_NEW', 'ZAI_API_KEY'],
+  meta: ['META_API_KEY_NEW', 'META_API_KEY'],
   groq: ['GROQ_API_KEY_NEW', 'GROQ_API_KEY'],
   gemini: ['GEMINI_API_KEY_PAID', 'GEMINI_API_KEY', 'GEMINI_API_KEY_NEW', 'GEMINI_API_KEY_PASTED'],
   openrouter: ['OPENROUTER_API_KEY_NEW', 'OPENROUTER_API_KEY'],

@@ -422,9 +422,9 @@ app.post('/api/health/provider', async (req, res) => {
       const check = await checkFalKey({ key: (typeof apiKey === 'string' && apiKey.trim()) || fromSettings, fetchImpl: fetchT });
       return res.status(check.httpStatus).json(check.body);
     }
-    if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare') {
+    if (provider === 'ifm' || provider === 'zai' || provider === 'cloudflare' || provider === 'meta') {
       const account = await resolveRequestAccountContext(req).catch(() => null);
-      const serverEnv = provider === 'ifm' ? process.env.IFM_API_KEY : provider === 'zai' ? process.env.ZAI_API_KEY : process.env.CLOUDFLARE_API_TOKEN;
+      const serverEnv = provider === 'ifm' ? process.env.IFM_API_KEY : provider === 'zai' ? process.env.ZAI_API_KEY : provider === 'meta' ? process.env.META_API_KEY : process.env.CLOUDFLARE_API_TOKEN;
       const selectedKey = (typeof apiKey === 'string' && apiKey.trim()) ||
         (provider === 'cloudflare' && typeof account?.settings?.cloudflareApiToken === 'string' ? account.settings.cloudflareApiToken.trim() : '') ||
         (ALLOW_SERVER_KEY_FALLBACK && isServerAdminUser(req) ? serverEnv?.trim() : '') || '';

@@ -18,6 +18,7 @@ import { bareModelId, scanHardcodedModelIds } from './lib/modelIdScan';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 import { modelsRequestFor, parseModelIds, isCatalogProvider, type CatalogProvider } from '../server/ai/liveCatalog';
 import { HF_DEFAULT_MODEL } from '../server/ai/huggingfaceCatalog';
+import { META_DEFAULT_MODEL } from '../server/ai/metaCatalog';
 import { findSuccessor } from '../server/ai/modelSuccessor';
 import { VERIFIED_MODELS } from '../server/config/models';
 import { DEAD_MODEL_REDIRECTS, OPENROUTER_DEEPSEEK_FLASH, OPENROUTER_DEEPSEEK_PRO, OPENROUTER_KIMI, OPENROUTER_KIMI_LATEST, MODEL_DEFAULTS, TASK_CHAINS } from '../src/lib/modelDefaults';
@@ -34,6 +35,7 @@ const ENV_KEYS: Record<CatalogProvider, string[]> = {
   gemini: ['GEMINI_API_KEY', 'GEMINI_API_KEY_PASTED', 'GOOGLE_API_KEY'],
   anthropic: ['ANTHROPIC_API_KEY'],
   huggingface: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
+  meta: ['META_API_KEY'],
 };
 
 function flatten(o: unknown, out: string[] = []): string[] {
@@ -52,6 +54,7 @@ export function hardcodedModels(): Record<CatalogProvider, string[]> {
     gemini: uniq([...flatten(V.gemini), MODEL_DEFAULTS.live, MODEL_DEFAULTS.tts, ...chain('gemini')]),
     anthropic: uniq([ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_FAST_MODEL, ANTHROPIC_OPUS_MODEL]),
     huggingface: [HF_DEFAULT_MODEL],
+    meta: [META_DEFAULT_MODEL],
     openai: uniq(flatten(V.openai)),
     deepseek: uniq(flatten(V.deepseek)),
     mistral: uniq(flatten(V.mistral)),

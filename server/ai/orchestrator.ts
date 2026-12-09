@@ -31,8 +31,10 @@ import * as groq from './adapters/groq';
 import * as mistral from './adapters/mistral';
 import * as huggingface from './adapters/huggingface';
 import * as ifm from './adapters/ifm';
+import * as meta from './adapters/meta';
 import * as zai from './adapters/zai';
 import { HF_DEFAULT_MODEL, sharedHfCatalog } from './huggingfaceCatalog';
+import { META_DEFAULT_MODEL, metaPricePerM } from './metaCatalog';
 import * as openai from './adapters/openai';
 import * as anthropic from './adapters/anthropic';
 import * as deepseek from './adapters/deepseek';
@@ -71,6 +73,7 @@ export const TEXT_PROVIDERS: ProviderId[] = [
   'huggingface',
   'ifm',
   'zai',
+  'meta',
 ];
 
 export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = process.env): string {
@@ -88,6 +91,7 @@ export function defaultModelFor(provider: ProviderId, env: NodeJS.ProcessEnv = p
     case 'huggingface': return env.AI_MODEL_HUGGINGFACE || HF_DEFAULT_MODEL;
     case 'ifm': return env.AI_MODEL_IFM || 'IFM/K2-Horizon-375B-A23B';
     case 'zai': return env.AI_MODEL_ZAI || 'glm-4.7-flash';
+    case 'meta': return env.AI_MODEL_META || META_DEFAULT_MODEL;
     default: return 'openrouter/free';
   }
 }
@@ -175,6 +179,12 @@ export function priceEur(provider: ProviderId, model: string, usage: AiUsage): P
   // Modèles du palier gratuit Mistral : coût 0 (jamais d'alerte de coût sur la clé personnelle).
   if (provider === 'ifm' || provider === 'cloudflare' || (provider === 'zai' && isZaiFreeModel(model))) return { costEur: 0, known: true };
   if (provider === 'openrouter' && (model === 'openrouter/free' || model.endsWith(':free'))) return { costEur: 0, known: true };
+  if (provider === 'meta') {
+    const rate = metaPricePerM(model);
+    if (!rate || !usage.measured) return { costEur: null, known: false };
+    const usd = (usage.promptTokens / 1_000_000) * rate.inputPerM + (usage.completionTokens / 1_000_000) * rate.outputPerM;
+    return { costEur: Number((usd * getUsdToEur()).toFixed(5)), known: true };
+  }
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || (provider === 'openrouter' && m.id === `openrouter/${model}`)) as any;
   if (provider === 'huggingface' && !entry) {
     const hf = sharedHfCatalog.price(model);
@@ -331,6 +341,7 @@ export async function dispatchText(req: AiRunRequest, ctx: AiAdapterContext): Pr
     case 'huggingface': return huggingface.run(req, ctx);
     case 'ifm': return ifm.run(req, ctx);
     case 'zai': return zai.run(req, ctx);
+    case 'meta': return meta.run(req, ctx);
     default:
       throw new AiProviderError(req.provider, 'unsupported', `${req.provider} ne sert pas de texte.`);
   }
@@ -412,6 +423,11 @@ export async function runOrchestrated(input: OrchestratorInput, deps: Orchestrat
   // (palier PAYANT par défaut ⇒ estimation + confirmation exigées avant tout appel facturable).
   if (personalProviders.includes('huggingface') && !candidates.some((c) => c.provider === 'huggingface')) {
     candidates.push({ provider: 'huggingface', model: defaultModelFor('huggingface', env) });
+  }
+  // Meta Muse : clé personnelle ⇒ candidat ajouté en fin de cascade (payant, jamais gratuit : estimation ≈ + confirmation
+  // exigées avant tout appel facturable). Jamais de clé serveur injectée dans un compte utilisateur.
+  if (personalProviders.includes('meta') && !candidates.some((c) => c.provider === 'meta')) {
+    candidates.push({ provider: 'meta', model: defaultModelFor('meta', env) });
   }
   // Agnes AI : SECOURS texte uniquement — ajouté en toute fin de cascade quand
   // une clé est disponible (personnelle ou serveur), jamais en position ordinaire.
@@ -987,7 +1003,7 @@ export type DirectStreamGate =
 const CHOSEN_KEY_LABELS: Partial<Record<string, string>> = {
   gemini: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter', mistral: 'Mistral', ifm: 'IFM', zai: 'Z.ai (GLM)',
   cloudflare: 'Cloudflare Workers AI', qwen: 'Qwen (Alibaba DashScope)', agnes: 'Agnes AI', openai: 'OpenAI',
-  anthropic: 'Anthropic (Claude)', deepseek: 'DeepSeek', huggingface: 'Hugging Face',
+  anthropic: 'Anthropic (Claude)', deepseek: 'DeepSeek', huggingface: 'Hugging Face', meta: 'Meta Muse',
 };
 
 /** Message français pour une fiche choisie sans clé : nom du fournisseur + lien officiel pour créer la clé. */

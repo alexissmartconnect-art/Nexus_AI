@@ -34,6 +34,8 @@ export interface OpenAiCompatOptions {
   /** Retire un seul \n en tête du texte (réponses IFM K2 Horizon). */
   stripLeadingNewline?: boolean;
   includeReasoning?: boolean;
+  /** `reasoning_effort` envoyé tel quel (modèles à raisonnement : Meta Muse). */
+  reasoningEffort?: string;
 }
 
 export function buildOpenAiCompatBody(
@@ -50,6 +52,7 @@ export function buildOpenAiCompatBody(
   // gpt-oss (Groq) est un modèle à raisonnement : les jetons de réflexion comptent dans max_tokens. Mesuré en réel :
   // plafond 350 + effort par défaut → réponse coupée (finish_reason=length), effort « low » → réponse complète en ~0,3 s.
   if (provider === 'groq' && req.maxOutputTokens !== undefined && /gpt-oss/i.test(req.model)) body.reasoning_effort = 'low';
+  if (opts.reasoningEffort) body.reasoning_effort = opts.reasoningEffort;
   return body;
 }
 

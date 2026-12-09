@@ -219,7 +219,7 @@ export function isDeadModel(model: string | undefined | null): boolean {
  */
 export type InferredProvider =
   | 'gemini' | 'groq' | 'openrouter' | 'agnes' | 'mistral' | 'qwen'
-  | 'openai' | 'anthropic' | 'deepseek' | 'venice' | 'cloudflare' | 'pollinations' | 'ifm' | 'zai';
+  | 'openai' | 'anthropic' | 'deepseek' | 'venice' | 'cloudflare' | 'pollinations' | 'ifm' | 'zai' | 'meta';
 
 export function inferProviderFromModelId(model: string | undefined | null): InferredProvider | null {
   const m = String(model ?? '').trim().toLowerCase();
@@ -237,6 +237,7 @@ export function inferProviderFromModelId(model: string | undefined | null): Infe
   if (m.startsWith('@cf/')) return 'cloudflare';
   if (m.startsWith('ifm/') || m.includes('k2-horizon')) return 'ifm';
   if (m.startsWith('glm-') || m.startsWith('zai/')) return 'zai';
+  if (m.startsWith('meta/') || /^muse-(wonder|spark|ember)-/.test(m)) return 'meta';
   if (m.startsWith('pollinations/')) return 'pollinations';
   // Modèles servis par Groq : gpt-oss, qwen3.8-27b, whisper, llama restants
   if (m.startsWith('openai/gpt-oss') || m.startsWith('qwen/qwen3.8-27b') || m.startsWith('whisper-')) return 'groq';

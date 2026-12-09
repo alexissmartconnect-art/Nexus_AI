@@ -426,7 +426,7 @@ function formatStandardMessages(
 
 /** Fournisseurs texte servis par l'orchestrateur serveur. */
 const SERVER_TEXT_PROVIDERS: ReadonlySet<string> = new Set([
-  'openrouter', 'gemini', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek', 'qwen', 'agnes', 'cloudflare', 'huggingface', 'ifm', 'zai',
+  'openrouter', 'gemini', 'groq', 'mistral', 'openai', 'anthropic', 'deepseek', 'qwen', 'agnes', 'cloudflare', 'huggingface', 'ifm', 'zai', 'meta',
 ]);
 const KEY_ALIASES: Record<string, string[]> = { gemini: ['gemini', 'google'], qwen: ['qwen', 'dashscope'] };
 const AUTO_CHOICES = new Set(['', 'auto', 'smart-auto', 'chef', 'conductor']);

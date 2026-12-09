@@ -337,6 +337,14 @@ export const INITIAL_API_KEYS: ApiKeyRecord[] = [
     date: '21/11/2026',
   },
   {
+    id: 'k_meta',
+    provider: 'meta',
+    service: 'Meta Muse',
+    key: '',
+    notes: 'API Meta Muse (Wonder, Spark, Ember), payante à l’usage (aucun palier gratuit). Créer une clé : https://dev.meta.ai/',
+    date: '09/12/2026',
+  },
+  {
     id: 'k_cloudflare',
     provider: 'cloudflare',
     service: 'Cloudflare Workers AI',

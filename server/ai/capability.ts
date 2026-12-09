@@ -87,6 +87,11 @@ export const CAPABILITIES: Record<ProviderId, ProviderCapability> = {
     id: 'zai', label: 'Z.ai GLM', freeTier: true, retention: PROVIDER_RETENTION.zai,
     modalities: ['text', 'image'], streaming: false, tools: false, contextTokens: 200_000, keyEnv: 'ZAI_API_KEY',
   },
+  meta: {
+    // Payant à l'usage, aucun palier gratuit permanent (dev.meta.ai/docs/pricing-rate-limits). Contexte 1 M (muse-wonder-1.0).
+    id: 'meta', label: 'Meta Muse', freeTier: false, retention: PROVIDER_RETENTION.meta,
+    modalities: ['text'], streaming: false, tools: false, contextTokens: 1_000_000, keyEnv: 'META_API_KEY',
+  },
 };
 
 export function providersFor(modality: Modality): ProviderId[] {

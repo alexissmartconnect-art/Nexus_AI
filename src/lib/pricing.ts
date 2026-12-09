@@ -293,6 +293,18 @@ export const PROVIDER_METADATA: Partial<
     pricingUrl: providerPricingUrl('cloudflare'),
     description: "10 000 Neurons/jour inclus ; au-delà, un forfait Cloudflare payant peut être facturé. Jeton API et Account ID requis.",
   },
+  meta: {
+    label: 'Meta Muse',
+    emoji: '🔷',
+    region: 'Global',
+    hint: 'Modèles Muse (Wonder, Spark, Ember) de Meta, payants à l’usage : aucun palier gratuit, carte bancaire à valider sur dev.meta.ai. Nexus les place après vos modèles gratuits et demande votre accord avec une estimation (≈). La rétention zéro n’est pas garantie : à éviter pour des données sensibles.',
+    hasFreeTier: false,
+    directBrowserCORS: false,
+    keyUrl: providerKeyUrl('meta'),
+    docsUrl: providerDocsUrl('meta'),
+    pricingUrl: providerPricingUrl('meta'),
+    description: 'Payant à l’usage (Wonder ≈ 4 $ / 20 $ par million de jetons entrée / sortie). Pas de rétention zéro garantie.',
+  },
   ifm: {
     label: 'IFM K2 Horizon',
     emoji: '🧭',
@@ -1136,6 +1148,31 @@ export const MASTER_MODELS_CATALOG: ModelSpec[] = [
       reasoning: true,
       toolCalling: true,
       agent: true,
+    },
+  },
+  {
+    // Repli documenté : la liste réelle vient de GET https://api.meta.ai/v1/models (clé de l'utilisateur), cf. server/ai/metaCatalog.ts.
+    id: 'muse-wonder-1.0',
+    label: 'Meta Muse Wonder 1.0',
+    provider: 'meta',
+    caps: ['text', 'reasoning', 'code', 'long'],
+    tier: 1,
+    cost: 'paid',
+    contextWindow: '1M tokens',
+    contextWindowNum: 1000000,
+    status: 'available',
+    freeTier: false,
+    priorityOrder: 90,
+    description: 'Modèle de raisonnement Meta (préversion), payant à l’usage : 4 $ / 20 $ par million de jetons (entrée / sortie).',
+    pricing: { promptPerM: 4, completionPerM: 20 },
+    capabilitiesDetailed: {
+      vision: false,
+      audio: false,
+      video: false,
+      code: true,
+      reasoning: true,
+      toolCalling: false,
+      agent: false,
     },
   },
   {
@@ -2170,14 +2207,14 @@ const LIVE_MODEL_CAPABILITIES: ModelCapability[] = [
 ];
 const LIVE_MODEL_PROVIDERS: AIProviderId[] = [
   'gemini', 'google', 'openrouter', 'mistral', 'groq', 'agnes', 'pollinations', 'krea', 'minimax',
-  'anthropic', 'openai', 'deepseek', 'qwen', 'venice', 'ifm', 'zai', 'cloudflare', 'other',
+  'anthropic', 'openai', 'deepseek', 'qwen', 'venice', 'ifm', 'zai', 'meta', 'cloudflare', 'other',
 ];
 
 /**
  * Fournisseurs « directs » sans liste live côté serveur : leurs fiches du catalogue maître restent toujours
  * visibles (sinon choisir Agnes / IFM / Cloudflare… disparaissait après une synchro et l'app rebasculait en silence).
  */
-const ALWAYS_LISTED_DIRECT_PROVIDERS = new Set(['agnes', 'ifm', 'zai', 'cloudflare', 'qwen']);
+const ALWAYS_LISTED_DIRECT_PROVIDERS = new Set(['agnes', 'ifm', 'zai', 'meta', 'cloudflare', 'qwen']);
 
 /** Nom nu d'un modèle pour repérer un doublon direct / OpenRouter (ex. openrouter/z-ai/glm-4.7-flash:free → glm-4.7-flash). */
 function bareModelName(id: string): string {

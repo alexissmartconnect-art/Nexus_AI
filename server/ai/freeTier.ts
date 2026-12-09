@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { MASTER_MODELS_CATALOG, getUsdToEur } from '../../src/lib/pricing';
 import type { AiProviderError, ProviderId } from './types';
 import { sharedHfCatalog } from './huggingfaceCatalog';
+import { metaPricePerM } from './metaCatalog';
 
 export type Tier = 'free' | 'paid';
 
@@ -48,6 +49,9 @@ export function tierOf(provider: ProviderId, model: string, env: NodeJS.ProcessE
     case 'ifm':
       return 'free';
     case 'pollinations':
+      return 'paid';
+    case 'meta':
+      // Aucun palier gratuit permanent chez Meta (muse-ember-1.1 : promotion jusqu'au 15/12/2026, volontairement ignorée).
       return 'paid';
     case 'zai':
       // Seuls les modèles « Flash » (pas FlashX) sont gratuits chez Z.ai ; GLM-5.x, 4.6V, FlashX… sont payants.
@@ -295,8 +299,9 @@ export const sharedPaidBudget = new PaidBudgetGuard();
 export function estimateCallEur(model: string, promptChars: number, maxOutputTokens: number | undefined): number {
   const entry = MASTER_MODELS_CATALOG.find((m: any) => m.id === model || m.id.endsWith(`/${model}`)) as any;
   const hf = entry ? null : sharedHfCatalog.price(model);
-  const promptPerM = entry?.pricing?.promptPerM ?? hf?.inputPerM ?? 2;
-  const completionPerM = entry?.pricing?.completionPerM ?? hf?.outputPerM ?? 8;
+  const meta = entry || hf ? null : metaPricePerM(model);
+  const promptPerM = entry?.pricing?.promptPerM ?? hf?.inputPerM ?? meta?.inputPerM ?? 2;
+  const completionPerM = entry?.pricing?.completionPerM ?? hf?.outputPerM ?? meta?.outputPerM ?? 8;
   const promptTokens = Math.ceil(promptChars / 3);
   const outTokens = maxOutputTokens && maxOutputTokens > 0 ? maxOutputTokens : 2048;
   return ((promptTokens / 1_000_000) * promptPerM + (outTokens / 1_000_000) * completionPerM) * getUsdToEur();
