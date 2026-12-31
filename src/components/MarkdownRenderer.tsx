@@ -168,8 +168,8 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
     if (!isPreviewable) return '';
     const lowerCode = code.toLowerCase();
     if (lowerCode.includes('<!doctype') || lowerCode.includes('<html')) {
-      if (!lowerCode.includes('cdn.tailwindcss.com')) {
-        return code.replace(/<head>/i, '<head><script src="https://cdn.tailwindcss.com"></script>');
+      if (!lowerCode.includes('cdn.tailwindcss.com') && !lowerCode.includes('@tailwindcss/browser')) {
+        return code.replace(/<head>/i, '<head><script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>');
       }
       return code;
     }
@@ -178,7 +178,7 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <style>
     body { background-color: #0b0f19; color: #f3f4f6; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 1.25rem; margin: 0; min-height: 100vh; }
   </style>

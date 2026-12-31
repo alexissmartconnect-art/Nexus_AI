@@ -11,7 +11,7 @@ async function withApp(setup: (app: express.Express) => void, fn: (base: string)
   app.use(express.json({ limit: '1kb' }));
   setup(app);
   app.use(apiNotFoundHandler);
-  app.get('*', (_req, res) => res.type('html').send('<html>spa</html>'));
+  app.get('/*splat', (_req, res) => res.type('html').send('<html>spa</html>'));
   app.use(globalErrorHandler);
   const server = http.createServer(app);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

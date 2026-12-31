@@ -743,12 +743,13 @@ function composeShell(opts: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${opts.projectName.replace(/</g, '&lt;')} — Aperçu React (fichiers réels)</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   ${opts.fontLinks}
+  <!-- React 18.3.1 UMD : React 19 ne publie plus de build UMD (verifie sur react@19.3.1). L'export genere du React 19 ; le code genere utilise des hooks compatibles 18/19. -->
   <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.21/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@1.98.0/dist/umd/lucide.js"></script>
   ${(opts.libScripts || []).map((u) => `<script src="${u}" crossorigin="anonymous"></script>`).join('\n  ')}
   <style>body { font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif; margin: 0; }</style>
   ${opts.customCss.trim() ? `<style type="${/@(tailwind|apply|theme)/.test(opts.customCss) ? 'text/tailwindcss' : 'text/css'}" data-injected-css="true">\n${opts.customCss.replace(/<\/style/gi, '<\\/style')}\n</style>` : ''}

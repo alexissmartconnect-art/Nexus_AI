@@ -22,7 +22,7 @@ export const CRYPTO = {
     return crypto.subtle.deriveKey(
       {
         name: 'PBKDF2',
-        salt,
+        salt: new Uint8Array(salt),
         iterations: 200000,
         hash: 'SHA-256',
       },

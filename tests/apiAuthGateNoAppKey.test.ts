@@ -27,7 +27,7 @@ const app = express();
 app.use(express.json());
 app.use(createAdminAuthContextMiddleware({ force: true, verify: async (t) => (CLAIMS[t] as never) ?? null }));
 app.use(createApiAuthGate());
-app.all('*', (_req, res) => res.json({ ok: true }));
+app.all('/*splat', (_req, res) => res.json({ ok: true }));
 const server: Server = await new Promise((resolve) => {
   const s = app.listen(0, '127.0.0.1', () => resolve(s));
 });

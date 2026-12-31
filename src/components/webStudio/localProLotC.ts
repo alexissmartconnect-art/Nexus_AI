@@ -24,17 +24,17 @@ export interface SiteEffects {
   astroExport?: boolean;
 }
 
-/** Bibliothèques figées (jsDelivr) avec empreinte SRI calculée le 01/11/2026. */
+/** Bibliothèques figées (jsDelivr) avec empreinte SRI calculée le 31/12/2026 depuis les fichiers officiels npm (servis tels quels par jsDelivr). */
 export const CDN = {
-  gsap: { src: 'https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js', sri: 'sha384-HOvlOYPIs/zjoIkWUGXkVmXsjr8GuZLV+Q+rcPwmJOVZVpvTSXQChiN4t9Euv9Vc' },
-  st: { src: 'https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js', sri: 'sha384-P8VzCVnT9NBUkMrpcIZrJbA7EBjJvh/fJS6PmP+4nLIM284DtsImIv8D0fFjIkeh' },
-  lenis: { src: 'https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js', sri: 'sha384-B2WBjDzEjJpYvhmi2UyEn7rektqkf5suS6sNoyyrf0EBAwBHdkiXxIlU0V5Ru2ed' },
-  lottie: { src: 'https://cdn.jsdelivr.net/npm/lottie-web@5.12.2/build/player/lottie_light.min.js', sri: 'sha384-Vtbz3QbtSBqleuQry6kQy5smig1gPZCXUoTFN7RmN9QW47xpEDsV/J1w0Pw0rDJu' },
-  three: { src: 'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js', sri: 'sha384-RRHfJ6w1mTlKUBMYT/hvnRiOzEB/vyRV3DrQOseb6oYfvaZSfdd0byS4bHps0k2R' },
-  rive: { src: 'https://cdn.jsdelivr.net/npm/@rive-app/canvas@2.21.6/rive.js', sri: 'sha384-cxK4mRQ3OM6alyHZU1rhRwSvoetA2x/AchrSsOh8U9DG+ZWeGnai+2acJnrn4rSX' },
-  mv: { src: 'https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js', sri: 'sha384-Ftcjj/GNLxPvzNDftO/oryXB9aGxsGZY9JGqsXG0uUKgQDl9RfDgsx9NJ/4IVNPe', module: true },
-  pano: { src: 'https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js', sri: 'sha384-S5+w/JlcNAOymqXGNrvzn2F++XsaHTJdex6KE5VbKryfFgqJiRUJOgOkUqaiOZTf' },
-  panoCss: { src: 'https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css', sri: 'sha384-02yn80EH0cF+s23taAmuhEZ04p3CTbQvV0QZMr2reUxajpfvcLNKlzsPkZwx14mf' },
+  gsap: { src: 'https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js', sri: 'sha384-3vCAhD+a3BOliP3QqjQINn6ZWiZxoqu0WFxX5ZQZgqekDZuSb1mJBrrLMmu94H8f' },
+  st: { src: 'https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/ScrollTrigger.min.js', sri: 'sha384-H2WL1iy/jKQQ7MTHU2hskZKNHTYWWD/KgKE1vCNnaWY8An2ESTh23KN/fTp8XS3j' },
+  lenis: { src: 'https://cdn.jsdelivr.net/npm/lenis@1.3.32/dist/lenis.min.js', sri: 'sha384-RQrdVij4tV17GVCNldm7ZbzebBRU7iihAQXwoA4F85FcNnzI8ONL7CQz4U/GWj1D' },
+  lottie: { src: 'https://cdn.jsdelivr.net/npm/lottie-web@5.13.0/build/player/lottie_light.min.js', sri: 'sha384-Gr3FGWSrOz4fzm9bvrWwhuQH87JMUCLlOTaHhpddbnlHHWCZPxMeQ3KUPsomzIii' },
+  three: { src: 'https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js', sri: 'sha384-9vh2m9jxTBz7Nzrn3F+w6G9U6cEKYWz38+lP7eUnwU1v/P+0IOKINWHo2k8Q4SnX', module: true },
+  rive: { src: 'https://cdn.jsdelivr.net/npm/@rive-app/canvas@2.61.0/rive.js', sri: 'sha384-zf1R2eu9vW/7HPtc0oXGe8sjrWN0/O76ybLt4emO+xNimvmTMGiwIc68FYIKYaoo' },
+  mv: { src: 'https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js', sri: 'sha384-wjsPzEO+lXOf7d9csIDfAQpPt2OKuUU3m0K9qsdKIuzX4N8czSF6hdh23eAbZa3p', module: true },
+  pano: { src: 'https://cdn.jsdelivr.net/npm/pannellum@2.5.7/build/pannellum.js', sri: 'sha384-ynERiwwVeRMDw4sOcewUSlt3GqiEr7HYphSk4Hh0iDivZBoXpRf7nC6ULoJ9mSxc' },
+  panoCss: { src: 'https://cdn.jsdelivr.net/npm/pannellum@2.5.7/build/pannellum.css', sri: 'sha384-r9OnhfpOsYbUcBsiA2HDe+U8gpr4hjc6k0a3ClCY7/U6QYh+MugK4+LiX0fHWFpH' },
 } as const;
 
 /** Libellés + avertissements de poids (affichés dans le studio). */
@@ -42,7 +42,7 @@ export const EFFECT_INFO: Record<Exclude<keyof SiteEffects, 'astroExport'>, { la
   gsap: { label: 'Animations scénarisées (GSAP + ScrollTrigger)', weight: '+116 ko (≈45 ko compressé)' },
   lenis: { label: 'Défilement fluide (Lenis)', weight: '+14 ko' },
   lottie: { label: 'Animation Lottie', weight: '+170 ko, peut ralentir le mobile' },
-  three: { label: 'Fond 3D WebGL (Three.js)', weight: '+600 ko, peut ralentir le mobile et le référencement' },
+  three: { label: 'Fond 3D WebGL (Three.js)', weight: '+675 ko en module ESM, chargé à la demande — peut ralentir le mobile et le référencement' },
   splineUrl: { label: 'Scène 3D Spline', weight: '1 à 3 Mo, chargée seulement au clic' },
   riveUrl: { label: 'Animation Rive (.riv)', weight: '+220 ko + moteur WASM ≈ 1 Mo' },
   parallax: { label: 'Parallaxe multi-couches', weight: 'CSS seul, ≈1 ko' },
@@ -172,7 +172,7 @@ function $(s){return document.querySelector(s);}`);
   if (a.gsap) parts.push(`if(!RM)seen($('#main .section'),function(){Promise.all([load('gsap'),load('st')]).then(function(){document.documentElement.classList.add('fx-gsap-run');var g=window.gsap;g.registerPlugin(window.ScrollTrigger);if(window.__lenis)window.__lenis.on('scroll',window.ScrollTrigger.update);g.utils.toArray('#main .section .container').forEach(function(c){g.from(c.children,{y:40,opacity:0,duration:.8,stagger:.08,ease:'power2.out',scrollTrigger:{trigger:c,start:'top 85%'}});});${a.horizontal ? `if(!(window.CSS&&CSS.supports('animation-timeline:view()'))&&innerWidth>=800){var t=$('.fx-hs-track');if(t){t.style.overflow='visible';t.style.width='max-content';g.to(t,{x:function(){return -(t.scrollWidth-innerWidth*0.9);},ease:'none',scrollTrigger:{trigger:'.fx-hscroll',pin:true,scrub:1,end:function(){return '+='+t.scrollWidth;}}});}}` : ''}}).catch(function(){});});`);
   if (a.lottie) parts.push(`var lo=$('[data-fx="lottie"]');seen(lo,function(){load('lottie').then(function(){lo.innerHTML='';window.lottie.loadAnimation({container:lo,renderer:'svg',loop:!RM,autoplay:!RM,path:new URL(lo.dataset.src,BASE).href});}).catch(function(){});});`);
   if (a.three) parts.push(`var cv=$('[data-fx="three"]');var gl=false;try{gl=!!document.createElement('canvas').getContext('webgl');}catch(e){}
-if(cv&&(RM||!gl))cv.remove();else seen(cv,function(){load('three').then(function(){var T=window.THREE,r=new T.WebGLRenderer({canvas:cv,alpha:true,antialias:false});r.setPixelRatio(Math.min(devicePixelRatio,1.5));var s=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.1,100);cam.position.z=6;var n=innerWidth<700?600:1500,pos=new Float32Array(n*3);for(var i=0;i<n*3;i++)pos[i]=(Math.random()-.5)*14;var geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(pos,3));var col=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#888';var pts=new T.Points(geo,new T.PointsMaterial({color:new T.Color(col),size:.05}));s.add(pts);function size(){var w=cv.clientWidth,h=cv.clientHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}size();addEventListener('resize',size);var vis=true;new IntersectionObserver(function(e){vis=e[0].isIntersecting;}).observe(cv);(function f(){requestAnimationFrame(f);if(!vis||document.hidden)return;pts.rotation.y+=.0008;pts.rotation.x+=.0003;r.render(s,cam);})();}).catch(function(){cv.remove();});});`);
+if(cv&&(RM||!gl))cv.remove();else seen(cv,function(){load('three').then(function(){return import(LIBS.three.src);}).then(function(T){var r=new T.WebGLRenderer({canvas:cv,alpha:true,antialias:false});r.setPixelRatio(Math.min(devicePixelRatio,1.5));var s=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.1,100);cam.position.z=6;var n=innerWidth<700?600:1500,pos=new Float32Array(n*3);for(var i=0;i<n*3;i++)pos[i]=(Math.random()-.5)*14;var geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(pos,3));var col=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#888';var pts=new T.Points(geo,new T.PointsMaterial({color:new T.Color(col),size:.05}));s.add(pts);function size(){var w=cv.clientWidth,h=cv.clientHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}size();addEventListener('resize',size);var vis=true;new IntersectionObserver(function(e){vis=e[0].isIntersecting;}).observe(cv);(function f(){requestAnimationFrame(f);if(!vis||document.hidden)return;pts.rotation.y+=.0008;pts.rotation.x+=.0003;r.render(s,cam);})();}).catch(function(){cv.remove();});});`);
   if (a.rive) parts.push(`var rv=$('[data-fx="rive"]');seen(rv,function(){load('rive').then(function(){new window.rive.Rive({src:rv.dataset.src,canvas:rv,autoplay:!RM});}).catch(function(){});});`);
   if (a.model) parts.push(`var mv=$('[data-fx="model"]');seen(mv,function(){load('mv').then(function(){var m=document.createElement('model-viewer');m.setAttribute('src',mv.dataset.src);m.setAttribute('camera-controls','');m.setAttribute('loading','lazy');if(!RM)m.setAttribute('auto-rotate','');m.setAttribute('alt','Produit en 3D');mv.innerHTML='';mv.appendChild(m);}).catch(function(){});});`);
   if (a.spline) parts.push(`var sb=$('[data-fx="spline"]');if(sb)sb.addEventListener('click',function(){var w=sb.parentNode,f=document.createElement('iframe');f.src=w.dataset.src;f.title='Scène 3D';f.loading='lazy';f.setAttribute('allow','fullscreen');w.innerHTML='';w.appendChild(f);});`);

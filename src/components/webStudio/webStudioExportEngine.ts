@@ -240,20 +240,19 @@ export function generateReactViteBundle(files: WebProjectFile[], projectName = '
             preview: 'vite preview',
           },
           dependencies: {
-            react: '^19.0.0',
-            'react-dom': '^19.0.0',
-            'lucide-react': '^0.546.0',
-            'motion': '^12.0.0',
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+            'lucide-react': '^1.98.0',
+            'motion': '^15.0.4',
           },
           devDependencies: {
             '@types/react': '^19.0.0',
             '@types/react-dom': '^19.0.0',
-            '@vitejs/plugin-react': '^5.0.0',
-            autoprefixer: '^10.4.20',
-            postcss: '^8.4.49',
-            tailwindcss: '^3.4.17',
-            typescript: '^5.7.0',
-            vite: '^6.0.0',
+            '@tailwindcss/vite': '^4.3.5',
+            '@vitejs/plugin-react': '^5.2.0',
+            tailwindcss: '^4.3.5',
+            typescript: '~5.9.3',
+            vite: '^7.3.8',
           },
         },
         null,
@@ -264,9 +263,10 @@ export function generateReactViteBundle(files: WebProjectFile[], projectName = '
       path: 'vite.config.ts',
       content: `import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     port: 3000,
     host: true,
@@ -333,9 +333,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     },
     {
       path: 'src/index.css',
-      content: `@tailwind base;
-@tailwind components;
-@tailwind utilities;
+      content: `@import "tailwindcss";
 
 ${cssFile ? cssFile.content : ''}
 `,
@@ -368,19 +366,6 @@ export default function App() {
     </div>
   );
 }
-`,
-    },
-    {
-      path: 'tailwind.config.js',
-      content: `/** @type {import('tailwindcss').Config} */
-export default {
-  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
-  darkMode: 'class',
-  theme: {
-    extend: {},
-  },
-  plugins: [],
-};
 `,
     },
   ];
@@ -749,7 +734,7 @@ ${cssFile ? cssFile.content : 'body { margin: 0; font-family: system-ui, sans-se
   <meta charset="<?php bloginfo('charset'); ?>">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="profile" href="https://gmpg.org/xfn/11">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <?php wp_head(); ?>
 </head>
 <body <?php body_class(); ?>>
@@ -1032,7 +1017,7 @@ ErrorDocument 404 /404.html
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Page non trouvée — 404</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
 </head>
 <body class="bg-[#090b14] text-slate-100 min-h-screen flex items-center justify-center p-6 text-center">
   <div class="max-w-md w-full bg-[#111422] border border-white/10 p-8 rounded-3xl shadow-2xl">
@@ -1189,7 +1174,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // Fallback SPA vers index.html
-app.get('*', (req, res) => {
+app.get('/*splat', (req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 

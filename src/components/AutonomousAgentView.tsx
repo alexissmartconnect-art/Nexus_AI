@@ -363,7 +363,7 @@ export const AutonomousAgentView: React.FC<AutonomousAgentViewProps> = ({
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 p-6 font-sans">
   <div class="max-w-2xl mx-auto space-y-4">

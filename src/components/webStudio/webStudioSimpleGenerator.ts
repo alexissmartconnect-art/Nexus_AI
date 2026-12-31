@@ -126,7 +126,7 @@ RÈGLES :
 (contenu complet)
 === END FILE ===
 - Puis une ligne de résumé : === SUMMARY === (1 à 2 phrases en français) === END SUMMARY ===
-- HTML5 + Tailwind CSS via <script src="https://cdn.tailwindcss.com"></script> + style.css + script.js (JavaScript pur, aucune dépendance).
+- HTML5 + Tailwind CSS via <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script> + style.css + script.js (JavaScript pur, aucune dépendance).
 - Texte du site en français, sauf si la demande précise une autre langue. Contenu réaliste et cohérent avec l'activité décrite.
 - Aucune image externe : utilise des dégradés CSS, des formes ou du SVG en ligne détaillé. Jamais d'emoji comme visuel. Pas de lorem ipsum, aucune grande zone vide.
 - Accessible (balises sémantiques, alt, contrastes), responsive (mobile d'abord), meta title et description.

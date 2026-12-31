@@ -27,7 +27,7 @@ async function boot(safeFetch: (u: string) => Promise<Response>, extra: { maxByt
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { base, calls, stop: () => new Promise<void>((r) => server.close(() => r())) };
 }
-const imgResponse = (type = 'image/png', body: Uint8Array = PNG) => async () => new Response(body, { status: 200, headers: { 'content-type': type } });
+const imgResponse = (type = 'image/png', body: Uint8Array = PNG) => async () => new Response(new Uint8Array(body), { status: 200, headers: { 'content-type': type } });
 
 describe('signature des liens du proxy d\'images', () => {
   it('signe, vérifie, expire et refuse toute altération', () => {

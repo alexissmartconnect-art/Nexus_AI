@@ -158,17 +158,18 @@ function finalizeFiles(filesMap: Map<string, string>): WebProjectFile[] {
     let indexContent = filesMap.get('index.html')!;
     if (
       !indexContent.toLowerCase().includes('cdn.tailwindcss.com') &&
+      !indexContent.toLowerCase().includes('@tailwindcss/browser') &&
       !indexContent.toLowerCase().includes('tailwindcss.com')
     ) {
       if (indexContent.includes('<head>')) {
         indexContent = indexContent.replace(
           '<head>',
-          '<head>\n  <script src="https://cdn.tailwindcss.com"></script>'
+          '<head>\n  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>'
         );
       } else if (indexContent.includes('<html>')) {
         indexContent = indexContent.replace(
           '<html>',
-          '<html>\n<head>\n  <script src="https://cdn.tailwindcss.com"></script>\n</head>'
+          '<html>\n<head>\n  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>\n</head>'
         );
       }
       filesMap.set('index.html', indexContent);

@@ -120,8 +120,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       scripts: { dev: 'vite', build: 'tsc -b && vite build', preview: 'vite preview' },
       dependencies: deps,
       devDependencies: {
-        '@tailwindcss/vite': '^4.1.0', '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0',
-        '@vitejs/plugin-react': '^5.0.0', tailwindcss: '^4.1.0', typescript: '~5.8.0', vite: '^6.2.0',
+        '@tailwindcss/vite': '^4.3.5', '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0',
+        '@vitejs/plugin-react': '^5.2.0', tailwindcss: '^4.3.5', typescript: '~5.9.3', vite: '^7.3.8',
       },
     }, null, 2),
     'vite.config.ts': `import { defineConfig } from 'vite';

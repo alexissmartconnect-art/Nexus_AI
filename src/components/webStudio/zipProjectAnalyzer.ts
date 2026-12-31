@@ -130,7 +130,7 @@ function buildWordPressSandboxPreview(
     clean = clean.replace(/<\?php\s+the_content\(\);\s*\?>/gi, `<div class="prose max-w-none text-slate-300"><p>Ce contenu a été fidèlement extrait de vos templates PHP de thème WordPress. Vous pouvez le modifier en direct via le Chat MOA ou l'éditeur de code.</p></div>`);
 
     // Clean wp_head and wp_footer
-    clean = clean.replace(/<\?php\s+wp_head\(\);\s*\?>/gi, `<script src="https://cdn.tailwindcss.com"></script>\n<link rel="stylesheet" href="style.css">`);
+    clean = clean.replace(/<\?php\s+wp_head\(\);\s*\?>/gi, `<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>\n<link rel="stylesheet" href="style.css">`);
     clean = clean.replace(/<\?php\s+wp_footer\(\);\s*\?>/gi, `<script src="script.js"></script>`);
     clean = clean.replace(/<\?php\s+body_class\([^)]*\);\s*\?>/gi, `class="bg-[#090b14] text-slate-100 min-h-screen"`);
     clean = clean.replace(/<\?php\s+language_attributes\([^)]*\);\s*\?>/gi, `lang="fr" class="dark"`);
@@ -146,7 +146,7 @@ function buildWordPressSandboxPreview(
     return clean;
   };
 
-  const headerMarkup = headerFile ? cleanPhpToHtml(headerFile.content) : `<!DOCTYPE html><html lang="fr" class="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${themeName}</title><script src="https://cdn.tailwindcss.com"></script><link rel="stylesheet" href="style.css"></head><body class="bg-[#090b14] text-slate-100 min-h-screen"><header class="py-6 px-6 bg-[#0f111d] border-b border-white/10 flex items-center justify-between"><div class="text-xl font-bold text-amber-400">${themeName}</div></header>`;
+  const headerMarkup = headerFile ? cleanPhpToHtml(headerFile.content) : `<!DOCTYPE html><html lang="fr" class="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${themeName}</title><script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script><link rel="stylesheet" href="style.css"></head><body class="bg-[#090b14] text-slate-100 min-h-screen"><header class="py-6 px-6 bg-[#0f111d] border-b border-white/10 flex items-center justify-between"><div class="text-xl font-bold text-amber-400">${themeName}</div></header>`;
 
   const bodyRaw = frontPageFile ? frontPageFile.content : indexPhpFile ? indexPhpFile.content : pageFile ? pageFile.content : '';
   const bodyMarkup = bodyRaw ? cleanPhpToHtml(bodyRaw) : `
@@ -173,7 +173,7 @@ function buildWordPressSandboxPreview(
 
   // Ensure Tailwind CDN and script.js are present
   if (!assembledHtml.includes('tailwindcss')) {
-    assembledHtml = assembledHtml.replace('</head>', `  <script src="https://cdn.tailwindcss.com"></script>\n  <link rel="stylesheet" href="style.css">\n</head>`);
+    assembledHtml = assembledHtml.replace('</head>', `  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>\n  <link rel="stylesheet" href="style.css">\n</head>`);
   }
 
   const scriptJs = jsFile ? jsFile.content : `// WordPress Theme Interactions\nconsole.log("Thème WordPress ${themeName} chargé dans le Studio IA.");`;
@@ -201,7 +201,7 @@ function buildNodeJsSandboxPreview(
   if (existingHtml && existingHtml.content.includes('<body') && existingHtml.content.length > 300) {
     let html = existingHtml.content;
     if (!html.includes('tailwindcss')) {
-      html = html.replace('</head>', `  <script src="https://cdn.tailwindcss.com"></script>\n</head>`);
+      html = html.replace('</head>', `  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>\n</head>`);
     }
     return {
       indexHtml: html,
@@ -231,7 +231,7 @@ function buildNodeJsSandboxPreview(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${appName} — Node.js &amp; React Studio</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="bg-[#090b14] text-slate-100 min-h-screen antialiased">
@@ -580,7 +580,7 @@ export async function analyzeAndExtractZip(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${projectName}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
 </head>
 <body class="bg-[#090b14] text-slate-100 min-h-screen p-8">
   <div class="max-w-4xl mx-auto space-y-6">
@@ -682,7 +682,7 @@ body {
 <head>
   <meta charset="<?php bloginfo('charset'); ?>">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <?php wp_head(); ?>
 </head>
 <body <?php body_class(); ?>>
@@ -826,7 +826,7 @@ export default function App() {
 <head>
   <meta charset="UTF-8">
   <title>Cloud Analytics Node.js</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
 </head>
 <body class="bg-[#090b14] text-white">
   <div id="root"></div>
@@ -847,7 +847,7 @@ export default function App() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agence Web Élite — Hostinger Ready</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="bg-[#080a14] text-slate-100 min-h-screen antialiased">

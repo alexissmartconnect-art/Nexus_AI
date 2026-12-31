@@ -91,7 +91,7 @@ test('bout en bout : prompt → plan → fichiers → rendu → erreur injectée
   // Fichiers protégés : package.json déterministe (le modèle ne peut pas injecter « evil »).
   const pkg = JSON.parse(result.files.find((f) => f.path === 'package.json')!.content);
   assert.equal(pkg.dependencies.evil, undefined);
-  assert.equal(pkg.dependencies.recharts, '^2.15.4');
+  assert.equal(pkg.dependencies.recharts, '^3.11.3');
   assert.equal(result.provider, 'simulé');
   assert.equal(result.model, 'sim-fix', 'modèle réellement utilisé pour la dernière écriture');
 

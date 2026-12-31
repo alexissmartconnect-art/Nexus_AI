@@ -2512,7 +2512,7 @@ Fournis le code complet, modulaire, propre et sans aucun placeholder, prêt à �
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Clone Inspiré - ${safeTitle}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -7477,7 +7477,8 @@ async function startServer() {
         }
       },
     }));
-    app.get('*', (req, res) => {
+    // Express 5 (path-to-regexp v8) : le joker nu '*' est refusé, '/*splat' est la forme moderne.
+    app.get('/*splat', (req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });

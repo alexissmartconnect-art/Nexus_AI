@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, FileCode, Folder, GitBranch, Github, RefreshCw } from 'lucide-react';
+import { ArrowLeft, FileCode, Folder, GitBranch, RefreshCw } from 'lucide-react';
 
 type Repo = { repo: string; private: boolean; description: string; default_branch?: string };
 type Branch = { name: string; protected: boolean };
@@ -112,7 +112,7 @@ export function GithubProjectsPanel() {
   };
 
   return <section aria-label="Gestionnaire de projets GitHub" className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4" data-testid="github-projects">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-bold text-white"><Github size={16} /> Mes projets GitHub</h2><p className="mt-1 text-xs text-zinc-400">API GitHub directe · actions d’écriture soumises à confirmation</p></div><button className={button} disabled={busy} onClick={() => { if (canLeave()) { setRepo(null); setFile(null); listRepos(1); } }}><RefreshCw size={14} className="inline" /> Actualiser les dépôts</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-bold text-white"><GitBranch size={16} /> Mes projets GitHub</h2><p className="mt-1 text-xs text-zinc-400">API GitHub directe · actions d’écriture soumises à confirmation</p></div><button className={button} disabled={busy} onClick={() => { if (canLeave()) { setRepo(null); setFile(null); listRepos(1); } }}><RefreshCw size={14} className="inline" /> Actualiser les dépôts</button></div>
     {error && <p role="alert" className="rounded-lg bg-red-500/10 p-3 text-xs text-red-200">{error}</p>}
     {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200">{notice}</p>}
     {busy && <p role="status" className="text-xs text-zinc-400">Chargement GitHub…</p>}

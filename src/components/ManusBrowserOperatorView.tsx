@@ -7,7 +7,7 @@ import {
   Bot,
   Camera,
   Check,
-  Chrome,
+  Compass,
   ClipboardList,
   Copy,
   ExternalLink,
@@ -673,7 +673,7 @@ const ChromiumPanel: React.FC<{
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-300">
-            <Chrome className="h-5 w-5" />
+            <Compass className="h-5 w-5" />
           </div>
           <div>
             <h1 className="text-lg font-semibold text-white">Navigateur Chromium</h1>
@@ -1627,7 +1627,7 @@ export const ManusBrowserOperatorView: React.FC<ManusBrowserOperatorViewProps> =
           onClick={() => setMode('chromium')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${mode === 'chromium' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`}
         >
-          <Chrome className="h-4 w-4 text-cyan-400" />
+          <Compass className="h-4 w-4 text-cyan-400" />
           Navigateur Chromium
           <span className="rounded bg-cyan-400 px-1.5 text-[9px] font-black uppercase text-black">Réel</span>
         </button>
