@@ -28,7 +28,7 @@ export default function App() {
 }`,
   }), { inspect: (d) => { svgCount = d.querySelectorAll('svg.recharts-surface').length; } });
   assert.deepEqual({ ok: r.ok, err: 'error' in r ? r.error : '' }, { ok: true, err: '' });
-  assert.ok(r.scripts.some((s) => s.includes('recharts@2.15.4')), 'script recharts chargé seulement si importé');
+  assert.ok(r.scripts.some((s) => s.includes('recharts@3.11.3')), 'script recharts chargé seulement si importé');
   assert.equal(svgCount, 1, 'surface SVG recharts présente');
 });
 
@@ -58,14 +58,14 @@ export default function App() { return <p>{format(addDays(new Date(2026, 0, 1), 
   }));
   assert.equal(r.ok, true, 'error' in r ? r.error : '');
   assert.match(r.text, /2 janvier 2026/);
-  assert.ok(r.scripts.some((s) => s.includes('date-fns@3.6.0/locale/fr/cdn.min.js')));
+  assert.ok(r.scripts.some((s) => s.includes('date-fns@4.4.0/locale/fr/cdn.js')));
 });
 
 test('react-router-dom : version figée 6.30.6 (UMD + @remix-run/router 1.23.4)', () => {
   const lib = LIBRARIES.find((l) => l.id === 'react-router');
   assert.ok(lib);
   assert.equal(lib.version, '6.30.6');
-  assert.equal(lib.npm?.['react-router-dom'], '^6.30.6');
+  assert.equal(lib.npm?.['react-router-dom'], '^7.18.8'); // apercu UMD 6.30.6, export branche 7 (v7 n'a plus d'UMD)
   assert.deepEqual(lib.scripts, [
     'https://unpkg.com/@remix-run/router@1.23.4/dist/router.umd.min.js',
     'https://unpkg.com/react-router@6.30.6/dist/umd/react-router.production.min.js',

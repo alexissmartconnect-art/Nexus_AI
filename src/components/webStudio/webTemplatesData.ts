@@ -32,7 +32,7 @@ export const TEMPLATE_PRESETS: SiteTemplatePreset[] = [
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ATELIER V — Architecture & Design Minimal</title>
   <meta name="description" content="Studio d'architecture et de design minimaliste. Concevoir l'essentiel avec rigueur et poésie spatiale.">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -327,7 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LUMEN 3D — Expérience Interactive & Spotlight</title>
   <meta name="description" content="Interface nouvelle génération avec interactions au survol de la souris, cartes 3D et halos spotlight.">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -652,7 +652,7 @@ document.addEventListener('DOMContentLoaded', () => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CYBER-VORTEX — Expérience Visuelle & Moteur Particules 60FPS</title>
   <meta name="description" content="Démonstrateur technologique avec particules interactives HTML5 Canvas, synthétiseur Web Audio et télémétrie en direct.">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">

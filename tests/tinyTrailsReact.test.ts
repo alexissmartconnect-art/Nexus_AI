@@ -77,5 +77,6 @@ test('export React conserve le composant source et la configuration Vite', async
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
   assert.equal(await zip.file('src/App.tsx')!.async('string'), files.find(f => f.path === 'src/App.tsx')!.content);
   assert.match(await zip.file('index.html')!.async('string'), /404 - Page Not Found/);
-  assert.ok(zip.file('postcss.config.mjs'));
+  assert.ok(zip.file('vite.config.mjs'), 'config Vite generee par le scaffold moderne');
+  assert.match(await zip.file('package.json')!.async('string'), /@tailwindcss\/vite/, 'Tailwind v4 via le plugin Vite (plus de PostCSS)');
 });

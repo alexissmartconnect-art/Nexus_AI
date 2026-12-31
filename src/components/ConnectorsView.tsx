@@ -7,7 +7,7 @@ import McpConnectorsPanel from './McpConnectorsPanel';
 import { GithubProjectsPanel } from './GithubProjectsPanel';
 import React, { useCallback, useEffect, useState } from 'react';
 import { OllamaLocalCard } from './OllamaLocalCard';
-import { Github, Plug, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { GitBranch, Plug, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 interface GithubStatus { connected: boolean; hint: string; login: string; tools: { name: string; description: string; write: boolean }[] }
 interface McpStatus { id: string; name: string; url: string; enabled: boolean; hasAuthToken: boolean; tools: string[]; allowedTools?: string[] }
@@ -92,7 +92,7 @@ export function ConnectorsView() {
 
       <section style={card} aria-label="GitHub">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <strong style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Github size={18} /> GitHub</strong>
+          <strong style={{ display: 'flex', gap: 8, alignItems: 'center' }}><GitBranch size={18} /> GitHub</strong>
           <Dot ok={!!gh?.connected} label={gh?.connected ? `Connecté${gh.login ? ` · ${gh.login}` : ''} (${gh.hint})` : 'Non connecté'} />
         </div>
         <div style={{ display: 'flex', gap: 8 }}>

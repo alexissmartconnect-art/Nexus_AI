@@ -420,30 +420,20 @@ export function generateCompleteProjectFiles(
   <title>${siteTitle} — Application Web Élite</title>
   <meta name="description" content="${siteDesc.replace(/"/g, '&quot;')}">
   
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              50: '#f5f3ff',
-              100: '#ede9fe',
-              500: '${primaryHex}',
-              600: '${primaryHex}',
-              700: '#4338ca',
-            },
-            accent: '${accentHex}',
-          },
-          fontFamily: {
-            sans: ['"${primaryFont}"', 'Inter', 'system-ui', 'sans-serif'],
-          }
-        }
-      }
+  <!-- Tailwind CSS v4 (navigateur) : theme en CSS @theme, plus de variable tailwind.config -->
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
+  <style type="text/tailwindcss">
+    @custom-variant dark (&:where(.dark, .dark *));
+    @theme {
+      --color-brand-50: #f5f3ff;
+      --color-brand-100: #ede9fe;
+      --color-brand-500: ${primaryHex};
+      --color-brand-600: ${primaryHex};
+      --color-brand-700: #4338ca;
+      --color-accent: ${accentHex};
+      --font-sans: "${primaryFont}", Inter, system-ui, sans-serif;
     }
-  </script>
+  </style>
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1292,7 +1282,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>
 );`;
-    files['src/index.css'] = `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n\nbody { background-color: #090a0f; color: #f8fafc; }`;
+    files['src/index.css'] = `@import "tailwindcss";\n\nbody { background-color: #090a0f; color: #f8fafc; }`;
     files['package.json'] = JSON.stringify(
       {
         name: 'cloned-react-studio-app',
@@ -1305,22 +1295,22 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           preview: 'vite preview',
         },
         dependencies: {
-          react: '^19.0.0',
-          'react-dom': '^19.0.0',
-          'lucide-react': '^0.475.0',
+          react: '^19.3.1',
+          'react-dom': '^19.3.1',
+          'lucide-react': '^1.98.0',
         },
         devDependencies: {
-          '@vitejs/plugin-react': '^4.3.4',
-          autoprefixer: '^10.4.20',
-          postcss: '^8.4.49',
-          tailwindcss: '^3.4.17',
-          typescript: '^5.7.3',
-          vite: '^6.1.0',
+          '@tailwindcss/vite': '^4.3.5',
+          '@vitejs/plugin-react': '^5.2.0',
+          tailwindcss: '^4.3.5',
+          typescript: '~5.9.3',
+          vite: '^7.3.8',
         },
       },
       null,
       2
     );
+    files['vite.config.ts'] = `import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\nimport tailwindcss from '@tailwindcss/vite';\n\nexport default defineConfig({ plugins: [react(), tailwindcss()] });`;
     files['index.html'] = `<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1367,7 +1357,7 @@ app.get('/api/pricing', (req, res) => {
 });
 
 // SPA Fallback
-app.get('*', (req, res) => {
+app.get('/*splat', (req, res) => {
   res.sendFile(path.join(process.cwd(), 'public', 'index.html'));
 });
 
@@ -1388,15 +1378,15 @@ app.listen(PORT, '0.0.0.0', () => {
           build: 'esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap=external --outfile=build/server.cjs',
         },
         dependencies: {
-          express: '^4.21.2',
-          dotenv: '^16.4.7',
+          express: '^5.3.0',
+          dotenv: '^18.0.10',
         },
         devDependencies: {
-          '@types/express': '^4.17.21',
-          '@types/node': '^22.0.0',
-          esbuild: '^0.25.0',
-          tsx: '^4.19.2',
-          typescript: '^5.7.3',
+          '@types/express': '^5.0.6',
+          '@types/node': '^22.20.8',
+          esbuild: '^0.28.2',
+          tsx: '^4.23.18',
+          typescript: '~5.9.3',
         },
       },
       null,

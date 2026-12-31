@@ -28,7 +28,7 @@
 | Site en ligne | `https://rosybrown-bee-361798.hostingersite.com` |
 | Account Hostinger | `u553470204` (order 1008949706) |
 | Source | GitHub `alexissmartconnect-art/Nexus-III`, branche `main` (auto-build Hostinger au push) |
-| Runtime | Node.js 18, express, npm, build `build`, entry `dist/index.js` |
+| Runtime | Node.js 22+ (`engines.node >=22.14.0` — aligner le runtime Hostinger sur 22, idéalement 24 LTS), express 5, npm, build Vite + esbuild, entry `build/server.cjs` (relais `dist/server.cjs` côté Hostinger) |
 | Outil agent | MCP `hostinger-hosting` (config opencode : `~/.config/opencode/opencode.jsonc`) |
 
 ## Procédure (à chaque correction)

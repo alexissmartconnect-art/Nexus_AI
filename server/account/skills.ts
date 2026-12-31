@@ -71,7 +71,7 @@ export function registerSkillRoutes(app: Express): void {
     if (!uid) return;
     await guard(res, () => {
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ ok: true, deleted: deleteAccountSkill(uid, req.params.id) });
+      res.json({ ok: true, deleted: deleteAccountSkill(uid, String(req.params.id)) });
     });
   });
 }

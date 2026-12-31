@@ -42,23 +42,23 @@ export function generateHostingerNextPhpBundle(
           },
           dependencies: {
             next: '^16.0.0',
-            react: '^19.0.0',
-            'react-dom': '^19.0.0',
-            motion: '^12.4.7',
-            lenis: '^1.1.20',
-            'lucide-react': '^0.475.0',
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
+            motion: '^15.0.4',
+            lenis: '^1.3.32',
+            'lucide-react': '^1.98.0',
           },
           devDependencies: {
-            '@tailwindcss/postcss': '^4.0.6',
-            '@types/node': '^22.13.4',
+            '@tailwindcss/postcss': '^4.3.5',
+            '@types/node': '^22.20.8',
             '@types/react': '^19.0.8',
             '@types/react-dom': '^19.0.3',
             '@playwright/test': '^1.50.1',
             eslint: '^9.20.1',
             'eslint-config-next': '^16.0.0',
             postcss: '^8.5.2',
-            tailwindcss: '^4.0.6',
-            typescript: '^5.7.3',
+            tailwindcss: '^4.3.5',
+            typescript: '~5.9.3',
           },
         },
         null,
@@ -1988,7 +1988,7 @@ ErrorDocument 404 /404.html
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Auto-Diagnostic Système — Hostinger</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
 </head>
 <body class="bg-[#07090e] text-slate-100 min-h-screen flex items-center justify-center p-4 font-sans">
   <div class="max-w-xl w-full bg-[#0d121f] border border-white/10 p-8 rounded-3xl shadow-2xl">

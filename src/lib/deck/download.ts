@@ -24,10 +24,10 @@ function save(bytes: BlobPart, name: string, type: string) {
 }
 
 export async function downloadPptx(deck: Deck) {
-  save(await buildPptx(deck), safeFileName(deck.title, 'pptx'), 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  save(new Uint8Array(await buildPptx(deck)), safeFileName(deck.title, 'pptx'), 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
 }
 export function downloadPdf(deck: Deck) {
-  save(buildPdf(deck), safeFileName(deck.title, 'pdf'), 'application/pdf');
+  save(new Uint8Array(buildPdf(deck)), safeFileName(deck.title, 'pdf'), 'application/pdf');
 }
 /** JSON sans les images intégrées (léger, réimportable pour régénérer). */
 export function downloadJson(deck: Deck) {

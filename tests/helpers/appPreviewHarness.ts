@@ -14,7 +14,7 @@ import type { WebProjectFile } from '../../src/components/webStudio/webStudioTyp
 import type { RenderOutcome } from '../../src/lib/appBuilder/pipeline';
 
 const root = join(import.meta.dirname, '..', '..');
-const SHELL_PROVIDED = /cdn\.tailwindcss\.com|unpkg\.com\/(react@|react-dom@|@babel\/standalone@|lucide@)/;
+const SHELL_PROVIDED = /cdn\.tailwindcss\.com|@tailwindcss\/browser@|unpkg\.com\/(react@|react-dom@|@babel\/standalone@|lucide@)/;
 
 /** URL unpkg → fichier local du même paquet ; lève si la version installée diffère. */
 export function localFileForCdn(url: string): string {
@@ -22,7 +22,7 @@ export function localFileForCdn(url: string): string {
   if (!m) throw new Error(`URL CDN inattendue : ${url}`);
   const [, pkg, version, file] = m;
   // L'aperçu utilise React Router 6 en UMD, indépendamment de la version de l'application.
-  const localPackage = pkg === 'react-router' || pkg === 'react-router-dom' ? `preview-${pkg}` : pkg;
+  const localPackage = pkg === 'react-router' || pkg === 'react-router-dom' || pkg === 'react-is' ? `preview-${pkg}` : pkg;
   const packageDir = join(root, 'node_modules', localPackage);
   const installed = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
   if (installed.name !== pkg || installed.version !== version) throw new Error(`${pkg} : aperçu ${version} ≠ installé ${installed.name}@${installed.version}`);

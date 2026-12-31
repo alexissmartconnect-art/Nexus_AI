@@ -47,23 +47,23 @@ const UNPKG = 'https://unpkg.com';
 export const LIBRARIES: LibraryDef[] = [
   {
     id: 'react', label: 'React', specifiers: ['react'], preview: 'builtin', version: '18.3.1',
-    npm: { react: '^19.0.0' }, allowedInApps: true,
+    npm: { react: '^19.3.1' }, allowedInApps: true,
     usage: "Composants fonctionnels + hooks (useState, useEffect, useMemo, useReducer, useRef).",
   },
   {
     id: 'react-dom', label: 'React DOM', specifiers: ['react-dom', 'react-dom/client'], preview: 'builtin', version: '18.3.1',
-    npm: { 'react-dom': '^19.0.0' }, allowedInApps: true,
+    npm: { 'react-dom': '^19.3.1' }, allowedInApps: true,
     usage: 'Utilisé uniquement par src/main.tsx (déjà fourni).',
   },
   {
-    id: 'lucide-react', label: 'Icônes Lucide', specifiers: ['lucide-react'], preview: 'builtin', version: '0.460.0',
-    npm: { 'lucide-react': '^0.546.0' }, allowedInApps: true,
+    id: 'lucide-react', label: 'Icônes Lucide', specifiers: ['lucide-react'], preview: 'builtin', version: '1.98.0',
+    npm: { 'lucide-react': '^1.98.0' }, allowedInApps: true,
     usage: "Icônes : import { Plus, Trash2 } from 'lucide-react'; <Plus className=\"h-4 w-4\" />.",
   },
   {
-    id: 'recharts', label: 'Recharts (graphiques)', specifiers: ['recharts'], preview: 'cdn', version: '2.15.4',
-    scripts: [`${UNPKG}/prop-types@15.8.1/prop-types.min.js`, `${UNPKG}/recharts@2.15.4/umd/Recharts.js`],
-    global: 'Recharts', npm: { recharts: '^2.15.4' }, allowedInApps: true,
+    id: 'recharts', label: 'Recharts (graphiques)', specifiers: ['recharts'], preview: 'cdn', version: '3.11.3',
+    scripts: [`${UNPKG}/react-is@18.3.1/umd/react-is.production.min.js`, `${UNPKG}/recharts@3.11.3/umd/Recharts.js`], // l'UMD Recharts 3 externalise react/react-dom/react-is ; react-is n'a plus d'UMD apres 18.3.1 (Symbol.for : compatible avec le React de l'apercu)
+    global: 'Recharts', npm: { recharts: '^3.11.3' }, allowedInApps: true,
     usage: "Graphiques : LineChart, BarChart, PieChart, AreaChart, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ResponsiveContainer (donner une hauteur fixe au parent).",
   },
   {
@@ -72,8 +72,8 @@ export const LIBRARIES: LibraryDef[] = [
     usage: "État partagé : import { create } from 'zustand'; const useStore = create((set) => ({ … })). Sélecteurs simples (une valeur par appel). Pas de zustand/middleware : persister à la main avec localStorage.",
   },
   {
-    id: 'date-fns', label: 'date-fns (dates)', specifiers: ['date-fns', 'date-fns/locale'], preview: 'cdn', version: '3.6.0',
-    scripts: [`${UNPKG}/date-fns@3.6.0/cdn.min.js`], global: 'dateFns', npm: { 'date-fns': '^3.6.0' }, allowedInApps: true,
+    id: 'date-fns', label: 'date-fns (dates)', specifiers: ['date-fns', 'date-fns/locale'], preview: 'cdn', version: '4.4.0',
+    scripts: [`${UNPKG}/date-fns@4.4.0/cdn.js`], global: 'dateFns', npm: { 'date-fns': '^4.4.0' }, allowedInApps: true,
     usage: "Dates : import { format, addDays, differenceInDays } from 'date-fns'; import { fr } from 'date-fns/locale'; format(d, 'd MMMM yyyy', { locale: fr }).",
   },
   {
@@ -83,9 +83,9 @@ export const LIBRARIES: LibraryDef[] = [
       `${UNPKG}/react-router@6.30.6/dist/umd/react-router.production.min.js`,
       `${UNPKG}/react-router-dom@6.30.6/dist/umd/react-router-dom.production.min.js`,
     ],
-    global: 'ReactRouterDOM', npm: { 'react-router-dom': '^6.30.6' }, allowedInApps: true,
+    global: 'ReactRouterDOM', npm: { 'react-router-dom': '^7.18.8' }, allowedInApps: true,
     usage: "Plusieurs écrans : import { HashRouter, Routes, Route, Link, useNavigate } from 'react-router-dom'. Utiliser HashRouter.",
-    previewNote: "Dans l'aperçu, BrowserRouter et HashRouter fonctionnent en mémoire (adresse non modifiée). L'export garde le routeur choisi.",
+    previewNote: "Dans l'aperçu, BrowserRouter et HashRouter fonctionnent en mémoire (adresse non modifiée). Aperçu = build UMD 6.30.6 (React Router 7 ne publie plus d'UMD) ; l'export utilise react-router-dom ^7.18.8, l'API utilisée ici est identique.",
   },
   {
     id: 'motion', label: 'Motion / framer-motion', specifiers: ['motion', 'motion/react', 'framer-motion'], preview: 'static-shim', version: 'shim',
@@ -124,7 +124,7 @@ export function previewScriptsFor(imports: { spec: string; names: string[] }[]):
     for (const s of lib.scripts || []) push(s);
     if (lib.id === 'date-fns') {
       for (const u of used.filter((i) => i.spec === 'date-fns/locale')) {
-        for (const n of u.names) if (DATE_FNS_LOCALES[n]) push(`${UNPKG}/date-fns@${lib.version}/locale/${DATE_FNS_LOCALES[n]}/cdn.min.js`);
+        for (const n of u.names) if (DATE_FNS_LOCALES[n]) push(`${UNPKG}/date-fns@${lib.version}/locale/${DATE_FNS_LOCALES[n]}/cdn.js`);
       }
     }
   }
@@ -133,7 +133,7 @@ export function previewScriptsFor(imports: { spec: string; names: string[] }[]):
 
 /** Dépendances npm du package.json exporté pour les imports réellement utilisés. */
 export function exportDependencies(specs: Iterable<string>): Record<string, string> {
-  const deps: Record<string, string> = { react: '^19.0.0', 'react-dom': '^19.0.0' };
+  const deps: Record<string, string> = { react: '^19.3.1', 'react-dom': '^19.3.1' };
   for (const s of specs) {
     const lib = libraryForSpecifier(s);
     if (lib) Object.assign(deps, lib.npm);

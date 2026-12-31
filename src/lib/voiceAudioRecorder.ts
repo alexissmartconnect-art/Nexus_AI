@@ -209,7 +209,7 @@ export class VoiceAudioRecorder {
     return this.audioLevel;
   }
 
-  public getByteFrequencyData(outArray: Uint8Array): void {
+  public getByteFrequencyData(outArray: Uint8Array<ArrayBuffer>): void {
     if (this.analyserNode) {
       this.analyserNode.getByteFrequencyData(outArray);
     }
